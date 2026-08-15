@@ -110,8 +110,10 @@ export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
                   </span>
                 </TableCell>
                 <TableCell className="py-1.5">{e.provincia ?? "—"}</TableCell>
-                <TableCell className="max-w-[28rem] py-1.5 text-neutral-700">
-                  {truncar(e.resumen, 110)}
+                <TableCell className="py-1.5 text-neutral-700">
+                  <span className="block max-w-[28rem] truncate">
+                    {truncar(e.resumen, 110)}
+                  </span>
                 </TableCell>
                 <TableCell className="py-1.5 whitespace-nowrap text-neutral-600">
                   {formatearVigencia(e.vigencia_desde, e.vigencia_hasta)}

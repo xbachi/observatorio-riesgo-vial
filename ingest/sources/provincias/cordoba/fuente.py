@@ -158,8 +158,9 @@ def _fecha_art(valor: str | None, respaldo: datetime) -> datetime:
 def ruta_del_titulo(titulo: str) -> tuple[str | None, str | None]:
     """'NACIONAL - 36' -> ('RN36', 'nacional'); 'PROVINCIAL - E-55' -> ('RP E-55', 'provincial').
 
-    Si el titulo no permite decidir la ruta se devuelve el texto tal cual y sin
-    jurisdiccion (pseudo-rutas informativas del combo: observatorio, eventos).
+    Si el titulo no permite decidir la ruta devuelve (None, None): son paneles
+    informativos del combo (observatorio hidro-meteorologico, eventos) que no
+    hablan de una ruta concreta y no deben generar observaciones.
     """
     import re
 
@@ -186,7 +187,7 @@ def ruta_del_titulo(titulo: str) -> tuple[str | None, str | None]:
         if numeros:
             return normalizar_ruta(f"RP{numeros[-1]}"), "provincial"
 
-    return limpio, None
+    return None, None
 
 
 def tipo_y_causa(estado: str, motivo: str, texto: str) -> TipoEvento:
@@ -278,8 +279,15 @@ class FuenteVialidadCordoba(FuenteBase):
         aviso = (panel.get("aviso") or "").strip()
         titulo = panel.get("titulo") or ""
 
-        tipo = tipo_y_causa(estado, motivo, aviso)
         ruta, jurisdiccion = ruta_del_titulo(titulo)
+        if ruta is None:
+            # Paneles informativos del combo (ej. "PRECIPITACIONES Y VISIBILIDAD -
+            # INFORME DEL OBSERVATORIO HIDRO-METEOROLOGICO"): no son un hecho vial
+            # sobre una ruta concreta. No inventamos un evento con el titulo como ruta.
+            log.info("vialidad_cordoba: panel sin ruta identificable, se saltea: %s", titulo[:60])
+            return None
+
+        tipo = tipo_y_causa(estado, motivo, aviso)
         km_desde, km_hasta = kms_en_texto(aviso)
         partes = [p for p in (estado, motivo, aviso) if p]
 

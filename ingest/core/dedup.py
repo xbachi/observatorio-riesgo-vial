@@ -315,4 +315,20 @@ def marcar_vencidos(cur, ahora: datetime | None = None) -> int:
         """,
         (momento, corte),
     )
-    return cur.rowcount or 0
+    vencidos = cur.rowcount or 0
+
+    # Eventos que quedaron sin ninguna observacion (p.ej. tras `reprocess` con un
+    # prompt o una regla mejor): no se borran nunca, pero se cierran para que no
+    # ensucien el feed. `cantidad_fuentes` refleja que ya no los sostiene nadie.
+    cur.execute(
+        """
+        UPDATE events e
+           SET estado = 'vencido',
+               cantidad_fuentes = 0,
+               notas_revision = coalesce(e.notas_revision || ' | ', '')
+                                || 'Cerrado automaticamente: quedo sin observaciones.'
+         WHERE e.estado <> 'vencido'
+           AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
+        """
+    )
+    return vencidos + (cur.rowcount or 0)
