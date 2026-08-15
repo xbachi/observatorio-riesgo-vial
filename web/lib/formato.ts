@@ -158,15 +158,15 @@ export function etiqueta(valor: string | null | undefined) {
     corte_parcial: "Corte parcial",
     restriccion_vehicular: "Restricción vehicular",
     obra: "Obra",
-    agua_sobre_calzada: "Agua sobre calzada",
-    nieve_hielo: "Nieve / hielo",
+    agua_sobre_calzada: "Agua sobre la calzada",
+    nieve_hielo: "Nieve o hielo",
     viento_fuerte: "Viento fuerte",
     visibilidad_reducida: "Visibilidad reducida",
     accidente: "Accidente",
     frontera_cerrada: "Frontera cerrada",
     frontera_demora: "Demora en frontera",
-    conflicto_anunciado: "Conflicto anunciado",
-    manifestacion_en_curso: "Manifestación en curso",
+    conflicto_anunciado: "Corte anunciado",
+    manifestacion_en_curso: "Manifestación",
     otro: "Otro",
     critica: "Crítica",
     baja: "Baja",
@@ -259,6 +259,50 @@ export function formatearNumero(valor: number | null | undefined, decimales = 0)
     minimumFractionDigits: decimales,
     maximumFractionDigits: decimales,
   }).format(valor);
+}
+
+/** Etiqueta cualitativa de la confianza: Alta ≥ 0,8 · Media ≥ 0,5 · Baja. */
+export function nivelConfianza(valor: number | null | undefined) {
+  const v = valor ?? 0;
+  if (v >= 0.8) return "Alta";
+  if (v >= 0.5) return "Media";
+  return "Baja";
+}
+
+/** Confianza como porcentaje entero: "85 %". */
+export function formatearConfianza(valor: number | null | undefined) {
+  const v = Math.max(0, Math.min(1, valor ?? 0));
+  return `${formatearNumero(v * 100, 0)} %`;
+}
+
+/** "1 fuente" / "3 fuentes". */
+export function formatearFuentes(cantidad: number | null | undefined) {
+  const n = cantidad ?? 0;
+  return n === 1 ? "1 fuente" : `${n} fuentes`;
+}
+
+/** Antigüedad relativa: "recién", "hace 12 min", "hace 2 h", "hace 3 d". */
+export function formatearHace(valor: string | Date | null | undefined) {
+  const fecha = aFecha(valor);
+  if (!fecha) return "—";
+  const minutos = Math.round((Date.now() - fecha.getTime()) / 60000);
+  if (minutos < 1) return "recién";
+  if (minutos < 60) return `hace ${minutos} min`;
+  const horas = Math.round(minutos / 60);
+  if (horas < 48) return `hace ${horas} h`;
+  return `hace ${Math.round(horas / 24)} d`;
+}
+
+/** Anticipación relativa a futuro: "en 40 min", "en 5 h", "en 2 d". */
+export function formatearEn(valor: string | Date | null | undefined) {
+  const fecha = aFecha(valor);
+  if (!fecha) return "—";
+  const minutos = Math.round((fecha.getTime() - Date.now()) / 60000);
+  if (minutos <= 0) return "ya empezó";
+  if (minutos < 60) return `en ${minutos} min`;
+  const horas = Math.round(minutos / 60);
+  if (horas < 48) return `en ${horas} h`;
+  return `en ${Math.round(horas / 24)} d`;
 }
 
 export function formatearPorcentaje(valor: number | null | undefined, decimales = 1) {

@@ -298,3 +298,100 @@ público y sin token, pero eso no equivale automáticamente a licencia de reutil
 | Credenciales del socio | **Descartado** — Art. 8 Res. 225/2023 |
 | Capas `Hosted` públicas (bomberos, alertas SMN, incendios) | Duplican fuentes que ya tenemos o quedan fuera de alcance del MVP |
 | **`kmRutaNacionales`** | **Sumar** — resuelve la geolocalización por km, ~4 h de trabajo, sin costo, sin credenciales |
+
+---
+
+# Apéndice 2 — Acceso autenticado: la cadena completa (2026-08-15)
+
+Con el **usuario institucional otorgado a la entidad** (acceso legítimo, no credenciales
+prestadas) se recorrió la cadena entera del visor hasta la capa de datos. Todo lo de abajo es
+verificado, no inferido.
+
+## Cómo consume la información el visor
+
+```
+Tablero General SINAME          Web Experience  84bad189…  (modificado 2026-08-07)
+  └── 3 widgets "embed", sin capas propias
+        └── 2 Dashboards "Eventos Adversos Diarios" (escritorio y mobile)
+              └── tabla índice  Hosted/Tableros_SINAME/FeatureServer/0   (8 filas: tipo, nombre, url)
+                    └── 4 tableros temáticos: Incendios · Eléctrico · Inundaciones · General
+                          └── Dashboard "General" 398d4552… consume:
+                                • Web Map "Nuevo Mapa de Eventos Adversos"
+                                • Web Map "…Activos-Para tablero"
+                                • ★ Feature Service de datos (abajo)
+```
+
+**No hay backend propio ni lógica de negocio.** Es ArcGIS Enterprise puro: el visor pide su
+config, la config lista dashboards, los dashboards listan webmaps, los webmaps apuntan a un
+Feature Service. Cualquier capa visible en pantalla se consulta con un `GET` autenticado — no
+hay que replicar ninguna app.
+
+## La capa de datos
+
+```
+https://gis.minseg.gob.ar/server/rest/services/Hosted/
+        survey123_452abbef5f244e3e8783e1a6db29c662_results/FeatureServer/0
+```
+
+Item: *"Formulario de Eventos SINAME (v2)_results"*, owner `minseg_adm`, access `shared`.
+
+**Es un Survey123**: los eventos se cargan **a mano**, con un formulario, por defensas civiles,
+Gendarmería, policías provinciales y bomberos (el campo `fuente` trae "DC Campana", "GNA",
+"CIPET", "BBVV FLORENCIO VARELA", "Policia de la Provincia de Bs As").
+
+**21.518 registros** históricos. Campos útiles: `nivel1` (tipo), `nivel2` (subtipo), `provincia`,
+`departamento`, `lugar`, `latitud`, `longitud`, `status`, `fhinicio`, `fhfin`, `fuente`,
+`description`, `danio_transporte`, más ~20 campos de afectación (evacuados, heridos, viviendas).
+
+`nivel1` tiene 12 valores; el que nos toca es **`Transporte`**, con subtipos `Accidente Vial`,
+`Accidente Ferroviario`, `Accidente Fluvial` y **`Colapso Sistema Vial`**. El campo
+`danio_transporte` toma el valor `daño_interrupcióndelsistemavial`.
+
+## Lo que esto significa para nosotros
+
+Sobre una muestra de 1.000 registros:
+
+| Tipo | Registros |
+|---|---|
+| Incendio | 509 |
+| Fenómeno Hidrometeorológico | 259 |
+| **Transporte** | **56** |
+| Inundación | 56 |
+| Búsqueda de Personas | 29 |
+| Nevadas | 25 |
+| resto | 66 |
+
+De los 56 de Transporte, la mayoría son accidentes ya terminados; los que traen
+`danio_transporte = daño_interrupcióndelsistemavial` son un puñado. Ejemplo real, y es el mejor
+del lote: *"socavón en la alcantarilla ubicada en el kilómetro 1187 de la Ruta Nacional N.º 12"*
+(Corrientes, `Colapso Sistema Vial`).
+
+**El dato decisivo: en todo el sistema hay 6 eventos no terminados.** No es un feed de estado de
+rutas en tiempo real — es un registro histórico de emergencias de protección civil que se
+completa a mano, con el retraso propio de esa carga.
+
+Tampoco existe un tablero de cortes de ruta: los cuatro tableros son Incendios, Eléctrico,
+Inundaciones y General.
+
+## Permisos del usuario otorgado
+
+| Recurso | Con este usuario |
+|---|---|
+| App, dashboards, webmaps, Feature Service de eventos | **Accesible** |
+| Carpeta `Hosted` del ArcGIS Server (93 servicios) | Accesible (también sin token) |
+| Carpetas `00-GDBMINSEG`, `00-GDB_DBM01_MINSEG`, `DB_ARGIS_TABLEROS` | **403 — "User does not have permissions to access this folder"** |
+
+El usuario ve lo que el visor muestra, no el back-office.
+
+## Veredicto final
+
+| Ítem | Veredicto |
+|---|---|
+| SINAME como fuente de **cortes de ruta en tiempo real** | **No sirve.** Carga manual, 6 eventos activos en total, sin tablero vial |
+| SINAME como fuente de **emergencias graves sobre rutas** | **Complementaria.** `nivel1='Transporte'` + `danio_transporte` con interrupción trae socavones, colapsos y cortes por emergencia, con lat/lon y organismo informante. Volumen bajo (~1 de cada 100 registros), pero confianza alta: es un parte oficial |
+| Esfuerzo de un conector | ~3 h. Una sola query filtrada, sin paginación complicada |
+| `kmRutaNacionales` (apéndice 1) | **Sigue siendo el mejor hallazgo del portal**: convierte "km 1187 de la RN12" en coordenadas |
+
+**Recomendación:** no priorizarlo como fuente. Si se implementa, que sea con frecuencia baja
+(60 min), filtrando `nivel1='Transporte' OR danio_transporte IS NOT NULL`, y con categoría de
+confianza `oficial`. El valor está en los eventos graves y raros, no en el caudal.

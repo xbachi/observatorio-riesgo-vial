@@ -73,15 +73,15 @@ export function FiltrosFeed({
         Estado
         <select
           name="estado"
-          defaultValue={valores.estado ?? ""}
+          defaultValue={valores.estado || "activo"}
           className={CLASES_SELECT}
         >
-          <option value="">Todos</option>
           {ESTADOS_EVENTO.map((e) => (
             <option key={e} value={e}>
-              {etiqueta(e)}
+              {e === "activo" ? "Activo (vigente)" : etiqueta(e)}
             </option>
           ))}
+          <option value="todos">Todos (incluye vencidos)</option>
         </select>
       </label>
 

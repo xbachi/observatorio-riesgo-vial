@@ -113,8 +113,8 @@ export default async function PaginaMetricas({
         <CardContent className="px-4">
           {anticipacion.con_vigencia === 0 ? (
             <EstadoVacio
-              titulo="Sin datos todavía"
-              detalle="No hay eventos con `vigencia_desde` en el rango elegido."
+              titulo="Sin datos suficientes todavía"
+              detalle="Ningún evento del rango tiene fecha de inicio de vigencia, así que no se puede calcular el porcentaje. No es 0 %: es que todavía no hay con qué medir."
             />
           ) : (
             <div className="grid gap-4 sm:grid-cols-4">
@@ -149,6 +149,25 @@ export default async function PaginaMetricas({
               />
             </div>
           )}
+
+          <p className="mt-3 text-[11px] leading-relaxed text-neutral-500">
+            Qué mide: un evento cuenta como anticipado cuando lo detectamos
+            <strong className="font-medium"> antes </strong>
+            de que empezara a regir, es decir cuando la primera vez que lo vimos
+            es anterior a su inicio de vigencia. Es la métrica que define el
+            negocio: avisar antes, no describir después.
+            {porcentajeAnticipados !== null && porcentajeAnticipados < 5 ? (
+              <>
+                {" "}
+                Hoy el valor es casi nulo porque los casos anticipados los
+                aportan los medios
+                (cortes y paros anunciados con horas de anticipación) y esa
+                fuente todavía no tiene la extracción con LLM corriendo: lo que
+                entra hoy son estados en tiempo real, que por definición no se
+                anticipan.
+              </>
+            ) : null}
+          </p>
         </CardContent>
       </Card>
 

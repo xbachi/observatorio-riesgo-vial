@@ -283,6 +283,38 @@ def _cambiar_activa(clave: str, activa: bool, motivo: str | None = None) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------
+# siname
+# --------------------------------------------------------------------------
+
+
+def cmd_siname_descubrir(args) -> int:
+    """Recorre el portal autenticado y escribe el detalle en un markdown."""
+    from pathlib import Path
+
+    from core.db import RAIZ_REPO
+    from sources.siname.cliente import ErrorSiname
+    from sources.siname.descubrir import descubrir
+
+    salida = Path(args.salida) if args.salida else RAIZ_REPO / "docs" / "siname_capas.md"
+    try:
+        resumen = descubrir(salida)
+    except ErrorSiname as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"items={resumen['item_ids']} webmaps={resumen['webmaps']} "
+        f"servicios={resumen['servicios_ok']}/{resumen['servicios_ok'] + resumen['servicios_error']} "
+        f"capas={resumen['capas']} "
+        f"carpetas={resumen['carpetas_ok']}/{resumen['carpetas_ok'] + resumen['carpetas_error']}"
+    )
+    for error in resumen["errores"][:5]:
+        print(f"  aviso: {error}")
+    print(f"detalle: {resumen['salida']}")
+    return 0
+
+
 def cmd_sources_activar(args) -> int:
     return _cambiar_activa(args.clave, True)
 
@@ -333,6 +365,12 @@ def construir_parser() -> argparse.ArgumentParser:
     p_des.add_argument("--clave", required=True)
     p_des.add_argument("--motivo")
     p_des.set_defaults(func=cmd_sources_desactivar)
+
+    p_sin = sub.add_parser("siname", help="portal SINAME (acceso autenticado)")
+    sub_sin = p_sin.add_subparsers(dest="sub", required=True)
+    p_desc = sub_sin.add_parser("descubrir", help="relevar app, webmaps, servicios y carpetas")
+    p_desc.add_argument("--salida", help="ruta del markdown (default docs/siname_capas.md)")
+    p_desc.set_defaults(func=cmd_siname_descubrir)
 
     return parser
 

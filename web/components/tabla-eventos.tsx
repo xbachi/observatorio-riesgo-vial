@@ -25,6 +25,7 @@ import {
   clasesSeveridad,
   etiqueta,
   formatearFechaHora,
+  formatearFuentes,
   formatearKm,
   formatearVigencia,
   truncar,
@@ -36,8 +37,14 @@ type RespuestaDetalle = {
   observaciones: ObservacionDetalle[];
 };
 
-export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
-  const [seleccionado, setSeleccionado] = useState<number | null>(null);
+export function TablaEventos({
+  eventos,
+  eventoInicial = null,
+}: {
+  eventos: FilaEvento[];
+  eventoInicial?: number | null;
+}) {
+  const [seleccionado, setSeleccionado] = useState<number | null>(eventoInicial);
   const [detalle, setDetalle] = useState<RespuestaDetalle | null>(null);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,8 +86,18 @@ export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
               <TableHead className="h-8">Provincia</TableHead>
               <TableHead className="h-8">Resumen</TableHead>
               <TableHead className="h-8">Vigencia</TableHead>
-              <TableHead className="h-8">Confianza</TableHead>
-              <TableHead className="h-8 text-right">Fuentes</TableHead>
+              <TableHead
+                className="h-8"
+                title="Confianza del evento: Alta ≥ 80 % · Media 50–79 % · Baja < 50 %"
+              >
+                Confianza
+              </TableHead>
+              <TableHead
+                className="h-8 text-right"
+                title="Cuántas fuentes independientes reportaron el mismo hecho"
+              >
+                Fuentes
+              </TableHead>
               <TableHead className="h-8">Estado</TableHead>
               <TableHead className="h-8">Actualizado</TableHead>
             </TableRow>
@@ -126,7 +143,10 @@ export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
                 <TableCell className="py-1.5">
                   <BarraConfianza valor={e.confianza} />
                 </TableCell>
-                <TableCell className="py-1.5 text-right tabular-nums">
+                <TableCell
+                  className="py-1.5 text-right tabular-nums"
+                  title={`${formatearFuentes(e.cantidad_fuentes)} independiente(s) reportaron este hecho`}
+                >
                   {e.cantidad_fuentes}
                 </TableCell>
                 <TableCell className="py-1.5">
@@ -215,8 +235,8 @@ export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
                   <Dato titulo="Confianza">
                     <BarraConfianza valor={detalle.evento.confianza} />
                   </Dato>
-                  <Dato titulo="Cantidad de fuentes">
-                    {detalle.evento.cantidad_fuentes}
+                  <Dato titulo="Fuentes independientes">
+                    {formatearFuentes(detalle.evento.cantidad_fuentes)}
                   </Dato>
                   <Dato titulo="Primera vez visto">
                     {formatearFechaHora(detalle.evento.primera_vez_visto)}

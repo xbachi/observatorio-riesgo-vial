@@ -98,6 +98,124 @@ export async function listarEventos(f: FiltrosFeed): Promise<FilaEvento[]> {
   return rows;
 }
 
+// --------------------------------------- Resumen "qué está pasando ahora"
+
+export type ResumenCorredor = {
+  corredor: string | null;
+  vigentes: number;
+  baja: number;
+  media: number;
+  alta: number;
+  critica: number;
+  sin_severidad: number;
+};
+
+/**
+ * Eventos vigentes (estado activo) por corredor, con desglose por severidad.
+ * El corredor `null` agrupa los eventos sin corredor asignado.
+ */
+export async function resumenPorCorredor(): Promise<ResumenCorredor[]> {
+  return sql<ResumenCorredor[]>`
+    WITH vigentes AS (
+      SELECT e.id, e.severidad,
+             CASE WHEN e.corredores IS NULL OR cardinality(e.corredores) = 0
+                  THEN ARRAY[NULL]::text[]
+                  ELSE e.corredores END AS corredores
+      FROM events e
+      WHERE e.estado = 'activo'
+    )
+    SELECT
+      c AS corredor,
+      COUNT(*)::int AS vigentes,
+      COUNT(*) FILTER (WHERE v.severidad = 'baja')::int    AS baja,
+      COUNT(*) FILTER (WHERE v.severidad = 'media')::int   AS media,
+      COUNT(*) FILTER (WHERE v.severidad = 'alta')::int    AS alta,
+      COUNT(*) FILTER (WHERE v.severidad = 'critica')::int AS critica,
+      COUNT(*) FILTER (WHERE v.severidad IS NULL)::int     AS sin_severidad
+    FROM vigentes v, unnest(v.corredores) AS c
+    GROUP BY c
+    ORDER BY c NULLS LAST
+  `;
+}
+
+export type EventoGrave = {
+  id: number;
+  tipo: string;
+  severidad: string | null;
+  ruta: string | null;
+  km_desde: number | null;
+  km_hasta: number | null;
+  provincia: string | null;
+  localidad: string | null;
+  ultima_actualizacion: Date;
+};
+
+/** Los eventos vigentes más graves (crítica > alta > media > baja). */
+export async function eventosMasGraves(limite = 3): Promise<EventoGrave[]> {
+  return sql<EventoGrave[]>`
+    SELECT
+      e.id::int          AS id,
+      e.tipo::text       AS tipo,
+      e.severidad::text  AS severidad,
+      e.ruta,
+      e.km_desde::float8 AS km_desde,
+      e.km_hasta::float8 AS km_hasta,
+      e.provincia,
+      e.localidad,
+      e.ultima_actualizacion
+    FROM events e
+    WHERE e.estado = 'activo'
+    ORDER BY
+      CASE e.severidad
+        WHEN 'critica' THEN 4
+        WHEN 'alta'    THEN 3
+        WHEN 'media'   THEN 2
+        WHEN 'baja'    THEN 1
+        ELSE 0
+      END DESC,
+      e.ultima_actualizacion DESC
+    LIMIT ${limite}
+  `;
+}
+
+export type ResumenProximos = {
+  cantidad: number;
+  proximo_desde: Date | null;
+  proximo_tipo: string | null;
+  proximo_ruta: string | null;
+  vencidos_con_inicio_futuro: number;
+};
+
+/** Eventos anunciados que todavía no empezaron (`vigencia_desde > now()`). */
+export async function resumenProximos(): Promise<ResumenProximos> {
+  const rows = await sql<ResumenProximos[]>`
+    WITH futuros AS (
+      SELECT e.*
+      FROM events e
+      WHERE e.vigencia_desde > now()
+        AND e.estado NOT IN ('desmentido', 'vencido')
+      ORDER BY e.vigencia_desde
+    )
+    SELECT
+      (SELECT COUNT(*)::int FROM futuros)                 AS cantidad,
+      (SELECT vigencia_desde FROM futuros LIMIT 1)        AS proximo_desde,
+      (SELECT tipo::text FROM futuros LIMIT 1)            AS proximo_tipo,
+      (SELECT ruta FROM futuros LIMIT 1)                  AS proximo_ruta,
+      (SELECT COUNT(*)::int FROM events e
+        WHERE e.vigencia_desde > now()
+          AND e.estado = 'vencido')                       AS vencidos_con_inicio_futuro
+  `;
+  return (
+    rows[0] ?? {
+      cantidad: 0,
+      proximo_desde: null,
+      proximo_tipo: null,
+      proximo_ruta: null,
+      vencidos_con_inicio_futuro: 0,
+    }
+  );
+}
+
 // ------------------------------------------------- Detalle de un evento
 
 export type ObservacionDetalle = {

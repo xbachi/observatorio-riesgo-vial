@@ -1,0 +1,265 @@
+"""Cliente HTTP del portal ArcGIS Enterprise del Ministerio de Seguridad (SINAME).
+
+Acceso autenticado con usuario institucional. Ver FUENTE.md en esta carpeta.
+
+Reglas duras de este módulo:
+- El token y la password NUNCA se loguean ni se imprimen (en logs va `<token oculto>`).
+- Las credenciales se leen del `.env` de la raíz; no hay defaults ni valores hardcodeados.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+from dotenv import load_dotenv
+
+log = logging.getLogger(__name__)
+
+# El token viaja como query param: httpx loguea la URL completa en INFO, así que
+# el token terminaba en los logs en texto plano. Se silencia a WARNING.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+# ingest/sources/siname/cliente.py -> siname -> sources -> ingest -> raiz del repo
+RAIZ_REPO = Path(__file__).resolve().parents[3]
+load_dotenv(RAIZ_REPO / ".env")
+
+PORTAL = "https://gis.minseg.gob.ar/portal"
+SERVER = "https://gis.minseg.gob.ar/server"
+URL_TOKEN = f"{PORTAL}/sharing/rest/generateToken"
+REFERER = "https://gis.minseg.gob.ar"
+
+TIMEOUT_S = 30.0
+REINTENTOS = 1
+MARGEN_RENOVACION = timedelta(minutes=5)
+
+# Códigos de ArcGIS para token ausente / inválido / expirado.
+CODIGOS_TOKEN = {498, 499}
+
+TOKEN_OCULTO = "<token oculto>"
+
+
+class ErrorSiname(RuntimeError):
+    """Error del portal SINAME (credenciales, permisos, red).
+
+    `codigo` es el código de error de ArcGIS cuando la respuesta lo trae.
+    """
+
+    def __init__(self, mensaje: str, codigo: int | None = None):
+        super().__init__(mensaje)
+        self.codigo = codigo
+
+
+def leer_credenciales() -> tuple[str, str]:
+    """Devuelve (usuario, password) del entorno. Falla con instrucciones si faltan."""
+    usuario = (os.getenv("SINAME_USUARIO") or "").strip()
+    password = os.getenv("SINAME_PASSWORD") or ""
+    faltantes = [
+        nombre
+        for nombre, valor in (("SINAME_USUARIO", usuario), ("SINAME_PASSWORD", password))
+        if not valor
+    ]
+    if faltantes:
+        raise ErrorSiname(
+            f"Faltan credenciales de SINAME: {', '.join(faltantes)}.\n"
+            f"Agregá estas dos líneas al archivo {RAIZ_REPO / '.env'} y volvé a correr:\n"
+            "  SINAME_USUARIO=<tu usuario del portal gis.minseg.gob.ar>\n"
+            "  SINAME_PASSWORD=<tu password>\n"
+            "Son las credenciales del usuario institucional otorgado a la entidad; "
+            "no se commitean ni se comparten."
+        )
+    return usuario, password
+
+
+def _revisar_error(datos: dict) -> None:
+    """ArcGIS devuelve HTTP 200 con un objeto `error`: hay que mirar el cuerpo."""
+    error = datos.get("error") if isinstance(datos, dict) else None
+    if not isinstance(error, dict):
+        return
+    codigo = error.get("code")
+    detalles = error.get("details") or []
+    if isinstance(detalles, str):
+        detalles = [detalles]
+    mensaje = error.get("message") or "error sin mensaje"
+    if detalles:
+        mensaje = f"{mensaje} ({'; '.join(str(d) for d in detalles)})"
+    raise ErrorSiname(
+        f"El portal respondió error {codigo}: {mensaje}",
+        codigo=codigo if isinstance(codigo, int) else None,
+    )
+
+
+def _json(respuesta: httpx.Response) -> dict:
+    try:
+        datos = respuesta.json()
+    except ValueError:
+        raise ErrorSiname(
+            f"El portal respondió {respuesta.status_code} con contenido no-JSON "
+            f"({(respuesta.text or '')[:200]!r})"
+        ) from None
+    if not isinstance(datos, dict):
+        return {"_lista": datos}
+    return datos
+
+
+def generar_token(
+    usuario: str,
+    password: str,
+    *,
+    expiracion_min: int = 60,
+    cliente_http: httpx.Client | None = None,
+) -> tuple[str, datetime]:
+    """Pide un token al portal. Devuelve (token, vencimiento en UTC).
+
+    ArcGIS contesta **HTTP 200 con un objeto `error`** cuando las credenciales
+    fallan, así que el código HTTP no alcanza: hay que mirar el cuerpo.
+    """
+    formulario = {
+        "username": usuario,
+        "password": password,
+        "client": "referer",
+        "referer": REFERER,
+        "expiration": str(expiracion_min),
+        "f": "json",
+    }
+    propio = cliente_http is None
+    http = cliente_http or httpx.Client(timeout=TIMEOUT_S)
+    try:
+        try:
+            respuesta = http.post(URL_TOKEN, data=formulario)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            raise ErrorSiname(f"No se pudo contactar {URL_TOKEN}: {exc}") from None
+    finally:
+        if propio:
+            http.close()
+
+    datos = _json(respuesta)
+    _revisar_error(datos)
+    token = datos.get("token")
+    if not token:
+        raise ErrorSiname(
+            "El portal no devolvió token ni error reconocible "
+            f"(claves: {sorted(datos)[:10]})"
+        )
+    # `expires` viene en epoch milisegundos.
+    expira_ms = datos.get("expires")
+    if isinstance(expira_ms, (int, float)):
+        expira = datetime.fromtimestamp(expira_ms / 1000, tz=timezone.utc)
+    else:
+        expira = datetime.now(timezone.utc) + timedelta(minutes=expiracion_min)
+    log.info("Token SINAME obtenido (%s), vence %s", TOKEN_OCULTO, expira.isoformat())
+    return token, expira
+
+
+class ClienteSiname:
+    """Cliente con token cacheado en memoria y renovación automática."""
+
+    def __init__(
+        self,
+        usuario: str | None = None,
+        password: str | None = None,
+        *,
+        expiracion_min: int = 60,
+    ):
+        if usuario is None or password is None:
+            usuario, password = leer_credenciales()
+        self._usuario = usuario
+        self._password = password
+        self._expiracion_min = expiracion_min
+        self._token: str | None = None
+        self._expira: datetime | None = None
+        self._http = httpx.Client(timeout=TIMEOUT_S)
+
+    # -- ciclo de vida -----------------------------------------------------
+
+    def __enter__(self) -> "ClienteSiname":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.cerrar()
+
+    def cerrar(self) -> None:
+        self._http.close()
+
+    def __repr__(self) -> str:  # que un repr accidental no filtre nada
+        return f"<ClienteSiname usuario={self._usuario!r} token={TOKEN_OCULTO}>"
+
+    # -- token -------------------------------------------------------------
+
+    def _token_vigente(self) -> bool:
+        if not self._token or self._expira is None:
+            return False
+        return datetime.now(timezone.utc) + MARGEN_RENOVACION < self._expira
+
+    def token(self, *, forzar: bool = False) -> str:
+        """Token vigente; lo renueva si falta o si le quedan <5 minutos."""
+        if forzar or not self._token_vigente():
+            self._token, self._expira = generar_token(
+                self._usuario,
+                self._password,
+                expiracion_min=self._expiracion_min,
+                cliente_http=self._http,
+            )
+        return self._token
+
+    @property
+    def expira(self) -> datetime | None:
+        return self._expira
+
+    # -- consultas ---------------------------------------------------------
+
+    def get(self, url: str, params: dict | None = None) -> dict:
+        """GET autenticado con `f=json`. Devuelve el JSON ya parseado.
+
+        Reintenta una vez ante timeout/5xx y otra vez ante error 498/499
+        (token vencido o inválido), renovando el token.
+        """
+        base = dict(params or {})
+        base.setdefault("f", "json")
+
+        for renovado in (False, True):
+            consulta = dict(base, token=self.token(forzar=renovado))
+            datos = self._get_crudo(url, consulta, etiqueta=url)
+            error = datos.get("error") if isinstance(datos, dict) else None
+            if isinstance(error, dict) and error.get("code") in CODIGOS_TOKEN and not renovado:
+                log.info("Token rechazado (%s) en %s: renuevo y reintento", TOKEN_OCULTO, url)
+                continue
+            _revisar_error(datos)
+            return datos
+        raise ErrorSiname(f"No se pudo consultar {url} ni renovando el token")
+
+    def get_sin_token(self, url: str, params: dict | None = None) -> dict:
+        """GET anónimo, para comparar qué responde el portal sin credenciales."""
+        consulta = dict(params or {})
+        consulta.setdefault("f", "json")
+        return self._get_crudo(url, consulta, etiqueta=url)
+
+    def _get_crudo(self, url: str, params: dict, etiqueta: str) -> dict:
+        ultimo: Exception | None = None
+        for intento in range(REINTENTOS + 1):
+            try:
+                respuesta = self._http.get(url, params=params)
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                ultimo = exc
+                log.warning(
+                    "Sin respuesta de %s (intento %d/%d): %s",
+                    etiqueta, intento + 1, REINTENTOS + 1, exc,
+                )
+                continue
+            if respuesta.status_code >= 500:
+                ultimo = ErrorSiname(f"HTTP {respuesta.status_code} en {etiqueta}")
+                log.warning(
+                    "HTTP %s en %s (intento %d/%d)",
+                    respuesta.status_code, etiqueta, intento + 1, REINTENTOS + 1,
+                )
+                continue
+            if respuesta.status_code >= 400:
+                raise ErrorSiname(
+                    f"HTTP {respuesta.status_code} en {etiqueta}: "
+                    f"{(respuesta.text or '')[:200]}"
+                )
+            return _json(respuesta)
+        raise ErrorSiname(f"Falló {etiqueta} tras {REINTENTOS + 1} intentos: {ultimo}")
