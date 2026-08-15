@@ -17,6 +17,7 @@ El Site "Subsecretaría de Gestión del Riesgo y Protección Civil"
 | ENRE Cortes AMBA | `Hosted/Cortes_energía_eléctrica_en_el_AMBA/…` | 18 | shared | No |
 | Eventos SINAME (Survey123) | `Hosted/survey123_452abbef…_results/…/0` | 21.518 | shared | Marginal (ver `siname.md`) |
 | **kmRutaNacionales** | `Hosted/kmRutaNacionales/FeatureServer/0` | 27.143 | **público** | **Sí** |
+| **Rutas_RA (estado de rutas)** | `Hosted/Rutas_RA/FeatureServer/0` | 15.731 | shared | **Sí** |
 | ORSEP Presas | `Hosted/…` | — | shared | Marginal |
 | SHN Avisos Río de la Plata | Feature Service | — | shared | Ver abajo |
 | Estaciones INA API | Feature Service | — | org | Duplica la API del INA |
@@ -38,12 +39,49 @@ Límite medido: la marca `actualizacion` más reciente es de **~11 días atrás*
 por novedad, no continuamente — apropiado para pasos de montaña (cambian por temporada y
 nieve), inútil como semáforo minuto a minuto.
 
-## `FC_Cortes` no son cortes de ruta
+## `FC_Cortes` no son cortes de ruta (pero `Rutas_RA` sí)
 
-Vale aclararlo porque el nombre engaña: sus campos son `empresa`, `subestacion`,
+Vale aclararlo porque el nombre engaña: los campos de `FC_Cortes` son `empresa`, `subestacion`,
 `alimentador`, `usuarios_afectados`, `hora_estimada_de_normalizacion`. Es el feed del **ENRE**
-de cortes de **energía eléctrica** en el AMBA. Cierra la pregunta que quedaba abierta: en todo
-el portal **no hay una capa de cortes de ruta**.
+de cortes de **energía eléctrica** en el AMBA.
+
+> **Corrección.** Una versión anterior de este documento concluía que "en todo el portal no hay
+> una capa de cortes de ruta". **Es incorrecto.** Un barrido más completo del portal encontró
+> `Hosted/Rutas_RA/FeatureServer/0` — ver abajo. El error vino de buscar por el nombre "cortes"
+> en lugar de por el contenido.
+
+## ★ `Rutas_RA` — estado de rutas nacionales y provinciales
+
+```
+https://gis.minseg.gob.ar/server/rest/services/Hosted/Rutas_RA/FeatureServer/0
+```
+
+**15.731 tramos** de ruta como polilíneas (`esriGeometryPolyline`), de los cuales los que tienen
+novedad llevan `estado` cargado. Campos útiles: `tipo` ("Ruta Nacional"/"Ruta Provincial"),
+`nro` / `nrotext`, `estado`, `observaciones`, `last_edited_date`, `last_edited_user`.
+
+Valores de `estado` observados: `Corte Total`, `Corte Parcial` (también en minúsculas,
+`corte parcial`), `Transitable con precaución`. `NULL` = sin novedad.
+
+Estado al 2026-08-15: **27 tramos con estado en todo el país**, sobre RN40 (8), RN3 (4), RN7 (3),
+RN143, RN145, RN150, RN205, RN98, RN144, RN146, RN234, RN242. **4 de esos 27 caen dentro del
+área de nuestros tres corredores.**
+
+Ejemplos reales:
+
+- *RN40 — Corte Total*: "Corte total de circulación por acumulación de hielo y nieve, nevadas intensas."
+- *RN7 — Corte Total*: "Fuertes nevadas y viento blanco, gran acumulación de nieve, equipos trabajando." (Cristo Redentor)
+- *RN3 — Corte Parcial*: "Restricción de peso para la circulación sobre el puente ubicado en el kilómetro 692… SENTIDO DESCENDENTE"
+
+Ese último **coincide con lo que ya ingerimos de Vialidad Nacional**, lo que sirve de validación
+cruzada: dos fuentes oficiales independientes reportando el mismo hecho — exactamente el caso
+para el que existe `cantidad_fuentes` y el cálculo de confianza.
+
+**Qué aporta sobre Vialidad Nacional:** geometría real del tramo cortado (no un punto ni un
+nombre de tramo), cobertura de rutas **provinciales**, y rutas fuera del alcance del Sheet.
+**Qué no aporta:** frescura. Las ediciones son de días atrás (`last_edited_date` del 07 y 10 de
+agosto), cargadas a mano por operadores identificados (`lucas.medina@minseg.gob.ar`,
+`siname.oper@minseg.gob.ar`). Es un parte oficial curado, no un semáforo en vivo.
 
 ## Cruce con las fuentes web ya relevadas
 
@@ -64,12 +102,14 @@ por buenas que sean — **no producen un solo evento en el alcance actual**.
 
 Orden propuesto, por impacto sobre los corredores que sí tenemos:
 
-1. **`kmRutaNacionales`** (público, ~4 h) — geolocaliza los eventos de Vialidad Nacional y
+1. **`Rutas_RA`** (~5 h) — estado oficial de rutas con geometría de tramo; 4 novedades activas
+   sobre nuestros corredores hoy, y valida de forma cruzada lo que ya trae Vialidad Nacional.
+2. **`kmRutaNacionales`** (público, ~4 h) — geolocaliza los eventos de Vialidad Nacional y
    Córdoba, que hoy llegan con km pero sin coordenadas y no aparecen en el mapa.
-2. **SMN — feed CAP** (público, CC BY 4.0, ~6 h) — alertas de tormenta, viento, nieve y
+3. **SMN — alertas** (público, CC BY 4.0, ~6 h) — alertas de tormenta, viento, nieve y
    niebla con polígonos; cubre los tres corredores. Es la fuente pendiente de mayor valor.
-3. **INA — API a5** (público, ~8 h) — alturas y alertas hidrológicas; aporta a
+4. **INA — API a5** (público, ~8 h) — alturas y alertas hidrológicas; aporta a
    `agua_sobre_calzada` en el litoral y la cuenca del Salado.
-4. **Pasos fronterizos** (GNA + `argentina.gob.ar` + Chile MOP, ~6 h) — **cuando se amplíe
+5. **Pasos fronterizos** (GNA + `argentina.gob.ar` + Chile MOP, ~6 h) — **cuando se amplíe
    el alcance** más allá de los tres corredores. Hoy no aportan nada.
-5. El resto (ORSEP, Prefectura, CONAE, SINAME) — documentado, sin implementar.
+6. El resto (ORSEP, Prefectura, CONAE, SINAME) — documentado, sin implementar.
