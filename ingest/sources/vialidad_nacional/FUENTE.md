@@ -48,8 +48,8 @@ https://docs.google.com/spreadsheets/d/17AqjqeNvM4nG6cOUsUFKFaKXMiNmztYfzHIxeM9F
 
 - **660 tramos** (las notas previas hablaban de 682; el sheet varía día a día).
 - `estado`: **HABILITADA 646**, **CORTE TOTAL 8**, **RESTRINGIDA 4**, **CORTE PARCIAL 2**.
-- Provincias de interés: **Buenos Aires 68**, **Santa Fe 39**, **Córdoba 38**, **La Pampa 38**
-  (23 provincias en total, 660 tramos).
+- **23 provincias**, todas ingeridas. Las más pobladas de tramos: Buenos Aires 68, Santa Fe 39,
+  Córdoba 38, La Pampa 38.
 - `actualizado` más frecuente: `14/8/2026 09:00` (127 tramos), `15/8/2026 08:00` (46).
 
 ## Frecuencia
@@ -59,18 +59,17 @@ conviven varias marcas de `actualizado` en el mismo sheet). Un tramo puede queda
 `frecuencia_minutos` = 30 en `sources` (el request es gratis; el `contenido_hash` del runner evita
 reprocesar cuando el sheet no cambió).
 
-## Filtro por provincia
+## Cobertura: todo el país
 
-El sheet cubre las 23 provincias. Para no llenar `events` con cortes de Mendoza o Santa Cruz que no
-tocan ningún corredor, se filtra por las provincias de interés (constante `PROVINCIAS_INTERES` en
-`fuente.py`):
+**No hay filtro por provincia.** El sheet trae las 23 provincias y se ingieren todas: el observatorio
+es nacional. Hasta 2026-08-15 existía una constante `PROVINCIAS_INTERES`
+(`Buenos Aires, Santa Fe, Córdoba, La Pampa`) que descartaba ~72 % de los tramos y, lo importante,
+**la mayoría de los cortes reales** (los pasos cordilleranos de Mendoza, San Juan y la Patagonia).
+Se eliminó junto con el `continue` que la aplicaba.
 
-```
-Buenos Aires, Santa Fe, Córdoba, La Pampa
-```
-
-El `DocumentoCrudo` guarda **el CSV completo del país** (nunca se filtra el crudo): ampliar la lista
-y correr `cli.py reprocess --raw-document <id>` recupera los tramos descartados sin volver a bajar nada.
+El `DocumentoCrudo` siempre guardó **el CSV completo del país** (el crudo nunca se filtró), así que
+los crudos históricos se recuperaron con `cli.py reprocess --raw-document <id>`, sin una sola
+descarga nueva.
 
 ## Reglas de extracción
 
@@ -135,12 +134,54 @@ Detalles operativos:
   `fuente.llm.dry_run`.
 - Los textos de `observaciones` se **cachean por texto** dentro de la corrida: el mismo párrafo
   repetido en N tramos (pasa seguido) cuesta una sola llamada.
-- Tope duro `MAX_LLAMADAS_SONNET_POR_DOC` (15) por documento, para que un sheet raro no dispare un
-  gasto inesperado.
 - El costo se acumula en `fuente.llm.costo_acumulado_usd`, que el runner ya suma a
   `ingestion_runs.costo_llm_usd` al cerrar la corrida.
 - Un `ExtraccionFallida` (JSON inválido tras el reintento) se loguea como `WARNING` y no tira la
   corrida: se conserva la observación de reglas.
+
+### Presupuesto de LLM por corrida
+
+Antes había un **tope de llamadas** (`MAX_LLAMADAS_SONNET_POR_DOC = 15`) calibrado para 4 provincias.
+Con el país entero hacen falta ~35 llamadas, así que el tope cortaba **siempre** y perdía tramos
+**en silencio**. Se reemplazó por un presupuesto en dólares, leído de la variable de entorno
+`VN_PRESUPUESTO_LLM_USD` (default `PRESUPUESTO_LLM_USD_DEFAULT = 0.50`).
+
+**Cómo funciona:**
+
+- Antes de cada llamada *nueva* (las cacheadas no cuestan) se compara `llm.costo_acumulado_usd`
+  contra el presupuesto. La comparación es *antes* de gastar, así que la última llamada puede
+  pasarse un poco del tope: el desvío máximo es el costo de una llamada (~US$ 0,007).
+- Al agotarse **no se corta la extracción**: los tramos restantes siguen con lo que dieron las
+  reglas (que es la mayor parte: tipo, severidad, ruta, provincia, tramo, `vigencia_desde`). Los
+  tramos que sí tienen el texto cacheado se siguen enriqueciendo gratis.
+- Lo que se pierde queda **contado y visible**: `WARNING` en el log y resumen en
+  `ingestion_runs.nota` (hook `FuenteBase.nota()`), con cuántos tramos quedaron sin enriquecer y
+  cuántos `HABILITADA` sin confirmar. Nunca se corta en silencio.
+- `VN_PRESUPUESTO_LLM_USD=0` deshabilita el LLM (queda todo por reglas, y así queda anotado).
+  Un valor ilegible cae al default con `WARNING`.
+
+**Prioridad cuando el presupuesto no alcanza para todos** (`_Pendiente.orden`):
+
+1. `CORTE TOTAL` → 2. `CORTE PARCIAL` → 3. `RESTRINGIDA` → 4. estado desconocido (`otro`) →
+5. tramos `HABILITADA` a confirmar.
+6. A igualdad de estado, **el texto de `observaciones` más largo primero** (más texto = más campos
+   para extraer).
+
+El criterio es: un corte total mal caracterizado (sin km, sin causa, sin fin de vigencia) hace más
+daño operativo que una restricción, y confirmar un evento escondido en un tramo `HABILITADA` es lo
+menos urgente de todo (es un evento que hoy nadie declara).
+
+**Por qué US$ 0,50 de default.** Medido sobre el CSV del 2026-08-15 (660 tramos, 23 provincias):
+38 candidatos ⇒ **35 llamadas distintas** tras el caché ⇒ **≈ US$ 0,23 por documento**
+(~US$ 0,0066 por llamada: prompt de sistema ~850 tokens + observación ~90, salida ~250, a
+US$ 3/US$ 15 por millón). El default deja **~2× de margen** para un día de muchos cortes
+(temporal de nieve en la cordillera, inundaciones) sin llegar nunca a duplicar el gasto esperado si
+el sheet se vuelve loco. Para bajarlo en un entorno de prueba alcanza con exportar la variable.
+
+**Ojo con la frecuencia.** `frecuencia_minutos = 30` y el `contenido_hash` sólo evita reprocesar
+cuando el sheet **no cambió**; cada cambio (los distritos cargan a lo largo del día) es un documento
+nuevo que vuelve a pagar las ~35 llamadas. El presupuesto es **por corrida**, no mensual: si el
+gasto agregado molesta, lo que hay que bajar es `frecuencia_minutos` en `sources`, no el presupuesto.
 
 ## Fragilidad
 
@@ -155,9 +196,21 @@ Detalles operativos:
   (no se pierde el evento).
 - Las columnas se leen por clave: agregar o reordenar columnas no rompe el parser.
 
+## Variables de entorno
+
+| Variable | Default | Para qué |
+|---|---|---|
+| `VN_PRESUPUESTO_LLM_USD` | `0.50` | Presupuesto de Sonnet **por corrida**. `0` deshabilita el LLM. |
+
 ## Cobertura vs. corredores
 
 - `c1` Rosario–Córdoba RN9: **cubierta** (tramos de RN9 en Santa Fe y Córdoba, más A012 y RN34).
 - `c2` Rosario–Bahía Blanca RN33/RN35: **cubierta** (RN33 Santa Fe y Buenos Aires, RN35 La Pampa).
 - `c3` Accesos AMBA: **parcial** — los accesos concesionados no son red nacional pura; la RN3, RN9 y
   RN205 aparecen desde CABA/Cañuelas, pero el estado del acceso urbano no.
+
+Fuera de los corredores, la fuente cubre **el resto del país**: los cortes que más aparecen son los
+pasos cordilleranos (RN7 Cristo Redentor, RN145 Pehuenche, RN150 Agua Negra) y la Patagonia
+(RN40, RN1S40). En la corrida del 2026-08-15, **12 de los 14** tramos con novedad estaban fuera de
+las 4 provincias que se filtraban antes (Mendoza 6, San Juan 3, Buenos Aires 2, Río Negro 1,
+Santa Cruz 1, Santiago del Estero 1).

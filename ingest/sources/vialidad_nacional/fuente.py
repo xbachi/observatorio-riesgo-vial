@@ -11,6 +11,7 @@ import csv
 import io
 import logging
 import os
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Iterable
 from zoneinfo import ZoneInfo
@@ -44,9 +45,8 @@ URL_CSV = (
 TIMEOUT_S = 30.0
 REINTENTOS = 1
 
-# El sheet cubre las 23 provincias; solo nos interesan las de los corredores.
-# Ampliar esta lista y correr `cli.py reprocess` recupera lo descartado.
-PROVINCIAS_INTERES = ("Buenos Aires", "Santa Fe", "Córdoba", "La Pampa")
+# El sheet cubre las 23 provincias y se ingieren todas: el observatorio es
+# nacional. No hay filtro geografico en esta fuente.
 
 CLAVE_PROVINCIA = "filtro-provincia"
 CLAVE_RUTA = "filtro-ruta"
@@ -64,7 +64,24 @@ ESTADO_SIN_NOVEDAD = "HABILITADA"
 
 MODELO_EXTRACCION = "claude-sonnet-4-6"
 MIN_CHARS_LLM = 40
-MAX_LLAMADAS_SONNET_POR_DOC = 15
+
+# Presupuesto de LLM por corrida, en dolares. Reemplaza al viejo tope de
+# llamadas, que estaba calibrado para 4 provincias y con el pais entero cortaba
+# siempre (perdiendo tramos en silencio). Ver FUENTE.md para la justificacion
+# del default. Se lee de `VN_PRESUPUESTO_LLM_USD` en cada corrida.
+PRESUPUESTO_LLM_USD_DEFAULT = 0.50
+VAR_PRESUPUESTO = "VN_PRESUPUESTO_LLM_USD"
+
+# Orden en que se le da el LLM a los tramos cuando el presupuesto no alcanza
+# para todos: primero el estado mas grave, y a igual estado el texto de
+# `observaciones` mas largo (mas texto = mas para extraer).
+PRIORIDAD_ESTADO = {
+    "CORTE TOTAL": 0,
+    "CORTE PARCIAL": 1,
+    "RESTRINGIDA": 2,
+}
+PRIORIDAD_ESTADO_DESCONOCIDO = 3  # vocabulario nuevo, cae en 'otro'
+PRIORIDAD_HABILITADA = 4  # confirmar un evento escondido es lo menos urgente
 
 # Palabras que pueden esconder un evento en un tramo declarado HABILITADA.
 # "banquina" NO esta: casi todo Santa Fe dice "corte de pasto en banquinas".
@@ -75,6 +92,53 @@ FRASES_EXCLUIDAS = ("corte de pasto", "corte de malezas", "corte de yuyos")
 
 class ErrorVialidadNacional(RuntimeError):
     """El CSV no llego o no tiene la forma esperada."""
+
+
+@dataclass
+class _Pendiente:
+    """Un tramo candidato a pasar por el LLM.
+
+    `obs` es la observacion que ya generaron las reglas (tramo no HABILITADA) o
+    `None` cuando el tramo dice HABILITADA y hay que confirmarlo. `tramo` viaja
+    con el pendiente para que reordenar la lista no rompa el emparejamiento.
+    """
+
+    texto: str
+    tramo: dict
+    estado: str
+    obs: Observacion | None = None
+
+    @property
+    def orden(self) -> tuple[int, int]:
+        if self.obs is None:
+            prioridad = PRIORIDAD_HABILITADA
+        else:
+            prioridad = PRIORIDAD_ESTADO.get(self.estado, PRIORIDAD_ESTADO_DESCONOCIDO)
+        return (prioridad, -len(self.texto))
+
+
+def _tiene_novedad(tramo: dict) -> bool:
+    """El tramo declara algo distinto de HABILITADA (=> genera observacion)."""
+    return sin_html(tramo.get(CLAVE_ESTADO)).upper() not in ("", ESTADO_SIN_NOVEDAD)
+
+
+def presupuesto_llm_usd() -> float:
+    """Presupuesto de LLM de la corrida, en dolares (env o default)."""
+    crudo = (os.getenv(VAR_PRESUPUESTO) or "").strip()
+    if not crudo:
+        return PRESUPUESTO_LLM_USD_DEFAULT
+    try:
+        valor = float(crudo)
+    except ValueError:
+        log.warning(
+            "%s=%r no es un numero, uso el default US$%.2f",
+            VAR_PRESUPUESTO, crudo, PRESUPUESTO_LLM_USD_DEFAULT,
+        )
+        return PRESUPUESTO_LLM_USD_DEFAULT
+    if valor < 0:
+        log.warning("%s es negativo, lo trato como 0 (sin LLM)", VAR_PRESUPUESTO)
+        return 0.0
+    return valor
 
 
 def _fecha_art(valor: str | None) -> datetime | None:
@@ -142,6 +206,7 @@ class FuenteVialidadNacional(FuenteBase):
         # lee `llm.costo_acumulado_usd` para `ingestion_runs.costo_llm_usd`.
         self.llm = ClienteLLM(dry_run=dry_run)
         self._aviso_sin_api_key = False
+        self._resumenes: list[str] = []
 
     # ---------------------------------------------------------------- descarga
 
@@ -149,16 +214,15 @@ class FuenteVialidadNacional(FuenteBase):
         contenido = bajar_csv()
         try:
             tramos = filas_del_csv(contenido)
-            de_interes = sum(
-                1 for t in tramos if (t.get(CLAVE_PROVINCIA) or "").strip() in PROVINCIAS_INTERES
-            )
+            con_novedad = sum(1 for t in tramos if _tiene_novedad(t))
+            provincias = len({(t.get(CLAVE_PROVINCIA) or "").strip() for t in tramos})
         except ErrorVialidadNacional:
             # El crudo se guarda igual: el runner necesita el documento para
             # poder reprocesarlo despues de arreglar el parser.
-            tramos, de_interes = [], 0
+            tramos, con_novedad, provincias = [], 0, 0
         log.info(
-            "vialidad_nacional: %d tramos en el sheet, %d en provincias de interes",
-            len(tramos), de_interes,
+            "vialidad_nacional: %d tramos en el sheet (%d provincias), %d con novedad",
+            len(tramos), provincias, con_novedad,
         )
         yield DocumentoCrudo(
             url=URL_CSV,
@@ -167,8 +231,8 @@ class FuenteVialidadNacional(FuenteBase):
             id_externo=f"{ID_SPREADSHEET}/{HOJA}",
             metadatos={
                 "cantidad_tramos": len(tramos),
-                "tramos_provincias_interes": de_interes,
-                "provincias_interes": list(PROVINCIAS_INTERES),
+                "cantidad_provincias": provincias,
+                "tramos_con_novedad": con_novedad,
             },
         )
 
@@ -179,36 +243,42 @@ class FuenteVialidadNacional(FuenteBase):
             return []
 
         observaciones: list[Observacion] = []
-        pendientes_llm: list[tuple[Observacion | None, str]] = []
+        pendientes: list[_Pendiente] = []
+        tramos = filas_del_csv(doc.contenido_texto)
 
-        for tramo in filas_del_csv(doc.contenido_texto):
+        for tramo in tramos:
             provincia = (tramo.get(CLAVE_PROVINCIA) or "").strip()
-            if provincia not in PROVINCIAS_INTERES:
-                continue
             estado = sin_html(tramo.get(CLAVE_ESTADO)).upper()
             texto_obs = " ".join((tramo.get(CLAVE_OBSERVACIONES) or "").split())
 
             if estado in ("", ESTADO_SIN_NOVEDAD):
                 if estado == ESTADO_SIN_NOVEDAD and self._tiene_palabra_fuerte(texto_obs):
                     # Solo se convierte en observacion si el LLM lo confirma.
-                    pendientes_llm.append((None, texto_obs))
-                    self._contexto_habilitada.append(tramo)
+                    pendientes.append(_Pendiente(texto=texto_obs, tramo=tramo, estado=estado))
                 continue
 
             obs = self._observacion_de_regla(tramo, provincia, estado, texto_obs)
             observaciones.append(obs)
             if len(texto_obs) > MIN_CHARS_LLM:
-                pendientes_llm.append((obs, texto_obs))
+                pendientes.append(
+                    _Pendiente(texto=texto_obs, tramo=tramo, estado=estado, obs=obs)
+                )
 
-        self._aplicar_llm(observaciones, pendientes_llm)
+        detalle_llm = self._aplicar_llm(observaciones, pendientes)
+        con_novedad = sum(1 for t in tramos if _tiene_novedad(t))
+        log.info(
+            "vialidad_nacional: %d tramos, %d con novedad, %d observaciones. %s",
+            len(tramos), con_novedad, len(observaciones), detalle_llm,
+        )
+        self._resumenes.append(
+            f"{len(tramos)} tramos, {con_novedad} con novedad, "
+            f"{len(observaciones)} observaciones. {detalle_llm}"
+        )
         return observaciones
 
-    # `extraer` puede correr varias veces sobre la misma instancia (reprocess).
-    @property
-    def _contexto_habilitada(self) -> list[dict]:
-        if not hasattr(self, "_habilitadas"):
-            self._habilitadas: list[dict] = []
-        return self._habilitadas
+    def nota(self) -> str | None:
+        """Resumen que el runner guarda en `ingestion_runs.nota`."""
+        return " | ".join(self._resumenes) if self._resumenes else None
 
     @staticmethod
     def _tiene_palabra_fuerte(texto: str) -> bool:
@@ -278,36 +348,68 @@ class FuenteVialidadNacional(FuenteBase):
         return False
 
     def _aplicar_llm(
-        self, observaciones: list[Observacion], pendientes: list[tuple[Observacion | None, str]]
-    ) -> None:
-        if not pendientes or not self._llm_disponible():
-            return
+        self, observaciones: list[Observacion], pendientes: list[_Pendiente]
+    ) -> str:
+        """Enriquece/confirma con Sonnet hasta agotar el presupuesto.
 
+        Devuelve una linea de resumen para el log y para `ingestion_runs.nota`.
+        Al agotarse el presupuesto **no se corta la extraccion**: los tramos que
+        quedan siguen con lo que dieron las reglas y se cuentan aparte.
+        """
+        if not pendientes:
+            return "Sin candidatos para el LLM."
+        if not self._llm_disponible():
+            sin_enriquecer = sum(1 for p in pendientes if p.obs is not None)
+            sin_confirmar = len(pendientes) - sin_enriquecer
+            return (
+                f"LLM salteado (sin ANTHROPIC_API_KEY): {sin_enriquecer} tramos sin enriquecer "
+                f"y {sin_confirmar} HABILITADA sin confirmar."
+            )
+
+        presupuesto = presupuesto_llm_usd()
         prompt = cargar_prompt("extraer_evento")
         cache: dict[str, Observacion | None] = {}
         llamadas = 0
-        habilitadas = list(self._contexto_habilitada)
-        self._contexto_habilitada.clear()
+        agotado = False
+        sin_enriquecer = 0
+        sin_confirmar = 0
 
-        for obs, texto in pendientes:
-            if texto not in cache:
-                if llamadas >= MAX_LLAMADAS_SONNET_POR_DOC:
-                    log.warning(
-                        "vialidad_nacional: corto el paso LLM en %d llamadas (tope del modulo)",
-                        llamadas,
-                    )
-                    break
+        for pendiente in sorted(pendientes, key=lambda p: p.orden):
+            if pendiente.texto not in cache:
+                if self.llm.costo_acumulado_usd >= presupuesto:
+                    if not agotado:
+                        agotado = True
+                        log.warning(
+                            "vialidad_nacional: presupuesto LLM agotado (US$%.4f de US$%.4f, "
+                            "%d llamadas). Sigo el resto solo con reglas.",
+                            self.llm.costo_acumulado_usd, presupuesto, llamadas,
+                        )
+                    if pendiente.obs is not None:
+                        sin_enriquecer += 1
+                    else:
+                        sin_confirmar += 1
+                    continue
                 llamadas += 1
-                cache[texto] = self._extraer_con_llm(prompt, texto)
-            extraida = cache[texto]
+                cache[pendiente.texto] = self._extraer_con_llm(prompt, pendiente.texto)
+            extraida = cache[pendiente.texto]
 
-            if obs is not None:
-                self._completar(obs, extraida)
+            if pendiente.obs is not None:
+                self._completar(pendiente.obs, extraida)
             else:
-                tramo = habilitadas.pop(0) if habilitadas else {}
-                nueva = self._observacion_confirmada(tramo, texto, extraida)
+                nueva = self._observacion_confirmada(pendiente.tramo, pendiente.texto, extraida)
                 if nueva is not None:
                     observaciones.append(nueva)
+
+        resumen = (
+            f"LLM: {llamadas} llamadas sobre {len(pendientes)} candidatos, "
+            f"US${self.llm.costo_acumulado_usd:.4f} de US${presupuesto:.2f}."
+        )
+        if agotado:
+            resumen += (
+                f" PRESUPUESTO AGOTADO: {sin_enriquecer} tramos quedaron sin enriquecer "
+                f"(siguen con reglas) y {sin_confirmar} HABILITADA sin confirmar."
+            )
+        return resumen
 
     def _extraer_con_llm(self, prompt: str, texto: str) -> Observacion | None:
         try:
