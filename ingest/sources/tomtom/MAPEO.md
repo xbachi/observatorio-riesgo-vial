@@ -167,3 +167,21 @@ for o in FuenteTomTom().extraer(doc):
     print(o.tipo, o.severidad, o.ruta, o.confianza_extraccion, o.causa)
 "
 ```
+
+## Filtro de calle urbana (agregado 2026-08-15)
+
+Con la primera corrida real contra los tres corredores, TomTom devolvió **978 incidentes**,
+de los cuales **631 eran cortes de calles de CABA** ("Cerrado | Calle Navier -> Calle
+Guayaquil", "Cerrado | Avenida Corrientes -> Calle Sarmiento"). El bounding box de los
+accesos AMBA cubre necesariamente la ciudad, y ahí TomTom tiene cobertura de calle.
+
+Regla: **si el incidente no trae `roadNumbers`, se descarta.** Este es un observatorio de
+rutas; un corte en una calle sin numeración no afecta a un camión en tránsito por un
+corredor. El filtro se aplica en `_observacion`, después del mapeo, y descarta antes de
+crear la `Observacion`.
+
+Costo del filtro: se pierden incidentes sobre accesos sin numeración (algunos ramales de
+Panamericana entran como `AU...`, que sí trae número, así que en la práctica se conservan).
+Si más adelante hace falta recuperarlos, la alternativa es filtrar por distancia a la traza
+del corredor, pero las trazas de `corredores.yaml` son aproximadas (waypoints por ciudad) y
+esa medición sería imprecisa.

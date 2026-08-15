@@ -138,6 +138,13 @@ class FuenteTomTom(FuenteBase):
         rutas = [r for r in (_texto(r) for r in (props.get("roadNumbers") or [])) if r]
         ruta = normalizar_ruta(rutas[0]) if rutas else None
 
+        # Filtro de calle urbana: dentro del bbox de los accesos AMBA, TomTom
+        # reporta cientos de cortes de calles de CABA ("Cerrado | Calle Navier ->
+        # Calle Guayaquil"). Este es un observatorio de RUTAS: sin numero de ruta
+        # el incidente no nos interesa. Ver MAPEO.md.
+        if ruta is None:
+            return None
+
         lat, lon, geom_wkt = self._geometria(incidente.get("geometry"))
 
         return Observacion(
