@@ -222,3 +222,79 @@ nuestro caso ya está resuelto con `geom geography` + buffer sobre la traza del 
    invocando el **Art. 6 de la Res. 225/2023**, con el antecedente de la reunión SINAGIR–cámara de
    transporte. Horizonte de meses, resultado incierto. Nunca por la vía de la credencial del socio.
 5. **Re-chequear en ~6 meses** si aparece capa pública o dataset en datos.gob.ar. Costo: 15 minutos.
+
+---
+
+# Apéndice — Superficie pública encontrada (2026-08-15)
+
+El HTML del visor (`gis.minseg.gob.ar/portal/apps/experiencebuilder/experience/?id=84bad189…`)
+identificó el host real, que las búsquedas anteriores no habían dado: **`gis.minseg.gob.ar`**,
+un ArcGIS Enterprise (`arcgisJsApiUrl: /portal/jsapi/jsapi4/`, Experience Builder build 287).
+
+## Qué es público y qué no
+
+Todo lo de abajo se verificó **sin autenticarse** — no se usaron credenciales de nadie.
+
+| Endpoint | HTTP | Resultado |
+|---|---|---|
+| `/portal/sharing/rest?f=json` | 200 | Responde |
+| `/server/rest/services?f=json` | 200 | Lista carpetas y servicios |
+| `/server/rest/services/Hosted?f=json` | 200 | **93 servicios públicos** |
+| `/server/rest/services/00-GDBMINSEG?f=json` | 200 | `Token Required` |
+| `/server/rest/services/00-GDB_DBM01_MINSEG?f=json` | 200 | `Token Required` |
+| `/server/rest/services/DB_ARGIS_TABLEROS?f=json` | 200 | `Token Required` |
+| `/portal/sharing/rest/content/items/84bad189…?f=json` | 200 | `403 GWM_0003` — el visor es privado |
+
+Es decir: **el visor y las capas operativas están cerrados; la carpeta `Hosted` está abierta.**
+Entre sus 93 servicios hay varios del sistema (`Bomberos_SINAME`, `Bomberos_para_SINAME`,
+`AlertasRoja__SMNParaEjercicios`, `AreasAlertas__SMNParaEjercicios2025`,
+`AreasAfectadasIncendios2025V1`, `Tabla_indicadores_Inundaciones`, `Estaciones_meteorológicas`).
+
+**No aparece ninguna capa de cortes de ruta en la parte pública.** Se mantiene el veredicto del
+cuerpo del documento: los cortes de SINAME no son accesibles sin convenio, y las credenciales
+del socio siguen descartadas como vía.
+
+## El hallazgo que sí sirve: `kmRutaNacionales`
+
+```
+https://gis.minseg.gob.ar/server/rest/services/Hosted/kmRutaNacionales/FeatureServer/0
+```
+
+Mojones kilométricos de la red vial nacional. **27.143 registros**, consultables sin token.
+
+Campos: `cod_ruta` (ruta con ceros a la izquierda: `'0003'` = RN3), `progresiva` (el km),
+`latitud`, `longitud`, `distrito`, `id_mojon`, `ano_ruta`, `desc_`. Geometría multipunto.
+
+Consulta de ejemplo (RN3 entre los km 685 y 700):
+
+```
+.../query?where=cod_ruta='0003' AND progresiva BETWEEN 685 AND 700
+        &outFields=cod_ruta,progresiva,latitud,longitud,distrito
+        &returnGeometry=false&f=json
+```
+
+→ `{"progresiva":696,"latitud":-38.70714413,"longitud":-62.33526233,"cod_ruta":"0003"}`
+
+### Por qué importa
+
+Es una **tabla de conversión km → coordenada**, que es exactamente el hueco que tenemos hoy:
+Vialidad Nacional y la Policía Caminera de Córdoba nos dan "corte parcial en el km 692 de la
+RN3", sin coordenadas. Esos eventos hoy **no aparecen en el mapa**. Con esta capa se
+geolocalizan sin geocodificar nada ni inventar posiciones.
+
+Uso propuesto: descargar la capa una vez (27k puntos entran holgados en Postgres), guardarla
+como tabla `mojones_km` con índice sobre `(ruta, km)` y un GIST sobre la geometría, y usarla en
+`consolidar_observacion` para completar `geom` cuando la observación trae ruta y km pero no
+coordenadas. Al ser un dato estático (los mojones no se mueven), no necesita corrida periódica.
+
+**Pendiente antes de implementar:** revisar los términos de uso del portal. El servicio es
+público y sin token, pero eso no equivale automáticamente a licencia de reutilización.
+
+## Veredicto actualizado
+
+| Ítem | Veredicto |
+|---|---|
+| Cortes de ruta de SINAME | **No accesible** — capas cerradas; sigue requiriendo convenio |
+| Credenciales del socio | **Descartado** — Art. 8 Res. 225/2023 |
+| Capas `Hosted` públicas (bomberos, alertas SMN, incendios) | Duplican fuentes que ya tenemos o quedan fuera de alcance del MVP |
+| **`kmRutaNacionales`** | **Sumar** — resuelve la geolocalización por km, ~4 h de trabajo, sin costo, sin credenciales |
