@@ -108,12 +108,23 @@ def son_mismo_evento(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
 
 
 def buscar_evento_candidato(cur, obs: Any, tolerancia_km: float | None = None) -> dict | None:
-    """Busca un evento activo/dudoso de la misma ruta que matchee con `obs`."""
+    """Busca un evento activo/dudoso de la misma ruta y tipo que matchee con `obs`.
+
+    El filtro grueso (ruta + tipo + estado) va en SQL y usa `ix_events_ruta`;
+    el fino (km + vigencia) queda en `son_mismo_evento`. No hay LIMIT: con
+    cobertura nacional una ventana de los N eventos mas recientes dejaba fuera
+    las rutas poco activas y las duplicaba en cada corrida.
+
+    Comparamos `ruta` directo porque en `events` ya se guarda normalizada
+    (`consolidar_observacion` y `recalcular_evento` la escriben con
+    `normalizar_ruta`, que ademas es idempotente).
+    """
     cfg = config_por_defecto()
     tol = float(tolerancia_km if tolerancia_km is not None else cfg.get("tolerancia_km", 15))
 
     ruta = normalizar_ruta(_leer(obs, "ruta"))
-    if not ruta:
+    tipo = _leer(obs, "tipo")
+    if not ruta or tipo is None:
         return None
 
     cur.execute(
@@ -122,15 +133,13 @@ def buscar_evento_candidato(cur, obs: Any, tolerancia_km: float | None = None) -
                vigencia_desde, vigencia_hasta, primera_vez_visto, estado
           FROM events
          WHERE estado IN ('activo', 'dudoso')
+           AND ruta = %s
+           AND tipo = %s::tipo_evento
          ORDER BY ultima_actualizacion DESC
-         LIMIT 500
-        """
+        """,
+        (ruta, str(tipo)),
     )
     for candidato in cur.fetchall():
-        if normalizar_ruta(candidato.get("ruta")) != ruta:
-            continue
-        if candidato.get("tipo") != str(_leer(obs, "tipo")):
-            continue
         if son_mismo_evento(candidato, obs, tol):
             return candidato
     return None
@@ -211,8 +220,9 @@ def completar_geom_derivada(cur, event_id: int) -> bool:
     wkt = geom_por_ruta_km(cur, evento["ruta"], evento["km_desde"], evento["km_hasta"])
     if not wkt:
         log.info(
-            "evento %s: sin mojon a menos de %s km de %s km %s: queda sin geom",
-            event_id, UMBRAL_MOJON_KM, evento["ruta"], evento["km_desde"],
+            "evento %s: %s km %s cae fuera del rango de mojones (o a mas de %s km "
+            "del extremo): queda sin geom",
+            event_id, evento["ruta"], evento["km_desde"], UMBRAL_MOJON_KM,
         )
         return False
 

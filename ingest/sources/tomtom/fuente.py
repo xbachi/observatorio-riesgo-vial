@@ -57,6 +57,7 @@ class FuenteTomTom(FuenteBase):
     """Un `DocumentoCrudo` por bbox consultado; una `Observacion` por incidente."""
 
     clave = "tomtom"
+    itera_corredores = True  # consulta los tomtom_bboxes de cada corredor
 
     def __init__(self, respetar_ventana: bool = False):
         # El scheduler pasa True (respeta 05-21 ART); el CLI pasa False para

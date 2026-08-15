@@ -50,9 +50,20 @@ class DocumentoCrudo:
 
 
 class FuenteBase:
-    """Contrato que implementa cada fuente concreta."""
+    """Contrato que implementa cada fuente concreta.
+
+    `itera_corredores` le dice al scheduler si tiene sentido disparar una
+    corrida por cada corredor de `sources.corredores` (True) o una sola por
+    ciclo (False, el default). Solo lo ponen en True las fuentes cuya descarga
+    depende realmente del corredor: `tomtom` (consulta los bboxes del corredor)
+    y `clima` (pide los puntos de muestreo de su traza). Las demas bajan
+    siempre el mismo documento nacional o el mismo set de feeds, asi que
+    iterar corredores solo repetiria descargas y gasto de LLM: con 20
+    corredores serian 19 corridas de mas por ciclo.
+    """
 
     clave: str = ""
+    itera_corredores: bool = False
 
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
         raise NotImplementedError
@@ -73,6 +84,20 @@ class FuenteBase:
     def finalizar(self) -> None:
         """Hook opcional que el runner llama al terminar la corrida (aun ante
         error), para que la fuente loguee su resumen propio."""
+        return None
+
+    def nota(self) -> str | None:
+        """Hook opcional: texto libre que el runner guarda en
+        `ingestion_runs.nota` (ej. cuantos tramos quedaron sin enriquecer
+        porque se agoto el presupuesto de LLM)."""
+        return None
+
+
+def _nota_de_fuente(fuente: FuenteBase) -> str | None:
+    try:
+        return fuente.nota()
+    except Exception:
+        log.exception("Fallo la nota de %s", getattr(fuente, "clave", "?"))
         return None
 
 
@@ -250,6 +275,7 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
             log.exception("Fallo el cierre de %s", fuente.clave)
         duracion_ms = int((time.monotonic() - inicio) * 1000)
         costo = getattr(getattr(fuente, "llm", None), "costo_acumulado_usd", 0.0) or 0.0
+        nota = _nota_de_fuente(fuente)
         if not dry_run and run_id is not None:
             try:
                 with con.cursor() as cur:
@@ -258,12 +284,14 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                         UPDATE ingestion_runs SET
                             terminada_en = now(), estado = %s,
                             items_encontrados = %s, items_nuevos = %s, items_repetidos = %s,
-                            error_mensaje = %s, duracion_ms = %s, costo_llm_usd = %s
+                            error_mensaje = %s, duracion_ms = %s, costo_llm_usd = %s,
+                            nota = %s
                         WHERE id = %s
                         """,
                         (
                             estado, contadores["encontrados"], contadores["nuevos"],
-                            contadores["repetidos"], error_mensaje, duracion_ms, costo, run_id,
+                            contadores["repetidos"], error_mensaje, duracion_ms, costo,
+                            nota, run_id,
                         ),
                     )
                 con.commit()
@@ -316,6 +344,11 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
                 raise ValueError(f"No existe el raw_document {raw_document_id}")
 
             fuente = obtener_fuente(crudo["clave"])()
+            # Sin esto un `reprocess --dry-run` llamaba igual a Sonnet y gastaba.
+            cliente_llm = getattr(fuente, "llm", None)
+            if cliente_llm is not None:
+                cliente_llm.dry_run = dry_run
+
             contenido_bytes = None
             if crudo["contenido_binario_path"]:
                 ruta = Path(crudo["contenido_binario_path"])
@@ -360,7 +393,13 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
             # El reproceso puede haber gastado tokens: queda registrado como corrida
             # propia para que el costo no se pierda (ver docstring).
             costo = getattr(getattr(fuente, "llm", None), "costo_acumulado_usd", 0.0) or 0.0
-            if costo:
+            nota = f"reproceso del raw_document {raw_document_id}"
+            nota_fuente = _nota_de_fuente(fuente)
+            if nota_fuente:
+                nota = f"{nota} — {nota_fuente}"
+            # Si no hubo gasto pero la fuente tiene algo que decir (ej. se agoto
+            # el presupuesto antes de empezar), la corrida se registra igual.
+            if costo or nota_fuente:
                 cur.execute(
                     """
                     INSERT INTO ingestion_runs
@@ -373,7 +412,7 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
                         crudo["source_id"],
                         len(observaciones),
                         costo,
-                        f"reproceso del raw_document {raw_document_id}",
+                        nota,
                     ),
                 )
         con.commit()

@@ -1,3 +1,4 @@
+import pytest
 from shapely.geometry import LineString, Point
 
 from core.geo import (
@@ -7,19 +8,24 @@ from core.geo import (
     corredores_para_geom,
     corredores_para_punto,
     elegir_mojon,
+    geom_por_ruta_km,
     haversine_km,
     mojones_en_rango,
     normalizar_ruta,
+    posicion_interpolada,
     puntos_de_muestreo,
 )
 
 BBOX_C1 = {"lat_min": -33.30, "lat_max": -31.20, "lon_min": -64.50, "lon_max": -60.40}
 
 
-def test_cargar_corredores_trae_los_tres():
+def test_cargar_corredores_trae_los_configurados():
+    # No comparamos la lista exacta: la cobertura pasa de 3 corredores a todo
+    # el pais, asi que lo que importa es que los que ya existen sigan estando
+    # y que todos vengan completos.
     corredores = cargar_corredores()
-    ids = [c.id for c in corredores]
-    assert ids == ["c1", "c2", "c3"]
+    ids = {c.id for c in corredores}
+    assert {"c1", "c2", "c3"} <= ids
     assert all(c.bboxes for c in corredores)
     assert all(c.traza for c in corredores)
 
@@ -38,7 +44,9 @@ def test_bbox_contiene_bordes_inclusivos():
 def test_corredores_para_punto():
     assert "c1" in corredores_para_punto(-31.42, -64.18)      # Córdoba
     assert "c2" in corredores_para_punto(-38.72, -62.27)      # Bahía Blanca
-    assert corredores_para_punto(-54.80, -68.30) == []        # Ushuaia
+    # Ushuaia no cae en ninguno de los corredores del litoral/centro. No
+    # exigimos lista vacía: cuando se sume Tierra del Fuego dejaría de serlo.
+    assert not ({"c1", "c2", "c3"} & set(corredores_para_punto(-54.80, -68.30)))
 
 
 def test_corredores_para_punto_rosario_es_c1_y_c2():
@@ -49,7 +57,7 @@ def test_corredores_para_punto_rosario_es_c1_y_c2():
 def test_corredores_para_geom():
     linea = LineString([(-60.64, -32.95), (-64.18, -31.42)])
     assert "c1" in corredores_para_geom(linea)
-    assert corredores_para_geom(Point(-68.30, -54.80)) == []
+    assert not ({"c1", "c2", "c3"} & set(corredores_para_geom(Point(-68.30, -54.80))))
 
 
 def test_haversine_conocido():
@@ -170,3 +178,79 @@ def test_mojones_en_rango_acepta_extremos_invertidos():
 
 def test_mojones_en_rango_vacio():
     assert mojones_en_rango(MOJONES_RN3, 100, 200) == []
+
+
+# --------------------------------------------------------------------------
+# Interpolacion entre mojones
+# --------------------------------------------------------------------------
+
+# Dos mojones separados por el hueco real de la RN3 (677 -> 696), con las
+# coordenadas de la capa de DNV.
+MOJON_677 = {"km": 677, "lon": -62.19615432, "lat": -38.75378493}
+MOJON_696 = {"km": 696, "lon": -62.33526233, "lat": -38.70714413}
+
+
+def test_posicion_interpolada_punto_medio():
+    lon, lat = posicion_interpolada([{"km": 100, "lon": -60.0, "lat": -33.0},
+                                     {"km": 102, "lon": -60.2, "lat": -33.4}], 101)
+    assert lon == pytest.approx(-60.1)
+    assert lat == pytest.approx(-33.2)
+
+
+def test_posicion_interpolada_en_un_extremo_devuelve_el_mojon():
+    mojones = [{"km": 100, "lon": -60.0, "lat": -33.0},
+               {"km": 102, "lon": -60.2, "lat": -33.4}]
+    assert posicion_interpolada(mojones, 100) == (-60.0, -33.0)
+    assert posicion_interpolada(mojones, 102) == (-60.2, -33.4)
+
+
+def test_posicion_interpolada_con_mojones_invertidos():
+    directo = posicion_interpolada([MOJON_677, MOJON_696], 692)
+    invertido = posicion_interpolada([MOJON_696, MOJON_677], 692)
+    assert directo == invertido
+
+
+def test_posicion_interpolada_rn3_692_cae_entre_los_dos_mojones():
+    # El caso que motivo el cambio: el km 692 esta a 4 km del mojon mas cercano
+    # (fuera del umbral) pero encerrado entre el 677 y el 696.
+    lon, lat = posicion_interpolada([MOJON_677, MOJON_696], 692)
+    frac = (692 - 677) / (696 - 677)
+    assert lon == pytest.approx(MOJON_677["lon"] + (MOJON_696["lon"] - MOJON_677["lon"]) * frac)
+    assert lat == pytest.approx(MOJON_677["lat"] + (MOJON_696["lat"] - MOJON_677["lat"]) * frac)
+    assert MOJON_696["lon"] < lon < MOJON_677["lon"]
+    assert MOJON_677["lat"] < lat < MOJON_696["lat"]
+
+
+def test_posicion_interpolada_fuera_de_rango_es_none():
+    mojones = [MOJON_677, MOJON_696]
+    assert posicion_interpolada(mojones, 660) is None   # antes del primero
+    assert posicion_interpolada(mojones, 710) is None   # despues del ultimo
+
+
+def test_posicion_interpolada_fuera_de_rango_dentro_del_umbral_usa_el_extremo():
+    mojones = [MOJON_677, MOJON_696]
+    assert posicion_interpolada(mojones, 697) == (MOJON_696["lon"], MOJON_696["lat"])
+    assert posicion_interpolada(mojones, 675.5) == (MOJON_677["lon"], MOJON_677["lat"])
+
+
+def test_posicion_interpolada_sin_mojones():
+    assert posicion_interpolada([], 500) is None
+    assert posicion_interpolada([{"km": None}], 500) is None
+
+
+# --------------------------------------------------------------------------
+# Contra la base real (fixture `cursor` en conftest.py; se saltea si no hay)
+# --------------------------------------------------------------------------
+
+
+def test_geom_por_ruta_km_rn3_692_interpola(cursor):
+    """RN3 km 692: la capa no tiene mojon (hueco 677-696) y antes daba None."""
+    cursor.execute("SELECT count(*) AS n FROM mojones_km WHERE ruta = 'RN3'")
+    if not cursor.fetchone()["n"]:
+        pytest.skip("mojones_km sin datos de RN3 (correr `cli.py mojones cargar`)")
+
+    wkt = geom_por_ruta_km(cursor, "RN3", 692)
+    assert wkt is not None and wkt.startswith("POINT(")
+    lon, lat = (float(v) for v in wkt[len("POINT("):-1].split())
+    assert MOJON_696["lon"] < lon < MOJON_677["lon"]
+    assert MOJON_677["lat"] < lat < MOJON_696["lat"]

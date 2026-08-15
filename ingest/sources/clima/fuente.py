@@ -57,15 +57,18 @@ COLUMNAS = {
     "temperature_2m": "temperatura_c",
 }
 
+# La clave es la posicion real (lat_r/lon_r, generadas por redondeo) + la hora,
+# no `punto_idx`: ver db/migrations/015_weather_samples_clave.sql. Por eso el
+# UPDATE no toca `lat`/`lon` (moverlas moveria la clave) ni el metadato
+# `corredor`/`punto_idx`, que conserva el del primer corredor que muestreo el
+# punto: cuando dos corredores comparten un punto es la misma medicion.
 SQL_UPSERT = """
 INSERT INTO weather_samples (
     corredor, punto_idx, lat, lon, medido_en,
     precipitacion_mm, rafaga_kmh, viento_kmh, visibilidad_m, nieve_cm,
     temperatura_c, fuente, capturado_en
 ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', now())
-ON CONFLICT (corredor, punto_idx, medido_en) DO UPDATE SET
-    lat = EXCLUDED.lat,
-    lon = EXCLUDED.lon,
+ON CONFLICT (lat_r, lon_r, medido_en) DO UPDATE SET
     precipitacion_mm = EXCLUDED.precipitacion_mm,
     rafaga_kmh = EXCLUDED.rafaga_kmh,
     viento_kmh = EXCLUDED.viento_kmh,
@@ -131,6 +134,7 @@ class FuenteClima(FuenteBase):
     """Un `DocumentoCrudo` por corredor; sin observaciones, solo `weather_samples`."""
 
     clave = "clima"
+    itera_corredores = True  # pide los puntos de muestreo de la traza de cada corredor
 
     # ---------------------------------------------------------------- descarga
 
@@ -186,7 +190,8 @@ class FuenteClima(FuenteBase):
             tiempos = horario.get("time") or []
             offset_s = int(bloque.get("utc_offset_seconds") or 0)
             # Preferimos el punto pedido (el del corredor) sobre el nodo de
-            # grilla que devuelve Open-Meteo, para que case con `punto_idx`.
+            # grilla que devuelve Open-Meteo: el pedido es estable entre
+            # corridas y es el que forma la clave (lat_r/lon_r).
             if idx < len(puntos):
                 lat, lon = float(puntos[idx][0]), float(puntos[idx][1])
             else:

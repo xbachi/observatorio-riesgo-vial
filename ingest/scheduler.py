@@ -45,7 +45,11 @@ def job_fuente(clave: str, corredores: list[str]) -> None:
     except FuenteNoImplementada as exc:
         log.warning("%s", exc)
         return
-    for corredor in corredores or [None]:
+    # Solo las fuentes cuya descarga depende del corredor se corren una vez por
+    # corredor (ver `FuenteBase.itera_corredores`). El resto baja siempre lo
+    # mismo: iterar multiplicaria descargas y gasto de LLM por nada.
+    a_correr = list(corredores or []) if clase.itera_corredores else []
+    for corredor in a_correr or [None]:
         try:
             # tomtom respeta la ventana horaria cuando corre desde el scheduler.
             fuente = clase(respetar_ventana=True) if clave == "tomtom" else clase()

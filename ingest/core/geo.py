@@ -209,16 +209,20 @@ def normalizar_ruta(texto: str | None) -> str | None:
 # Distancia maxima, medida SOBRE LA RUTA (diferencia de progresivas), entre el
 # km que informa la fuente y el mojon que usamos para ubicarlo.
 #
-# Por que 3 km: en la capa de DNV los mojones estan cada 1 km en la mayor parte
-# de la red, asi que 3 km cubre huecos chicos de la capa sin mover el evento a
-# otro lugar. Es ademas mucho menos que la tolerancia de dedup (+-15 km), asi
-# que el error introducido no cambia con que evento se agrupa la observacion.
-# Si el mojon mas cercano queda mas lejos devolvemos None: preferimos un evento
-# sin posicion antes que un evento mal ubicado (ver CLAUDE.md, "nunca inferir").
+# Solo se aplica FUERA del rango cubierto por la ruta (antes del primer mojon o
+# despues del ultimo): ahi no hay nada que interpolar y extrapolar seria
+# inventar. Dentro del rango, si el km cae entre dos mojones, se interpola
+# linealmente entre ellos (ver `posicion_interpolada`): eso no es una
+# aproximacion sino la posicion real sobre la traza, aunque la capa tenga un
+# hueco. Caso tipico: la RN3 no trae mojones entre el km 677 y el 696 (acceso a
+# Bahia Blanca) y el km 692 quedaba sin geolocalizar teniendo los dos extremos.
 #
-# Limite conocido: la capa tiene huecos largos en los tramos urbanos (por
-# ejemplo la RN3 no trae mojones entre el km 677 y el 696, el acceso a Bahia
-# Blanca), y ahi este umbral deja el evento sin geolocalizar.
+# Por que 3 km fuera de rango: en la capa de DNV los mojones estan cada 1 km en
+# casi toda la red, asi que 3 km cubre el redondeo de las progresivas en las
+# puntas sin mover el evento a otro lugar. Es ademas mucho menos que la
+# tolerancia de dedup (+-15 km), asi que el error no cambia con que evento se
+# agrupa la observacion. Mas lejos devolvemos None: preferimos un evento sin
+# posicion antes que uno mal ubicado (ver CLAUDE.md, "nunca inferir").
 UMBRAL_MOJON_KM = 3.0
 
 
@@ -248,6 +252,47 @@ def elegir_mojon(mojones, km: float, umbral_km: float = UMBRAL_MOJON_KM) -> dict
     return mejor
 
 
+def posicion_interpolada(
+    mojones, km: float, umbral_km: float = UMBRAL_MOJON_KM
+) -> tuple[float, float] | None:
+    """(lon, lat) de `km` sobre la ruta a partir de `mojones`. None si no se puede.
+
+    Logica pura (no toca la base) para poder testearla. `mojones` puede venir
+    en cualquier orden.
+
+    - Si hay un mojon anterior y otro posterior a `km` (o uno exacto), se
+      interpola linealmente entre ambos: es la posicion real, no una
+      aproximacion, y no depende de que la capa tenga el mojon exacto.
+    - Si `km` cae fuera del rango cubierto (antes del primero o despues del
+      ultimo) no hay nada que interpolar: se cae a `elegir_mojon` con
+      `umbral_km`, y si el extremo esta mas lejos devuelve None.
+    """
+    candidatos = [m for m in mojones if m.get("km") is not None]
+    if not candidatos:
+        return None
+
+    anteriores = [m for m in candidatos if float(m["km"]) <= km]
+    posteriores = [m for m in candidatos if float(m["km"]) >= km]
+
+    if anteriores and posteriores:
+        antes = max(anteriores, key=lambda m: float(m["km"]))
+        despues = min(posteriores, key=lambda m: float(m["km"]))
+        km_antes, km_despues = float(antes["km"]), float(despues["km"])
+        if km_despues == km_antes:  # mojon exacto
+            return (float(antes["lon"]), float(antes["lat"]))
+        frac = (km - km_antes) / (km_despues - km_antes)
+        return _interpolar(
+            (float(antes["lon"]), float(antes["lat"])),
+            (float(despues["lon"]), float(despues["lat"])),
+            frac,
+        )
+
+    mojon = elegir_mojon(candidatos, km, umbral_km)
+    if mojon is None:
+        return None
+    return (float(mojon["lon"]), float(mojon["lat"]))
+
+
 def _mojones_de_ruta(cur, ruta: str, km_desde: float, km_hasta: float) -> list[dict]:
     cur.execute(
         """
@@ -263,6 +308,37 @@ def _mojones_de_ruta(cur, ruta: str, km_desde: float, km_hasta: float) -> list[d
     return cur.fetchall()
 
 
+def _mojones_vecinos(cur, ruta: str, km: float) -> list[dict]:
+    """El mojon inmediatamente anterior y el inmediatamente posterior a `km`.
+
+    Devuelve 0, 1 o 2 filas. Que falte uno de los dos significa que `km` cae
+    fuera del rango cubierto por la ruta, no que la ventana de busqueda haya
+    quedado corta: por eso se puede distinguir "interpolar" de "extrapolar".
+    Ambas mitades usan `ix_mojones_km_ruta_km`.
+    """
+    cur.execute(
+        """
+        (SELECT km::float8 AS km,
+                ST_X(geom::geometry) AS lon,
+                ST_Y(geom::geometry) AS lat
+           FROM mojones_km
+          WHERE ruta = %s AND km <= %s
+          ORDER BY km DESC
+          LIMIT 1)
+        UNION ALL
+        (SELECT km::float8 AS km,
+                ST_X(geom::geometry) AS lon,
+                ST_Y(geom::geometry) AS lat
+           FROM mojones_km
+          WHERE ruta = %s AND km >= %s
+          ORDER BY km ASC
+          LIMIT 1)
+        """,
+        (ruta, km, ruta, km),
+    )
+    return cur.fetchall()
+
+
 def geom_por_ruta_km(
     cur,
     ruta: str | None,
@@ -274,9 +350,11 @@ def geom_por_ruta_km(
 
     - Tramo (`km_hasta` distinto de `km_desde`) con dos o mas mojones dentro:
       `LINESTRING` con los mojones intermedios ordenados por km.
-    - Un solo km (o un tramo sin mojones suficientes): `POINT` del mojon mas
-      cercano, **solo si esta a menos de `umbral_km`** del km pedido
-      (ver `UMBRAL_MOJON_KM`). Si no, None: no inventamos posiciones.
+    - Un solo km (o un tramo sin mojones suficientes): `POINT` **interpolado**
+      entre el mojon anterior y el posterior (ver `posicion_interpolada`). Si
+      el km cae fuera del rango cubierto por la ruta se usa el mojon del
+      extremo, y solo si esta a menos de `umbral_km` (ver `UMBRAL_MOJON_KM`).
+      Si no, None: no inventamos posiciones.
     """
     ruta_normalizada = normalizar_ruta(ruta)
     if not ruta_normalizada or km_desde is None:
@@ -293,12 +371,11 @@ def geom_por_ruta_km(
             puntos = ", ".join(f"{m['lon']} {m['lat']}" for m in tramo)
             return f"LINESTRING({puntos})"
 
-    # Punto: buscamos solo la ventana util, asi el umbral se aplica sobre datos
-    # que ya estan dentro del rango aceptable.
-    cercanos = _mojones_de_ruta(
-        cur, ruta_normalizada, desde - umbral_km, desde + umbral_km
+    # Punto: pedimos solo los dos mojones que encierran el km. Si falta alguno
+    # es porque el km queda fuera del rango de la ruta, y ahi manda el umbral.
+    posicion = posicion_interpolada(
+        _mojones_vecinos(cur, ruta_normalizada, desde), desde, umbral_km
     )
-    mojon = elegir_mojon(cercanos, desde, umbral_km)
-    if mojon is None:
+    if posicion is None:
         return None
-    return f"POINT({mojon['lon']} {mojon['lat']})"
+    return f"POINT({posicion[0]} {posicion[1]})"

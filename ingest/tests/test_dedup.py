@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from core.dedup import son_mismo_evento
+from core.dedup import buscar_evento_candidato, son_mismo_evento
 
 AHORA = datetime(2026, 8, 15, 12, 0, tzinfo=timezone.utc)
 
@@ -15,6 +15,7 @@ def obs(**kwargs) -> dict:
         "vigencia_desde": None,
         "vigencia_hasta": None,
         "creado_en": AHORA,
+        "tipo": "corte_total",
     }
     base.update(kwargs)
     return base
@@ -147,3 +148,60 @@ def test_es_simetrica():
     a = obs(km_desde=100, km_hasta=120, vigencia_desde=AHORA)
     b = obs(km_desde=110, km_hasta=130, vigencia_desde=AHORA + timedelta(hours=1))
     assert son_mismo_evento(a, b, 15) == son_mismo_evento(b, a, 15)
+
+
+# --- busqueda del candidato en la base ------------------------------------
+# Estos tests si tocan Postgres (fixture `cursor` de conftest.py, con rollback):
+# el bug que arreglan es de la consulta, no de `son_mismo_evento`.
+
+CANTIDAD_RUIDO = 600  # mas que el LIMIT 500 que tenia la consulta vieja
+
+
+def _insertar_evento(cur, ruta: str, antiguedad_dias: int) -> int:
+    cur.execute(
+        """
+        INSERT INTO events (tipo, ruta, km_desde, km_hasta, estado,
+                            primera_vez_visto, ultima_actualizacion)
+        VALUES ('corte_total', %s, 100, 110, 'activo',
+                now() - make_interval(days => %s), now() - make_interval(days => %s))
+        RETURNING id
+        """,
+        (ruta, antiguedad_dias, antiguedad_dias),
+    )
+    return cur.fetchone()["id"]
+
+
+def test_busca_candidato_en_ruta_poco_activa(cursor):
+    """Reproduce el bug de escala: con cobertura nacional, un evento de una ruta
+    poco activa quedaba fuera de la ventana de los 500 mas recientes y se
+    duplicaba en cada corrida. Con el filtro por ruta en SQL da igual cuantos
+    eventos frescos haya de otras rutas.
+    """
+    viejo_id = _insertar_evento(cursor, "RNTEST0000", antiguedad_dias=30)
+    for i in range(1, CANTIDAD_RUIDO + 1):
+        _insertar_evento(cursor, f"RNTEST{i:04d}", antiguedad_dias=0)
+
+    cursor.execute(
+        "SELECT count(*) AS n FROM events WHERE estado IN ('activo','dudoso') "
+        "AND ultima_actualizacion > (SELECT ultima_actualizacion FROM events WHERE id = %s)",
+        (viejo_id,),
+    )
+    assert cursor.fetchone()["n"] > 500  # el evento viejo queda fuera del top 500
+
+    candidato = buscar_evento_candidato(
+        cursor,
+        obs(ruta="RNTEST0000", km_desde=105, km_hasta=105, creado_en=None),
+    )
+    assert candidato is not None and candidato["id"] == viejo_id
+
+
+def test_no_devuelve_candidato_de_otro_tipo(cursor):
+    _insertar_evento(cursor, "RNTEST9999", antiguedad_dias=0)
+    otro_tipo = obs(ruta="RNTEST9999", km_desde=105, km_hasta=105, tipo="accidente")
+    assert buscar_evento_candidato(cursor, otro_tipo) is None
+
+
+def test_no_devuelve_candidato_vencido(cursor):
+    evento_id = _insertar_evento(cursor, "RNTEST9998", antiguedad_dias=0)
+    cursor.execute("UPDATE events SET estado = 'vencido' WHERE id = %s", (evento_id,))
+    assert buscar_evento_candidato(cursor, obs(ruta="RNTEST9998", km_desde=105)) is None
