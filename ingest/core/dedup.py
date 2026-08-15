@@ -107,6 +107,45 @@ def son_mismo_evento(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
 # --------------------------------------------------------------------------
 
 
+def _evento_por_id_externo(cur, obs: Any) -> dict | None:
+    """Evento que ya sostiene otra observacion de LA MISMA fuente con el mismo
+    `id_externo` y el mismo tipo.
+
+    `observations.id_externo` existe justamente "para reconocer actualizaciones"
+    (ver 007_observations.sql, que ya trae el indice `(source_id, id_externo)`),
+    pero nadie lo usaba: el candidato se buscaba solo por ruta + km + vigencia.
+    Con eso, una fuente sin ruta (`smn_alertas`: la alerta es por zona
+    meteorologica) creaba un evento nuevo por cada corrida, porque
+    `son_mismo_evento` corta apenas falta la ruta.
+
+    Se exige misma fuente Y mismo tipo: si un tramo pasa de `corte_total` a
+    `corte_parcial` son dos hechos distintos y cada uno sigue su propio evento.
+    """
+    id_externo = _leer(obs, "id_externo")
+    source_id = _leer(obs, "source_id")
+    tipo = _leer(obs, "tipo")
+    if not id_externo or source_id is None or tipo is None:
+        return None
+
+    cur.execute(
+        """
+        SELECT e.id, e.tipo, e.ruta, e.km_desde, e.km_hasta, e.provincia,
+               e.localidad, e.vigencia_desde, e.vigencia_hasta,
+               e.primera_vez_visto, e.estado
+          FROM events e
+          JOIN observations o ON o.event_id = e.id
+         WHERE o.source_id = %s
+           AND o.id_externo = %s
+           AND e.estado IN ('activo', 'dudoso')
+           AND e.tipo = %s::tipo_evento
+         ORDER BY e.ultima_actualizacion DESC
+         LIMIT 1
+        """,
+        (source_id, str(id_externo), str(tipo)),
+    )
+    return cur.fetchone()
+
+
 def buscar_evento_candidato(cur, obs: Any, tolerancia_km: float | None = None) -> dict | None:
     """Busca un evento activo/dudoso de la misma ruta y tipo que matchee con `obs`.
 
@@ -121,6 +160,12 @@ def buscar_evento_candidato(cur, obs: Any, tolerancia_km: float | None = None) -
     """
     cfg = config_por_defecto()
     tol = float(tolerancia_km if tolerancia_km is not None else cfg.get("tolerancia_km", 15))
+
+    # Primero el identificador propio de la fuente: es la señal mas fuerte y la
+    # unica que funciona cuando no hay ruta (ver `_evento_por_id_externo`).
+    por_id = _evento_por_id_externo(cur, obs)
+    if por_id is not None:
+        return por_id
 
     ruta = normalizar_ruta(_leer(obs, "ruta"))
     tipo = _leer(obs, "tipo")

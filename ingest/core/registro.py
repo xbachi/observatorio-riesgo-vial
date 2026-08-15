@@ -9,6 +9,8 @@ from core.runner import FuenteBase
 from sources.clima.fuente import FuenteClima
 from sources.medios.fuente import FuenteMedios
 from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
+from sources.rutas_ra.fuente import FuenteRutasRA
+from sources.smn.fuente import FuenteSmnAlertas
 from sources.tomtom.fuente import FuenteTomTom
 from sources.vialidad_nacional.fuente import FuenteVialidadNacional
 
@@ -20,6 +22,8 @@ class FuenteNoImplementada(Exception):
 FUENTES: dict[str, type[FuenteBase]] = {
     "clima": FuenteClima,
     "medios": FuenteMedios,
+    "rutas_ra": FuenteRutasRA,
+    "smn_alertas": FuenteSmnAlertas,
     "tomtom": FuenteTomTom,
     "vialidad_nacional": FuenteVialidadNacional,
     "vialidad_cordoba": FuenteVialidadCordoba,

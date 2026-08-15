@@ -205,3 +205,59 @@ def test_no_devuelve_candidato_vencido(cursor):
     evento_id = _insertar_evento(cursor, "RNTEST9998", antiguedad_dias=0)
     cursor.execute("UPDATE events SET estado = 'vencido' WHERE id = %s", (evento_id,))
     assert buscar_evento_candidato(cursor, obs(ruta="RNTEST9998", km_desde=105)) is None
+
+
+# --- reuso por `id_externo` -----------------------------------------------
+# Sin esto, una fuente sin `ruta` (smn_alertas: la alerta es por zona
+# meteorologica) creaba un evento nuevo en cada corrida, porque
+# `son_mismo_evento` corta apenas falta la ruta.
+
+
+def _observacion_con_id_externo(cur, event_id: int | None, tipo: str, id_externo: str) -> int:
+    cur.execute("SELECT id FROM sources ORDER BY id LIMIT 1")
+    source_id = cur.fetchone()["id"]
+    cur.execute(
+        """
+        INSERT INTO observations (source_id, event_id, tipo, descripcion_original, id_externo)
+        VALUES (%s, %s, %s::tipo_evento, 'test', %s)
+        RETURNING id
+        """,
+        (source_id, event_id, tipo, id_externo),
+    )
+    cur.fetchone()
+    return source_id
+
+
+def test_reusa_el_evento_por_id_externo_aunque_no_haya_ruta(cursor):
+    cursor.execute(
+        """
+        INSERT INTO events (tipo, estado, primera_vez_visto, ultima_actualizacion)
+        VALUES ('nieve_hielo', 'activo', now(), now()) RETURNING id
+        """
+    )
+    event_id = cursor.fetchone()["id"]
+    source_id = _observacion_con_id_externo(cursor, event_id, "nieve_hielo", "827:42:1")
+
+    candidato = buscar_evento_candidato(
+        cursor,
+        obs(ruta=None, tipo="nieve_hielo", source_id=source_id, id_externo="827:42:1"),
+    )
+    assert candidato is not None and candidato["id"] == event_id
+
+
+def test_id_externo_igual_pero_otro_tipo_no_matchea(cursor):
+    """Si el tramo pasa de corte_total a corte_parcial son dos hechos distintos."""
+    cursor.execute(
+        """
+        INSERT INTO events (tipo, estado, primera_vez_visto, ultima_actualizacion)
+        VALUES ('corte_total', 'activo', now(), now()) RETURNING id
+        """
+    )
+    event_id = cursor.fetchone()["id"]
+    source_id = _observacion_con_id_externo(cursor, event_id, "corte_total", "TESTFID1")
+
+    candidato = buscar_evento_candidato(
+        cursor,
+        obs(ruta=None, tipo="corte_parcial", source_id=source_id, id_externo="TESTFID1"),
+    )
+    assert candidato is None

@@ -279,3 +279,57 @@ class ClienteSiname:
                 )
             return _json(respuesta)
         raise ErrorSiname(f"Falló {etiqueta} tras {REINTENTOS + 1} intentos: {ultimo}")
+
+
+# --------------------------------------------------------------------------
+# Consulta paginada de capas (compartida por las fuentes del portal)
+# --------------------------------------------------------------------------
+
+# Las capas del portal declaran `maxRecordCount = 2000`. Pedimos de a 2000 y
+# seguimos paginando mientras el servidor avise `exceededTransferLimit`.
+PAGINA_CAPA = 2000
+# Freno duro: una capa que siempre conteste `exceededTransferLimit` no puede
+# hacernos martillar el portal para siempre.
+MAX_PAGINAS = 20
+
+
+def consultar_geojson(
+    cliente: "ClienteSiname",
+    url_capa: str,
+    *,
+    where: str = "1=1",
+    campos: str = "*",
+    pagina: int = PAGINA_CAPA,
+) -> dict:
+    """Query paginada a una capa, en GeoJSON y SRID 4326.
+
+    Devuelve un unico `FeatureCollection` con todas las paginas concatenadas.
+    Pide `returnGeometry=true` y `outSR=4326`: las fuentes guardan la geometria
+    tal cual la publica el portal, sin reproyectar a mano.
+    """
+    features: list[dict] = []
+    offset = 0
+    for numero_pagina in range(1, MAX_PAGINAS + 1):
+        datos = cliente.get(
+            f"{url_capa}/query",
+            {
+                "where": where,
+                "outFields": campos,
+                "returnGeometry": "true",
+                "outSR": "4326",
+                "f": "geojson",
+                "resultOffset": offset,
+                "resultRecordCount": pagina,
+            },
+        )
+        lote = datos.get("features") or []
+        features.extend(lote)
+        if not lote or not datos.get("exceededTransferLimit"):
+            break
+        offset += len(lote)
+        if numero_pagina == MAX_PAGINAS:
+            log.warning(
+                "%s sigue devolviendo exceededTransferLimit tras %d paginas: corto ahi",
+                url_capa, MAX_PAGINAS,
+            )
+    return {"type": "FeatureCollection", "features": features}

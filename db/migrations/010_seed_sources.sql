@@ -37,5 +37,18 @@ VALUES
     ('clima', 'Open-Meteo', 'api', 'oficial',
      'https://api.open-meteo.com/v1/forecast',
      ARRAY['c1','c2','c3'], 180, true,
-     'Puntos de muestreo cada ~50 km sobre la traza del corredor.')
+     'Puntos de muestreo cada ~50 km sobre la traza del corredor.'),
+
+    -- Portal GIS del Ministerio de Seguridad (SINAME), capas autenticadas.
+    -- Reflejo de 016_fuente_smn.sql y 017_fuente_rutas_ra.sql: en una base
+    -- nueva quedan sembradas de una y las migraciones no hacen nada.
+    ('smn_alertas', 'SMN - Alertas y avisos (portal GIS Min. Seguridad)', 'api', 'oficial',
+     'https://gis.minseg.gob.ar/server/rest/services/Hosted/Alertas_SMN/FeatureServer/0',
+     ARRAY['c1','c2','c3'], 30, true,
+     'Alerta por zona meteorologica, no por ruta. Ver ingest/sources/smn/FUENTE.md.'),
+
+    ('rutas_ra', 'Estado de Rutas RA (portal GIS Min. Seguridad)', 'api', 'oficial',
+     'https://gis.minseg.gob.ar/server/rest/services/Hosted/Rutas_RA/FeatureServer/0',
+     ARRAY['c1','c2','c3'], 30, true,
+     'Estado de rutas con traza del tramo. Ver ingest/sources/rutas_ra/FUENTE.md.')
 ON CONFLICT (clave) DO NOTHING;
