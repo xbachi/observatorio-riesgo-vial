@@ -27,8 +27,9 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 RAIZ_REPO = Path(__file__).resolve().parents[3]
 load_dotenv(RAIZ_REPO / ".env")
 
-PORTAL = "https://gis.minseg.gob.ar/portal"
-SERVER = "https://gis.minseg.gob.ar/server"
+HOST = "gis.minseg.gob.ar"
+PORTAL = f"https://{HOST}/portal"
+SERVER = f"https://{HOST}/server"
 URL_TOKEN = f"{PORTAL}/sharing/rest/generateToken"
 REFERER = "https://gis.minseg.gob.ar"
 
@@ -72,6 +73,17 @@ def leer_credenciales() -> tuple[str, str]:
             "no se commitean ni se comparten."
         )
     return usuario, password
+
+
+def es_del_portal(url: str) -> bool:
+    """True si la URL es del host del Ministerio.
+
+    El token SÓLO se manda a `gis.minseg.gob.ar`. Los webmaps del portal
+    referencian capas de Esri (`tiles.arcgis.com`, `sentinel.arcgis.com`, …):
+    mandarles nuestro token sería filtrar la credencial a terceros.
+    """
+    anfitrion = (httpx.URL(url).host or "").lower()
+    return anfitrion == HOST or anfitrion.endswith("." + HOST)
 
 
 def _revisar_error(datos: dict) -> None:
@@ -219,6 +231,10 @@ class ClienteSiname:
         """
         base = dict(params or {})
         base.setdefault("f", "json")
+
+        if not es_del_portal(url):
+            log.debug("URL de otro host (%s): se consulta sin token", url)
+            return self.get_sin_token(url, base)
 
         for renovado in (False, True):
             consulta = dict(base, token=self.token(forzar=renovado))

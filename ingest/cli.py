@@ -315,6 +315,30 @@ def cmd_siname_descubrir(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------
+# mojones
+# --------------------------------------------------------------------------
+
+
+def cmd_mojones_cargar(args) -> int:
+    """Carga la capa publica de mojones km (dato estatico, una sola vez)."""
+    from sources.siname.mojones import cargar_mojones
+
+    resultado = cargar_mojones(forzar=args.forzar)
+    if resultado["estado"] == "ya_cargada":
+        print(
+            f"mojones_km ya tiene {resultado['existentes']} filas: no hago nada. "
+            "Usá --forzar para volver a descargar (es idempotente, no duplica)."
+        )
+        return 0
+    print(
+        f"mojones: descargados={resultado['descargados']} validos={resultado['validos']} "
+        f"descartados={resultado['descartados']} insertados={resultado['insertados']} "
+        f"total={resultado['total']}"
+    )
+    return 0
+
+
 def cmd_sources_activar(args) -> int:
     return _cambiar_activa(args.clave, True)
 
@@ -365,6 +389,15 @@ def construir_parser() -> argparse.ArgumentParser:
     p_des.add_argument("--clave", required=True)
     p_des.add_argument("--motivo")
     p_des.set_defaults(func=cmd_sources_desactivar)
+
+    p_moj = sub.add_parser("mojones", help="mojones km de rutas nacionales (dato estático)")
+    sub_moj = p_moj.add_subparsers(dest="sub", required=True)
+    p_moj_car = sub_moj.add_parser("cargar", help="descargar la capa kmRutaNacionales")
+    p_moj_car.add_argument(
+        "--forzar", action="store_true",
+        help="recargar aunque la tabla ya tenga datos (no duplica)",
+    )
+    p_moj_car.set_defaults(func=cmd_mojones_cargar)
 
     p_sin = sub.add_parser("siname", help="portal SINAME (acceso autenticado)")
     sub_sin = p_sin.add_subparsers(dest="sub", required=True)

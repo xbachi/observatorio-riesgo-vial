@@ -108,3 +108,13 @@ def test_leer_credenciales_ok(monkeypatch):
     monkeypatch.setenv("SINAME_USUARIO", "u")
     monkeypatch.setenv("SINAME_PASSWORD", "p")
     assert leer_credenciales() == ("u", "p")
+
+
+def test_solo_manda_token_al_host_del_ministerio():
+    from sources.siname.cliente import es_del_portal
+
+    assert es_del_portal("https://gis.minseg.gob.ar/server/rest/services?f=json")
+    assert es_del_portal("https://gis.minseg.gob.ar/portal/sharing/rest")
+    # Los webmaps referencian capas base de Esri: ahí el token no va nunca.
+    assert not es_del_portal("https://tiles.arcgis.com/tiles/X/arcgis/rest/services/Y/MapServer")
+    assert not es_del_portal("https://gis.minseg.gob.ar.evil.com/server")

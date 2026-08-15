@@ -12,7 +12,13 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sources.siname.cliente import PORTAL, SERVER, ClienteSiname, ErrorSiname
+from sources.siname.cliente import (
+    PORTAL,
+    SERVER,
+    ClienteSiname,
+    ErrorSiname,
+    es_del_portal,
+)
 
 log = logging.getLogger(__name__)
 
@@ -160,10 +166,16 @@ def _inspeccionar_servicio(cliente: ClienteSiname, url: str, lineas: list[str],
     salen más items para seguir.
     """
     hallazgos: dict[str, list[str]] = {"item_ids": [], "servicios": []}
+    propio = es_del_portal(url)
     lineas.append(f"\n### `{url}`\n")
-    lineas.append(f"- sin token: {_md(_estado_anonimo(cliente, url))}")
-    datos, estado = _sondear(cliente, url)
-    lineas.append(f"- con token: {_md(estado)}")
+    if propio:
+        lineas.append(f"- sin token: {_md(_estado_anonimo(cliente, url))}")
+        datos, estado = _sondear(cliente, url)
+        lineas.append(f"- con token: {_md(estado)}")
+    else:
+        lineas.append("- **host externo** (capa de Esri u otro): se consulta sin token")
+        datos, estado = _sondear(cliente, url)
+        lineas.append(f"- sin token: {_md(estado)}")
     if datos is None:
         resumen["servicios_error"] += 1
         return hallazgos
@@ -207,7 +219,10 @@ def _inspeccionar_servicio(cliente: ClienteSiname, url: str, lineas: list[str],
         if campos:
             lineas.append(f"    - campos ({len(campos)}): `{_md(', '.join(campos))}`")
 
-        if any(c.lower() in CAMPOS_CATALOGO for c in campos):
+        # Sólo las tablas sin geometría con un campo tipo `url`: son catálogos.
+        # Las capas con geometría pueden tener un `ENLACE` y no son catálogos.
+        es_tabla = detalle.get("type") == "Table" or not detalle.get("geometryType")
+        if es_tabla and any(c.lower() in CAMPOS_CATALOGO for c in campos):
             filas, estado_filas = _sondear(
                 cliente, f"{url_capa}/query",
                 {"where": "1=1", "outFields": "*", "returnGeometry": "false",

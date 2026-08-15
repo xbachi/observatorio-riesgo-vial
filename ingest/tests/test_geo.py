@@ -1,11 +1,14 @@
 from shapely.geometry import LineString, Point
 
 from core.geo import (
+    UMBRAL_MOJON_KM,
     bbox_contiene,
     cargar_corredores,
     corredores_para_geom,
     corredores_para_punto,
+    elegir_mojon,
     haversine_km,
+    mojones_en_rango,
     normalizar_ruta,
     puntos_de_muestreo,
 )
@@ -105,3 +108,65 @@ def test_normalizar_ruta_nulos():
 
 def test_normalizar_ruta_ceros_a_la_izquierda():
     assert normalizar_ruta("RN 007") == "RN7"
+
+
+# --------------------------------------------------------------------------
+# Mojones km (logica pura; la parte SQL se prueba a mano contra la base)
+# --------------------------------------------------------------------------
+
+MOJONES_RN3 = [
+    {"km": 696, "lon": -62.335, "lat": -38.707},
+    {"km": 677, "lon": -62.196, "lat": -38.754},
+    {"km": 698, "lon": -62.355, "lat": -38.699},
+    {"km": 699, "lon": -62.366, "lat": -38.695},
+]
+
+
+def test_elegir_mojon_dentro_del_umbral():
+    elegido = elegir_mojon(MOJONES_RN3, 697)
+    assert elegido["km"] == 696
+
+
+def test_elegir_mojon_exacto():
+    assert elegir_mojon(MOJONES_RN3, 698)["km"] == 698
+
+
+def test_elegir_mojon_fuera_del_umbral_es_none():
+    # RN3 km 692: el mojon mas cercano esta en el 696, a 4 km. La capa no tiene
+    # mojones entre el 677 y el 696 (tramo urbano de Bahia Blanca): no ubicamos
+    # el evento antes que ubicarlo mal.
+    assert elegir_mojon(MOJONES_RN3, 692) is None
+
+
+def test_elegir_mojon_umbral_es_estricto():
+    # exactamente a UMBRAL_MOJON_KM no alcanza
+    assert elegir_mojon(MOJONES_RN3, 696 - UMBRAL_MOJON_KM) is None
+    assert elegir_mojon(MOJONES_RN3, 696 - UMBRAL_MOJON_KM + 0.1)["km"] == 696
+
+
+def test_elegir_mojon_empate_gana_el_km_menor():
+    mojones = [{"km": 100}, {"km": 102}]
+    assert elegir_mojon(mojones, 101)["km"] == 100
+
+
+def test_elegir_mojon_sin_mojones():
+    assert elegir_mojon([], 500) is None
+    assert elegir_mojon([{"km": None}], 500) is None
+
+
+def test_elegir_mojon_umbral_configurable():
+    assert elegir_mojon(MOJONES_RN3, 692, umbral_km=5.0)["km"] == 696
+
+
+def test_mojones_en_rango_ordena_por_km():
+    tramo = mojones_en_rango(MOJONES_RN3, 696, 699)
+    assert [m["km"] for m in tramo] == [696, 698, 699]
+
+
+def test_mojones_en_rango_acepta_extremos_invertidos():
+    tramo = mojones_en_rango(MOJONES_RN3, 699, 696)
+    assert [m["km"] for m in tramo] == [696, 698, 699]
+
+
+def test_mojones_en_rango_vacio():
+    assert mojones_en_rango(MOJONES_RN3, 100, 200) == []

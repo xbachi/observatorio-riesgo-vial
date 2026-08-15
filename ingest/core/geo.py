@@ -200,3 +200,105 @@ def normalizar_ruta(texto: str | None) -> str | None:
     numero = str(int(m.group(2)))
     sufijo = (m.group(3) or "").upper()
     return f"{prefijo}{numero}{sufijo}"
+
+
+# --------------------------------------------------------------------------
+# Mojones kilometricos (tabla `mojones_km`, ver db/migrations/014)
+# --------------------------------------------------------------------------
+
+# Distancia maxima, medida SOBRE LA RUTA (diferencia de progresivas), entre el
+# km que informa la fuente y el mojon que usamos para ubicarlo.
+#
+# Por que 3 km: en la capa de DNV los mojones estan cada 1 km en la mayor parte
+# de la red, asi que 3 km cubre huecos chicos de la capa sin mover el evento a
+# otro lugar. Es ademas mucho menos que la tolerancia de dedup (+-15 km), asi
+# que el error introducido no cambia con que evento se agrupa la observacion.
+# Si el mojon mas cercano queda mas lejos devolvemos None: preferimos un evento
+# sin posicion antes que un evento mal ubicado (ver CLAUDE.md, "nunca inferir").
+#
+# Limite conocido: la capa tiene huecos largos en los tramos urbanos (por
+# ejemplo la RN3 no trae mojones entre el km 677 y el 696, el acceso a Bahia
+# Blanca), y ahi este umbral deja el evento sin geolocalizar.
+UMBRAL_MOJON_KM = 3.0
+
+
+def mojones_en_rango(mojones, km_desde: float, km_hasta: float) -> list[dict]:
+    """Mojones con `km` dentro de [km_desde, km_hasta], ordenados por km.
+
+    Logica pura (no toca la base) para poder testearla.
+    """
+    a, b = (km_desde, km_hasta) if km_desde <= km_hasta else (km_hasta, km_desde)
+    dentro = [m for m in mojones if m.get("km") is not None and a <= float(m["km"]) <= b]
+    return sorted(dentro, key=lambda m: float(m["km"]))
+
+
+def elegir_mojon(mojones, km: float, umbral_km: float = UMBRAL_MOJON_KM) -> dict | None:
+    """Mojon mas cercano a `km`, o None si el mas cercano esta a >= `umbral_km`.
+
+    Logica pura (no toca la base) para poder testearla. Ante empate exacto
+    (un mojon a `km - d` y otro a `km + d`) gana el de km menor, para que el
+    resultado sea determinista.
+    """
+    candidatos = [m for m in mojones if m.get("km") is not None]
+    if not candidatos:
+        return None
+    mejor = min(candidatos, key=lambda m: (abs(float(m["km"]) - km), float(m["km"])))
+    if abs(float(mejor["km"]) - km) >= umbral_km:
+        return None
+    return mejor
+
+
+def _mojones_de_ruta(cur, ruta: str, km_desde: float, km_hasta: float) -> list[dict]:
+    cur.execute(
+        """
+        SELECT km::float8 AS km,
+               ST_X(geom::geometry) AS lon,
+               ST_Y(geom::geometry) AS lat
+          FROM mojones_km
+         WHERE ruta = %s AND km BETWEEN %s AND %s
+         ORDER BY km
+        """,
+        (ruta, km_desde, km_hasta),
+    )
+    return cur.fetchall()
+
+
+def geom_por_ruta_km(
+    cur,
+    ruta: str | None,
+    km_desde: float | None,
+    km_hasta: float | None = None,
+    umbral_km: float = UMBRAL_MOJON_KM,
+) -> str | None:
+    """WKT de la posicion de `ruta` + km, usando `mojones_km`. None si no se puede.
+
+    - Tramo (`km_hasta` distinto de `km_desde`) con dos o mas mojones dentro:
+      `LINESTRING` con los mojones intermedios ordenados por km.
+    - Un solo km (o un tramo sin mojones suficientes): `POINT` del mojon mas
+      cercano, **solo si esta a menos de `umbral_km`** del km pedido
+      (ver `UMBRAL_MOJON_KM`). Si no, None: no inventamos posiciones.
+    """
+    ruta_normalizada = normalizar_ruta(ruta)
+    if not ruta_normalizada or km_desde is None:
+        return None
+
+    desde = float(km_desde)
+    hasta = float(km_hasta) if km_hasta is not None else desde
+    if hasta < desde:
+        desde, hasta = hasta, desde
+
+    if hasta > desde:
+        tramo = mojones_en_rango(_mojones_de_ruta(cur, ruta_normalizada, desde, hasta), desde, hasta)
+        if len(tramo) >= 2:
+            puntos = ", ".join(f"{m['lon']} {m['lat']}" for m in tramo)
+            return f"LINESTRING({puntos})"
+
+    # Punto: buscamos solo la ventana util, asi el umbral se aplica sobre datos
+    # que ya estan dentro del rango aceptable.
+    cercanos = _mojones_de_ruta(
+        cur, ruta_normalizada, desde - umbral_km, desde + umbral_km
+    )
+    mojon = elegir_mojon(cercanos, desde, umbral_km)
+    if mojon is None:
+        return None
+    return f"POINT({mojon['lon']} {mojon['lat']})"

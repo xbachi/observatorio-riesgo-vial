@@ -21,7 +21,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from core.confianza import calcular_confianza, config_por_defecto
-from core.geo import corredores_para_punto, normalizar_ruta
+from core.geo import (
+    UMBRAL_MOJON_KM,
+    corredores_para_punto,
+    geom_por_ruta_km,
+    normalizar_ruta,
+)
 
 log = logging.getLogger(__name__)
 
@@ -182,7 +187,45 @@ def consolidar_observacion(cur, obs_id: int) -> int:
 
     cur.execute("UPDATE observations SET event_id = %s WHERE id = %s", (event_id, obs_id))
     recalcular_evento(cur, event_id)
+    completar_geom_derivada(cur, event_id)
     return event_id
+
+
+def completar_geom_derivada(cur, event_id: int) -> bool:
+    """Si el evento quedo sin `geom` pero tiene ruta + km, la deriva de `mojones_km`.
+
+    Nunca pisa una geometria informada por la fuente: solo actua cuando `geom`
+    es NULL. Cuando la completa marca `geom_derivada = true`, para que el mapa
+    pueda distinguir una posicion informada de una deducida.
+    """
+    cur.execute(
+        "SELECT ruta, km_desde, km_hasta, geom IS NULL AS sin_geom FROM events WHERE id = %s",
+        (event_id,),
+    )
+    evento = cur.fetchone()
+    if evento is None or not evento["sin_geom"]:
+        return False
+    if not evento["ruta"] or evento["km_desde"] is None:
+        return False
+
+    wkt = geom_por_ruta_km(cur, evento["ruta"], evento["km_desde"], evento["km_hasta"])
+    if not wkt:
+        log.info(
+            "evento %s: sin mojon a menos de %s km de %s km %s: queda sin geom",
+            event_id, UMBRAL_MOJON_KM, evento["ruta"], evento["km_desde"],
+        )
+        return False
+
+    cur.execute(
+        """
+        UPDATE events
+           SET geom = ST_GeogFromText('SRID=4326;' || %s),
+               geom_derivada = true
+         WHERE id = %s
+        """,
+        (wkt, event_id),
+    )
+    return True
 
 
 def recalcular_evento(cur, event_id: int) -> None:
@@ -235,9 +278,19 @@ def recalcular_evento(cur, event_id: int) -> None:
             confianza = %s,
             cantidad_fuentes = %s,
             corredores = %s,
-            geom = (
-                SELECT ST_Union(o.geom::geometry)::geography
-                  FROM observations o
+            -- Si ninguna observacion trae geometria, se conserva la que
+            -- derivamos de `mojones_km` (ver `completar_geom_derivada`); si
+            -- alguna la trae, la informada gana y deja de ser derivada.
+            geom = COALESCE(
+                (
+                    SELECT ST_Union(o.geom::geometry)::geography
+                      FROM observations o
+                     WHERE o.event_id = %s AND o.geom IS NOT NULL
+                ),
+                CASE WHEN geom_derivada THEN geom END
+            ),
+            geom_derivada = geom_derivada AND NOT EXISTS (
+                SELECT 1 FROM observations o
                  WHERE o.event_id = %s AND o.geom IS NOT NULL
             ),
             primera_vez_visto = LEAST(primera_vez_visto, %s),
@@ -261,6 +314,7 @@ def recalcular_evento(cur, event_id: int) -> None:
             confianza,
             len(source_ids),
             corredores,
+            event_id,
             event_id,
             min(f["creado_en"] for f in filas),
             ultima,
