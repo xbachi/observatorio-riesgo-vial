@@ -77,6 +77,22 @@ class CategoriaConfianza(StrEnum):
     GREMIAL = "gremial"
 
 
+class NaturalezaVentana(StrEnum):
+    """Que representa la ventana `ocurrido_desde` / `ocurrido_hasta` (ver
+    `db/migrations/022_ejes_temporales.sql`).
+
+    - `OBSERVADA`: el fenomeno esta pasando o ya paso; la ventana es un hecho.
+    - `ANUNCIADA`: ventana oficial anunciada de antemano (feriados, cortes).
+    - `PRONOSTICADA`: ventana de pronostico, puede no cumplirse (alertas SMN).
+    - `DESCONOCIDA`: la fuente no permite saberlo (o solo publica el parte).
+    """
+
+    OBSERVADA = "observada"
+    ANUNCIADA = "anunciada"
+    PRONOSTICADA = "pronosticada"
+    DESCONOCIDA = "desconocida"
+
+
 class Observacion(BaseModel):
     """Lo que una fuente dice de un hecho. Solo `tipo` y `descripcion_original`
     son obligatorios: todo lo que falte va en null (nunca se infiere)."""
@@ -94,8 +110,17 @@ class Observacion(BaseModel):
     localidad: str | None = None
     provincia: str | None = None
     causa: str | None = None
+    # DEPRECADOS: semantica ambigua (cada fuente escribia una cosa distinta).
+    # Se conservan por compatibilidad con el dashboard. Usar los tres ejes de
+    # abajo.
     vigencia_desde: datetime | None = None
     vigencia_hasta: datetime | None = None
+    # Cuando pasa (o va a pasar) el fenomeno.
+    ocurrido_desde: datetime | None = None
+    ocurrido_hasta: datetime | None = None
+    # Cuando lo publico la fuente (no cuando lo capturamos: eso es `creado_en`).
+    publicado_en: datetime | None = None
+    naturaleza_ventana: NaturalezaVentana = NaturalezaVentana.DESCONOCIDA
     severidad: Severidad | None = None
     extraido_por: ExtraidoPor | None = None
     modelo_llm: str | None = None
@@ -131,8 +156,13 @@ class Evento(BaseModel):
     provincia: str | None = None
     causa: str | None = None
     resumen: str | None = None
+    # DEPRECADOS (ver `Observacion`): solo compatibilidad con el dashboard.
     vigencia_desde: datetime | None = None
     vigencia_hasta: datetime | None = None
+    ocurrido_desde: datetime | None = None
+    ocurrido_hasta: datetime | None = None
+    publicado_en: datetime | None = None
+    naturaleza_ventana: NaturalezaVentana = NaturalezaVentana.DESCONOCIDA
     severidad: Severidad | None = None
     estado: EstadoEvento = EstadoEvento.ACTIVO
     confianza: float = 0.0

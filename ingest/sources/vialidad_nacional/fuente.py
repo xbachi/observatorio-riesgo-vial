@@ -22,6 +22,7 @@ from core.geo import normalizar_ruta
 from core.llm import ClienteLLM, ExtraccionFallida, cargar_prompt
 from core.modelos import (
     ExtraidoPor,
+    NaturalezaVentana,
     Observacion,
     ResultadoExtraccion,
     Sentido,
@@ -322,8 +323,14 @@ class FuenteVialidadNacional(FuenteBase):
             localidad=nombre_tramo,
             provincia=provincia,
             causa=None,
+            # La columna "actualizado" del sheet es cuando Vialidad Nacional
+            # publico/reviso el parte, no cuando empezo el corte: eje
+            # `publicado_en`. `ocurrido_desde` queda en None (no se infiere).
+            # `vigencia_desde` deprecado, ver migracion 022.
             vigencia_desde=_fecha_art(tramo.get(CLAVE_ACTUALIZADO)),
             vigencia_hasta=None,
+            publicado_en=_fecha_art(tramo.get(CLAVE_ACTUALIZADO)),
+            naturaleza_ventana=NaturalezaVentana.DESCONOCIDA,
             severidad=severidad,
             extraido_por=ExtraidoPor.REGLA,
             confianza_extraccion=0.9,
@@ -477,8 +484,20 @@ class FuenteVialidadNacional(FuenteBase):
             localidad=nombre_tramo,
             provincia=provincia,
             causa=extraida.causa,
+            # Igual que la rama por reglas: "actualizado" es publicacion. Lo
+            # unico que habla del fenomeno es lo que el LLM haya sacado del
+            # texto del parte (una obra con ventana anunciada); si no saco
+            # nada, la naturaleza queda `desconocida`.
             vigencia_desde=_fecha_art(tramo.get(CLAVE_ACTUALIZADO)),
             vigencia_hasta=extraida.vigencia_hasta,
+            publicado_en=_fecha_art(tramo.get(CLAVE_ACTUALIZADO)),
+            ocurrido_desde=extraida.vigencia_desde,
+            ocurrido_hasta=extraida.vigencia_hasta,
+            naturaleza_ventana=(
+                NaturalezaVentana.ANUNCIADA
+                if (extraida.vigencia_desde or extraida.vigencia_hasta)
+                else NaturalezaVentana.DESCONOCIDA
+            ),
             severidad=extraida.severidad or Severidad.BAJA,
             extraido_por=ExtraidoPor.LLM,
             modelo_llm=MODELO_EXTRACCION,

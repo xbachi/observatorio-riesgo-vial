@@ -6,8 +6,14 @@ Se completa a medida que se implementan las fuentes (etapas 3, 5, 6, 7, 8).
 from __future__ import annotations
 
 from core.runner import FuenteBase
+from sources.aparcaderos.fuente import FuenteAparcaderos
 from sources.clima.fuente import FuenteClima
+from sources.dvba.fuente import FuenteDvba
+from sources.fadeeac.fuente import FuenteFadeeac
 from sources.medios.fuente import FuenteMedios
+from sources.pasos.ar import FuentePasosAr
+from sources.pasos.cl import FuentePasosCl
+from sources.pasos.gna import FuentePasosGna
 from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
 from sources.rutas_ra.fuente import FuenteRutasRA
 from sources.smn.fuente import FuenteSmnAlertas
@@ -20,8 +26,14 @@ class FuenteNoImplementada(Exception):
 
 
 FUENTES: dict[str, type[FuenteBase]] = {
+    "aparcaderos": FuenteAparcaderos,
     "clima": FuenteClima,
+    "dvba": FuenteDvba,
+    "fadeeac": FuenteFadeeac,
     "medios": FuenteMedios,
+    "pasos_ar": FuentePasosAr,
+    "pasos_cl": FuentePasosCl,
+    "pasos_gna": FuentePasosGna,
     "rutas_ra": FuenteRutasRA,
     "smn_alertas": FuenteSmnAlertas,
     "tomtom": FuenteTomTom,

@@ -12,6 +12,16 @@ Decisiones documentadas:
   - Si falta `vigencia_desde` se asume `creado_en` (o `primera_vez_visto`).
     Si falta `vigencia_hasta` se asume infinito: el evento sigue vigente hasta
     que `marcar_vencidos` lo cierre por falta de reportes.
+  - **Pasos fronterizos** (`frontera_cerrada` / `frontera_demora`): un paso no
+    esta "en una ruta y un km", es un LUGAR, y las tres fuentes que lo reportan
+    (`pasos_ar`, `pasos_gna`, `pasos_cl`) no publican ni ruta ni progresiva. La
+    regla general los dejaria como tres eventos separados y nunca veriamos que
+    Argentina da un paso por abierto mientras Chile lo da con cadenas
+    obligatorias. Para estos dos tipos se compara por `localidad` normalizada
+    (el nombre canonico del paso, ver `sources/pasos/comun.py`) en lugar de
+    exigir `ruta`. Es el mismo problema que resolvio `_evento_por_id_externo`
+    para `smn_alertas`, pero ahi el identificador es propio de cada fuente y
+    aca hace falta cruzar fuentes distintas, asi que la llave es el nombre.
 """
 
 from __future__ import annotations
@@ -31,6 +41,10 @@ from core.geo import (
 log = logging.getLogger(__name__)
 
 CATEGORIA_OFICIAL = "oficial"
+
+# Tipos que describen un LUGAR (un paso fronterizo) y no un tramo de ruta: se
+# deduplican por `localidad` normalizada. Ver el docstring del modulo.
+TIPOS_POR_LOCALIDAD = frozenset({"frontera_cerrada", "frontera_demora"})
 
 
 def _leer(obj: Any, campo: str, defecto=None):
@@ -79,8 +93,25 @@ def _solapan_vigencias(a: Any, b: Any) -> bool:
     return True
 
 
+def se_dedupe_por_localidad(obj: Any) -> bool:
+    """True si el tipo del objeto describe un lugar y no un tramo de ruta."""
+    tipo = _leer(obj, "tipo")
+    return tipo is not None and str(tipo) in TIPOS_POR_LOCALIDAD
+
+
 def son_mismo_evento(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
     """True si `a` y `b` describen el mismo hecho vial."""
+    # Pasos fronterizos: mismo nombre de paso + solape de vigencia. No se
+    # exige ruta porque ninguna de las tres fuentes la publica.
+    if se_dedupe_por_localidad(a) or se_dedupe_por_localidad(b):
+        if not (se_dedupe_por_localidad(a) and se_dedupe_por_localidad(b)):
+            return False
+        if str(_leer(a, "tipo")) != str(_leer(b, "tipo")):
+            return False
+        loc_a = _normalizar_texto(_leer(a, "localidad"))
+        loc_b = _normalizar_texto(_leer(b, "localidad"))
+        return loc_a is not None and loc_a == loc_b and _solapan_vigencias(a, b)
+
     ruta_a = normalizar_ruta(_leer(a, "ruta"))
     ruta_b = normalizar_ruta(_leer(b, "ruta"))
     if not ruta_a or not ruta_b or ruta_a != ruta_b:
@@ -146,6 +177,36 @@ def _evento_por_id_externo(cur, obs: Any) -> dict | None:
     return cur.fetchone()
 
 
+def _evento_por_localidad(cur, obs: Any) -> dict | None:
+    """Evento del mismo paso fronterizo (mismo tipo + misma `localidad`).
+
+    Complemento en SQL de la regla de `son_mismo_evento` para
+    `TIPOS_POR_LOCALIDAD`: el filtro por `ruta` de la busqueda general no sirve
+    aca porque estas observaciones no traen ruta.
+    """
+    if not se_dedupe_por_localidad(obs):
+        return None
+    localidad = _normalizar_texto(_leer(obs, "localidad"))
+    if not localidad:
+        return None
+
+    cur.execute(
+        """
+        SELECT id, tipo, ruta, km_desde, km_hasta, provincia, localidad,
+               vigencia_desde, vigencia_hasta, primera_vez_visto, estado
+          FROM events
+         WHERE estado IN ('activo', 'dudoso')
+           AND tipo = %s::tipo_evento
+           -- mismo criterio que `_normalizar_texto`: minusculas y espacios colapsados
+           AND lower(btrim(regexp_replace(localidad, '\\s+', ' ', 'g'))) = %s
+         ORDER BY ultima_actualizacion DESC
+         LIMIT 1
+        """,
+        (str(_leer(obs, "tipo")), localidad),
+    )
+    return cur.fetchone()
+
+
 def buscar_evento_candidato(cur, obs: Any, tolerancia_km: float | None = None) -> dict | None:
     """Busca un evento activo/dudoso de la misma ruta y tipo que matchee con `obs`.
 
@@ -166,6 +227,12 @@ def buscar_evento_candidato(cur, obs: Any, tolerancia_km: float | None = None) -
     por_id = _evento_por_id_externo(cur, obs)
     if por_id is not None:
         return por_id
+
+    # Pasos fronterizos: la llave es el nombre del paso, no la ruta. Va antes
+    # del filtro por ruta porque estas observaciones no la traen.
+    por_localidad = _evento_por_localidad(cur, obs)
+    if por_localidad is not None:
+        return por_localidad
 
     ruta = normalizar_ruta(_leer(obs, "ruta"))
     tipo = _leer(obs, "tipo")
@@ -208,6 +275,61 @@ def _primero_no_nulo(filas: list[dict], campo: str):
         if fila.get(campo) is not None:
             return fila[campo]
     return None
+
+
+# Precedencia de `naturaleza_ventana` al consolidar un evento (ver
+# `db/migrations/022_ejes_temporales.sql`). Criterio: gana la ventana con mayor
+# certeza de cumplirse. Una ventana `observada` es un hecho ya ocurrido; una
+# `anunciada` la fija quien corta la ruta; una `pronosticada` depende del clima
+# y puede no pasar; `desconocida` es ausencia de informacion y nunca le gana a
+# algo informado. Empate imposible: el orden es total.
+PRECEDENCIA_NATURALEZA = {
+    "observada": 4,
+    "anunciada": 3,
+    "pronosticada": 2,
+    "desconocida": 1,
+}
+
+
+def naturaleza_mas_fuerte(naturalezas) -> str:
+    """Devuelve la naturaleza de ventana mas fuerte del conjunto.
+
+    Valores desconocidos o `None` se tratan como `desconocida`.
+    """
+    mejor = "desconocida"
+    for nat in naturalezas:
+        clave = str(nat) if nat is not None else "desconocida"
+        if PRECEDENCIA_NATURALEZA.get(clave, 1) > PRECEDENCIA_NATURALEZA[mejor]:
+            mejor = clave
+    return mejor
+
+
+def consolidar_ejes_temporales(filas: list[dict]) -> dict:
+    """Consolida los tres ejes temporales de un evento desde sus observaciones.
+
+    - `ocurrido_desde`: el minimo (cuando empieza lo mas temprano que se sepa).
+    - `ocurrido_hasta`: el maximo (cuando termina lo mas tarde que se sepa).
+    - `publicado_en`: la publicacion mas temprana (cuando se supo por primera
+      vez desde afuera, sin depender de cuando lo capturamos nosotros).
+    - `naturaleza_ventana`: la mas fuerte (ver `PRECEDENCIA_NATURALEZA`).
+    """
+    return {
+        "ocurrido_desde": min(
+            (f["ocurrido_desde"] for f in filas if f.get("ocurrido_desde") is not None),
+            default=None,
+        ),
+        "ocurrido_hasta": max(
+            (f["ocurrido_hasta"] for f in filas if f.get("ocurrido_hasta") is not None),
+            default=None,
+        ),
+        "publicado_en": min(
+            (f["publicado_en"] for f in filas if f.get("publicado_en") is not None),
+            default=None,
+        ),
+        "naturaleza_ventana": naturaleza_mas_fuerte(
+            f.get("naturaleza_ventana") for f in filas
+        ),
+    }
 
 
 def consolidar_observacion(cur, obs_id: int) -> int:
@@ -313,6 +435,7 @@ def recalcular_evento(cur, event_id: int) -> None:
     confianza = calcular_confianza(categorias_unicas, ultima, ahora, contradicha=False)
 
     corredores = _corredores_del_evento(cur, event_id, filas)
+    ejes = consolidar_ejes_temporales(filas)
 
     cur.execute(
         """
@@ -327,8 +450,13 @@ def recalcular_evento(cur, event_id: int) -> None:
             provincia = COALESCE(%s, provincia),
             causa = COALESCE(%s, causa),
             resumen = %s,
+            -- DEPRECADOS: se siguen escribiendo solo para el dashboard.
             vigencia_desde = %s,
             vigencia_hasta = %s,
+            ocurrido_desde = %s,
+            ocurrido_hasta = %s,
+            publicado_en = %s,
+            naturaleza_ventana = %s::naturaleza_ventana,
             severidad = COALESCE(%s::severidad, severidad),
             confianza = %s,
             cantidad_fuentes = %s,
@@ -365,6 +493,10 @@ def recalcular_evento(cur, event_id: int) -> None:
             _resumen_preferido(filas),
             min((f["vigencia_desde"] for f in filas if f["vigencia_desde"] is not None), default=None),
             max((f["vigencia_hasta"] for f in filas if f["vigencia_hasta"] is not None), default=None),
+            ejes["ocurrido_desde"],
+            ejes["ocurrido_hasta"],
+            ejes["publicado_en"],
+            ejes["naturaleza_ventana"],
             _primero_no_nulo(filas, "severidad"),
             confianza,
             len(source_ids),

@@ -127,12 +127,16 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
         INSERT INTO observations (
             raw_document_id, source_id, tipo, ruta, jurisdiccion,
             km_desde, km_hasta, sentido, localidad, provincia, causa,
-            descripcion_original, vigencia_desde, vigencia_hasta, severidad,
+            descripcion_original, vigencia_desde, vigencia_hasta,
+            ocurrido_desde, ocurrido_hasta, publicado_en, naturaleza_ventana,
+            severidad,
             extraido_por, modelo_llm, confianza_extraccion, geom, id_externo
         ) VALUES (
             %s, %s, %s::tipo_evento, %s, %s,
             %s, %s, COALESCE(%s::sentido, 'desconocido'), %s, %s, %s,
-            %s, %s, %s, %s::severidad,
+            %s, %s, %s,
+            %s, %s, %s, COALESCE(%s::naturaleza_ventana, 'desconocida'),
+            %s::severidad,
             COALESCE(%s::extraido_por, 'regla'), %s, %s,
             CASE WHEN %s::text IS NOT NULL
                       THEN ST_GeogFromText('SRID=4326;' || %s::text)
@@ -148,6 +152,8 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             str(obs.sentido) if obs.sentido else None,
             obs.localidad, obs.provincia, obs.causa,
             obs.descripcion_original, obs.vigencia_desde, obs.vigencia_hasta,
+            obs.ocurrido_desde, obs.ocurrido_hasta, obs.publicado_en,
+            str(obs.naturaleza_ventana) if obs.naturaleza_ventana else None,
             str(obs.severidad) if obs.severidad else None,
             str(obs.extraido_por) if obs.extraido_por else None,
             obs.modelo_llm, obs.confianza_extraccion,

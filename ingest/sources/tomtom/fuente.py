@@ -13,7 +13,13 @@ from typing import Iterable
 from zoneinfo import ZoneInfo
 
 from core.geo import cargar_corredores, normalizar_ruta
-from core.modelos import ExtraidoPor, Observacion, Sentido, TipoEvento
+from core.modelos import (
+    ExtraidoPor,
+    NaturalezaVentana,
+    Observacion,
+    Sentido,
+    TipoEvento,
+)
 from core.runner import DocumentoCrudo, FuenteBase
 
 from .cliente import leer_api_key, pedir_incidentes
@@ -175,8 +181,15 @@ class FuenteTomTom(FuenteBase):
             localidad=desde,
             provincia=None,
             causa=causa_fija or (descripciones[0] if descripciones else None),
+            # `startTime`/`endTime` son el inicio y el fin del incidente real
+            # que TomTom esta viendo en la calle: eje "cuando pasa el fenomeno",
+            # ventana observada. `vigencia_*` se mantiene por compatibilidad
+            # con el dashboard (deprecado, ver migracion 022).
             vigencia_desde=_fecha(props.get("startTime")),
             vigencia_hasta=_fecha(props.get("endTime")),
+            ocurrido_desde=_fecha(props.get("startTime")),
+            ocurrido_hasta=_fecha(props.get("endTime")),
+            naturaleza_ventana=NaturalezaVentana.OBSERVADA,
             severidad=mapear_severidad(props.get("magnitudeOfDelay"), tipo),
             extraido_por=ExtraidoPor.REGLA,
             confianza_extraccion=mapear_confianza(props.get("probabilityOfOccurrence")),

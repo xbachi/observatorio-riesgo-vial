@@ -22,7 +22,13 @@ import httpx
 from selectolax.parser import HTMLParser
 
 from core.geo import normalizar_ruta
-from core.modelos import ExtraidoPor, Observacion, Severidad, TipoEvento
+from core.modelos import (
+    ExtraidoPor,
+    NaturalezaVentana,
+    Observacion,
+    Severidad,
+    TipoEvento,
+)
 from core.runner import DocumentoCrudo, FuenteBase
 from core.texto import kms_en_texto, sentido_en_texto
 
@@ -302,9 +308,16 @@ class FuenteVialidadCordoba(FuenteBase):
             localidad=None,
             provincia=PROVINCIA,
             causa=motivo or None,
+            # La fila FECHA del parte es la fecha de PUBLICACION del parte (y
+            # solo a nivel dia, sin hora): no dice cuando empezo el corte. Va a
+            # `publicado_en`; `ocurrido_desde` queda en None porque el parte no
+            # lo informa y no se infiere. `vigencia_desde` se mantiene por
+            # compatibilidad con el dashboard (deprecado, ver migracion 022).
             vigencia_desde=_fecha_art(panel.get("fecha"), capturado_en),
             # El parte no dice hasta cuando: lo cierra `marcar_vencidos`.
             vigencia_hasta=None,
+            publicado_en=_fecha_art(panel.get("fecha"), capturado_en),
+            naturaleza_ventana=NaturalezaVentana.DESCONOCIDA,
             severidad=severidad_de(tipo, aviso),
             extraido_por=ExtraidoPor.REGLA,
             confianza_extraccion=0.85,

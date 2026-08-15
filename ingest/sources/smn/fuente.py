@@ -16,7 +16,13 @@ from datetime import datetime, time, timedelta
 from typing import Iterable
 from zoneinfo import ZoneInfo
 
-from core.modelos import ExtraidoPor, Observacion, Severidad, TipoEvento
+from core.modelos import (
+    ExtraidoPor,
+    NaturalezaVentana,
+    Observacion,
+    Severidad,
+    TipoEvento,
+)
 from core.runner import DocumentoCrudo, FuenteBase
 
 from ..siname.cliente import ClienteSiname, consultar_geojson
@@ -252,8 +258,16 @@ class FuenteSmnAlertas(FuenteBase):
             localidad=nombre,
             provincia=None,
             causa=texto,
+            # La ventana `dateN` es un PRONOSTICO a 24-48 h: el fenomeno todavia
+            # no paso y puede no pasar. Va al eje "cuando pasa el fenomeno" con
+            # naturaleza `pronosticada`. La capa no publica fecha de emision del
+            # aviso, asi que `publicado_en` queda en None (no se infiere).
+            # `vigencia_*` deprecado, ver migracion 022.
             vigencia_desde=rango[0] if rango else None,
             vigencia_hasta=rango[1] if rango else None,
+            ocurrido_desde=rango[0] if rango else None,
+            ocurrido_hasta=rango[1] if rango else None,
+            naturaleza_ventana=NaturalezaVentana.PRONOSTICADA,
             severidad=severidad,
             extraido_por=ExtraidoPor.REGLA,
             confianza_extraccion=CONFIANZA,

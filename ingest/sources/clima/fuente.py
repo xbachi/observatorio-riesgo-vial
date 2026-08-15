@@ -168,7 +168,15 @@ class FuenteClima(FuenteBase):
     # -------------------------------------------------------------- extraccion
 
     def extraer(self, doc: DocumentoCrudo) -> list[Observacion]:
-        """El clima no genera observaciones ni eventos: va a `weather_samples`."""
+        """El clima no genera observaciones ni eventos: va a `weather_samples`.
+
+        Por eso los ejes temporales de la migracion 022 (`ocurrido_*`,
+        `publicado_en`, `naturaleza_ventana`) no aplican aca: cada fila de
+        `weather_samples` ya lleva su propia `hora`, que es el instante
+        pronosticado/observado de la serie. Si algun dia el clima pasara a
+        generar observaciones, serian `pronosticada` para las horas futuras y
+        `observada` para las pasadas (`HORAS_PASADAS` / `HORAS_FUTURAS`).
+        """
         return []
 
     # ----------------------------------------------------------- persistencia

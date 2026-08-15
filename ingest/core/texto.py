@@ -58,6 +58,26 @@ def kms_en_texto(texto: str | None) -> tuple[float | None, float | None]:
     return None, None
 
 
+def kms_extremos_en_texto(texto: str | None) -> tuple[float | None, float | None]:
+    """(min, max) de **todos** los km explicitos del texto; (None, None) si no hay.
+
+    `kms_en_texto` solo reconoce el rango cuando los dos extremos estan pegados
+    ("km 95 al km 107"). Las celdas de tramo de FADEEAC los separan con media
+    oracion ("Desde Km. 40,5 del Ramal Bs.As. - Mar del Plata ... hasta el Km
+    400 (Camet)") y ahi el rango se perdia: quedaba 40,5 a 40,5.
+
+    Sigue valiendo la regla dura del proyecto: solo se toman los numeros que el
+    texto marca **explicitamente** como kilometros. Nada se infiere; si el texto
+    no nombra ningun km, devuelve (None, None).
+    """
+    if not texto:
+        return None, None
+    valores = [_a_float(m.group(1)) for m in _RE_KM.finditer(texto)]
+    if not valores:
+        return None, None
+    return min(valores), max(valores)
+
+
 def sentido_en_texto(texto: str | None) -> Sentido:
     """`SENTIDO DESCENDENTE` -> Sentido.DESCENDENTE. Si no aparece, DESCONOCIDO."""
     if texto:

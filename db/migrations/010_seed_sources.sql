@@ -50,5 +50,22 @@ VALUES
     ('rutas_ra', 'Estado de Rutas RA (portal GIS Min. Seguridad)', 'api', 'oficial',
      'https://gis.minseg.gob.ar/server/rest/services/Hosted/Rutas_RA/FeatureServer/0',
      ARRAY['c1','c2','c3'], 30, true,
-     'Estado de rutas con traza del tramo. Ver ingest/sources/rutas_ra/FUENTE.md.')
+     'Estado de rutas con traza del tramo. Ver ingest/sources/rutas_ra/FUENTE.md.'),
+
+    -- Restricciones vehiculares anunciadas con dias de antelacion: el tipo de
+    -- evento que mas mueve la metrica de anticipacion. 720 min, cambian poco.
+    -- Reflejo de 019_fuentes_restricciones.sql.
+    ('fadeeac', 'FADEEAC - Restricciones a la circulación', 'scraper', 'gremial',
+     'https://www.fadeeac.org.ar/restricciones-a-la-circulacion/',
+     ARRAY['c2','c3'], 720, true,
+     'API de WordPress; dos tablas (ventana horaria x ruta). El `modified` va dentro '
+     'del contenido hasheado: la pagina se sobreescribe sin historial. Sin LLM. '
+     'Ver ingest/sources/fadeeac/FUENTE.md.'),
+
+    ('dvba', 'DVBA - Vialidad Provincia de Buenos Aires (noticias)', 'scraper', 'oficial',
+     'https://www.vialidad.gba.gob.ar/noticiadvba.php',
+     ARRAY['c2','c3'], 720, true,
+     'Emisor oficial de las restricciones que republica `fadeeac`. Indice de noticias '
+     'filtrado por palabra + reglas y Sonnet con presupuesto en USD. Distinta de '
+     '`vialidad_buenos_aires`. Ver ingest/sources/dvba/FUENTE.md.')
 ON CONFLICT (clave) DO NOTHING;

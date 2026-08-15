@@ -449,7 +449,7 @@ sin ningún dato externo nuevo.
 | 3 | SHN — alturas horarias CSV + tablas de marea | Después | 10–14 h | Medio (sólo AMBA) | Etapa 3. Único camino para sudestada, pero HTML/ASP frágil, latin-1, y sin cobertura fuera del Río de la Plata. Revisar términos antes de republicar. |
 | 4a | **Chile MOP ArcGIS `Pasos_Fronterizos`** | **Sí** | 4–6 h | **Alto** | Etapa 1. La mejor API del lote: estándar ArcGIS, 31 pasos, estado de calzada, cadenas, clima, habilitación por tipo de vehículo. |
 | 4b | **AR `argentina.gob.ar/.../pasosinternacionales`** | **Sí** | 5–8 h | **Alto** | Etapa 1. 155 pasos + estado operativo con `demoras` y `ultima_actualizacion`. Endpoint no documentado → poner monitor de esquema. |
-| 4c | pasosfronterizos.gov.cl / Vialidad AR / Cancillería / DNM | **No** | — | Nulo | Descartar: sin API, o los hosts no resuelven. |
+| 4c | pasosfronterizos.gov.cl / Vialidad AR / Cancillería / DNM | **No** | — | Nulo | Descartar: sin API. **Corrección 2026-08-15**: el apex no resuelve pero `www.pasosfronterizos.gov.cl` sí (HTTP 200); su sección de alertas tiene un único post de nov-2023 que deriva a WhatsApp. La conclusión no cambia. |
 | 5 | Colas / playas de camiones en frontera | **No** | — | Alto si existiera | Etapa 4, y sólo como **estimación propia** derivada de la duración del cierre (§6.6). **No hay dato público.** |
 
 **Plan mínimo recomendado (Etapa 1, ~25–35 h):** conectores 1a + 1b + 4a + 4b. Con eso ya se

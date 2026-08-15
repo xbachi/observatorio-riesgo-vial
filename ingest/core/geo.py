@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -172,7 +173,14 @@ _RE_RUTA = re.compile(
     \b(
         ruta\s+nacional | ruta\s+provincial | autopista |
         rn | rp | au | ruta
-    )\s*[\-\.\s]*n?[°º]?\s*(\d{1,3})([a-z]?)\b
+    )
+    [\s\-\.]*
+    # "N", "N°", "N.º", "Nro", "N º": la abreviatura de "numero" puede venir con
+    # punto Y simbolo de ordinal. El patron viejo era `n?[°º]?` y por eso
+    # "RP N.º 2" no matcheaba (el punto quedaba en el medio) y caia al fallback,
+    # devolviendo "RPN.º2(AUTOVIA2)" en vez de "RP2".
+    (?: n (?: ro | º | ° )? [\s\.]* [°º]? [\s\.]* )?
+    (\d{1,3})([a-z]?)\b
     """
 )
 
@@ -188,10 +196,40 @@ _PREFIJOS = {
 }
 
 
+# Vias sin numero de ruta que cada fuente nombra distinto. Sin esta tabla el
+# fallback de `normalizar_ruta` devolvia strings diferentes para la misma via
+# ("AUTOPISTABS.AS.-LAPLATA" desde FADEEAC y "AUTOPISTABUENOSAIRES-LAPLATA"
+# desde DVBA) y el dedup nunca cruzaba las dos fuentes en la Autopista
+# Buenos Aires - La Plata. Las claves son el texto ya normalizado por
+# `_clave_alias` (minusculas, sin tildes, puntuacion -> espacio); el lookup es
+# exacto a proposito, para no matchear de mas.
+_ALIAS_RUTAS = {
+    "autopista bs as la plata": "AU BS.AS.-LA PLATA",
+    "autopista buenos aires la plata": "AU BS.AS.-LA PLATA",
+    "autopista la plata": "AU BS.AS.-LA PLATA",
+    # idempotencia: normalizar el valor ya canonico devuelve el mismo valor
+    "au bs as la plata": "AU BS.AS.-LA PLATA",
+    # La "Autovia 2" es la RP2: lo dicen las dos fuentes ("RP N.º 2 (Autovia 2)"
+    # en FADEEAC, "Ruta Provincial N º 2 (AUTOVIA 2)" en DVBA). Sin el alias,
+    # un texto que la nombra solo por el apodo no cruzaba con la RP2.
+    "autovia 2": "RP2",
+    "autovia dos": "RP2",
+}
+
+
+def _clave_alias(texto: str) -> str:
+    plano = unicodedata.normalize("NFKD", texto)
+    plano = "".join(c for c in plano if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^0-9a-zA-Z]+", " ", plano).split()).lower()
+
+
 def normalizar_ruta(texto: str | None) -> str | None:
     """'RN 9', 'Ruta Nacional 9', 'rn9' -> 'RN9'. Devuelve None si no matchea."""
     if not texto:
         return None
+    alias = _ALIAS_RUTAS.get(_clave_alias(texto))
+    if alias:
+        return alias
     m = _RE_RUTA.search(texto)
     if not m:
         limpio = re.sub(r"\s+", "", texto).upper()

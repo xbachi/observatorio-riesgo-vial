@@ -16,7 +16,13 @@ from datetime import datetime, timezone
 from typing import Iterable
 
 from core.geo import normalizar_ruta
-from core.modelos import ExtraidoPor, Observacion, Severidad, TipoEvento
+from core.modelos import (
+    ExtraidoPor,
+    NaturalezaVentana,
+    Observacion,
+    Severidad,
+    TipoEvento,
+)
 from core.runner import DocumentoCrudo, FuenteBase
 from core.texto import kms_en_texto, sentido_en_texto, sin_html
 
@@ -187,9 +193,16 @@ class FuenteRutasRA(FuenteBase):
             localidad=None,
             provincia=None,
             causa=observaciones or None,
+            # `last_edited_date` es cuando se edito la fila de la capa, o sea
+            # cuando se PUBLICO el parte: no dice cuando empezo el corte. Va a
+            # `publicado_en` y `ocurrido_desde` queda en None (nunca se infiere).
+            # `vigencia_desde` se mantiene por compatibilidad con el dashboard
+            # (deprecado, ver migracion 022).
             vigencia_desde=_fecha_epoch_ms(props.get("last_edited_date")),
             # La capa no dice hasta cuando: lo cierra `marcar_vencidos`.
             vigencia_hasta=None,
+            publicado_en=_fecha_epoch_ms(props.get("last_edited_date")),
+            naturaleza_ventana=NaturalezaVentana.DESCONOCIDA,
             severidad=severidad,
             extraido_por=ExtraidoPor.REGLA,
             confianza_extraccion=CONFIANZA,

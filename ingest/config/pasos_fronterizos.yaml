@@ -1,0 +1,77 @@
+# Normalizacion de nombres de pasos fronterizos.
+#
+# Las tres fuentes (pasos_ar, pasos_gna, pasos_cl) nombran distinto al mismo
+# paso: "Sistema Cristo Redentor" (AR), "Cristo Redentor" (GNA) y "Paso
+# Fronterizo Cristo Redentor" (CL, campo DESCRIPTION). Para que el dedup una
+# los tres reportes en un solo evento hay que llevarlos a una misma clave.
+#
+# El algoritmo esta en ingest/sources/pasos/comun.py y hace, en este orden:
+#   1. borra lo que este entre parentesis     "Hua Hum (Fluvial)" -> "Hua Hum"
+#   2. saca acentos y pasa a minusculas       "Samoré" -> "samore"
+#   3. parte por todo lo que no sea alfanumerico
+#   4. tira las palabras de `ignorar`
+#   5. une con "_"                            -> "cardenal_antonio_samore"
+#
+# Medido contra los datos reales del 2026-08-15, solo con el algoritmo ya
+# matchean 97/97 pasos de GNA y 57/57 del detalle argentino. De los 31 de Chile
+# matchean 18; los 8 que faltan y tienen contraparte argentina van en `alias`.
+
+# Palabras que no distinguen un paso de otro.
+ignorar:
+  - paso
+  - pasos
+  - fronterizo
+  - fronterizos
+  - internacional
+  - internacionales
+  - sistema
+  - complejo
+  - de
+  - del
+  - la
+  - el
+  - los
+  - las
+  - y
+  - ex
+
+# nombre ya normalizado (como lo escribe una fuente) -> id canonico.
+# Editable: si manana una fuente cambia como escribe un paso, se agrega aca y
+# no hay que tocar codigo.
+alias:
+  # Chile (MOP) escribe el nombre distinto que Argentina
+  aguas_negras: agua_negra
+  cardenal_samore: cardenal_antonio_samore
+  coyhaique_alto: coyhaique
+  don_guillermo: rio_don_guillermo
+  huahum: hua_hum
+  ingeniero_ibanez_pallavicini: ingeniero_pallavicini_ibanez
+  jeinemeni: jeinimeni
+  # El lado chileno del Cristo Redentor se llama "Los Libertadores".
+  # Hoy la capa del MOP lo publica como "Cristo Redentor", pero el alias queda
+  # puesto porque el nombre aparece asi en prensa y en la senalizacion chilena.
+  libertadores: cristo_redentor
+  # Variantes de escritura vistas en distintas fuentes
+  jeinimeny: jeinimeni
+  mamull_malal: mamuil_malal
+
+# Nombre para mostrar. Si un paso no esta aca se arma capitalizando el id
+# (agua_negra -> "Agua Negra"), que alcanza para casi todos.
+nombres:
+  cristo_redentor: Sistema Cristo Redentor
+  cardenal_antonio_samore: Cardenal Antonio Samoré
+  pino_hachado: Pino Hachado
+  hua_hum: Hua Hum
+  agua_negra: Agua Negra
+  ingeniero_pallavicini_ibanez: Ingeniero Pallavicini - Ibáñez
+  rio_don_guillermo: Río Don Guillermo
+  carirrine: Carirriñe
+  pichachen: Pichachén
+  futaleufu: Futaleufú
+  mamuil_malal: Mamuil Malal
+
+# Pasos de Chile con paises limitrofes que no son Argentina (Bolivia, Peru):
+# no tienen contraparte argentina y por eso NO llevan alias. Se listan para que
+# quede claro que la falta de match es correcta y no un bug.
+#   colchane, concordia, hito_cajon, ollague, tambo_quemado, visviri
+# Ojo: la "Concordia" chilena NO es la argentina "Concordia - Salto" (Uruguay).

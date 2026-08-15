@@ -183,19 +183,61 @@ def cmd_stats(args) -> int:
             )
             _tabla("eventos por corredor", cur.fetchall())
 
+            # -----------------------------------------------------------------
+            # METRICA DE ANTICIPACION — la metrica del proyecto.
+            #
+            # Que mide: cuantas horas ANTES de que empiece el fenomeno nos
+            # enteramos. Formula: `ocurrido_desde - primera_vez_visto`.
+            #
+            # Universo: SOLO observaciones cuya `naturaleza_ventana` es
+            # `anunciada` o `pronosticada`, es decir las unicas donde la fuente
+            # dice cuando VA A pasar algo que todavia no paso. Se excluye a
+            # proposito:
+            #   - `observada` (TomTom): el fenomeno ya esta pasando cuando lo
+            #     vemos; medir "anticipacion" ahi da negativo por definicion.
+            #   - `desconocida` (Vialidad Nacional, Cordoba, rutas.ar, GNA): esas
+            #     fuentes solo publican la fecha del parte, que va a
+            #     `publicado_en`. Restar eso a `primera_vez_visto` mide el LAG DE
+            #     PUBLICACION, no anticipacion. Mezclarlo con lo anterior era lo
+            #     que hacia esta metrica antes de la migracion 022 y por eso
+            #     daba numeros sin sentido.
+            #
+            # El filtro va a nivel OBSERVACION (no `events.naturaleza_ventana`)
+            # porque un evento sostenido por varias fuentes consolida la
+            # naturaleza mas fuerte: si TomTom (`observada`) se suma a una
+            # alerta del SMN (`pronosticada`), el evento queda `observada` y se
+            # perderia la anticipacion que si aporto el SMN.
+            #
+            # `anticipados` cuenta los que efectivamente ganamos tiempo
+            # (`ocurrido_desde > primera_vez_visto`); `con_ventana_futura`
+            # es el universo evaluado, para poder leer el porcentaje.
             cur.execute(
                 """
-                SELECT count(*) AS anticipados,
-                       round(avg(EXTRACT(EPOCH FROM (vigencia_desde - primera_vez_visto)) / 3600)::numeric, 2)
-                           AS horas_ventaja_prom
-                  FROM events
-                 WHERE primera_vez_visto >= %s
-                   AND vigencia_desde IS NOT NULL
-                   AND primera_vez_visto < vigencia_desde
+                WITH candidatos AS (
+                    SELECT e.id,
+                           e.primera_vez_visto,
+                           min(o.ocurrido_desde) AS ocurrido_desde
+                      FROM events e
+                      JOIN observations o ON o.event_id = e.id
+                     WHERE e.primera_vez_visto >= %s
+                       AND o.ocurrido_desde IS NOT NULL
+                       AND o.naturaleza_ventana IN ('anunciada', 'pronosticada')
+                     GROUP BY e.id, e.primera_vez_visto
+                )
+                SELECT count(*) FILTER (
+                           WHERE ocurrido_desde > primera_vez_visto
+                       ) AS anticipados,
+                       count(*) AS evaluados,
+                       round(avg(
+                           EXTRACT(EPOCH FROM (ocurrido_desde - primera_vez_visto)) / 3600
+                       ) FILTER (
+                           WHERE ocurrido_desde > primera_vez_visto
+                       )::numeric, 2) AS horas_ventaja_prom
+                  FROM candidatos
                 """,
                 (desde,),
             )
-            _tabla("eventos anticipados", cur.fetchall())
+            _tabla("eventos anticipados (ocurrido_desde − primera_vez_visto)", cur.fetchall())
 
             cur.execute(
                 """
@@ -339,6 +381,37 @@ def cmd_mojones_cargar(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------
+# puentes
+# --------------------------------------------------------------------------
+
+
+def cmd_puentes_cargar(args) -> int:
+    """Carga el listado de puentes limitados de la DNV (dato estructural)."""
+    from sources.vialidad_nacional.puentes import ErrorPuentes, cargar_puentes
+
+    try:
+        resultado = cargar_puentes(forzar=args.forzar, url=args.url)
+    except ErrorPuentes as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if resultado["estado"] == "ya_cargada":
+        print(
+            f"puentes_limitados ya tiene {resultado['existentes']} filas: no hago nada. "
+            "Usá --forzar para volver a descargar (es idempotente, no duplica)."
+        )
+        return 0
+    print(
+        f"puentes: filas={resultado['filas']} validas={resultado['validas']} "
+        f"descartadas={resultado['descartadas']} insertadas={resultado['insertadas']} "
+        f"con_geometria={resultado['con_geometria']} total={resultado['total']} "
+        f"total_con_geometria={resultado['total_con_geometria']}"
+    )
+    print(f"pdf: {resultado['url']}")
+    return 0
+
+
 def cmd_sources_activar(args) -> int:
     return _cambiar_activa(args.clave, True)
 
@@ -398,6 +471,18 @@ def construir_parser() -> argparse.ArgumentParser:
         help="recargar aunque la tabla ya tenga datos (no duplica)",
     )
     p_moj_car.set_defaults(func=cmd_mojones_cargar)
+
+    p_pue = sub.add_parser("puentes", help="puentes limitados de la red nacional (dato estático)")
+    sub_pue = p_pue.add_subparsers(dest="sub", required=True)
+    p_pue_car = sub_pue.add_parser("cargar", help="descargar el PDF de puentes limitados")
+    p_pue_car.add_argument(
+        "--forzar", action="store_true",
+        help="recargar aunque la tabla ya tenga datos (no duplica)",
+    )
+    p_pue_car.add_argument(
+        "--url", help="URL del PDF (por defecto se descubre desde la página de la DNV)",
+    )
+    p_pue_car.set_defaults(func=cmd_puentes_cargar)
 
     p_sin = sub.add_parser("siname", help="portal SINAME (acceso autenticado)")
     sub_sin = p_sin.add_subparsers(dest="sub", required=True)
