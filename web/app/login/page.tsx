@@ -1,0 +1,70 @@
+import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { COOKIE_AUTH, hashear, obtenerPassword } from "@/lib/auth";
+
+export const dynamic = "force-dynamic";
+
+export default async function PaginaLogin({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const volverCrudo = params.volver;
+  const volver =
+    (Array.isArray(volverCrudo) ? volverCrudo[0] : volverCrudo) ?? "/";
+  const destino = volver.startsWith("/") ? volver : "/";
+  const huboError = params.error === "1";
+
+  async function ingresar(datos: FormData) {
+    "use server";
+    const password = obtenerPassword();
+    const ingresada = String(datos.get("password") ?? "");
+    const a = String(datos.get("volver") ?? "/");
+    const rutaDestino = a.startsWith("/") ? a : "/";
+
+    if (!password) redirect(rutaDestino);
+
+    if (ingresada !== password) {
+      redirect(`/login?error=1&volver=${encodeURIComponent(rutaDestino)}`);
+    }
+
+    const almacen = await cookies();
+    almacen.set(COOKIE_AUTH, await hashear(password), {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 30,
+    });
+    redirect(rutaDestino);
+  }
+
+  return (
+    <div className="mx-auto mt-24 max-w-sm rounded-md border border-neutral-200 bg-white p-5">
+      <h1 className="text-base font-semibold tracking-tight">
+        Observatorio de Riesgo Vial
+      </h1>
+      <p className="mt-1 text-xs text-neutral-500">
+        Ingresá la contraseña del dashboard.
+      </p>
+      <form action={ingresar} className="mt-4 space-y-3">
+        <input type="hidden" name="volver" value={destino} />
+        <Input
+          type="password"
+          name="password"
+          placeholder="Contraseña"
+          autoFocus
+          required
+        />
+        {huboError ? (
+          <p className="text-xs text-red-600">Contraseña incorrecta.</p>
+        ) : null}
+        <button type="submit" className={buttonVariants({ className: "w-full" })}>
+          Ingresar
+        </button>
+      </form>
+    </div>
+  );
+}
