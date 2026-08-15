@@ -1,0 +1,43 @@
+# CLAUDE.md — Observatorio de Riesgo Vial Argentina (MVP)
+
+## Qué es
+Observatorio **interno** que ingiere fuentes sobre el estado de rutas en 3 corredores (`c1` Rosario–Córdoba RN9; `c2` Rosario–Bahía Blanca RN33/RN35; `c3` Accesos AMBA), las normaliza y las muestra en un dashboard. Objetivo: ver qué devuelve cada fuente, con qué calidad, latencia, errores y costo, y medir cuántos eventos se **anticipan** (`primera_vez_visto < vigencia_desde`).
+
+**Fuera de alcance (no dejar preparado):** riesgo/scoring, viajes/camiones/flotas/clientes, multi-tenant, app chofer, push/WhatsApp, GPS/TMS, facturación, E2E/CI.
+
+## Stack
+- `ingest/` Python 3.12 con `uv`. `httpx`, `selectolax`/`bs4`, `pdfplumber`, `feedparser`, `shapely`, `pydantic` v2, `psycopg` (SQL directo, **sin ORM**), `anthropic`, `APScheduler`, `pyyaml`, `python-dotenv`. CLI con `argparse`.
+- `web/` Next.js 15 App Router + TS + Tailwind 4 + shadcn/ui + MapLibre GL (tiles OSM). Lee Postgres directo con `postgres` (postgres.js) desde Server Components/Actions vía `web/lib/db.ts` (reemplazable por `supabase-js` al migrar a Supabase). Sin librería de gráficos: SVG a mano.
+- DB: Postgres 14 + PostGIS local (brew). Migraciones SQL puras en `db/migrations/NNN_*.sql`, aplicadas por `uv run cli.py db migrate` (tabla `schema_migrations`). Portables a Supabase.
+- LLM: `claude-haiku-4-5` para clasificar, `claude-sonnet-4-6` para extraer. Prompts en `ingest/prompts/*.md`. Precios en `ingest/config/precios_llm.yaml`.
+- Sin Docker, sin Redis/Celery, sin API intermedia. **Preguntar antes de agregar dependencias.**
+
+## Modelo de datos (resumen)
+`sources` → `ingestion_runs` (una fila por corrida, nunca borrar) → `raw_documents` (crudo, `contenido_hash` único, nunca borrar/modificar) → `observations` (lo que UNA fuente dice de UN hecho) → `events` (hecho consolidado; `estado` activo|vencido|desmentido|dudoso, nunca se borra).
+Auxiliares: `corredores` (bboxes + traza), `api_call_counters` (tope TomTom), `extraction_failures` (JSON LLM inválido), `weather_samples` (clima, no son eventos), `schema_migrations`.
+Enums Postgres: `tipo_evento`, `severidad`, `sentido`, `estado_evento`, `estado_run`, `tipo_fuente`, `extraido_por`, `veredicto_humano`, `categoria_confianza`.
+Todo `timestamptz`; TZ de negocio `America/Argentina/Buenos_Aires`. `geom` es `geography`.
+
+## Reglas de negocio
+- Dedup (`core/dedup.py`): misma `ruta` + solape km ±15 + solape de vigencia ⇒ mismo evento.
+- Confianza (`core/confianza.py`, pesos en `config/confianza.yaml`): base por categoría de fuente (oficial 0.7, tomtom 0.6, medio 0.4, gremial 0.5); +0.15 por fuente independiente extra (tope 0.95); −0.2 si >24 h sin actualizar; −0.3 si otra fuente contradice.
+- Vencimiento: `vigencia_hasta` pasada, o sin fin y >6 h sin reporte ⇒ `vencido`.
+- LLM: JSON estricto validado con Pydantic; 1 reintento y luego `extraction_failures`. Campos ausentes ⇒ `null`. **Nunca inferir km ni horarios.**
+- `--dry-run`: corre el pipeline, imprime, no escribe en DB, no llama a Sonnet.
+- TomTom: por bbox de corredor, cada 60 min 05–21 ART, contador mensual persistido con tope (`TOMTOM_TOPE_MENSUAL`, default 2300) que desactiva la fuente.
+
+## Convenciones
+- Todo en castellano (tablas, campos, variables, comentarios, UI). Inglés solo donde es idiomático del lenguaje.
+- Commits chicos, mensajes en castellano.
+- Tests solo en `core/confianza.py`, `core/dedup.py`, `core/geo.py` (`uv run pytest`).
+- Config editable en `ingest/config/*.yaml`; secretos en `.env` (raíz).
+- Cada fuente nueva: `sources/<fuente>/FUENTE.md` antes del scraper.
+
+## Comandos
+```bash
+cd ingest && uv run cli.py db migrate
+uv run cli.py run --source tomtom --corredor c1 [--dry-run]
+uv run cli.py run --all | reprocess --raw-document <id> | stats --desde YYYY-MM-DD | sources list
+uv run scheduler.py
+cd web && pnpm dev
+```
