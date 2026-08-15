@@ -171,7 +171,7 @@ def consolidar_observacion(cur, obs_id: int) -> int:
         cur.execute(
             """
             INSERT INTO events (tipo, ruta, primera_vez_visto, ultima_actualizacion)
-            VALUES (%s, %s, now(), now())
+            VALUES (%s::tipo_evento, %s, now(), now())
             RETURNING id
             """,
             (obs["tipo"], normalizar_ruta(obs.get("ruta"))),
@@ -219,19 +219,19 @@ def recalcular_evento(cur, event_id: int) -> None:
     cur.execute(
         """
         UPDATE events SET
-            tipo = %s,
+            tipo = %s::tipo_evento,
             ruta = %s,
             jurisdiccion = COALESCE(%s, jurisdiccion),
             km_desde = %s,
             km_hasta = %s,
-            sentido = COALESCE(%s, sentido),
+            sentido = COALESCE(%s::sentido, sentido),
             localidad = COALESCE(%s, localidad),
             provincia = COALESCE(%s, provincia),
             causa = COALESCE(%s, causa),
             resumen = %s,
             vigencia_desde = %s,
             vigencia_hasta = %s,
-            severidad = COALESCE(%s, severidad),
+            severidad = COALESCE(%s::severidad, severidad),
             confianza = %s,
             cantidad_fuentes = %s,
             corredores = %s,

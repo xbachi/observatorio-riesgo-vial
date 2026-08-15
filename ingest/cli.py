@@ -65,8 +65,8 @@ def cmd_corredores_sync(_args) -> int:
                     """
                     INSERT INTO corredores (id, nombre, rutas, bboxes, traza, activo)
                     VALUES (%s, %s, %s, %s,
-                            CASE WHEN %s IS NULL THEN NULL
-                                 ELSE ST_GeogFromText('SRID=4326;' || %s) END,
+                            CASE WHEN %s::text IS NULL THEN NULL
+                                 ELSE ST_GeogFromText('SRID=4326;' || %s::text) END,
                             %s)
                     ON CONFLICT (id) DO UPDATE SET
                         nombre = EXCLUDED.nombre,

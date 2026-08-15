@@ -90,10 +90,10 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             descripcion_original, vigencia_desde, vigencia_hasta, severidad,
             extraido_por, modelo_llm, confianza_extraccion, geom, id_externo
         ) VALUES (
-            %s, %s, %s, %s, %s,
-            %s, %s, COALESCE(%s, 'desconocido'), %s, %s, %s,
-            %s, %s, %s, %s,
-            COALESCE(%s, 'regla'), %s, %s,
+            %s, %s, %s::tipo_evento, %s, %s,
+            %s, %s, COALESCE(%s::sentido, 'desconocido'), %s, %s, %s,
+            %s, %s, %s, %s::severidad,
+            COALESCE(%s::extraido_por, 'regla'), %s, %s,
             CASE WHEN %s IS NULL OR %s IS NULL THEN NULL
                  ELSE ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography END,
             %s
