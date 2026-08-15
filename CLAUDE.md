@@ -23,8 +23,8 @@ Todo `timestamptz`; TZ de negocio `America/Argentina/Buenos_Aires`. `geom` es `g
 - Confianza (`core/confianza.py`, pesos en `config/confianza.yaml`): base por categoría de fuente (oficial 0.7, tomtom 0.6, medio 0.4, gremial 0.5); +0.15 por fuente independiente extra (tope 0.95); −0.2 si >24 h sin actualizar; −0.3 si otra fuente contradice.
 - Vencimiento: `vigencia_hasta` pasada, o sin fin y >6 h sin reporte ⇒ `vencido`.
 - LLM: JSON estricto validado con Pydantic; 1 reintento y luego `extraction_failures`. Campos ausentes ⇒ `null`. **Nunca inferir km ni horarios.**
-- `--dry-run`: corre el pipeline, imprime, no escribe en DB, no llama a Sonnet.
-- TomTom: por bbox de corredor, cada 60 min 05–21 ART, contador mensual persistido con tope (`TOMTOM_TOPE_MENSUAL`, default 2300) que desactiva la fuente.
+- `--dry-run`: corre el pipeline, imprime, no escribe en DB, no llama a Sonnet. Única excepción: el contador mensual de TomTom sí se persiste, porque la llamada a la API se hace igual y consume cuota (ver `sources/tomtom/MAPEO.md`).
+- TomTom: por `tomtom_bboxes` de corredor (12 cajas de ≤9.500 km²), cada 180 min 05–21 ART ⇒ 2.160 llamadas/mes; contador mensual persistido con tope (`TOMTOM_TOPE_MENSUAL`, default 2300) que desactiva la fuente. Mapeo y presupuesto en `sources/tomtom/MAPEO.md`.
 
 ## Convenciones
 - Todo en castellano (tablas, campos, variables, comentarios, UI). Inglés solo donde es idiomático del lenguaje.

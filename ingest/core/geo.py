@@ -19,6 +19,9 @@ RADIO_TIERRA_KM = 6371.0088
 DIR_CONFIG = Path(__file__).resolve().parents[1] / "config"
 RUTA_CORREDORES = DIR_CONFIG / "corredores.yaml"
 
+# La API de TomTom rechaza bboxes de mas de 10.000 km2 (ver sources/tomtom/MAPEO.md).
+AREA_MAX_BBOX_TOMTOM_KM2 = 10_000.0
+
 
 @dataclass(frozen=True)
 class Corredor:
@@ -26,9 +29,19 @@ class Corredor:
     nombre: str
     rutas: tuple[str, ...] = ()
     bboxes: tuple[dict, ...] = ()
+    # cajas chicas (<= 10.000 km2) pegadas a la traza, para consultar TomTom
+    tomtom_bboxes: tuple[dict, ...] = ()
     # lista de lineas; cada linea es una lista de (lon, lat)
     traza: tuple[tuple[tuple[float, float], ...], ...] = ()
     activo: bool = True
+
+
+def area_bbox_km2(bbox: dict) -> float:
+    """Area aproximada del bbox en km2 (alto x ancho medido con haversine)."""
+    lat_media = (bbox["lat_min"] + bbox["lat_max"]) / 2
+    alto = haversine_km(bbox["lat_min"], bbox["lon_min"], bbox["lat_max"], bbox["lon_min"])
+    ancho = haversine_km(lat_media, bbox["lon_min"], lat_media, bbox["lon_max"])
+    return alto * ancho
 
 
 def cargar_corredores(ruta: Path | str | None = None) -> list[Corredor]:
@@ -41,12 +54,22 @@ def cargar_corredores(ruta: Path | str | None = None) -> list[Corredor]:
             tuple((float(p[0]), float(p[1])) for p in linea)
             for linea in item.get("traza", [])
         )
+        cajas_tomtom = tuple(item.get("tomtom_bboxes", []))
+        for idx, caja in enumerate(cajas_tomtom):
+            area = area_bbox_km2(caja)
+            if area > AREA_MAX_BBOX_TOMTOM_KM2:
+                raise ValueError(
+                    f"corredor {item['id']}: tomtom_bboxes[{idx}] mide {area:.0f} km2 "
+                    f"y TomTom rechaza mas de {AREA_MAX_BBOX_TOMTOM_KM2:.0f} km2. "
+                    "Partila en cajas mas chicas en config/corredores.yaml."
+                )
         corredores.append(
             Corredor(
                 id=item["id"],
                 nombre=item.get("nombre", item["id"]),
                 rutas=tuple(item.get("rutas", [])),
                 bboxes=tuple(item.get("bboxes", [])),
+                tomtom_bboxes=cajas_tomtom,
                 traza=lineas,
                 activo=bool(item.get("activo", True)),
             )

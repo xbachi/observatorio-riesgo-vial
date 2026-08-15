@@ -219,7 +219,11 @@ def cmd_stats(args) -> int:
 
 
 def cmd_sources_list(_args) -> int:
+    from sources.tomtom.contador import CLAVE_FUENTE as CLAVE_TOMTOM
+    from sources.tomtom.contador import periodo_actual, tope_mensual
+
     implementadas = set(fuentes_implementadas())
+    periodo = periodo_actual()
     con = obtener_conexion()
     try:
         with con.cursor() as cur:
@@ -232,16 +236,30 @@ def cmd_sources_list(_args) -> int:
                 """
             )
             filas = cur.fetchall()
+            cur.execute(
+                "SELECT source_clave, llamadas, tope FROM api_call_counters WHERE periodo = %s",
+                (periodo,),
+            )
+            contadores = {c["source_clave"]: c for c in cur.fetchall()}
     finally:
         con.close()
 
-    print(f"{'clave':<24}{'tipo':<10}{'categoria':<12}{'min':>5}  {'activa':<7}{'impl':<6}corredores")
-    print("-" * 96)
+    # La columna del contador solo tiene sentido para las fuentes con tope.
+    if CLAVE_TOMTOM not in contadores:
+        contadores[CLAVE_TOMTOM] = {"llamadas": 0, "tope": tope_mensual()}
+
+    print(
+        f"{'clave':<24}{'tipo':<10}{'categoria':<12}{'min':>5}  {'activa':<7}{'impl':<6}"
+        f"{f'llamadas {periodo}':<18}corredores"
+    )
+    print("-" * 114)
     for f in filas:
+        cont = contadores.get(f["clave"])
+        uso = f"{cont['llamadas']}/{cont['tope'] or tope_mensual()}" if cont else "-"
         print(
             f"{f['clave']:<24}{f['tipo']:<10}{f['categoria']:<12}"
             f"{f['frecuencia_minutos']:>5}  {'sí' if f['activa'] else 'no':<7}"
-            f"{'sí' if f['clave'] in implementadas else 'no':<6}"
+            f"{'sí' if f['clave'] in implementadas else 'no':<6}{uso:<18}"
             f"{','.join(f['corredores'])}"
         )
     return 0

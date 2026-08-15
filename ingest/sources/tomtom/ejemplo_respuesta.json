@@ -1,0 +1,100 @@
+{
+  "incidents": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-61.3952, -32.8161]
+      },
+      "properties": {
+        "id": "e6a5b1c0-3f2d-4a91-9c77-1f0b2d3e4a55",
+        "iconCategory": 1,
+        "magnitudeOfDelay": 3,
+        "events": [
+          {
+            "description": "Accidente con vehículos detenidos",
+            "code": 108,
+            "iconCategory": 1
+          }
+        ],
+        "startTime": "2026-08-15T11:42:00Z",
+        "endTime": "2026-08-15T14:00:00Z",
+        "from": "Cañada de Gómez",
+        "to": "Carcarañá",
+        "length": 1850.0,
+        "delay": 720,
+        "roadNumbers": ["RN9"],
+        "probabilityOfOccurrence": "certain",
+        "lastReportTime": "2026-08-15T12:05:00Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-62.7121, -34.2668],
+          [-62.6903, -34.2201],
+          [-62.6688, -34.1740]
+        ]
+      },
+      "properties": {
+        "id": "b1d84f27-77aa-4d1e-8b3c-90ee5c1a2f10",
+        "iconCategory": 9,
+        "magnitudeOfDelay": 2,
+        "events": [
+          {
+            "description": "Obras en la calzada",
+            "code": 701,
+            "iconCategory": 9
+          },
+          {
+            "description": "Carril cerrado",
+            "code": 401,
+            "iconCategory": 7
+          }
+        ],
+        "startTime": "2026-08-12T09:00:00Z",
+        "endTime": "2026-09-30T22:00:00Z",
+        "from": "Rufino",
+        "to": "General Villegas",
+        "length": 11200.0,
+        "delay": 300,
+        "roadNumbers": ["RN33"],
+        "probabilityOfOccurrence": "probable",
+        "lastReportTime": "2026-08-15T08:30:00Z"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-58.9591, -34.1632],
+          [-59.0290, -34.0981]
+        ]
+      },
+      "properties": {
+        "id": "3c9f0e55-1a24-4f8b-a0d6-77b1c4e93d02",
+        "iconCategory": 8,
+        "magnitudeOfDelay": 4,
+        "events": [
+          {
+            "description": "Ruta cerrada por anegamiento de la calzada",
+            "code": 401,
+            "iconCategory": 8
+          }
+        ],
+        "startTime": "2026-08-15T05:15:00Z",
+        "endTime": null,
+        "from": "Campana",
+        "to": "Zárate",
+        "length": 4300.0,
+        "delay": null,
+        "roadNumbers": ["RN9"],
+        "probabilityOfOccurrence": "risk_of",
+        "lastReportTime": "2026-08-15T11:50:00Z"
+      }
+    }
+  ]
+}

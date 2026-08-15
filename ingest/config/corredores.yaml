@@ -11,6 +11,12 @@ corredores:
     rutas: [RN9]
     bboxes:
       - {lat_min: -33.30, lat_max: -31.20, lon_min: -64.50, lon_max: -60.40}
+    # Cajas para TomTom (<= 9.500 km2 c/u). Generadas recorriendo la traza con
+    # margen +-0.08 deg (~9 km) y cortando cuando la caja llegaba al tope.
+    tomtom_bboxes:
+      - {lat_min: -32.240, lat_max: -31.337, lon_min: -64.263, lon_max: -63.383}  # 8351 km2
+      - {lat_min: -32.733, lat_max: -32.081, lon_min: -63.543, lon_max: -62.376}  # 7943 km2
+      - {lat_min: -33.027, lat_max: -32.573, lon_min: -62.536, lon_max: -60.559}  # 9328 km2
     traza:
       # Rosario - Canada de Gomez - Marcos Juarez - Bell Ville - Villa Maria - Oncativo - Cordoba
       - [[-60.639, -32.947]
@@ -28,6 +34,16 @@ corredores:
     bboxes:
       - {lat_min: -39.00, lat_max: -32.70, lon_min: -63.30, lon_max: -60.40}
       - {lat_min: -39.00, lat_max: -37.10, lon_min: -64.90, lon_max: -62.00}
+    tomtom_bboxes:
+      # RN33: Rosario -> Bahia Blanca
+      - {lat_min: -33.599, lat_max: -32.867, lon_min: -61.660, lon_max: -60.559}  # 8335 km2
+      - {lat_min: -34.217, lat_max: -33.439, lon_min: -62.606, lon_max: -61.500}  # 8838 km2
+      - {lat_min: -35.488, lat_max: -34.057, lon_min: -63.092, lon_max: -62.446}  # 9389 km2
+      - {lat_min: -37.051, lat_max: -35.328, lon_min: -62.981, lon_max: -62.456}  # 9027 km2
+      - {lat_min: -38.798, lat_max: -36.891, lon_min: -62.616, lon_max: -62.189}  # 7951 km2
+      # RN35: General Acha -> Bahia Blanca
+      - {lat_min: -38.021, lat_max: -37.300, lon_min: -64.689, lon_max: -63.491}  # 8455 km2
+      - {lat_min: -38.608, lat_max: -37.861, lon_min: -63.651, lon_max: -62.437}  # 8807 km2
     traza:
       # RN33 completa: Rosario - Casilda - Firmat - Venado Tuerto - Rufino -
       # General Villegas - Trenque Lauquen - Pigue - Bahia Blanca
@@ -53,6 +69,10 @@ corredores:
     bboxes:
       # Accesos: primeros ~100 km desde CABA (las trazas siguen mas lejos solo para el mapa)
       - {lat_min: -35.00, lat_max: -34.00, lon_min: -59.50, lon_max: -58.20}
+    # Las trazas siguen mas lejos, pero para TomTom solo pedimos los accesos.
+    tomtom_bboxes:
+      - {lat_min: -34.704, lat_max: -34.000, lon_min: -59.500, lon_max: -58.282}  # 8753 km2
+      - {lat_min: -35.000, lat_max: -34.470, lon_min: -59.500, lon_max: -58.282}  # 6559 km2
     traza:
       # RN9 / Panamericana: CABA - Campana - Zarate - San Nicolas - Rosario
       - [[-58.382, -34.604]

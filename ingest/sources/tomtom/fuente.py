@@ -1,0 +1,182 @@
+"""Fuente TomTom: incidentes de transito por bbox de corredor.
+
+Ver MAPEO.md para la tabla de mapeo, el presupuesto de llamadas y las
+decisiones tomadas.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime
+from typing import Iterable
+from zoneinfo import ZoneInfo
+
+from core.geo import cargar_corredores, normalizar_ruta
+from core.modelos import ExtraidoPor, Observacion, Sentido, TipoEvento
+from core.runner import DocumentoCrudo, FuenteBase
+
+from .cliente import leer_api_key, pedir_incidentes
+from .contador import reservar_llamada_persistida
+from .mapeo import causa_por_icono, mapear_confianza, mapear_severidad, mapear_tipo
+
+log = logging.getLogger(__name__)
+
+TZ_ART = ZoneInfo("America/Argentina/Buenos_Aires")
+# Ventana horaria de negocio: 05:00 inclusive - 21:00 exclusive, hora ART.
+VENTANA_HORARIA = (5, 21)
+
+
+def dentro_de_ventana(ahora: datetime | None = None) -> bool:
+    momento = ahora or datetime.now(TZ_ART)
+    return VENTANA_HORARIA[0] <= momento.hour < VENTANA_HORARIA[1]
+
+
+def _fecha(valor: str | None) -> datetime | None:
+    if not valor:
+        return None
+    try:
+        return datetime.fromisoformat(str(valor).replace("Z", "+00:00"))
+    except ValueError:
+        log.warning("TomTom devolvio una fecha ilegible: %r", valor)
+        return None
+
+
+def _texto(valor) -> str | None:
+    if valor is None:
+        return None
+    limpio = " ".join(str(valor).split()).strip()
+    return limpio or None
+
+
+class FuenteTomTom(FuenteBase):
+    """Un `DocumentoCrudo` por bbox consultado; una `Observacion` por incidente."""
+
+    clave = "tomtom"
+
+    def __init__(self, respetar_ventana: bool = False):
+        # El scheduler pasa True (respeta 05-21 ART); el CLI pasa False para
+        # poder probar la fuente a mano a cualquier hora.
+        self.respetar_ventana = respetar_ventana
+
+    # ---------------------------------------------------------------- descarga
+
+    def _corredores(self, corredor: str | None):
+        corredores = [c for c in cargar_corredores() if c.activo]
+        if corredor:
+            elegidos = [c for c in corredores if c.id == corredor]
+            if not elegidos:
+                raise ValueError(f"corredor desconocido o inactivo: {corredor}")
+            return elegidos
+        return corredores
+
+    def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
+        if self.respetar_ventana and not dentro_de_ventana():
+            log.info(
+                "tomtom fuera de la ventana %02d-%02d ART: no se consulta la API",
+                *VENTANA_HORARIA,
+            )
+            return
+
+        # Se valida antes de reservar: un error de configuracion no debe
+        # consumir llamadas del tope mensual.
+        api_key = leer_api_key()
+
+        for c in self._corredores(corredor):
+            if not c.tomtom_bboxes:
+                log.warning("corredor %s no tiene tomtom_bboxes en corredores.yaml", c.id)
+                continue
+            for bbox in c.tomtom_bboxes:
+                if not reservar_llamada_persistida():
+                    log.warning(
+                        "tope mensual de TomTom alcanzado: corto la descarga en %s", c.id
+                    )
+                    return
+                crudo, url = pedir_incidentes(bbox, api_key)
+                try:
+                    cantidad = len(json.loads(crudo).get("incidents") or [])
+                except (json.JSONDecodeError, AttributeError):
+                    cantidad = 0
+                log.info("tomtom %s bbox=%s -> %d incidentes", c.id, bbox, cantidad)
+                yield DocumentoCrudo(
+                    url=url,
+                    contenido_texto=crudo,
+                    content_type="application/json",
+                    metadatos={
+                        "corredor": c.id,
+                        "bbox": bbox,
+                        "cantidad_incidentes": cantidad,
+                    },
+                )
+
+    # -------------------------------------------------------------- extraccion
+
+    def extraer(self, doc: DocumentoCrudo) -> list[Observacion]:
+        if not doc.contenido_texto:
+            return []
+        datos = json.loads(doc.contenido_texto)
+        return [
+            obs
+            for incidente in (datos.get("incidents") or [])
+            if (obs := self._observacion(incidente)) is not None
+        ]
+
+    def _observacion(self, incidente: dict) -> Observacion | None:
+        props = incidente.get("properties") or {}
+        eventos = [e for e in (props.get("events") or []) if isinstance(e, dict)]
+        descripciones = [d for d in (_texto(e.get("description")) for e in eventos) if d]
+
+        desde, hasta = _texto(props.get("from")), _texto(props.get("to"))
+        tramo = " -> ".join(p for p in (desde, hasta) if p)
+        partes = descripciones + ([tramo] if tramo else [])
+        descripcion = " | ".join(partes) or "Incidente TomTom sin descripcion"
+
+        icono = props.get("iconCategory")
+        tipo = mapear_tipo(icono, descripcion)
+        causa_fija = causa_por_icono(icono) if tipo == TipoEvento.OTRO else None
+
+        rutas = [r for r in (_texto(r) for r in (props.get("roadNumbers") or [])) if r]
+        ruta = normalizar_ruta(rutas[0]) if rutas else None
+
+        lat, lon, geom_wkt = self._geometria(incidente.get("geometry"))
+
+        return Observacion(
+            tipo=tipo,
+            descripcion_original=descripcion,
+            ruta=ruta,
+            jurisdiccion="nacional" if ruta and ruta.startswith("RN") else None,
+            # TomTom no informa kilometro de ruta y no se infiere (ver CLAUDE.md).
+            km_desde=None,
+            km_hasta=None,
+            sentido=Sentido.DESCONOCIDO,
+            localidad=desde,
+            provincia=None,
+            causa=causa_fija or (descripciones[0] if descripciones else None),
+            vigencia_desde=_fecha(props.get("startTime")),
+            vigencia_hasta=_fecha(props.get("endTime")),
+            severidad=mapear_severidad(props.get("magnitudeOfDelay"), tipo),
+            extraido_por=ExtraidoPor.REGLA,
+            confianza_extraccion=mapear_confianza(props.get("probabilityOfOccurrence")),
+            id_externo=_texto(props.get("id")),
+            lat=lat,
+            lon=lon,
+            geom_wkt=geom_wkt,
+        )
+
+    @staticmethod
+    def _geometria(geometry: dict | None) -> tuple[float | None, float | None, str | None]:
+        """GeoJSON de TomTom -> (lat, lon, wkt). Point da punto; el resto, WKT."""
+        if not geometry or not geometry.get("coordinates"):
+            return None, None, None
+        from shapely.geometry import shape
+
+        try:
+            forma = shape(geometry)
+        except Exception:
+            log.warning("geometria TomTom ilegible: %r", geometry)
+            return None, None, None
+        if forma.is_empty:
+            return None, None, None
+        if forma.geom_type == "Point":
+            return forma.y, forma.x, None
+        return None, None, forma.wkt

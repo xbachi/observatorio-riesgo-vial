@@ -1,0 +1,169 @@
+# TomTom Traffic Incident Details v5 — mapeo y presupuesto
+
+Fuente `tomtom` (`categoria_confianza = tomtom`, base 0.6 en `config/confianza.yaml`).
+
+## Consulta
+
+```
+GET https://api.tomtom.com/traffic/services/5/incidentDetails
+    ?key=<TOMTOM_API_KEY>
+    &bbox=minLon,minLat,maxLon,maxLat
+    &fields={incidents{type,geometry{type,coordinates},properties{id,iconCategory,
+             magnitudeOfDelay,events{description,code,iconCategory},startTime,endTime,
+             from,to,length,delay,roadNumbers,probabilityOfOccurrence,lastReportTime}}}
+    &language=es-ES
+    &timeValidityFilter=present,future
+```
+
+- `httpx`, timeout 30 s, **1 reintento** solo ante 5xx o timeout.
+- Los 4xx no se reintentan y levantan `ErrorTomTom` con mensaje explícito
+  (403 = key inválida/deshabilitada o cuota agotada; 400 = parámetros, típicamente
+  un bbox de más de 10.000 km²).
+- La `url` que se guarda en `raw_documents` es la misma consulta **sin la key**.
+- Un `raw_document` por bbox, con el JSON tal cual (`content_type: application/json`).
+  El hash del crudo se calcula sobre el contenido, no sobre los metadatos: si un
+  bbox devuelve exactamente lo mismo que en la corrida anterior, el runner lo
+  cuenta como repetido y no vuelve a extraer. Eso es lo correcto: no hay novedad.
+
+## iconCategory → `tipo_evento`
+
+| icon | TomTom | tipo | por qué |
+|---|---|---|---|
+| 0 | Unknown | `otro` | sin información; `causa = desconocido` |
+| 1 | Accident | `accidente` | directo |
+| 2 | Fog | `visibilidad_reducida` | directo |
+| 3 | Dangerous Conditions | `otro` | cajón de sastre de TomTom; `causa = condiciones peligrosas` |
+| 4 | Rain | `otro` | llover no es un evento de calzada; `causa = lluvia`. **Excepción:** pasa a `agua_sobre_calzada` si la descripción dice inundación / anegamiento / agua sobre la calzada |
+| 5 | Ice | `nieve_hielo` | directo |
+| 6 | Jam | `otro` con `causa = congestion` | **no es un corte**: es demora. Mezclarlo con `corte_parcial` inflaría los cortes |
+| 7 | Lane Closed | `corte_parcial` | directo |
+| 8 | Road Closed | `corte_total` | directo |
+| 9 | Road Works | `obra` | directo |
+| 10 | Wind | `viento_fuerte` | directo |
+| 11 | Flooding | `agua_sobre_calzada` | directo |
+| 14 | Broken Down Vehicle | `otro` | `causa = vehiculo averiado` |
+
+Cualquier `iconCategory` no listado cae en `otro`.
+
+## magnitudeOfDelay → `severidad`
+
+| magnitud | TomTom | severidad |
+|---|---|---|
+| 0 | Unknown | `baja` |
+| 1 | Minor | `baja` |
+| 2 | Moderate | `media` |
+| 3 | Major | `alta` |
+| 4 | Undefined | `media` |
+
+Decisiones:
+- **`corte_total` fuerza severidad ≥ `alta`**, sin importar la magnitud declarada.
+  TomTom mide demora, y un corte total suele venir con `magnitudeOfDelay = 4`
+  (no cuantificada) porque no hay tránsito que medir.
+- **`critica` nunca se asigna automáticamente.** Queda reservada para la revisión
+  humana o para el cruce con otras fuentes.
+- `4 (Undefined)` va a `media` y no a `baja`: hay demora reportada, TomTom
+  simplemente no la clasifica; tratarla como mínima subestimaría el evento.
+
+## probabilityOfOccurrence → `confianza_extraccion`
+
+`certain` → 1.0 · `probable` → 0.8 · `risk_of` → 0.6 · `improbable` → 0.4 · ausente → 0.6.
+
+## Resto de los campos
+
+| campo del observatorio | origen |
+|---|---|
+| `descripcion_original` | `join(" \| ", events[].description + "from -> to")` |
+| `ruta` | primer `roadNumbers` pasado por `normalizar_ruta` (`None` si no hay) |
+| `jurisdiccion` | `nacional` si la ruta normalizada empieza con `RN`; si no, `None` |
+| `km_desde` / `km_hasta` | **siempre `None`**: TomTom da metros de extensión del incidente, no kilómetro de ruta. No se infiere (regla de `CLAUDE.md`) |
+| `vigencia_desde` / `vigencia_hasta` | `startTime` / `endTime` |
+| `causa` | causa canónica del ícono cuando el tipo cae en `otro` (así `congestion`, `lluvia`, etc. quedan filtrables); si no, la descripción del evento principal |
+| `localidad` | `from` |
+| `provincia` | `None` (TomTom no la informa) |
+| `sentido` | `desconocido` |
+| `geom` | shapely desde `geometry`: `Point` → `lat`/`lon`; `LineString` (y cualquier otra) → WKT en `geom_wkt`, que el runner inserta con `ST_GeogFromText` |
+| `id_externo` | `properties.id` |
+| `extraido_por` | `regla` (sin LLM: la API ya viene estructurada) |
+
+## Cajas (`tomtom_bboxes`) y presupuesto
+
+La API rechaza bboxes de más de **10.000 km²**, y los `bboxes` de `corredores.yaml`
+son mucho más grandes (el de c1 solo mide ~57.000 km²). Por eso cada corredor tiene
+además `tomtom_bboxes`: cajas pegadas a la traza de **≤ 9.500 km²**, generadas
+recorriendo la traza densificada cada 10 km, con margen de ±0.08° (~9 km a cada
+lado) y cortando cada vez que la caja llegaba al tope. `core/geo.area_bbox_km2`
+calcula el área (alto × ancho con haversine) y `cargar_corredores` falla con error
+explícito si alguna caja supera los 10.000 km².
+
+| corredor | cajas | área máx. |
+|---|---|---|
+| c1 (RN9 Rosario–Córdoba) | 3 | 9.328 km² |
+| c2 (RN33/RN35 Rosario–Bahía Blanca) | 7 | 9.389 km² |
+| c3 (accesos AMBA) | 2 | 8.753 km² |
+| **total** | **12** | |
+
+Presupuesto mensual, con tope `TOMTOM_TOPE_MENSUAL = 2300`:
+
+```
+12 cajas × 6 ciclos/día × 30 días = 2.160 llamadas/mes   ✔ (2.160 ≤ 2.300)
+```
+
+Los 6 ciclos salen de combinar **dos cosas que viven en el scheduler**:
+
+1. `sources.frecuencia_minutos = 180` (migración `011_tomtom_frecuencia.sql`;
+   el seed `010` ya deja 180 para instalaciones nuevas). APScheduler dispara el
+   job cada 180 min.
+2. La **ventana horaria 05:00–21:00 ART**: `FuenteTomTom(respetar_ventana=True)`
+   —así lo instancia el scheduler— no llama a la API fuera de esa franja y solo
+   loguea. El CLI usa `respetar_ventana=False` para poder probar a cualquier hora.
+
+16 h de ventana ÷ 3 h = 6 disparos útiles por día. A 60 min serían
+12 × 16 × 30 = 5.760 llamadas/mes, muy por encima del tope.
+
+## Contador mensual y tope
+
+`api_call_counters` (`source_clave='tomtom'`, `periodo='YYYY-MM'` en TZ Argentina,
+no UTC: el mes lo define el negocio). `contador.reservar_llamada` incrementa y
+verifica en una sola sentencia:
+
+```sql
+INSERT ... VALUES (..., 1, tope)
+ON CONFLICT (source_clave, periodo) DO UPDATE SET llamadas = llamadas + 1, ...
+ WHERE api_call_counters.llamadas < EXCLUDED.tope
+RETURNING llamadas
+```
+
+Si el `WHERE` bloquea el UPDATE no vuelve fila: la reserva se deniega y nunca se
+pasa del tope, aun con dos procesos en paralelo. Al llegar al tope se hace
+`UPDATE sources SET activa = false, motivo_desactivacion = 'Tope mensual TomTom
+alcanzado (N/M) el <fecha>'` y se loguea un WARNING. Reactivar es manual:
+`uv run cli.py sources activar --clave tomtom`.
+
+`uv run cli.py sources list` muestra la columna `llamadas <periodo>` (N/tope) para
+las claves con contador.
+
+### Excepción a "`--dry-run` no escribe en DB"
+
+En dry-run el runner hace rollback de todo… **pero el contador de TomTom sí se
+persiste**. El motivo: en dry-run la llamada HTTP a TomTom se hace igual (hace
+falta la respuesta real para mostrar qué se extraería), así que la cuota mensual
+se consume de verdad. No contarla nos dejaría pasar el tope sin enterarnos.
+Por eso `reservar_llamada_persistida` abre su **propia conexión y commitea**, en
+vez de usar la del runner. Es la única escritura que hace una corrida dry-run.
+
+## Fixture
+
+`ejemplo_respuesta.json` tiene 3 incidentes realistas (un `Point` de accidente en
+RN9, un `LineString` de obra en RN33 y un `LineString` de corte total con
+`magnitudeOfDelay = 4` en RN9) para probar `extraer` sin gastar cuota:
+
+```bash
+cd ingest && uv run python -c "
+import json
+from core.runner import DocumentoCrudo
+from sources.tomtom.fuente import FuenteTomTom
+doc = DocumentoCrudo(contenido_texto=open('sources/tomtom/ejemplo_respuesta.json').read())
+for o in FuenteTomTom().extraer(doc):
+    print(o.tipo, o.severidad, o.ruta, o.confianza_extraccion, o.causa)
+"
+```

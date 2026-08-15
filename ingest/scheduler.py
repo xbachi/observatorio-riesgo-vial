@@ -13,16 +13,12 @@ from core.db import obtener_conexion
 from core.dedup import marcar_vencidos
 from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
 from core.runner import ejecutar_fuente
+from sources.tomtom.fuente import VENTANA_HORARIA as VENTANA_TOMTOM
+from sources.tomtom.fuente import dentro_de_ventana as dentro_de_ventana_tomtom
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
-VENTANA_TOMTOM = (5, 21)  # horas ART inclusivas de inicio, exclusiva de fin
 
 log = logging.getLogger("scheduler")
-
-
-def dentro_de_ventana_tomtom(ahora: datetime | None = None) -> bool:
-    momento = ahora or datetime.now(TZ)
-    return VENTANA_TOMTOM[0] <= momento.hour < VENTANA_TOMTOM[1]
 
 
 def leer_fuentes_activas() -> list[dict]:
@@ -51,7 +47,9 @@ def job_fuente(clave: str, corredores: list[str]) -> None:
         return
     for corredor in corredores or [None]:
         try:
-            resultado = ejecutar_fuente(clase(), corredor=corredor)
+            # tomtom respeta la ventana horaria cuando corre desde el scheduler.
+            fuente = clase(respetar_ventana=True) if clave == "tomtom" else clase()
+            resultado = ejecutar_fuente(fuente, corredor=corredor)
             log.info("%s/%s -> %s", clave, corredor or "-", resultado["estado"])
         except Exception:
             log.exception("Falló la corrida de %s (%s)", clave, corredor)

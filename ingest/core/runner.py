@@ -94,7 +94,9 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             %s, %s, COALESCE(%s::sentido, 'desconocido'), %s, %s, %s,
             %s, %s, %s, %s::severidad,
             COALESCE(%s::extraido_por, 'regla'), %s, %s,
-            CASE WHEN %s IS NULL OR %s IS NULL THEN NULL
+            CASE WHEN %s::text IS NOT NULL
+                      THEN ST_GeogFromText('SRID=4326;' || %s::text)
+                 WHEN %s::float8 IS NULL OR %s::float8 IS NULL THEN NULL
                  ELSE ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography END,
             %s
         )
@@ -109,7 +111,7 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             str(obs.severidad) if obs.severidad else None,
             str(obs.extraido_por) if obs.extraido_por else None,
             obs.modelo_llm, obs.confianza_extraccion,
-            obs.lat, obs.lon, obs.lon, obs.lat,
+            obs.geom_wkt, obs.geom_wkt, obs.lat, obs.lon, obs.lon, obs.lat,
             obs.id_externo,
         ),
     )

@@ -103,6 +103,9 @@ class Observacion(BaseModel):
     id_externo: str | None = None
     lat: float | None = None
     lon: float | None = None
+    # WKT opcional (LINESTRING, POLYGON...) cuando la fuente da mas que un punto.
+    # Si viene, tiene prioridad sobre lat/lon al escribir `observations.geom`.
+    geom_wkt: str | None = None
 
     @model_validator(mode="after")
     def _validar_kms(self) -> "Observacion":

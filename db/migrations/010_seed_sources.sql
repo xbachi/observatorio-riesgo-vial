@@ -5,8 +5,10 @@ INSERT INTO sources (clave, nombre, tipo, categoria_confianza, url_base, corredo
 VALUES
     ('tomtom', 'TomTom Traffic Incidents', 'api', 'tomtom',
      'https://api.tomtom.com/traffic/services/5/incidentDetails',
-     ARRAY['c1','c2','c3'], 60, true,
-     'Consulta por bbox de corredor. Ventana 05-21 ART y tope mensual.'),
+     -- 180 min: 12 cajas x 6 ciclos (ventana 05-21 ART) x 30 dias = 2.160/mes,
+     -- por debajo del tope. Ver 011_tomtom_frecuencia.sql y tomtom/MAPEO.md.
+     ARRAY['c1','c2','c3'], 180, true,
+     'Consulta por tomtom_bboxes del corredor. Ventana 05-21 ART y tope mensual.'),
 
     ('vialidad_nacional', 'Vialidad Nacional', 'scraper', 'oficial',
      'https://www.argentina.gob.ar/vialidad-nacional',
