@@ -1,0 +1,142 @@
+"""Scheduler de ingesta. Uso: uv run scheduler.py"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.interval import IntervalTrigger
+
+from core.db import obtener_conexion
+from core.dedup import marcar_vencidos
+from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
+from core.runner import ejecutar_fuente
+
+TZ = ZoneInfo("America/Argentina/Buenos_Aires")
+VENTANA_TOMTOM = (5, 21)  # horas ART inclusivas de inicio, exclusiva de fin
+
+log = logging.getLogger("scheduler")
+
+
+def dentro_de_ventana_tomtom(ahora: datetime | None = None) -> bool:
+    momento = ahora or datetime.now(TZ)
+    return VENTANA_TOMTOM[0] <= momento.hour < VENTANA_TOMTOM[1]
+
+
+def leer_fuentes_activas() -> list[dict]:
+    """Fuentes activas en DB que además tienen implementación."""
+    implementadas = set(fuentes_implementadas())
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                "SELECT clave, frecuencia_minutos, corredores FROM sources WHERE activa ORDER BY clave"
+            )
+            filas = cur.fetchall()
+    finally:
+        con.close()
+    return [f for f in filas if f["clave"] in implementadas]
+
+
+def job_fuente(clave: str, corredores: list[str]) -> None:
+    if clave == "tomtom" and not dentro_de_ventana_tomtom():
+        log.info("tomtom fuera de ventana 05-21 ART, salteo")
+        return
+    try:
+        clase = obtener_fuente(clave)
+    except FuenteNoImplementada as exc:
+        log.warning("%s", exc)
+        return
+    for corredor in corredores or [None]:
+        try:
+            resultado = ejecutar_fuente(clase(), corredor=corredor)
+            log.info("%s/%s -> %s", clave, corredor or "-", resultado["estado"])
+        except Exception:
+            log.exception("Falló la corrida de %s (%s)", clave, corredor)
+
+
+def job_marcar_vencidos() -> None:
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cantidad = marcar_vencidos(cur)
+        con.commit()
+        log.info("eventos marcados vencidos: %d", cantidad)
+    except Exception:
+        con.rollback()
+        log.exception("Falló marcar_vencidos")
+    finally:
+        con.close()
+
+
+class Programador:
+    """Reprograma los jobs de fuentes cada 10 min para tomar cambios en `activa`."""
+
+    def __init__(self, scheduler: BlockingScheduler):
+        self.scheduler = scheduler
+        self.actuales: dict[str, int] = {}
+
+    def sincronizar(self) -> None:
+        fuentes = {f["clave"]: f for f in leer_fuentes_activas()}
+
+        for clave in list(self.actuales):
+            if clave not in fuentes or fuentes[clave]["frecuencia_minutos"] != self.actuales[clave]:
+                self.scheduler.remove_job(f"fuente:{clave}")
+                del self.actuales[clave]
+                log.info("job removido: %s", clave)
+
+        for clave, fila in fuentes.items():
+            if clave in self.actuales:
+                continue
+            minutos = int(fila["frecuencia_minutos"] or 60)
+            self.scheduler.add_job(
+                job_fuente,
+                trigger=IntervalTrigger(minutes=minutos, timezone=TZ),
+                id=f"fuente:{clave}",
+                args=[clave, list(fila["corredores"] or [])],
+                max_instances=1,
+                coalesce=True,
+            )
+            self.actuales[clave] = minutos
+            log.info("job programado: %s cada %d min", clave, minutos)
+
+        if not self.actuales:
+            log.warning("no hay fuentes implementadas activas para programar")
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    scheduler = BlockingScheduler(timezone=TZ)
+    programador = Programador(scheduler)
+    programador.sincronizar()
+
+    scheduler.add_job(
+        job_marcar_vencidos,
+        trigger=IntervalTrigger(minutes=30, timezone=TZ),
+        id="marcar_vencidos",
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        programador.sincronizar,
+        trigger=IntervalTrigger(minutes=10, timezone=TZ),
+        id="sincronizar_fuentes",
+        max_instances=1,
+        coalesce=True,
+    )
+
+    log.info("scheduler arrancado (TZ %s)", TZ)
+    try:
+        scheduler.start()
+    except (KeyboardInterrupt, SystemExit):
+        log.info("scheduler detenido")
+
+
+if __name__ == "__main__":
+    main()

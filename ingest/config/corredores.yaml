@@ -1,0 +1,77 @@
+# Corredores monitoreados. Fuente de verdad editable.
+# Sincronizar con: uv run cli.py corredores sync
+# NOTA: las coordenadas de ciudades son APROXIMADAS (centro urbano), suficientes
+# para armar bboxes y puntos de muestreo; no son la traza real de la ruta.
+# traza: lista de lineas; cada linea es una lista de [lon, lat].
+
+corredores:
+  - id: c1
+    nombre: Rosario - Cordoba (RN9)
+    activo: true
+    rutas: [RN9]
+    bboxes:
+      - {lat_min: -33.30, lat_max: -31.20, lon_min: -64.50, lon_max: -60.40}
+    traza:
+      # Rosario - Canada de Gomez - Marcos Juarez - Bell Ville - Villa Maria - Oncativo - Cordoba
+      - [[-60.639, -32.947]
+        ,[-61.395, -32.816]
+        ,[-62.106, -32.696]
+        ,[-62.690, -32.625]
+        ,[-63.240, -32.408]
+        ,[-63.687, -31.913]
+        ,[-64.183, -31.417]]
+
+  - id: c2
+    nombre: Rosario - Bahia Blanca (RN33 / RN35)
+    activo: true
+    rutas: [RN33, RN35]
+    bboxes:
+      - {lat_min: -39.00, lat_max: -32.70, lon_min: -63.30, lon_max: -60.40}
+      - {lat_min: -39.00, lat_max: -37.10, lon_min: -64.90, lon_max: -62.00}
+    traza:
+      # RN33 completa: Rosario - Casilda - Firmat - Venado Tuerto - Rufino -
+      # General Villegas - Trenque Lauquen - Pigue - Bahia Blanca
+      - [[-60.639, -32.947]
+        ,[-61.168, -33.045]
+        ,[-61.483, -33.462]
+        ,[-61.968, -33.746]
+        ,[-62.712, -34.267]
+        ,[-63.012, -35.032]
+        ,[-62.734, -35.973]
+        ,[-62.410, -37.606]
+        ,[-62.269, -38.718]]
+      # Tramo RN35: General Acha - Bernasconi - Villa Iris - Bahia Blanca
+      - [[-64.609, -37.380]
+        ,[-63.683, -37.900]
+        ,[-63.013, -38.147]
+        ,[-62.269, -38.718]]
+
+  - id: c3
+    nombre: Accesos AMBA (RN9/Panamericana, RN8, RN7, RN3)
+    activo: true
+    rutas: [RN9, RN8, RN7, RN3]
+    bboxes:
+      - {lat_min: -34.80, lat_max: -32.80, lon_min: -60.90, lon_max: -58.20}
+      - {lat_min: -35.20, lat_max: -33.70, lon_min: -61.20, lon_max: -58.20}
+      - {lat_min: -37.10, lat_max: -34.80, lon_min: -60.20, lon_max: -58.20}
+    traza:
+      # RN9 / Panamericana: CABA - Campana - Zarate - San Nicolas - Rosario
+      - [[-58.382, -34.604]
+        ,[-58.959, -34.163]
+        ,[-59.029, -34.098]
+        ,[-60.222, -33.334]
+        ,[-60.639, -32.947]]
+      # RN8: CABA - Pilar - Pergamino
+      - [[-58.382, -34.604]
+        ,[-58.914, -34.458]
+        ,[-60.574, -33.890]]
+      # RN7 / Acceso Oeste: CABA - Lujan - Chivilcoy - Junin
+      - [[-58.382, -34.604]
+        ,[-59.105, -34.570]
+        ,[-60.017, -34.896]
+        ,[-60.947, -34.586]]
+      # RN3: CABA - Canuelas - Las Flores - Azul
+      - [[-58.382, -34.604]
+        ,[-58.759, -35.049]
+        ,[-59.100, -36.017]
+        ,[-59.858, -36.777]]

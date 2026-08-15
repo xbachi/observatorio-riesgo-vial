@@ -1,0 +1,318 @@
+"""Deduplicacion y consolidacion de observaciones en eventos.
+
+Reglas (ver CLAUDE.md):
+  misma `ruta` normalizada + solape de km (+/- tolerancia) + solape de vigencia
+  => es el mismo evento.
+
+Decisiones documentadas:
+  - Si alguna de las dos partes NO tiene kilometros, no podemos comparar
+    posiciones: se consideran compatibles SOLO si comparten ruta y ademas
+    coinciden en provincia o en localidad. Es deliberadamente conservador:
+    preferimos dos eventos separados antes que fusionar cosas distintas.
+  - Si falta `vigencia_desde` se asume `creado_en` (o `primera_vez_visto`).
+    Si falta `vigencia_hasta` se asume infinito: el evento sigue vigente hasta
+    que `marcar_vencidos` lo cierre por falta de reportes.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from core.confianza import calcular_confianza, config_por_defecto
+from core.geo import corredores_para_punto, normalizar_ruta
+
+log = logging.getLogger(__name__)
+
+CATEGORIA_OFICIAL = "oficial"
+
+
+def _leer(obj: Any, campo: str, defecto=None):
+    if obj is None:
+        return defecto
+    if isinstance(obj, dict):
+        return obj.get(campo, defecto)
+    return getattr(obj, campo, defecto)
+
+
+def _normalizar_texto(valor: str | None) -> str | None:
+    if valor is None:
+        return None
+    limpio = " ".join(valor.split()).strip().lower()
+    return limpio or None
+
+
+def _rango_km(obj: Any) -> tuple[float, float] | None:
+    desde = _leer(obj, "km_desde")
+    hasta = _leer(obj, "km_hasta")
+    if desde is None and hasta is None:
+        return None
+    if desde is None:
+        desde = hasta
+    if hasta is None:
+        hasta = desde
+    a, b = float(desde), float(hasta)
+    return (min(a, b), max(a, b))
+
+
+def _inicio_vigencia(obj: Any) -> datetime | None:
+    return (
+        _leer(obj, "vigencia_desde")
+        or _leer(obj, "creado_en")
+        or _leer(obj, "primera_vez_visto")
+    )
+
+
+def _solapan_vigencias(a: Any, b: Any) -> bool:
+    a_ini, b_ini = _inicio_vigencia(a), _inicio_vigencia(b)
+    a_fin, b_fin = _leer(a, "vigencia_hasta"), _leer(b, "vigencia_hasta")
+    if a_ini is not None and b_fin is not None and a_ini > b_fin:
+        return False
+    if b_ini is not None and a_fin is not None and b_ini > a_fin:
+        return False
+    return True
+
+
+def son_mismo_evento(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
+    """True si `a` y `b` describen el mismo hecho vial."""
+    ruta_a = normalizar_ruta(_leer(a, "ruta"))
+    ruta_b = normalizar_ruta(_leer(b, "ruta"))
+    if not ruta_a or not ruta_b or ruta_a != ruta_b:
+        return False
+
+    if not _solapan_vigencias(a, b):
+        return False
+
+    km_a, km_b = _rango_km(a), _rango_km(b)
+    if km_a is None or km_b is None:
+        prov_a = _normalizar_texto(_leer(a, "provincia"))
+        prov_b = _normalizar_texto(_leer(b, "provincia"))
+        loc_a = _normalizar_texto(_leer(a, "localidad"))
+        loc_b = _normalizar_texto(_leer(b, "localidad"))
+        misma_prov = prov_a is not None and prov_a == prov_b
+        misma_loc = loc_a is not None and loc_a == loc_b
+        return misma_prov or misma_loc
+
+    return (km_a[0] - tolerancia_km) <= km_b[1] and (km_b[0] - tolerancia_km) <= km_a[1]
+
+
+# --------------------------------------------------------------------------
+# Acceso a base (SQL directo)
+# --------------------------------------------------------------------------
+
+
+def buscar_evento_candidato(cur, obs: Any, tolerancia_km: float | None = None) -> dict | None:
+    """Busca un evento activo/dudoso de la misma ruta que matchee con `obs`."""
+    cfg = config_por_defecto()
+    tol = float(tolerancia_km if tolerancia_km is not None else cfg.get("tolerancia_km", 15))
+
+    ruta = normalizar_ruta(_leer(obs, "ruta"))
+    if not ruta:
+        return None
+
+    cur.execute(
+        """
+        SELECT id, tipo, ruta, km_desde, km_hasta, provincia, localidad,
+               vigencia_desde, vigencia_hasta, primera_vez_visto, estado
+          FROM events
+         WHERE estado IN ('activo', 'dudoso')
+         ORDER BY ultima_actualizacion DESC
+         LIMIT 500
+        """
+    )
+    for candidato in cur.fetchall():
+        if normalizar_ruta(candidato.get("ruta")) != ruta:
+            continue
+        if candidato.get("tipo") != str(_leer(obs, "tipo")):
+            continue
+        if son_mismo_evento(candidato, obs, tol):
+            return candidato
+    return None
+
+
+def _resumen_preferido(filas: list[dict]) -> str | None:
+    """Descripcion de fuente oficial si la hay; si no, la mas larga."""
+    if not filas:
+        return None
+    oficiales = [f for f in filas if f.get("categoria_confianza") == CATEGORIA_OFICIAL]
+    universo = oficiales or filas
+    return max(
+        (f.get("descripcion_original") or "" for f in universo),
+        key=len,
+        default=None,
+    ) or None
+
+
+def _primero_no_nulo(filas: list[dict], campo: str):
+    for fila in filas:
+        if fila.get(campo) is not None:
+            return fila[campo]
+    return None
+
+
+def consolidar_observacion(cur, obs_id: int) -> int:
+    """Enlaza la observacion a un evento (o lo crea) y recalcula el evento."""
+    cur.execute(
+        """
+        SELECT o.*, s.categoria_confianza
+          FROM observations o
+          JOIN sources s ON s.id = o.source_id
+         WHERE o.id = %s
+        """,
+        (obs_id,),
+    )
+    obs = cur.fetchone()
+    if obs is None:
+        raise ValueError(f"No existe la observación {obs_id}")
+
+    evento = buscar_evento_candidato(cur, obs)
+    if evento is None:
+        cur.execute(
+            """
+            INSERT INTO events (tipo, ruta, primera_vez_visto, ultima_actualizacion)
+            VALUES (%s, %s, now(), now())
+            RETURNING id
+            """,
+            (obs["tipo"], normalizar_ruta(obs.get("ruta"))),
+        )
+        event_id = cur.fetchone()["id"]
+    else:
+        event_id = evento["id"]
+
+    cur.execute("UPDATE observations SET event_id = %s WHERE id = %s", (event_id, obs_id))
+    recalcular_evento(cur, event_id)
+    return event_id
+
+
+def recalcular_evento(cur, event_id: int) -> None:
+    """Recalcula campos derivados del evento a partir de sus observaciones."""
+    cur.execute(
+        """
+        SELECT o.*, s.categoria_confianza, s.id AS src_id
+          FROM observations o
+          JOIN sources s ON s.id = o.source_id
+         WHERE o.event_id = %s
+         ORDER BY (s.categoria_confianza = 'oficial') DESC, o.creado_en DESC
+        """,
+        (event_id,),
+    )
+    filas = cur.fetchall()
+    if not filas:
+        return
+
+    source_ids = {f["src_id"] for f in filas}
+    # una entrada por fuente independiente (no por observacion repetida)
+    categorias_unicas: list[str] = []
+    vistos: set[int] = set()
+    for fila in filas:
+        if fila["src_id"] not in vistos:
+            vistos.add(fila["src_id"])
+            categorias_unicas.append(fila["categoria_confianza"])
+
+    ahora = datetime.now(timezone.utc)
+    ultima = max(f["creado_en"] for f in filas)
+    confianza = calcular_confianza(categorias_unicas, ultima, ahora, contradicha=False)
+
+    corredores = _corredores_del_evento(cur, event_id, filas)
+
+    cur.execute(
+        """
+        UPDATE events SET
+            tipo = %s,
+            ruta = %s,
+            jurisdiccion = COALESCE(%s, jurisdiccion),
+            km_desde = %s,
+            km_hasta = %s,
+            sentido = COALESCE(%s, sentido),
+            localidad = COALESCE(%s, localidad),
+            provincia = COALESCE(%s, provincia),
+            causa = COALESCE(%s, causa),
+            resumen = %s,
+            vigencia_desde = %s,
+            vigencia_hasta = %s,
+            severidad = COALESCE(%s, severidad),
+            confianza = %s,
+            cantidad_fuentes = %s,
+            corredores = %s,
+            geom = (
+                SELECT ST_Union(o.geom::geometry)::geography
+                  FROM observations o
+                 WHERE o.event_id = %s AND o.geom IS NOT NULL
+            ),
+            primera_vez_visto = LEAST(primera_vez_visto, %s),
+            ultima_actualizacion = GREATEST(ultima_actualizacion, %s)
+        WHERE id = %s
+        """,
+        (
+            filas[0]["tipo"],
+            normalizar_ruta(_primero_no_nulo(filas, "ruta")),
+            _primero_no_nulo(filas, "jurisdiccion"),
+            min((f["km_desde"] for f in filas if f["km_desde"] is not None), default=None),
+            max((f["km_hasta"] for f in filas if f["km_hasta"] is not None), default=None),
+            _primero_no_nulo(filas, "sentido"),
+            _primero_no_nulo(filas, "localidad"),
+            _primero_no_nulo(filas, "provincia"),
+            _primero_no_nulo(filas, "causa"),
+            _resumen_preferido(filas),
+            min((f["vigencia_desde"] for f in filas if f["vigencia_desde"] is not None), default=None),
+            max((f["vigencia_hasta"] for f in filas if f["vigencia_hasta"] is not None), default=None),
+            _primero_no_nulo(filas, "severidad"),
+            confianza,
+            len(source_ids),
+            corredores,
+            event_id,
+            min(f["creado_en"] for f in filas),
+            ultima,
+            event_id,
+        ),
+    )
+
+
+def _corredores_del_evento(cur, event_id: int, filas: list[dict]) -> list[str]:
+    """Corredores por geometria; si no hay geom, por ruta declarada."""
+    cur.execute(
+        """
+        SELECT ST_Y(ST_Centroid(geom::geometry)) AS lat,
+               ST_X(ST_Centroid(geom::geometry)) AS lon
+          FROM observations
+         WHERE event_id = %s AND geom IS NOT NULL
+        """,
+        (event_id,),
+    )
+    ids: set[str] = set()
+    for punto in cur.fetchall():
+        if punto["lat"] is not None and punto["lon"] is not None:
+            ids.update(corredores_para_punto(punto["lat"], punto["lon"]))
+
+    if not ids:
+        ruta = normalizar_ruta(_primero_no_nulo(filas, "ruta"))
+        if ruta:
+            cur.execute(
+                "SELECT id FROM corredores WHERE activo AND %s = ANY(rutas)",
+                (ruta,),
+            )
+            ids.update(f["id"] for f in cur.fetchall())
+    return sorted(ids)
+
+
+def marcar_vencidos(cur, ahora: datetime | None = None) -> int:
+    """Marca como vencidos los eventos con vigencia pasada o sin reportes."""
+    cfg = config_por_defecto()
+    horas = int(cfg.get("horas_vencimiento_sin_fin", 6))
+    momento = ahora or datetime.now(timezone.utc)
+    corte = momento - timedelta(hours=horas)
+
+    cur.execute(
+        """
+        UPDATE events
+           SET estado = 'vencido'
+         WHERE estado = 'activo'
+           AND (
+                (vigencia_hasta IS NOT NULL AND vigencia_hasta < %s)
+             OR (vigencia_hasta IS NULL AND ultima_actualizacion < %s)
+           )
+        """,
+        (momento, corte),
+    )
+    return cur.rowcount or 0

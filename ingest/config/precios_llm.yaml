@@ -1,0 +1,18 @@
+# Precios en USD por millon de tokens. Verificados contra el catalogo de modelos
+# de Anthropic (skill claude-api).
+#
+# NOTA: el id `claude-sonnet-4-6` SI existe y esta activo, igual que
+# `claude-haiku-4-5`. No hizo falta reemplazar ninguno.
+
+modelos:
+  claude-haiku-4-5:
+    input_por_millon: 1.00
+    output_por_millon: 5.00
+  claude-sonnet-4-6:
+    input_por_millon: 3.00
+    output_por_millon: 15.00
+
+# Roles usados por el pipeline
+roles:
+  clasificar: claude-haiku-4-5
+  extraer: claude-sonnet-4-6

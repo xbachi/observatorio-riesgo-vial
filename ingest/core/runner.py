@@ -1,0 +1,325 @@
+"""Motor de corridas: descarga -> crudo -> observaciones -> consolidacion."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable
+
+from core.db import DIR_INGEST, obtener_conexion
+from core.dedup import consolidar_observacion
+from core.modelos import Observacion
+
+log = logging.getLogger(__name__)
+
+DIR_CRUDOS = DIR_INGEST / "data" / "raw"
+
+EXTENSIONES = {
+    "application/pdf": "pdf",
+    "text/html": "html",
+    "application/json": "json",
+    "application/xml": "xml",
+    "text/xml": "xml",
+    "text/plain": "txt",
+}
+
+
+@dataclass
+class DocumentoCrudo:
+    url: str | None = None
+    contenido_texto: str | None = None
+    contenido_bytes: bytes | None = None
+    content_type: str | None = None
+    id_externo: str | None = None
+    metadatos: dict = field(default_factory=dict)
+
+    def hash(self) -> str:
+        h = hashlib.sha256()
+        if self.contenido_bytes is not None:
+            h.update(self.contenido_bytes)
+        else:
+            h.update((self.contenido_texto or "").encode("utf-8"))
+        h.update(b"|")
+        h.update((self.url or "").encode("utf-8"))
+        return h.hexdigest()
+
+
+class FuenteBase:
+    """Contrato que implementa cada fuente concreta."""
+
+    clave: str = ""
+
+    def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
+        raise NotImplementedError
+
+    def extraer(self, doc: DocumentoCrudo) -> list[Observacion]:
+        raise NotImplementedError
+
+
+# --------------------------------------------------------------------------
+
+
+def _fila_fuente(cur, clave: str) -> dict:
+    cur.execute("SELECT * FROM sources WHERE clave = %s", (clave,))
+    fila = cur.fetchone()
+    if fila is None:
+        raise ValueError(f"La fuente '{clave}' no está en la tabla sources")
+    return fila
+
+
+def _guardar_binario(clave: str, hash_hex: str, contenido: bytes, content_type: str | None) -> str:
+    ext = EXTENSIONES.get((content_type or "").split(";")[0].strip(), "bin")
+    destino = DIR_CRUDOS / clave
+    destino.mkdir(parents=True, exist_ok=True)
+    archivo = destino / f"{hash_hex}.{ext}"
+    archivo.write_bytes(contenido)
+    return str(archivo)
+
+
+def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) -> int:
+    cur.execute(
+        """
+        INSERT INTO observations (
+            raw_document_id, source_id, tipo, ruta, jurisdiccion,
+            km_desde, km_hasta, sentido, localidad, provincia, causa,
+            descripcion_original, vigencia_desde, vigencia_hasta, severidad,
+            extraido_por, modelo_llm, confianza_extraccion, geom, id_externo
+        ) VALUES (
+            %s, %s, %s, %s, %s,
+            %s, %s, COALESCE(%s, 'desconocido'), %s, %s, %s,
+            %s, %s, %s, %s,
+            COALESCE(%s, 'regla'), %s, %s,
+            CASE WHEN %s IS NULL OR %s IS NULL THEN NULL
+                 ELSE ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography END,
+            %s
+        )
+        RETURNING id
+        """,
+        (
+            raw_id, source_id, str(obs.tipo), obs.ruta, obs.jurisdiccion,
+            obs.km_desde, obs.km_hasta,
+            str(obs.sentido) if obs.sentido else None,
+            obs.localidad, obs.provincia, obs.causa,
+            obs.descripcion_original, obs.vigencia_desde, obs.vigencia_hasta,
+            str(obs.severidad) if obs.severidad else None,
+            str(obs.extraido_por) if obs.extraido_por else None,
+            obs.modelo_llm, obs.confianza_extraccion,
+            obs.lat, obs.lon, obs.lon, obs.lat,
+            obs.id_externo,
+        ),
+    )
+    return cur.fetchone()["id"]
+
+
+def _imprimir_resumen_dry_run(clave: str, corredor: str | None, resumen: list[tuple]) -> None:
+    print(f"\n[dry-run] fuente={clave} corredor={corredor or '-'}")
+    print(f"{'url/doc':<52} {'tipo':<22} {'ruta':<8} descripción")
+    print("-" * 110)
+    for url, tipo, ruta, descripcion in resumen:
+        print(f"{(url or '')[:50]:<52} {tipo:<22} {(ruta or '-'):<8} {descripcion[:40]}")
+    print(f"\nTotal observaciones: {len(resumen)}\n")
+
+
+def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bool = False) -> dict:
+    """Corre una fuente completa. Devuelve el resumen de la corrida."""
+    inicio = time.monotonic()
+    con = obtener_conexion()
+    contadores = {"encontrados": 0, "nuevos": 0, "repetidos": 0}
+    estado = "ok"
+    error_mensaje: str | None = None
+    resumen_dry: list[tuple] = []
+    run_id: int | None = None
+
+    try:
+        with con.cursor() as cur:
+            source = _fila_fuente(cur, fuente.clave)
+            if not dry_run:
+                cur.execute(
+                    """
+                    INSERT INTO ingestion_runs (source_id, corredor, dry_run)
+                    VALUES (%s, %s, %s) RETURNING id
+                    """,
+                    (source["id"], corredor, dry_run),
+                )
+                run_id = cur.fetchone()["id"]
+                con.commit()
+
+        for doc in fuente.descargar(corredor):
+            contadores["encontrados"] += 1
+            hash_hex = doc.hash()
+            try:
+                with con.cursor() as cur:
+                    cur.execute(
+                        "SELECT id FROM raw_documents WHERE contenido_hash = %s", (hash_hex,)
+                    )
+                    if cur.fetchone() is not None:
+                        contadores["repetidos"] += 1
+                        con.commit()
+                        continue
+
+                    observaciones = fuente.extraer(doc)
+
+                    if dry_run:
+                        for obs in observaciones:
+                            resumen_dry.append(
+                                (doc.url, str(obs.tipo), obs.ruta, obs.descripcion_original)
+                            )
+                        contadores["nuevos"] += 1
+                        con.rollback()
+                        continue
+
+                    binario_path = None
+                    if doc.contenido_bytes is not None:
+                        binario_path = _guardar_binario(
+                            fuente.clave, hash_hex, doc.contenido_bytes, doc.content_type
+                        )
+
+                    cur.execute(
+                        """
+                        INSERT INTO raw_documents (
+                            source_id, ingestion_run_id, url, contenido_hash,
+                            contenido_texto, contenido_binario_path, content_type, metadatos
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                        RETURNING id
+                        """,
+                        (
+                            source["id"], run_id, doc.url, hash_hex,
+                            doc.contenido_texto, binario_path, doc.content_type,
+                            json.dumps(doc.metadatos or {}),
+                        ),
+                    )
+                    raw_id = cur.fetchone()["id"]
+
+                    for obs in observaciones:
+                        obs_id = _insertar_observacion(cur, obs, raw_id, source["id"])
+                        consolidar_observacion(cur, obs_id)
+
+                    contadores["nuevos"] += 1
+                con.commit()
+            except Exception as exc:  # una falla por documento no tira la corrida
+                con.rollback()
+                estado = "parcial"
+                error_mensaje = f"{type(exc).__name__}: {exc}"
+                log.exception("Fallo procesando documento de %s", fuente.clave)
+
+    except Exception as exc:
+        con.rollback()
+        estado = "error"
+        error_mensaje = f"{type(exc).__name__}: {exc}"
+        log.exception("Fallo la corrida de %s", fuente.clave)
+    finally:
+        duracion_ms = int((time.monotonic() - inicio) * 1000)
+        costo = getattr(getattr(fuente, "llm", None), "costo_acumulado_usd", 0.0) or 0.0
+        if not dry_run and run_id is not None:
+            try:
+                with con.cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE ingestion_runs SET
+                            terminada_en = now(), estado = %s,
+                            items_encontrados = %s, items_nuevos = %s, items_repetidos = %s,
+                            error_mensaje = %s, duracion_ms = %s, costo_llm_usd = %s
+                        WHERE id = %s
+                        """,
+                        (
+                            estado, contadores["encontrados"], contadores["nuevos"],
+                            contadores["repetidos"], error_mensaje, duracion_ms, costo, run_id,
+                        ),
+                    )
+                con.commit()
+            except Exception:
+                con.rollback()
+                log.exception("No se pudo cerrar la corrida %s", run_id)
+        con.close()
+
+    if dry_run:
+        _imprimir_resumen_dry_run(fuente.clave, corredor, resumen_dry)
+
+    return {
+        "run_id": run_id,
+        "estado": estado,
+        "error": error_mensaje,
+        "duracion_ms": duracion_ms,
+        "costo_llm_usd": costo,
+        **contadores,
+    }
+
+
+def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict:
+    """Vuelve a extraer sobre un crudo ya guardado.
+
+    Documentado a propósito: se BORRAN las observaciones previas de ese
+    raw_document (los eventos que quedan sin observaciones no se borran, se
+    recalculan) y se vuelven a insertar las nuevas, reconsolidando. Los
+    `raw_documents` e `ingestion_runs` nunca se tocan.
+    """
+    from core.registro import obtener_fuente
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """
+                SELECT r.*, s.clave
+                  FROM raw_documents r JOIN sources s ON s.id = r.source_id
+                 WHERE r.id = %s
+                """,
+                (raw_document_id,),
+            )
+            crudo = cur.fetchone()
+            if crudo is None:
+                raise ValueError(f"No existe el raw_document {raw_document_id}")
+
+            fuente = obtener_fuente(crudo["clave"])()
+            contenido_bytes = None
+            if crudo["contenido_binario_path"]:
+                ruta = Path(crudo["contenido_binario_path"])
+                if ruta.exists():
+                    contenido_bytes = ruta.read_bytes()
+
+            doc = DocumentoCrudo(
+                url=crudo["url"],
+                contenido_texto=crudo["contenido_texto"],
+                contenido_bytes=contenido_bytes,
+                content_type=crudo["content_type"],
+                metadatos=crudo["metadatos"] or {},
+            )
+            observaciones = fuente.extraer(doc)
+
+            if dry_run:
+                _imprimir_resumen_dry_run(
+                    crudo["clave"],
+                    None,
+                    [(crudo["url"], str(o.tipo), o.ruta, o.descripcion_original) for o in observaciones],
+                )
+                con.rollback()
+                return {"raw_document_id": raw_document_id, "observaciones": len(observaciones)}
+
+            cur.execute(
+                "SELECT DISTINCT event_id FROM observations WHERE raw_document_id = %s AND event_id IS NOT NULL",
+                (raw_document_id,),
+            )
+            eventos_afectados = [f["event_id"] for f in cur.fetchall()]
+
+            cur.execute("DELETE FROM observations WHERE raw_document_id = %s", (raw_document_id,))
+
+            for obs in observaciones:
+                obs_id = _insertar_observacion(cur, obs, raw_document_id, crudo["source_id"])
+                consolidar_observacion(cur, obs_id)
+
+            from core.dedup import recalcular_evento
+
+            for event_id in eventos_afectados:
+                recalcular_evento(cur, event_id)
+        con.commit()
+        return {"raw_document_id": raw_document_id, "observaciones": len(observaciones)}
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()

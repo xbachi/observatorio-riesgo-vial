@@ -1,0 +1,153 @@
+"""Cliente LLM (Anthropic) con validacion estricta de JSON contra Pydantic."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ValidationError
+
+# importar db carga el .env de la raíz (ANTHROPIC_API_KEY)
+from core import db as _db  # noqa: F401
+
+log = logging.getLogger(__name__)
+
+DIR_INGEST = Path(__file__).resolve().parents[1]
+DIR_PROMPTS = DIR_INGEST / "prompts"
+RUTA_PRECIOS = DIR_INGEST / "config" / "precios_llm.yaml"
+
+_RE_BLOQUE_JSON = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
+
+
+class ExtraccionFallida(Exception):
+    """El modelo no devolvió un JSON válido tras el reintento."""
+
+    def __init__(self, texto_crudo: str, error: str):
+        super().__init__(error)
+        self.texto_crudo = texto_crudo
+        self.error = error
+
+
+@lru_cache(maxsize=1)
+def cargar_precios() -> dict:
+    return yaml.safe_load(RUTA_PRECIOS.read_text(encoding="utf-8")) or {}
+
+
+def cargar_prompt(nombre: str) -> str:
+    archivo = DIR_PROMPTS / (nombre if nombre.endswith(".md") else f"{nombre}.md")
+    return archivo.read_text(encoding="utf-8")
+
+
+def costo_usd(modelo: str, tokens_entrada: int, tokens_salida: int) -> float:
+    precios = cargar_precios().get("modelos", {}).get(modelo)
+    if not precios:
+        log.warning("Sin precio configurado para el modelo %s", modelo)
+        return 0.0
+    entrada = tokens_entrada / 1_000_000 * float(precios["input_por_millon"])
+    salida = tokens_salida / 1_000_000 * float(precios["output_por_millon"])
+    return round(entrada + salida, 6)
+
+
+def extraer_json(texto: str) -> Any:
+    """Parsea JSON tolerando bloques ```json ... ```."""
+    candidato = texto.strip()
+    m = _RE_BLOQUE_JSON.search(candidato)
+    if m:
+        candidato = m.group(1).strip()
+    return json.loads(candidato)
+
+
+class ClienteLLM:
+    """Envoltorio fino sobre el SDK de Anthropic.
+
+    En `dry_run` no se llama a Sonnet (devuelve None y lo loguea); Haiku sí se
+    llama porque es barato y es lo que decide si vale la pena seguir.
+    """
+
+    MODELO_BARATO = "claude-haiku-4-5"
+
+    def __init__(self, dry_run: bool = False, api_key: str | None = None):
+        self.dry_run = dry_run
+        self._api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
+        self._cliente = None
+        self.costo_acumulado_usd = 0.0
+
+    @property
+    def cliente(self):
+        if self._cliente is None:
+            import anthropic
+
+            if not self._api_key:
+                raise RuntimeError("Falta ANTHROPIC_API_KEY en el .env de la raíz.")
+            self._cliente = anthropic.Anthropic(api_key=self._api_key)
+        return self._cliente
+
+    def _es_modelo_caro(self, modelo: str) -> bool:
+        return modelo != self.MODELO_BARATO
+
+    def llamar_json(
+        self,
+        modelo: str,
+        prompt_sistema: str,
+        texto: str,
+        esquema: type[BaseModel],
+        max_tokens: int = 4000,
+    ):
+        """Devuelve (objeto, uso_tokens, costo_usd).
+
+        Reintenta una vez agregando el error de validación al mensaje. Si vuelve
+        a fallar, lanza `ExtraccionFallida`.
+        """
+        if self.dry_run and self._es_modelo_caro(modelo):
+            log.info("[dry-run] omito llamada a %s (%d chars)", modelo, len(texto))
+            return None, {"input_tokens": 0, "output_tokens": 0}, 0.0
+
+        mensajes: list[dict] = [{"role": "user", "content": texto}]
+        ultimo_texto = ""
+        ultimo_error = ""
+
+        for intento in (1, 2):
+            respuesta = self.cliente.messages.create(
+                model=modelo,
+                max_tokens=max_tokens,
+                system=prompt_sistema,
+                messages=mensajes,
+            )
+            uso = {
+                "input_tokens": respuesta.usage.input_tokens,
+                "output_tokens": respuesta.usage.output_tokens,
+            }
+            costo = costo_usd(modelo, uso["input_tokens"], uso["output_tokens"])
+            self.costo_acumulado_usd += costo
+
+            ultimo_texto = "".join(
+                bloque.text for bloque in respuesta.content if bloque.type == "text"
+            )
+            try:
+                objeto = esquema.model_validate(extraer_json(ultimo_texto))
+                return objeto, uso, costo
+            except (json.JSONDecodeError, ValidationError) as exc:
+                ultimo_error = str(exc)
+                log.warning("JSON inválido de %s (intento %d): %s", modelo, intento, ultimo_error)
+                if intento == 2:
+                    break
+                mensajes = [
+                    {"role": "user", "content": texto},
+                    {"role": "assistant", "content": ultimo_texto},
+                    {
+                        "role": "user",
+                        "content": (
+                            "Tu respuesta anterior no es JSON válido para el esquema "
+                            f"pedido. Error: {ultimo_error}\n"
+                            "Respondé SOLO con el JSON corregido, sin texto alrededor."
+                        ),
+                    },
+                ]
+
+        raise ExtraccionFallida(ultimo_texto, ultimo_error)

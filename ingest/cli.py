@@ -1,0 +1,329 @@
+"""CLI del observatorio.  Uso: uv run cli.py <comando> ..."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from datetime import date
+
+from core.db import aplicar_migraciones, obtener_conexion
+from core.geo import cargar_corredores
+from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
+from core.runner import ejecutar_fuente, reprocesar_raw_document
+
+log = logging.getLogger("cli")
+
+
+def configurar_logging(verboso: bool = False) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verboso else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+
+# --------------------------------------------------------------------------
+# db
+# --------------------------------------------------------------------------
+
+
+def cmd_db_migrate(_args) -> int:
+    aplicadas = aplicar_migraciones()
+    if aplicadas:
+        for nombre in aplicadas:
+            print(f"aplicada: {nombre}")
+    else:
+        print("sin migraciones pendientes")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# corredores
+# --------------------------------------------------------------------------
+
+
+def _traza_a_wkt(traza) -> str | None:
+    if not traza:
+        return None
+    lineas = ", ".join(
+        "(" + ", ".join(f"{lon} {lat}" for lon, lat in linea) + ")"
+        for linea in traza
+        if linea
+    )
+    return f"MULTILINESTRING({lineas})" if lineas else None
+
+
+def cmd_corredores_sync(_args) -> int:
+    corredores = cargar_corredores()
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            for c in corredores:
+                cur.execute(
+                    """
+                    INSERT INTO corredores (id, nombre, rutas, bboxes, traza, activo)
+                    VALUES (%s, %s, %s, %s,
+                            CASE WHEN %s IS NULL THEN NULL
+                                 ELSE ST_GeogFromText('SRID=4326;' || %s) END,
+                            %s)
+                    ON CONFLICT (id) DO UPDATE SET
+                        nombre = EXCLUDED.nombre,
+                        rutas = EXCLUDED.rutas,
+                        bboxes = EXCLUDED.bboxes,
+                        traza = EXCLUDED.traza,
+                        activo = EXCLUDED.activo
+                    """,
+                    (
+                        c.id, c.nombre, list(c.rutas), json.dumps(list(c.bboxes)),
+                        _traza_a_wkt(c.traza), _traza_a_wkt(c.traza), c.activo,
+                    ),
+                )
+                print(f"sync: {c.id} ({c.nombre})")
+        con.commit()
+    finally:
+        con.close()
+    return 0
+
+
+# --------------------------------------------------------------------------
+# run / reprocess
+# --------------------------------------------------------------------------
+
+
+def _correr_una(clave: str, corredor: str | None, dry_run: bool) -> int:
+    try:
+        clase = obtener_fuente(clave)
+    except FuenteNoImplementada as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    resultado = ejecutar_fuente(clase(), corredor=corredor, dry_run=dry_run)
+    print(
+        f"{clave}: estado={resultado['estado']} encontrados={resultado['encontrados']} "
+        f"nuevos={resultado['nuevos']} repetidos={resultado['repetidos']} "
+        f"costo_llm=${resultado['costo_llm_usd']:.6f}"
+    )
+    return 0 if resultado["estado"] != "error" else 1
+
+
+def cmd_run(args) -> int:
+    if args.all:
+        con = obtener_conexion()
+        try:
+            with con.cursor() as cur:
+                cur.execute("SELECT clave FROM sources WHERE activa ORDER BY clave")
+                claves = [f["clave"] for f in cur.fetchall()]
+        finally:
+            con.close()
+        implementadas = set(fuentes_implementadas())
+        pendientes = [c for c in claves if c in implementadas]
+        if not pendientes:
+            print("error: no hay fuentes implementadas todavía", file=sys.stderr)
+            return 1
+        codigo = 0
+        for clave in pendientes:
+            codigo |= _correr_una(clave, args.corredor, args.dry_run)
+        return codigo
+
+    if not args.source:
+        print("error: hace falta --source X o --all", file=sys.stderr)
+        return 1
+    return _correr_una(args.source, args.corredor, args.dry_run)
+
+
+def cmd_reprocess(args) -> int:
+    resultado = reprocesar_raw_document(args.raw_document, dry_run=args.dry_run)
+    print(f"reprocesado raw_document={resultado['raw_document_id']} "
+          f"observaciones={resultado['observaciones']}")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# stats
+# --------------------------------------------------------------------------
+
+
+def _tabla(titulo: str, filas: list[dict]) -> None:
+    print(f"\n== {titulo} ==")
+    if not filas:
+        print("(sin datos)")
+        return
+    columnas = list(filas[0].keys())
+    print(" | ".join(c.ljust(18) for c in columnas))
+    print("-" * (21 * len(columnas)))
+    for fila in filas:
+        print(" | ".join(str(fila[c]).ljust(18)[:18] for c in columnas))
+
+
+def cmd_stats(args) -> int:
+    desde = args.desde or date.today().replace(day=1).isoformat()
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """
+                SELECT date_trunc('day', primera_vez_visto)::date AS dia,
+                       tipo::text AS tipo, count(*) AS eventos
+                  FROM events WHERE primera_vez_visto >= %s
+                 GROUP BY 1, 2 ORDER BY 1 DESC, 3 DESC
+                """,
+                (desde,),
+            )
+            _tabla("eventos por día y tipo", cur.fetchall())
+
+            cur.execute(
+                """
+                SELECT corredor, count(*) AS eventos FROM (
+                    SELECT unnest(corredores) AS corredor FROM events
+                     WHERE primera_vez_visto >= %s
+                ) t GROUP BY 1 ORDER BY 2 DESC
+                """,
+                (desde,),
+            )
+            _tabla("eventos por corredor", cur.fetchall())
+
+            cur.execute(
+                """
+                SELECT count(*) AS anticipados,
+                       round(avg(EXTRACT(EPOCH FROM (vigencia_desde - primera_vez_visto)) / 3600)::numeric, 2)
+                           AS horas_ventaja_prom
+                  FROM events
+                 WHERE primera_vez_visto >= %s
+                   AND vigencia_desde IS NOT NULL
+                   AND primera_vez_visto < vigencia_desde
+                """,
+                (desde,),
+            )
+            _tabla("eventos anticipados", cur.fetchall())
+
+            cur.execute(
+                """
+                SELECT s.clave, r.estado::text AS estado, count(*) AS corridas,
+                       round(sum(r.costo_llm_usd), 6) AS costo_llm_usd
+                  FROM ingestion_runs r JOIN sources s ON s.id = r.source_id
+                 WHERE r.iniciada_en >= %s
+                 GROUP BY 1, 2 ORDER BY 1, 2
+                """,
+                (desde,),
+            )
+            _tabla("corridas por fuente y estado", cur.fetchall())
+    finally:
+        con.close()
+    return 0
+
+
+# --------------------------------------------------------------------------
+# sources
+# --------------------------------------------------------------------------
+
+
+def cmd_sources_list(_args) -> int:
+    implementadas = set(fuentes_implementadas())
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """
+                SELECT clave, nombre, tipo::text AS tipo,
+                       categoria_confianza::text AS categoria,
+                       frecuencia_minutos, activa, corredores
+                  FROM sources ORDER BY clave
+                """
+            )
+            filas = cur.fetchall()
+    finally:
+        con.close()
+
+    print(f"{'clave':<24}{'tipo':<10}{'categoria':<12}{'min':>5}  {'activa':<7}{'impl':<6}corredores")
+    print("-" * 96)
+    for f in filas:
+        print(
+            f"{f['clave']:<24}{f['tipo']:<10}{f['categoria']:<12}"
+            f"{f['frecuencia_minutos']:>5}  {'sí' if f['activa'] else 'no':<7}"
+            f"{'sí' if f['clave'] in implementadas else 'no':<6}"
+            f"{','.join(f['corredores'])}"
+        )
+    return 0
+
+
+def _cambiar_activa(clave: str, activa: bool, motivo: str | None = None) -> int:
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                "UPDATE sources SET activa = %s, motivo_desactivacion = %s WHERE clave = %s",
+                (activa, None if activa else motivo, clave),
+            )
+            if cur.rowcount == 0:
+                print(f"error: no existe la fuente '{clave}'", file=sys.stderr)
+                return 1
+        con.commit()
+    finally:
+        con.close()
+    print(f"{clave}: {'activada' if activa else 'desactivada'}")
+    return 0
+
+
+def cmd_sources_activar(args) -> int:
+    return _cambiar_activa(args.clave, True)
+
+
+def cmd_sources_desactivar(args) -> int:
+    return _cambiar_activa(args.clave, False, args.motivo)
+
+
+# --------------------------------------------------------------------------
+
+
+def construir_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="cli.py", description="Observatorio de riesgo vial")
+    parser.add_argument("-v", "--verboso", action="store_true")
+    sub = parser.add_subparsers(dest="comando", required=True)
+
+    p_db = sub.add_parser("db", help="base de datos")
+    sub_db = p_db.add_subparsers(dest="sub", required=True)
+    sub_db.add_parser("migrate", help="aplicar migraciones pendientes").set_defaults(func=cmd_db_migrate)
+
+    p_cor = sub.add_parser("corredores", help="corredores")
+    sub_cor = p_cor.add_subparsers(dest="sub", required=True)
+    sub_cor.add_parser("sync", help="upsert desde corredores.yaml").set_defaults(func=cmd_corredores_sync)
+
+    p_run = sub.add_parser("run", help="correr una fuente")
+    p_run.add_argument("--source")
+    p_run.add_argument("--all", action="store_true")
+    p_run.add_argument("--corredor")
+    p_run.add_argument("--dry-run", action="store_true")
+    p_run.set_defaults(func=cmd_run)
+
+    p_rep = sub.add_parser("reprocess", help="reprocesar un documento crudo")
+    p_rep.add_argument("--raw-document", dest="raw_document", type=int, required=True)
+    p_rep.add_argument("--dry-run", action="store_true")
+    p_rep.set_defaults(func=cmd_reprocess)
+
+    p_stats = sub.add_parser("stats", help="métricas")
+    p_stats.add_argument("--desde", help="YYYY-MM-DD")
+    p_stats.set_defaults(func=cmd_stats)
+
+    p_src = sub.add_parser("sources", help="fuentes")
+    sub_src = p_src.add_subparsers(dest="sub", required=True)
+    sub_src.add_parser("list", help="listar fuentes").set_defaults(func=cmd_sources_list)
+    p_act = sub_src.add_parser("activar")
+    p_act.add_argument("--clave", required=True)
+    p_act.set_defaults(func=cmd_sources_activar)
+    p_des = sub_src.add_parser("desactivar")
+    p_des.add_argument("--clave", required=True)
+    p_des.add_argument("--motivo")
+    p_des.set_defaults(func=cmd_sources_desactivar)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = construir_parser().parse_args(argv)
+    configurar_logging(args.verboso)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,7 +8,7 @@ Observatorio **interno** que ingiere fuentes sobre el estado de rutas en 3 corre
 ## Stack
 - `ingest/` Python 3.12 con `uv`. `httpx`, `selectolax`/`bs4`, `pdfplumber`, `feedparser`, `shapely`, `pydantic` v2, `psycopg` (SQL directo, **sin ORM**), `anthropic`, `APScheduler`, `pyyaml`, `python-dotenv`. CLI con `argparse`.
 - `web/` Next.js 15 App Router + TS + Tailwind 4 + shadcn/ui + MapLibre GL (tiles OSM). Lee Postgres directo con `postgres` (postgres.js) desde Server Components/Actions vía `web/lib/db.ts` (reemplazable por `supabase-js` al migrar a Supabase). Sin librería de gráficos: SVG a mano.
-- DB: Postgres 14 + PostGIS local (brew). Migraciones SQL puras en `db/migrations/NNN_*.sql`, aplicadas por `uv run cli.py db migrate` (tabla `schema_migrations`). Portables a Supabase.
+- DB: PostgreSQL 17 + PostGIS local (brew, puerto 5433; el 14 del sistema no tiene PostGIS). Migraciones SQL puras en `db/migrations/NNN_*.sql`, aplicadas por `uv run cli.py db migrate` (tabla `schema_migrations`). Portables a Supabase.
 - LLM: `claude-haiku-4-5` para clasificar, `claude-sonnet-4-6` para extraer. Prompts en `ingest/prompts/*.md`. Precios en `ingest/config/precios_llm.yaml`.
 - Sin Docker, sin Redis/Celery, sin API intermedia. **Preguntar antes de agregar dependencias.**
 

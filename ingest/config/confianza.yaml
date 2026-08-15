@@ -1,0 +1,26 @@
+# Pesos del calculo de confianza (ver core/confianza.py)
+
+# Base segun la categoria de fuente. Si hay varias, se toma la mayor.
+base:
+  oficial: 0.70
+  tomtom: 0.60
+  medio: 0.40
+  gremial: 0.50
+
+# Bonus por cada fuente independiente adicional (se cuenta por cantidad de
+# fuentes distintas, no por categoria).
+bonus_fuente_extra: 0.15
+tope: 0.95
+
+# Penalidad si el evento no se actualiza hace mas de `umbral_horas`.
+penalidad_desactualizado: 0.20
+umbral_horas: 24
+
+# Penalidad si otra fuente contradice el evento.
+penalidad_contradiccion: 0.30
+
+# Un evento sin vigencia_hasta vence tras estas horas sin reporte nuevo.
+horas_vencimiento_sin_fin: 6
+
+# Tolerancia de solape de kilometros para considerar el mismo evento.
+tolerancia_km: 15
