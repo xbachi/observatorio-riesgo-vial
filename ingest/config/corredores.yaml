@@ -51,9 +51,8 @@ corredores:
     activo: true
     rutas: [RN9, RN8, RN7, RN3]
     bboxes:
-      - {lat_min: -34.80, lat_max: -32.80, lon_min: -60.90, lon_max: -58.20}
-      - {lat_min: -35.20, lat_max: -33.70, lon_min: -61.20, lon_max: -58.20}
-      - {lat_min: -37.10, lat_max: -34.80, lon_min: -60.20, lon_max: -58.20}
+      # Accesos: primeros ~100 km desde CABA (las trazas siguen mas lejos solo para el mapa)
+      - {lat_min: -35.00, lat_max: -34.00, lon_min: -59.50, lon_max: -58.20}
     traza:
       # RN9 / Panamericana: CABA - Campana - Zarate - San Nicolas - Rosario
       - [[-58.382, -34.604]
