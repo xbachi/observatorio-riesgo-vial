@@ -1,0 +1,147 @@
+# Medios locales por RSS. Verificados el 2026-08-15. Editable sin tocar código.
+medios:
+  - clave: la_capital_rosario
+    nombre: La Capital (Rosario)
+    url_feed: https://www.lacapital.com.ar/rss/ultimas-noticias.xml
+    provincia: Santa Fe
+    ciudad: Rosario
+    corredores: [c1, c2]
+    activo: true
+    notas: "50 items, último 2026-08-15; formato rss 2.0"
+
+  - clave: el_ciudadano_rosario
+    nombre: El Ciudadano (Rosario)
+    url_feed: https://www.elciudadanoweb.com/feed
+    provincia: Santa Fe
+    ciudad: Rosario
+    corredores: [c1, c2]
+    activo: true
+    notas: "10 items, último 2026-08-15; formato rss 2.0 (WordPress)"
+
+  - clave: aire_de_santa_fe
+    nombre: Aire de Santa Fe
+    url_feed: https://www.airedesantafe.com.ar/rss/ultimas-noticias.xml
+    provincia: Santa Fe
+    ciudad: Santa Fe
+    corredores: [c1, c2]
+    activo: true
+    notas: "60 items, último 2026-08-15; formato rss 2.0"
+
+  - clave: sur24_venado_tuerto
+    nombre: Sur24 (Venado Tuerto)
+    url_feed: https://sur24apiv3.eleco.com.ar/feed-notes
+    provincia: Santa Fe
+    ciudad: Venado Tuerto
+    corredores: [c2]
+    activo: true
+    notas: "20 items, último 2026-08-15; formato atom 1.0 (backend de sur24.com.ar)"
+
+  - clave: eldoce_cordoba
+    nombre: El Doce (Córdoba capital)
+    url_feed: https://eldoce.tv/arc/outboundfeeds/rss/?outputType=xml
+    provincia: Córdoba
+    ciudad: Córdoba
+    corredores: [c1]
+    activo: true
+    notas: "100 items, último 2026-08-15; formato rss 2.0 (Arc outboundfeeds)"
+
+  - clave: villa_maria_vivo
+    nombre: Villa María Vivo
+    url_feed: https://www.villamariavivo.com/feed
+    provincia: Córdoba
+    ciudad: Villa María
+    corredores: [c1]
+    activo: true
+    notas: "12 items, último 2026-08-14; formato rss 2.0 (WordPress)"
+
+  - clave: puntal_rio_cuarto
+    nombre: Puntal (Río Cuarto)
+    url_feed: https://www.puntal.com.ar/rss/rio-cuarto.xml
+    provincia: Córdoba
+    ciudad: Río Cuarto
+    corredores: [c1]
+    activo: true
+    notas: "90 items, último 2026-08-15; formato rss 2.0. /rss/portada.xml y /rss/ultimas-noticias.xml devuelven debug del CMS, no usar"
+
+  - clave: la_nueva_bahia_blanca
+    nombre: La Nueva (Bahía Blanca)
+    url_feed: https://www.lanueva.com/news/rss/index
+    provincia: Buenos Aires
+    ciudad: Bahía Blanca
+    corredores: [c2]
+    activo: true
+    notas: "20 items, último 2026-08-15; formato rss 2.0. Índice de feeds por sección en /news/rss"
+
+  - clave: frente_a_cano_trenque_lauquen
+    nombre: Frente a Cano (Trenque Lauquen)
+    url_feed: https://frenteacano.com.ar/feed
+    provincia: Buenos Aires
+    ciudad: Trenque Lauquen
+    corredores: [c2]
+    activo: true
+    notas: "10 items, último 2026-08-15; formato rss 2.0 (WordPress)"
+
+  - clave: la_arena_santa_rosa
+    nombre: La Arena (Santa Rosa)
+    url_feed: https://www.laarena.com.ar/rss/portada.xml
+    provincia: La Pampa
+    ciudad: Santa Rosa
+    corredores: [c2]
+    activo: true
+    notas: "25 items, último 2026-08-15; formato rss 2.0. /rss/ultimas-noticias.xml existe pero devuelve 0 items"
+
+  - clave: infopico_general_pico
+    nombre: InfoPico (General Pico)
+    url_feed: https://www.infopico.com/feed
+    provincia: La Pampa
+    ciudad: General Pico
+    corredores: [c2]
+    activo: true
+    notas: "10 items, último 2026-08-15; formato rss 2.0 (WordPress)"
+
+  - clave: el_dia_la_plata
+    nombre: El Día (La Plata)
+    url_feed: https://www.eldia.com/feed
+    provincia: Buenos Aires
+    ciudad: La Plata
+    corredores: [c3]
+    activo: true
+    notas: "25 items, último 2026-08-15; formato rss 2.0. /rss/ultimas-noticias.xml está congelado en junio 2026, no usar"
+
+  - clave: el_civismo_lujan
+    nombre: El Civismo (Luján)
+    url_feed: https://www.elcivismo.com.ar/rss.xml
+    provincia: Buenos Aires
+    ciudad: Luján
+    corredores: [c3]
+    activo: true
+    notas: "32 items, último 2026-08-15; formato rss 2.0"
+
+  # --- Sin verificar / pendientes ---
+
+  - clave: diario_el_norte_san_nicolas
+    nombre: Diario El Norte (San Nicolás)
+    url_feed: https://diarioelnorte.com.ar/feed/
+    provincia: Buenos Aires
+    ciudad: San Nicolás de los Arroyos
+    corredores: [c3]
+    activo: false
+    notas: "Feed rss 2.0 válido y fresco (último 2026-08-15) pero sólo 1 item; los feeds por categoría los bloquea Cloudflare (challenge 'Just a moment...'). Revisar antes de activar"
+
+  - clave: la_voz_del_interior
+    nombre: La Voz del Interior (Córdoba)
+    url_feed: https://www.lavoz.com.ar/arc/outboundfeeds/rss/?outputType=xml
+    provincia: Córdoba
+    ciudad: Córdoba
+    corredores: [c1]
+    activo: false
+    notas: "No verificable: Cloudflare devuelve challenge HTML ('Just a moment...') en todas las rutas RSS probadas"
+
+  - clave: diario_democracia_junin
+    nombre: Diario Democracia (Junín)
+    url_feed: https://www.diariodemocracia.com/feed
+    provincia: Buenos Aires
+    ciudad: Junín
+    corredores: [c3]
+    activo: false
+    notas: "No se encontró feed: /feed, /rss, /rss.xml, /feed/, /?feed=rss2 y /arc/outboundfeeds/ devuelven HTML; el home no declara <link rel=alternate application/rss+xml>"
