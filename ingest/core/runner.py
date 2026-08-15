@@ -291,7 +291,12 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
     Documentado a propósito: se BORRAN las observaciones previas de ese
     raw_document (los eventos que quedan sin observaciones no se borran, se
     recalculan) y se vuelven a insertar las nuevas, reconsolidando. Los
-    `raw_documents` e `ingestion_runs` nunca se tocan.
+    `raw_documents` nunca se tocan.
+
+    Un reproceso que usa el LLM gasta tokens igual que una corrida normal, así
+    que **registra su propio `ingestion_run`** (con `items_encontrados = 1`, el
+    crudo reprocesado) para que el costo aparezca en la salud de fuentes y en
+    métricas. Sin esto el gasto de `reprocess` quedaba invisible.
     """
     from core.registro import obtener_fuente
 
@@ -351,6 +356,26 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
 
             for event_id in eventos_afectados:
                 recalcular_evento(cur, event_id)
+
+            # El reproceso puede haber gastado tokens: queda registrado como corrida
+            # propia para que el costo no se pierda (ver docstring).
+            costo = getattr(getattr(fuente, "llm", None), "costo_acumulado_usd", 0.0) or 0.0
+            if costo:
+                cur.execute(
+                    """
+                    INSERT INTO ingestion_runs
+                        (source_id, iniciada_en, terminada_en, estado,
+                         items_encontrados, items_nuevos, items_repetidos,
+                         duracion_ms, costo_llm_usd, nota)
+                    VALUES (%s, now(), now(), 'ok', 1, %s, 0, 0, %s, %s)
+                    """,
+                    (
+                        crudo["source_id"],
+                        len(observaciones),
+                        costo,
+                        f"reproceso del raw_document {raw_document_id}",
+                    ),
+                )
         con.commit()
         return {"raw_document_id": raw_document_id, "observaciones": len(observaciones)}
     except Exception:
