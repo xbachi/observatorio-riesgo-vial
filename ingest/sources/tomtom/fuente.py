@@ -26,6 +26,10 @@ TZ_ART = ZoneInfo("America/Argentina/Buenos_Aires")
 # Ventana horaria de negocio: 05:00 inclusive - 21:00 exclusive, hora ART.
 VENTANA_HORARIA = (5, 21)
 
+# iconCategory 6 = Jam. Solo se guarda si la demora declarada llega al umbral.
+ICONO_CONGESTION = 6
+DEMORA_MINIMA_SEG = 600  # 10 minutos
+
 
 def dentro_de_ventana(ahora: datetime | None = None) -> bool:
     momento = ahora or datetime.now(TZ_ART)
@@ -144,6 +148,17 @@ class FuenteTomTom(FuenteBase):
         # el incidente no nos interesa. Ver MAPEO.md.
         if ruta is None:
             return None
+
+        # Filtro de congestion: TomTom marca como "Jam" (iconCategory 6) cada tramo
+        # con transito lento. En el AMBA eso son cientos de "Trafico lento | Calle
+        # X -> Calle Y" por corrida, sobre calles que igual llevan numero de ruta.
+        # Un camion en ruta no necesita saber que hay cola en una avenida: solo nos
+        # interesa la congestion que implica una demora real. Umbral: 10 minutos.
+        # Ver MAPEO.md.
+        if icono == ICONO_CONGESTION:
+            demora_seg = props.get("delay")
+            if not isinstance(demora_seg, (int, float)) or demora_seg < DEMORA_MINIMA_SEG:
+                return None
 
         lat, lon, geom_wkt = self._geometria(incidente.get("geometry"))
 

@@ -185,3 +185,18 @@ Panamericana entran como `AU...`, que sí trae número, así que en la práctica
 Si más adelante hace falta recuperarlos, la alternativa es filtrar por distancia a la traza
 del corredor, pero las trazas de `corredores.yaml` son aproximadas (waypoints por ciudad) y
 esa medición sería imprecisa.
+
+## Filtro de congestión (agregado 2026-08-15)
+
+Con la primera corrida sobre los tres corredores, TomTom devolvió **274 incidentes de
+congestión** (`iconCategory 6`, "Jam"): "Tráfico lento | Calle Máximo Zamudio -> Calle Luro",
+"Tráfico parado | Calle Charcas -> Avenida General Paz Bajada". En el AMBA muchas avenidas
+llevan número de ruta, así que el filtro de `roadNumbers` no los descarta.
+
+Regla: un incidente de congestión se guarda **solo si `delay` ≥ 600 segundos** (10 minutos).
+Un camión en tránsito no necesita saber que hay cola en una avenida; sí le importa una
+demora real de más de diez minutos. El umbral vive en `DEMORA_MINIMA_SEG` (`fuente.py`).
+
+Efecto medido: de 274 eventos de congestión se pasó a 0 con los datos de la primera corrida
+(ninguno declaraba demora ≥ 10 min). Los eventos activos bajaron de ~77 a 55, todos
+accionables: obras, cortes, accidentes, niebla.
