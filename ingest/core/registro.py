@@ -6,7 +6,11 @@ Se completa a medida que se implementan las fuentes (etapas 3, 5, 6, 7, 8).
 from __future__ import annotations
 
 from core.runner import FuenteBase
+from sources.clima.fuente import FuenteClima
+from sources.medios.fuente import FuenteMedios
+from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
 from sources.tomtom.fuente import FuenteTomTom
+from sources.vialidad_nacional.fuente import FuenteVialidadNacional
 
 
 class FuenteNoImplementada(Exception):
@@ -14,7 +18,11 @@ class FuenteNoImplementada(Exception):
 
 
 FUENTES: dict[str, type[FuenteBase]] = {
+    "clima": FuenteClima,
+    "medios": FuenteMedios,
     "tomtom": FuenteTomTom,
+    "vialidad_nacional": FuenteVialidadNacional,
+    "vialidad_cordoba": FuenteVialidadCordoba,
 }
 
 

@@ -145,3 +145,42 @@ medios:
     corredores: [c3]
     activo: false
     notas: "No se encontró feed: /feed, /rss, /rss.xml, /feed/, /?feed=rss2 y /arc/outboundfeeds/ devuelven HTML; el home no declara <link rel=alternate application/rss+xml>"
+
+# --- Filtro barato previo al LLM (ver sources/medios/filtro.py) ---
+# Regla: pasa si hay >=1 palabra clave Y (>=1 ruta O >=2 palabras clave).
+# Se compara sin tildes, en minúsculas y anclado al comienzo de palabra
+# (por eso alcanza con prefijos como "anegad" o "manifestaci").
+# A estos alias se les suman los derivados de config/corredores.yaml
+# (RN9 -> rn9 / rn 9 / ruta 9 / ruta nacional 9, etc.).
+filtro:
+  palabras_clave:
+    - corte
+    - cortada
+    - cortado
+    - piquete
+    - ruta
+    - asamblea
+    - paro
+    - bloqueo
+    - manifestaci
+    - intransitable
+    - anegad
+    - crecida
+    - desvio
+    - accidente
+    - vuelco
+    - choque
+    - niebla
+    - autopista
+  alias_rutas:
+    - panamericana
+    - acceso oeste
+    - acceso norte
+    - acceso sudeste
+    - autopista rosario
+    - autopista rosario-cordoba
+    - autopista cordoba-rosario
+    - autopista buenos aires-la plata
+    - autopista ezeiza-canuelas
+    - au 9
+    - au 25 de mayo

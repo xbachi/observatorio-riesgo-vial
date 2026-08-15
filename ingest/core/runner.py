@@ -60,6 +60,21 @@ class FuenteBase:
     def extraer(self, doc: DocumentoCrudo) -> list[Observacion]:
         raise NotImplementedError
 
+    def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
+        """Hook opcional para series que no son observaciones (ej. `weather_samples`).
+
+        El runner lo llama después de `extraer`, dentro de la misma transacción.
+        En dry-run pasa `cur=None`: la fuente no debe escribir, sólo imprimir.
+        Si devuelve un dict con claves `encontrados`/`nuevos`/`repetidos`, esos
+        valores reemplazan al conteo por documento en `ingestion_runs`.
+        """
+        return None
+
+    def finalizar(self) -> None:
+        """Hook opcional que el runner llama al terminar la corrida (aun ante
+        error), para que la fuente loguee su resumen propio."""
+        return None
+
 
 # --------------------------------------------------------------------------
 
@@ -132,10 +147,18 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
     inicio = time.monotonic()
     con = obtener_conexion()
     contadores = {"encontrados": 0, "nuevos": 0, "repetidos": 0}
+    # Contadores que aporta `persistir_extra` (pisan al conteo por documento).
+    contadores_extra: dict[str, int] = {}
     estado = "ok"
     error_mensaje: str | None = None
     resumen_dry: list[tuple] = []
     run_id: int | None = None
+
+    # Las fuentes con LLM se construyen antes de saber el flag real de la
+    # corrida (el CLI las instancia sin argumentos): se lo pasamos aca.
+    cliente_llm = getattr(fuente, "llm", None)
+    if cliente_llm is not None:
+        cliente_llm.dry_run = dry_run
 
     try:
         with con.cursor() as cur:
@@ -165,6 +188,11 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                         continue
 
                     observaciones = fuente.extraer(doc)
+
+                    extra = fuente.persistir_extra(None if dry_run else cur, doc)
+                    if extra:
+                        for nombre, valor in extra.items():
+                            contadores_extra[nombre] = contadores_extra.get(nombre, 0) + valor
 
                     if dry_run:
                         for obs in observaciones:
@@ -215,6 +243,11 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
         error_mensaje = f"{type(exc).__name__}: {exc}"
         log.exception("Fallo la corrida de %s", fuente.clave)
     finally:
+        contadores.update(contadores_extra)
+        try:
+            fuente.finalizar()
+        except Exception:
+            log.exception("Fallo el cierre de %s", fuente.clave)
         duracion_ms = int((time.monotonic() - inicio) * 1000)
         costo = getattr(getattr(fuente, "llm", None), "costo_acumulado_usd", 0.0) or 0.0
         if not dry_run and run_id is not None:

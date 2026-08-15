@@ -1,0 +1,241 @@
+"""Fuente clima: series horarias de Open-Meteo sobre los puntos de muestreo.
+
+Ver FUENTE.md para el contrato de la API, la licencia y el limite de uso.
+
+Decision de diseño (documentada tambien en FUENTE.md): el clima NO es un
+evento ni una observacion, es una serie temporal. Por eso `extraer` devuelve
+siempre `[]` y las filas se escriben en `weather_samples` desde el hook
+`persistir_extra(cur, doc)` que agregamos a `FuenteBase`: el runner ya tenia
+la conexion y la transaccion abiertas, pero no las exponia a la fuente. En
+dry-run el runner pasa `cur=None` y aca solo se imprime el resumen de lo que
+se escribiria.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Iterable
+
+import httpx
+
+from core.geo import cargar_corredores, puntos_de_muestreo
+from core.modelos import Observacion
+from core.runner import DocumentoCrudo, FuenteBase
+
+log = logging.getLogger(__name__)
+
+URL_BASE = "https://api.open-meteo.com/v1/forecast"
+
+TIMEOUT_S = 30.0
+REINTENTOS = 1
+
+CADA_KM = 50.0
+TZ_ART = "America/Argentina/Buenos_Aires"
+HORAS_PASADAS = 3
+HORAS_FUTURAS = 6
+
+# Orden importante: es el mismo que se pide en `hourly` y el que se mapea a
+# las columnas de weather_samples.
+VARIABLES = (
+    "precipitation",
+    "wind_gusts_10m",
+    "wind_speed_10m",
+    "visibility",
+    "snowfall",
+    "temperature_2m",
+)
+
+# variable de Open-Meteo -> columna de weather_samples
+COLUMNAS = {
+    "precipitation": "precipitacion_mm",
+    "wind_gusts_10m": "rafaga_kmh",
+    "wind_speed_10m": "viento_kmh",
+    "visibility": "visibilidad_m",
+    "snowfall": "nieve_cm",  # Open-Meteo ya devuelve snowfall en cm
+    "temperature_2m": "temperatura_c",
+}
+
+SQL_UPSERT = """
+INSERT INTO weather_samples (
+    corredor, punto_idx, lat, lon, medido_en,
+    precipitacion_mm, rafaga_kmh, viento_kmh, visibilidad_m, nieve_cm,
+    temperatura_c, fuente, capturado_en
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', now())
+ON CONFLICT (corredor, punto_idx, medido_en) DO UPDATE SET
+    lat = EXCLUDED.lat,
+    lon = EXCLUDED.lon,
+    precipitacion_mm = EXCLUDED.precipitacion_mm,
+    rafaga_kmh = EXCLUDED.rafaga_kmh,
+    viento_kmh = EXCLUDED.viento_kmh,
+    visibilidad_m = EXCLUDED.visibilidad_m,
+    nieve_cm = EXCLUDED.nieve_cm,
+    temperatura_c = EXCLUDED.temperatura_c,
+    capturado_en = now()
+RETURNING (xmax = 0) AS insertada
+"""
+
+
+class ErrorClima(RuntimeError):
+    """Error no recuperable de la API de Open-Meteo."""
+
+
+def _parametros(puntos: list[tuple[float, float]]) -> dict:
+    return {
+        "latitude": ",".join(f"{lat:.4f}" for lat, _ in puntos),
+        "longitude": ",".join(f"{lon:.4f}" for _, lon in puntos),
+        "hourly": ",".join(VARIABLES),
+        "past_hours": HORAS_PASADAS,
+        "forecast_hours": HORAS_FUTURAS,
+        "timezone": TZ_ART,
+        "timeformat": "iso8601",
+    }
+
+
+def pedir_pronostico(puntos: list[tuple[float, float]]) -> tuple[str, str]:
+    """Una sola llamada con todos los puntos. Devuelve (json_crudo, url)."""
+    parametros = _parametros(puntos)
+    url = f"{URL_BASE}?{httpx.QueryParams(parametros)}"
+
+    ultimo_error: Exception | None = None
+    for intento in range(REINTENTOS + 1):
+        try:
+            with httpx.Client(timeout=TIMEOUT_S) as cliente:
+                respuesta = cliente.get(URL_BASE, params=parametros)
+            if 400 <= respuesta.status_code < 500:
+                raise ErrorClima(
+                    f"Open-Meteo respondio {respuesta.status_code}: "
+                    f"{(respuesta.text or '')[:300]}"
+                )
+            if respuesta.status_code >= 500:
+                ultimo_error = ErrorClima(f"Open-Meteo respondio {respuesta.status_code}")
+                log.warning("Open-Meteo %s (intento %d)", respuesta.status_code, intento + 1)
+                continue
+            return respuesta.text, url
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            ultimo_error = exc
+            log.warning("Open-Meteo sin respuesta (intento %d): %s", intento + 1, exc)
+
+    raise ErrorClima(f"Open-Meteo fallo tras {REINTENTOS + 1} intentos: {ultimo_error}")
+
+
+def _momento(texto: str, offset_s: int) -> datetime:
+    """'2026-08-15T09:00' local + utc_offset_seconds -> datetime con tz."""
+    return datetime.fromisoformat(texto).replace(
+        tzinfo=timezone(timedelta(seconds=offset_s))
+    )
+
+
+class FuenteClima(FuenteBase):
+    """Un `DocumentoCrudo` por corredor; sin observaciones, solo `weather_samples`."""
+
+    clave = "clima"
+
+    # ---------------------------------------------------------------- descarga
+
+    def _corredores(self, corredor: str | None):
+        corredores = [c for c in cargar_corredores() if c.activo]
+        if corredor:
+            elegidos = [c for c in corredores if c.id == corredor]
+            if not elegidos:
+                raise ValueError(f"corredor desconocido o inactivo: {corredor}")
+            return elegidos
+        return corredores
+
+    def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
+        for c in self._corredores(corredor):
+            puntos = puntos_de_muestreo(c.traza, cada_km=CADA_KM)
+            if not puntos:
+                log.warning("corredor %s no tiene traza en corredores.yaml", c.id)
+                continue
+            crudo, url = pedir_pronostico(puntos)
+            log.info("clima %s -> %d puntos en una llamada", c.id, len(puntos))
+            yield DocumentoCrudo(
+                url=url,
+                contenido_texto=crudo,
+                content_type="application/json",
+                metadatos={
+                    "corredor": c.id,
+                    "puntos": [[round(lat, 5), round(lon, 5)] for lat, lon in puntos],
+                },
+            )
+
+    # -------------------------------------------------------------- extraccion
+
+    def extraer(self, doc: DocumentoCrudo) -> list[Observacion]:
+        """El clima no genera observaciones ni eventos: va a `weather_samples`."""
+        return []
+
+    # ----------------------------------------------------------- persistencia
+
+    def filas(self, doc: DocumentoCrudo) -> list[tuple]:
+        """Aplana el JSON crudo a filas listas para el upsert."""
+        if not doc.contenido_texto:
+            return []
+        datos = json.loads(doc.contenido_texto)
+        if isinstance(datos, dict):  # Open-Meteo devuelve objeto si hay 1 solo punto
+            datos = [datos]
+
+        corredor = (doc.metadatos or {}).get("corredor")
+        puntos = (doc.metadatos or {}).get("puntos") or []
+
+        filas: list[tuple] = []
+        for idx, bloque in enumerate(datos):
+            horario = bloque.get("hourly") or {}
+            tiempos = horario.get("time") or []
+            offset_s = int(bloque.get("utc_offset_seconds") or 0)
+            # Preferimos el punto pedido (el del corredor) sobre el nodo de
+            # grilla que devuelve Open-Meteo, para que case con `punto_idx`.
+            if idx < len(puntos):
+                lat, lon = float(puntos[idx][0]), float(puntos[idx][1])
+            else:
+                lat, lon = float(bloque.get("latitude")), float(bloque.get("longitude"))
+
+            series = {v: (horario.get(v) or []) for v in VARIABLES}
+            for i, texto in enumerate(tiempos):
+                valores = [
+                    (series[v][i] if i < len(series[v]) else None) for v in VARIABLES
+                ]
+                filas.append((corredor, idx, lat, lon, _momento(texto, offset_s), *valores))
+        return filas
+
+    def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
+        filas = self.filas(doc)
+        if not filas:
+            return {"encontrados": 0, "nuevos": 0}
+
+        if cur is None:  # dry-run: no se escribe nada
+            self._imprimir_dry_run(doc, filas)
+            return {"encontrados": len(filas), "nuevos": 0}
+
+        insertadas = 0
+        for fila in filas:
+            cur.execute(SQL_UPSERT, fila)
+            if cur.fetchone()["insertada"]:
+                insertadas += 1
+        log.info(
+            "clima %s -> %d filas de muestra (%d nuevas)",
+            (doc.metadatos or {}).get("corredor"), len(filas), insertadas,
+        )
+        return {"encontrados": len(filas), "nuevos": insertadas}
+
+    @staticmethod
+    def _imprimir_dry_run(doc: DocumentoCrudo, filas: list[tuple]) -> None:
+        meta = doc.metadatos or {}
+        corredor = meta.get("corredor")
+        puntos = len(meta.get("puntos") or [])
+        momentos = sorted({f[4] for f in filas})
+        print(
+            f"\n[dry-run] weather_samples corredor={corredor} puntos={puntos} "
+            f"horas={len(momentos)} filas={len(filas)}"
+        )
+        if momentos:
+            print(f"  rango medido_en: {momentos[0].isoformat()} .. {momentos[-1].isoformat()}")
+        cabecera = ("punto", "lat", "lon", "medido_en", *COLUMNAS.values())
+        print("  " + " ".join(str(c)[:16].ljust(16) for c in cabecera))
+        for fila in filas[:5]:
+            celdas = [fila[1], fila[2], fila[3], fila[4].isoformat(), *fila[5:]]
+            print("  " + " ".join(str(c)[:16].ljust(16) for c in celdas))
+        if len(filas) > 5:
+            print(f"  ... {len(filas) - 5} filas mas (no se escriben en dry-run)")

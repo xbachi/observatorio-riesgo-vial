@@ -15,17 +15,20 @@ VALUES
      ARRAY['c1','c2','c3'], 30, true,
      'HTML/PDF crudo, reglas + LLM.'),
 
+    -- Inactivas por falta de fuente publica; el motivo se carga en 012.
     ('vialidad_santa_fe', 'Vialidad Provincial Santa Fe', 'scraper', 'oficial',
      NULL, ARRAY['c1','c2'], 60, false,
-     'Inactiva hasta implementar el scraper.'),
+     'Ver ingest/sources/provincias/santa_fe/FUENTE.md.'),
 
-    ('vialidad_cordoba', 'Vialidad Provincial Cordoba', 'scraper', 'oficial',
-     NULL, ARRAY['c1'], 60, false,
-     'Inactiva hasta implementar el scraper.'),
+    -- 120 min: el sitio declara que actualiza el parte cada 2 horas.
+    ('vialidad_cordoba', 'Córdoba - Policía Caminera (estado de las rutas)', 'scraper', 'oficial',
+     'https://www.policiacordoba.gov.ar/caminera/estado-de-las-rutas',
+     ARRAY['c1'], 120, true,
+     'POST tipo_busqueda=1&comboRutas=0, HTML latin-1, solo rutas con novedad. Sin LLM.'),
 
     ('vialidad_buenos_aires', 'Vialidad Provincial Buenos Aires', 'scraper', 'oficial',
      NULL, ARRAY['c2','c3'], 60, false,
-     'Inactiva hasta implementar el scraper.'),
+     'Ver ingest/sources/provincias/buenos_aires/FUENTE.md.'),
 
     ('medios', 'Medios (RSS)', 'rss', 'medio',
      NULL, ARRAY['c1','c2','c3'], 30, true,

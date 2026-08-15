@@ -11,6 +11,18 @@ texto libre en observaciones estructuradas.
 - Si el texto describe varios hechos distintos, devolvé una observación por hecho.
 - Si no hay ningún hecho vial, devolvé `{"observaciones": []}`.
 
+## Fechas relativas y hechos futuros
+- Si el insumo trae una línea `Fecha de publicación: ...`, esa es la fecha de
+  referencia: resolvé contra ella "hoy", "mañana", "el lunes", "desde las 8".
+  Sin esa línea, una fecha relativa no se puede resolver y va en `null`.
+- Un hecho **anunciado para el futuro** (un paro, un corte o una asamblea que
+  todavía no empezó) es `tipo": "conflicto_anunciado"` con `vigencia_desde` en
+  el futuro respecto de la fecha de publicación. `manifestacion_en_curso` y
+  `corte_total`/`corte_parcial` son sólo para lo que ya está pasando.
+- Resolver una fecha relativa **no** habilita a inventar la hora: si el texto no
+  dice a qué hora, usá `00:00:00-03:00` y dejá `vigencia_hasta` en `null`.
+- Toda fecha va con zona `-03:00`.
+
 ## Campos
 - `tipo` (obligatorio), uno de: `corte_total`, `corte_parcial`,
   `restriccion_vehicular`, `obra`, `agua_sobre_calzada`, `nieve_hielo`,
