@@ -65,6 +65,9 @@ COLUMNAS = ("orden", "rn", "ubicacion", "distrito", "provincia", "nombre", "limi
 _RE_SENTIDO = re.compile(r"\((?:sentido\s+)?(ascendente|descendente|ambos)\)", re.IGNORECASE)
 _RE_ALTURA = re.compile(r"(\d{1,2}(?:[.,]\d+)?)\s*m(?:etros)?\s+de\s+altura", re.IGNORECASE)
 _RE_NUMERO = re.compile(r"^\d{1,3}(?:\.\d{3})*(?:,\d+)?$|^\d+(?:\.\d+)?$")
+# Sin coma, un punto seguido de exactamente tres digitos es separador de miles
+# ("1.243" = km 1243), no un decimal. Ver `numero`.
+_RE_MILES = re.compile(r"^\d{1,3}(?:\.\d{3})+$")
 
 SENTIDOS = {
     "ascendente": Sentido.ASCENDENTE,
@@ -155,17 +158,34 @@ def _celda(valor) -> str:
 
 
 def numero(valor: str | None) -> float | None:
-    """'1.243,03' -> 1243.03 ; '8.73' -> 8.73 ; '55,5' -> 55.5 ; '' -> None.
+    """'1.243,03' -> 1243.03 ; '1.243' -> 1243.0 ; '8.73' -> 8.73 ; '55,5' -> 55.5.
 
     El PDF usa `.` de miles y `,` decimal, pero tiene erratas (la fila 109 trae
-    `8.73` con punto decimal). Regla: si hay coma, los puntos son separadores de
-    miles; si no hay coma, un punto unico se interpreta como decimal.
+    `8.73` con punto decimal). Reglas, en orden:
+
+    1. Si hay coma, la coma es el decimal y los puntos son miles.
+    2. Sin coma, un punto seguido de **exactamente tres digitos** (y repetible:
+       `12.345.678`) es separador de miles.
+    3. Sin coma y con cualquier otra cantidad de decimales, el punto es decimal.
+
+    La regla 2 es la que faltaba: `'1.243'` (km 1243 de la RN3, sin decimales
+    porque el PDF no los pone cuando son cero) se leia como `1.243` — el km 1
+    en vez del 1243, 1.242 km de error, un puente que aparecia a mitad de camino
+    del pais. La regla 3 mantiene los decimales legitimos: `'8.73'` sigue siendo
+    8,73 y un limite de `'1.5'` toneladas sigue siendo 1,5.
+
+    Queda una ambiguedad irreducible en `'1.500'`: 1500 o 1,5 con tres decimales.
+    Se resuelve como miles porque es lo que significa en la notacion del PDF y
+    porque ninguna de las tres columnas que pasan por aca (km, toneladas,
+    toneladas por eje) escribe tres decimales.
     """
     texto = _celda(valor)
     if not texto or not _RE_NUMERO.match(texto):
         return None
     if "," in texto:
         texto = texto.replace(".", "").replace(",", ".")
+    elif _RE_MILES.match(texto):
+        texto = texto.replace(".", "")
     try:
         return float(texto)
     except ValueError:

@@ -19,7 +19,13 @@ from typing import Iterable
 
 import httpx
 
-from core.modelos import ExtraidoPor, Observacion, Severidad, TipoEvento
+from core.modelos import (
+    ExtraidoPor,
+    NaturalezaVentana,
+    Observacion,
+    Severidad,
+    TipoEvento,
+)
 from core.runner import DocumentoCrudo, FuenteBase
 
 from .comun import CONFIANZA, fecha_epoch_ms, nombre_canonico, normalizar_nombre_paso, revisar_forma
@@ -173,8 +179,21 @@ class FuentePasosCl(FuenteBase):
             # argentina que aportan pasos_ar/pasos_gna. Va en la descripcion.
             provincia=None,
             causa=motivo,
-            vigencia_desde=fecha_epoch_ms(props.get("FECHA"), "pasos_cl"),
+            # DEPRECADO y en NULL: `FECHA` es la fecha del parte del MOP, no el
+            # inicio del corte. Ver el bloque de ejes de abajo.
+            vigencia_desde=None,
             vigencia_hasta=None,
+            # Ejes de la 022: Vialidad de Chile informa el estado constatado del
+            # paso (`observada`), pero no dice desde cuando, asi que
+            # `ocurrido_desde` queda NULL y `FECHA` va a `publicado_en`.
+            # Aca NO se aplica el filtro por regimen del paso: a diferencia de
+            # GNA y del listado argentino, esta fuente si publica el motivo
+            # (`TRANSITABILIDAD`, `ESTADOCALZADA`), o sea que distingue sola un
+            # cierre real de uno de calendario.
+            ocurrido_desde=None,
+            ocurrido_hasta=None,
+            publicado_en=fecha_epoch_ms(props.get("FECHA"), "pasos_cl"),
+            naturaleza_ventana=NaturalezaVentana.OBSERVADA,
             severidad=severidad,
             extraido_por=ExtraidoPor.REGLA,
             confianza_extraccion=CONFIANZA,

@@ -38,11 +38,55 @@ El nombre canónico se escribe en `observations.localidad`, **idéntico en las t
 | AR `detalle` (origen 1) | `estado=Cerrado` y motivo ≠ "Fuera de Horario de Atención al Público" | `frontera_cerrada` (alta) |
 | AR `detalle` | `demoras != ""` | `frontera_demora` (≥60′ alta · ≥15′ media · resto baja) |
 | AR `listado` (origen 2) | `estado_prioridad=CERRADO` y sin `off` en el horario | `frontera_cerrada` (media) |
-| GNA | `estado_actual=Cerrado` | `frontera_cerrada` (media) |
+| GNA | `estado_actual=Cerrado`, régimen no estructural y parte de ≤90 días | `frontera_cerrada` (media) |
 | CL `ESTADOINFORME=ACTUAL` | `TRANSITABILIDAD=TRÁNSITO INTERRUMPIDO` o `RESTRICCIONES=SUSPENDIDO` | `frontera_cerrada` (alta) |
 | CL `ESTADOINFORME=ACTUAL` | `TRÁNSITO CON RESTRICCIÓN`, precaución declarada, o `HABILITADO` no nulo | `frontera_demora` (media) |
 
 Abierto y sin novedad **no genera evento**, igual que `HABILITADA` en Vialidad Nacional.
+
+Las tres escriben la fecha del parte en `publicado_en` y `naturaleza_ventana = observada`
+(el estado de un paso constatado por un organismo es un hecho, no un anuncio ni un
+pronóstico). `ocurrido_desde` / `ocurrido_hasta` quedan en `NULL`: **ninguna de las tres dice
+desde cuándo está cerrado el paso**, y la ventana del hecho no se inventa con la fecha del
+parte. `vigencia_desde` (deprecado) queda vacío: era de donde salían los "cerrado ·
+24/09/2021 → sin fin" del feed.
+
+## Régimen operativo: cierre que es noticia vs cierre que es el estado normal
+
+El padrón argentino trae `fecha_schema` en formato OSM `opening_hours`, y de ahí sale la
+tabla `regimen` de `ingest/config/pasos_fronterizos.yaml` (154 claves canónicas, relevado el
+2026-08-15). Es una **lectura literal de ese campo**, no conocimiento general:
+
+| `fecha_schema` | régimen | cuántos | qué hace el pipeline |
+|---|---|---|---|
+| `24/7 off` o `off` | `no_habilitado` | 22 | el cierre **nunca** se emite |
+| tramo del año en `off` (`Jun-Oct off`) | `estacional` | 1 | no se emite **dentro de esos meses** |
+| horario declarado | `operativo` | 115 | se emite |
+| vacío | `desconocido` | 16 | se emite (no se puede probar que sea estructural) |
+
+El criterio de fondo: **un cierre estructural o de temporada no es una novedad operativa** y
+no puede competir en el feed con un corte de hoy. Es la misma decisión que ya estaba tomada
+para el cierre nocturno ("Fuera de Horario de Atención al Público") y para el estacional de
+Agua Negra, extendida al padrón entero.
+
+El filtro se aplica **sólo donde la fuente publica un estado pelado sin motivo**: `pasos_gna`
+y la rama `listado` de `pasos_ar`. Donde hay motivo real (`detalle_consolidado` de AR,
+`TRANSITABILIDAD`/`ESTADOCALZADA` de Chile) no se filtra: ahí la propia fuente distingue el
+cierre de verdad del de calendario.
+
+### Límites de la clasificación (leer antes de confiar en ella)
+
+- **16 pasos quedan en `desconocido`** porque el padrón no publica su `fecha_schema`. Todos
+  son de `origen` 0. Es un hueco declarado, no una clasificación: se los trata como
+  operativos para no tapar un cierre real. Hoy 9 de los 43 eventos vigentes son de estos.
+- **`pircas_negras` es el caso más dudoso.** Trae `off` a secas siendo `origen` 2 (paso
+  principal); el padrón no dice qué meses abre, así que no se lo puede llamar estacional sin
+  inventar los meses. Queda en `no_habilitado`, que es lo que el padrón literalmente dice.
+- **Los 6 pasos que sólo publica Chile** (colchane, concordia, hito_cajón, ollagüe,
+  tambo_quemado, visviri) no están en el padrón argentino: son fronteras Chile-Bolivia/Perú.
+  Quedan sin clasificar por definición.
+- Es una **foto** del padrón, no un feed. Si el Ministerio habilita un paso hay que regenerar
+  la tabla leyendo `fecha_schema` de nuevo.
 
 ## Lo que estas fuentes NO pueden decir (leer antes de confiar en ellas)
 
@@ -61,24 +105,33 @@ un cierre real de uno de horario nocturno o de temporada. Emitirlos sería inven
 por noche. Se cuentan en el log y en `ingestion_runs.nota`. **Cuando el cierre es real, otra de
 las dos fuentes lo confirma y el evento sale por esa vía.**
 
-**4. Los cierres estacionales tampoco se emiten.** `fecha_schema` viene en formato OSM
-`opening_hours`. No lo parseamos (haría falta una dependencia nueva), pero el token `off` marca
-el tramo del año en que el paso no abre: `Jun-Oct off` (Agua Negra) o directamente `off`
-(Pircas Negras, que sólo abre Dec-Mar). Un `CERRADO` de un paso así es el cierre de siempre, no
-una novedad. **Es la misma decisión que con el cierre nocturno: si no emitimos cierres de
-horario rutinarios, tampoco emitimos cierres de temporada rutinarios.** El filtro se aplica
-sólo en la rama del listado; si el paso está en `detalle_consolidado` mandamos el
-`motivo_cierre` real, que sí distingue un cierre de verdad de uno de calendario.
+**4. Los cierres estructurales y estacionales tampoco se emiten.** Ver la sección "Régimen
+operativo" más arriba: el filtro sale de `fecha_schema`, no del texto del cierre. No parseamos
+`opening_hours` entero (haría falta una dependencia nueva): sólo miramos si el campo declara
+`off` para todo el año o para un tramo.
 
 **5. `listado.estado_vialidad` es constante `HABILITADA`** (154 de 154). No se usa.
 
 **6. GNA no dice por qué.** `motivo_cierre`, `cierre_motivo` y `observaciones` vienen `NULL` en
 los 99 registros. La única señal útil es `estado_actual`.
 
-**7. GNA viene atrasada.** La marca `actualizacion` más reciente era del **2026-08-05** (10 días),
-y hay 20 registros de 2021-2022. Se guarda como `vigencia_desde` (no como fecha de captura) y la
-antigüedad en días se escribe en la descripción, para que el atraso quede a la vista en vez de
-pasar por dato de hoy. Buena parte de las discordancias AR-vs-GNA se explican por esto.
+**7. GNA es un PADRÓN, no un parte de novedades, y viene atrasada.** La capa trae los 99 pasos
+del país con un `estado_actual` y una marca `actualizacion` **por registro**, que es la última
+vez que alguien tocó esa fila —no el momento en que el paso se cerró—. El 2026-08-15:
+
+- 81 de los 99 registros tenían marca del 4 o 5 de agosto (un refresco masivo). **Los 38 pasos
+  abiertos están todos en ese lote.**
+- 17 seguían con marca de 2021-2022, todos `Cerrado`, y 10 de ellos son `24/7 off` en el padrón
+  argentino: el registro está dormido, no el paso "cerrado desde 2021".
+
+De ahí el segundo filtro de esta fuente: un registro que GNA no toca hace más de
+`DIAS_DATO_VIGENTE` (90 días) no es una afirmación operativa vigente. El corte cae hoy en un
+hueco enorme de los datos —el registro no estructural más viejo que se conserva tiene 31 días;
+el más nuevo que se descarta, 1.508—, así que el valor exacto no cambia el resultado.
+
+La antigüedad viaja en `publicado_en` (el dashboard la muestra como "parte del X · hace N d",
+igual que con los aparcaderos) y además se repite en el texto del resumen. Buena parte de las
+discordancias AR-vs-GNA se explican por este atraso.
 
 **8. `CADENAS` de Chile no es una señal.** Vale `PORTE OBLIGADO DE CADENAS` en **30 de los 31**
 pasos, así que no distingue nada: usarlo como disparador generaría 30 eventos falsos. Se publica

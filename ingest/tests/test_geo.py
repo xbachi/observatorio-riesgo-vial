@@ -7,11 +7,13 @@ from core.geo import (
     cargar_corredores,
     corredores_para_geom,
     corredores_para_punto,
+    cortar_en_tramos,
     elegir_mojon,
     geom_por_ruta_km,
     haversine_km,
     mojones_en_rango,
     normalizar_ruta,
+    partir_linea_por_km,
     posicion_interpolada,
     puntos_de_muestreo,
 )
@@ -254,3 +256,75 @@ def test_geom_por_ruta_km_rn3_692_interpola(cursor):
     lon, lat = (float(v) for v in wkt[len("POINT("):-1].split())
     assert MOJON_696["lon"] < lon < MOJON_677["lon"]
     assert MOJON_677["lat"] < lat < MOJON_696["lat"]
+
+
+# --------------------------------------------------------------------------
+# red vial: corte en tramos
+# --------------------------------------------------------------------------
+
+
+def test_cortar_en_tramos_grilla_anclada_al_km_cero():
+    # Los bordes no dependen de los datos: aunque la ruta arranque en el km 13
+    # el primer tramo es el [10, 20) de la grilla.
+    assert cortar_en_tramos(13, 42, 10) == [(10, 20), (20, 30), (30, 40), (40, 50)]
+
+
+def test_cortar_en_tramos_es_estable_si_cambia_la_cobertura():
+    # Que la capa agregue mojones (mas rango cubierto) no mueve los tramos que
+    # ya existian: solo agrega tramos nuevos al final. Es la propiedad que
+    # permite acumular historico por tramo.
+    antes = cortar_en_tramos(13, 42, 10)
+    despues = cortar_en_tramos(2, 61, 10)
+    assert set(antes) <= set(despues)
+
+
+def test_cortar_en_tramos_no_abre_tramo_vacio_en_el_borde():
+    # El rango es semiabierto: si la ruta termina justo en el km 30, el 30 ya no
+    # pertenece al tramo [20, 30) pero tampoco hay nada que cubrir despues.
+    assert cortar_en_tramos(0, 30, 10) == [(0, 10), (10, 20), (20, 30)]
+
+
+def test_cortar_en_tramos_ruta_mas_corta_que_el_tramo():
+    assert cortar_en_tramos(3, 7, 10) == [(0, 10)]
+
+
+def test_cortar_en_tramos_respeta_el_largo_configurado():
+    assert cortar_en_tramos(0, 100, 50) == [(0, 50), (50, 100)]
+    assert len(cortar_en_tramos(0, 100, 1)) == 100
+
+
+def test_cortar_en_tramos_rechaza_largo_invalido():
+    with pytest.raises(ValueError):
+        cortar_en_tramos(0, 10, 0)
+
+
+def _linea_horizontal(largo_km: float, pasos: int = 200):
+    """Linea sobre el ecuador de aproximadamente `largo_km`."""
+    grado_km = haversine_km(0, 0, 0, 1)
+    total = largo_km / grado_km
+    return [(total * i / pasos, 0.0) for i in range(pasos + 1)]
+
+
+def test_partir_linea_por_km_corta_cada_largo():
+    tramos = partir_linea_por_km(_linea_horizontal(25), largo_km=10)
+    assert [round(d) for d, _, _ in tramos] == [0, 10, 20]
+    # los dos primeros miden el largo pedido y el ultimo es el resto
+    assert [round(h - d, 3) for d, h, _ in tramos] == [10.0, 10.0, pytest.approx(5.0, abs=0.05)]
+
+
+def test_partir_linea_por_km_es_contigua_y_no_pierde_geometria():
+    tramos = partir_linea_por_km(_linea_horizontal(25), largo_km=10)
+    for anterior, siguiente in zip(tramos, tramos[1:]):
+        # el punto de corte es el mismo objeto en los dos tramos: no hay hueco
+        assert anterior[2][-1] == siguiente[0 + 2][0]
+        assert anterior[1] == siguiente[0]
+
+
+def test_partir_linea_por_km_arranca_donde_se_le_pide():
+    tramos = partir_linea_por_km(_linea_horizontal(15), largo_km=10, km_inicial=40)
+    assert [round(d) for d, _, _ in tramos] == [40, 50]
+
+
+def test_partir_linea_por_km_ignora_lo_que_no_es_linea():
+    assert partir_linea_por_km([(0.0, 0.0)]) == []
+    assert partir_linea_por_km([]) == []

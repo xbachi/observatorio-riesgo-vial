@@ -1,0 +1,195 @@
+# Estaciones hidrologicas aguas arriba del tramo argentino.
+#
+# Fuente de verdad editable de la fuente `ana` (ver ingest/sources/ana/FUENTE.md).
+# Las mediciones van a la tabla `niveles_rio`; NO son eventos ni observaciones.
+#
+# Lo que convierte una medicion en ANTICIPACION es `propagacion_dias_*`: es el
+# tiempo que tarda la onda de crecida en viajar desde la estacion hasta el tramo
+# argentino de `rutas_afectadas`. Una lectura de hoy en Irai describe la RN14 de
+# dentro de 2 a 3 dias.
+#
+# ADVERTENCIA sobre `propagacion_dias_*`: son ordenes de magnitud tomados de la
+# distancia por cauce y de velocidades tipicas de onda de crecida, NO estan
+# calibrados contra datos del INA. Sirven para priorizar y para fijar la ventana
+# de una alerta, no para prometer una fecha. Recalibrarlos es trabajo del motor
+# de probabilidad, cuando haya suficientes crecidas observadas de los dos lados.
+#
+# `nivel_cm` de cada estacion esta referido al cero de SU regla, que es local y
+# arbitrario: los valores absolutos NO son comparables entre estaciones. Lo que
+# informa es la tendencia de cada serie contra si misma.
+#
+# Verificado el 2026-08-15 contra ListaEstacoesTelemetricas y contra
+# DadosHidrometeorologicos (lat/lon y nombres son los del catalogo de ANA).
+
+operador: ana
+url_lista: https://telemetriaws1.ana.gov.br/ServiceANA.asmx/ListaEstacoesTelemetricas
+url_datos: https://telemetriaws1.ana.gov.br/ServiceANA.asmx/DadosHidrometeorologicos
+
+# Dias hacia atras que pide cada corrida. La estacion mide cada 15 min; pedir
+# una ventana amplia y hacer upsert cubre los huecos que deja una corrida
+# fallida sin necesidad de logica de recuperacion.
+dias_ventana: 3
+
+estaciones:
+
+  # ---------------------------------------------------------------- RIO URUGUAY
+  # Cuenca bien cubierta: las tres estaciones son de SGB-CPRM con responsable
+  # ANA y las tres devuelven telemetria. Forman una cascada rio abajo
+  # (Irai -> Sao Borja -> Uruguaiana) que permite ver la onda avanzar.
+
+  - codigo: "74100000"
+    nombre: IRAÍ
+    rio: RIO URUGUAI
+    pais: BR
+    lat: -27.17560
+    lon: -53.22970
+    rutas_afectadas: [RN14]
+    tramo: Paso de los Libres - Concordia
+    propagacion_dias_min: 2
+    propagacion_dias_max: 3
+    activa: true
+    notas: >-
+      Alto Uruguay, aguas arriba de todo el tramo argentino. Es la estacion que
+      mas anticipacion da sobre la RN14. Operada por SGB-CPRM, responsable ANA.
+
+  - codigo: "75780000"
+    nombre: PASSO SÃO BORJA
+    rio: RIO URUGUAI
+    pais: BR
+    lat: -28.62440
+    lon: -56.03690
+    rutas_afectadas: [RN14]
+    tramo: Santo Tomé - Paso de los Libres
+    propagacion_dias_min: 1
+    propagacion_dias_max: 2
+    activa: true
+    notas: >-
+      Frente a Santo Tomé (Corrientes), sobre el paso Sao Borja-Santo Tomé. No
+      estaba en el pedido original; se agrego porque verifica la onda a mitad de
+      camino entre Irai y Uruguaiana y confirma o desmiente la anticipacion.
+
+  - codigo: "77150000"
+    nombre: URUGUAIANA
+    rio: RIO URUGUAI
+    pais: BR
+    lat: -29.74860
+    lon: -57.08860
+    rutas_afectadas: [RN14]
+    tramo: Paso de los Libres - Concordia
+    # Uruguaiana esta ENFRENTE de Paso de los Libres: ahi la propagacion es ~0
+    # y la medicion es contemporanea, no anticipada. Los 2-3 dias son hasta
+    # Concordia, aguas abajo. El rango cubre las dos puntas del tramo.
+    propagacion_dias_min: 0
+    propagacion_dias_max: 3
+    activa: true
+    notas: >-
+      Ultima estacion brasilena antes de Concordia. Para Paso de los Libres es
+      medicion en tiempo real (esta enfrente), no anticipacion; la anticipacion
+      real la dan Irai y Sao Borja.
+
+  # ----------------------------------------------------------------- RIO PARANÁ
+  # PROBLEMA ABIERTO, ver FUENTE.md (seccion "El agujero del Alto Parana").
+  # Ninguna estacion del cauce principal del Alto Parana cerca de la frontera
+  # publica telemetria en este servicio: todas las de ese tramo (Guaira, Porto
+  # Mendes, Foz do Iguacu, Porto Sao Jose, y las del rio Iguazu) son operadas
+  # por ITAIPU o IAT-PR, que aparecen "Ativo" en el catalogo pero devuelven
+  # "Sem dados para esta estacao". Verificado uno por uno el 2026-08-15.
+  # Consecuencia honesta: hoy NO tenemos anticipacion util sobre la RN12.
+
+  - codigo: "64843010"
+    nombre: GUAÍRA PORTO
+    rio: RIO PARANÁ
+    pais: BR
+    lat: -24.07500
+    lon: -54.25330
+    rutas_afectadas: [RN12]
+    tramo: Posadas - Corrientes
+    propagacion_dias_min: 5
+    propagacion_dias_max: 7
+    activa: false
+    notas: >-
+      DESACTIVADA 2026-08-15. Figura "Ativo" en ListaEstacoesTelemetricas pero
+      DadosHidrometeorologicos responde "Sem dados para esta estacao no periodo
+      solicitado". Operada por IAT-PR con responsable ITAIPU: esos operadores no
+      alimentan el servicio de telemetria de ANA. Se deja anotada para no volver
+      a probarla y para reactivarla si algun dia empieza a publicar.
+
+  - codigo: "64918100"
+    nombre: R-4 (FOZ DO IGUAÇU)
+    rio: RIO PARANÁ
+    pais: BR
+    lat: -25.44390
+    lon: -54.60190
+    rutas_afectadas: [RN12]
+    tramo: Posadas - Corrientes
+    propagacion_dias_min: 5
+    propagacion_dias_max: 7
+    activa: false
+    notas: >-
+      DESACTIVADA 2026-08-15, mismo motivo que Guaira: existe y figura activa,
+      pero no devuelve datos (operador IAT-PR / responsable ITAIPU).
+
+  - codigo: "63970000"
+    nombre: FAZENDA BURITI
+    rio: RIO PARDO
+    pais: BR
+    lat: -21.66330
+    lon: -52.86750
+    rutas_afectadas: [RN12]
+    tramo: Posadas - Corrientes
+    # Muy aguas arriba y sobre un tributario, no sobre el cauce principal:
+    # el rango es ancho a proposito porque la incertidumbre es grande.
+    propagacion_dias_min: 8
+    propagacion_dias_max: 14
+    activa: true
+    notas: >-
+      REEMPLAZO PARCIAL Y DEBIL de Guaira/Foz. Es la unica estacion SGB-CPRM
+      activa que devuelve telemetria en toda la cuenca del Parana (subcuencas
+      62-65); esta sobre el rio Pardo, un tributario que entra al embalse de
+      Porto Primavera, ~1.400 km aguas arriba de Posadas y por encima de
+      Itaipu. Como Itaipu regula el caudal que llega a Posadas, esta serie NO
+      predice el nivel en la RN12: solo informa cuanta agua esta entrando al
+      sistema. Tratarla como senal de contexto, nunca como pronostico.
+
+  # --------------------------------------------------------------- RIO PARAGUAY
+  # La cuenca mejor cubierta del servicio (subcuencas 66/67, todo SGB-CPRM).
+  # Es tambien la de mayor anticipacion: la onda del Pantanal es lentisima.
+
+  - codigo: "67100000"
+    nombre: PORTO MURTINHO
+    rio: RIO PARAGUAI
+    pais: BR
+    lat: -21.70030
+    lon: -57.89110
+    rutas_afectadas: [RN11]
+    tramo: Formosa - Chaco
+    propagacion_dias_min: 6
+    propagacion_dias_max: 9
+    activa: true
+    notas: >-
+      Ultima estacion brasilena del Paraguay antes de Paraguay/Argentina.
+      Operada por SGB-CPRM, responsable ANA. OJO, verificado 2026-08-15: hoy
+      SOLO publica lluvia (Chuva); Nivel y Vazao vienen vacios en las 361
+      lecturas de la ventana. Se deja activa porque la lluvia en la alta cuenca
+      igual es senal util y porque puede volver a publicar nivel, pero el nivel
+      del Paraguay hay que leerlo de Ladario. Si sigue asi, revisar.
+
+  - codigo: "66825000"
+    nombre: LADÁRIO (BASE NAVAL)
+    rio: RIO PARAGUAI
+    pais: BR
+    lat: -19.00170
+    lon: -57.59420
+    rutas_afectadas: [RN11]
+    tramo: Formosa - Chaco
+    # La regla de Ladario es la referencia historica del Pantanal (serie desde
+    # 1900). La onda tarda semanas en atravesar el Pantanal: es la anticipacion
+    # mas larga que podemos conseguir, a costa de mucha incertidumbre.
+    propagacion_dias_min: 20
+    propagacion_dias_max: 45
+    activa: true
+    notas: >-
+      No estaba en el pedido original. Se agrego porque es LA regla de
+      referencia del Pantanal y da la anticipacion mas larga de todo el sistema
+      (semanas). El rango es enorme a proposito: sirve para saber si viene una
+      crecida grande, no para decir cuando llega.

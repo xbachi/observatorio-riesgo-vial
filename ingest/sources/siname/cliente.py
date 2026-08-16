@@ -324,7 +324,14 @@ def consultar_geojson(
         )
         lote = datos.get("features") or []
         features.extend(lote)
-        if not lote or not datos.get("exceededTransferLimit"):
+        # En `f=geojson` el aviso de pagina incompleta NO viene en la raiz sino
+        # dentro de `properties` (en `f=json` viene en la raiz). Mirando solo
+        # la raiz, cualquier capa de mas de 2000 features se truncaba en
+        # silencio en la primera pagina.
+        hay_mas = datos.get("exceededTransferLimit") or (
+            (datos.get("properties") or {}).get("exceededTransferLimit")
+        )
+        if not lote or not hay_mas:
             break
         offset += len(lote)
         if numero_pagina == MAX_PAGINAS:

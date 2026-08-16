@@ -67,5 +67,30 @@ VALUES
      ARRAY['c2','c3'], 720, true,
      'Emisor oficial de las restricciones que republica `fadeeac`. Indice de noticias '
      'filtrado por palabra + reglas y Sonnet con presupuesto en USD. Distinta de '
-     '`vialidad_buenos_aires`. Ver ingest/sources/dvba/FUENTE.md.')
+     '`vialidad_buenos_aires`. Ver ingest/sources/dvba/FUENTE.md.'),
+
+    -- Telemetria de nivel de rio aguas arriba (Brasil). Anticipa DIAS, no horas.
+    -- Sin corredores: las rutas que cubre (RN11, RN12, RN14) no son c1/c2/c3.
+    -- Reflejo de 026_niveles_rio.sql: en una base nueva queda sembrada de una y
+    -- la migracion 026 no hace nada.
+    ('ana', 'ANA Brasil - Telemetria hidrologica (nivel de rio)', 'api', 'oficial',
+     'https://telemetriaws1.ana.gov.br/ServiceANA.asmx',
+     '{}', 60, true,
+     'Estaciones aguas arriba en Brasil. Escribe en niveles_rio (mediciones, no '
+     'eventos): no genera observations ni events. Servicio legacy con baja '
+     'anunciada. Ver ingest/sources/ana/FUENTE.md.'),
+
+    -- Pronostico de caudal a 15 dias sobre los cruces de rio de las rutas
+    -- argentinas. Complementa a `ana` (que mide aguas arriba, en Brasil).
+    -- Sin corredores por el mismo motivo; 720 min porque GloFAS corre 1 vez/dia
+    -- y los 10 puntos entran en una sola llamada multi-punto.
+    -- Reflejo de 027_pronostico_caudal.sql: en una base nueva queda sembrada de
+    -- una y la migracion 027 no hace nada.
+    ('inundacion', 'Open-Meteo Flood - Pronóstico de caudal (GloFAS v4)', 'api', 'oficial',
+     'https://flood-api.open-meteo.com/v1/flood',
+     '{}', 720, true,
+     'Los 10 puntos calibrados en una llamada. Escribe en pronostico_caudal '
+     '(pronosticos, no eventos): no genera observations ni events. Coordenadas '
+     'calibradas a mano por la trampa de la grilla de 0,05 grados. '
+     'Ver ingest/sources/inundacion/FUENTE.md y docs/glofas.md.')
 ON CONFLICT (clave) DO NOTHING;

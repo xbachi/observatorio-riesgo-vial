@@ -24,7 +24,12 @@ from core.runner import DocumentoCrudo, FuenteBase
 
 from .cliente import leer_api_key, pedir_incidentes
 from .contador import reservar_llamada_persistida
-from .mapeo import causa_por_icono, mapear_confianza, mapear_severidad, mapear_tipo
+from .mapeo import (
+    causa_por_icono,
+    mapear_probabilidad_ocurrencia,
+    mapear_severidad,
+    mapear_tipo,
+)
 
 log = logging.getLogger(__name__)
 
@@ -192,7 +197,16 @@ class FuenteTomTom(FuenteBase):
             naturaleza_ventana=NaturalezaVentana.OBSERVADA,
             severidad=mapear_severidad(props.get("magnitudeOfDelay"), tipo),
             extraido_por=ExtraidoPor.REGLA,
-            confianza_extraccion=mapear_confianza(props.get("probabilityOfOccurrence")),
+            # Dos magnitudes distintas, dos columnas distintas (migracion 029).
+            # `probabilidad_ocurrencia` es lo que informa TomTom sobre el hecho
+            # (`probabilityOfOccurrence`); si la API no la manda queda en null,
+            # no se inventa un valor medio. `confianza_extraccion` es cuanto le
+            # creemos a la LECTURA: TomTom es una API estructurada, no hay
+            # interpretacion de texto de por medio y por eso vale 1.0.
+            probabilidad_ocurrencia=mapear_probabilidad_ocurrencia(
+                props.get("probabilityOfOccurrence")
+            ),
+            confianza_extraccion=1.0,
             id_externo=_texto(props.get("id")),
             lat=lat,
             lon=lon,

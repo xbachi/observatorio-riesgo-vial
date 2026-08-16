@@ -75,3 +75,219 @@ nombres:
 # quede claro que la falta de match es correcta y no un bug.
 #   colchane, concordia, hito_cajon, ollague, tambo_quemado, visviri
 # Ojo: la "Concordia" chilena NO es la argentina "Concordia - Salto" (Uruguay).
+
+# ---------------------------------------------------------------------------
+# REGIMEN OPERATIVO DEL PASO
+#
+# Para que sirve: distinguir un cierre que es NOTICIA de un cierre que es el
+# ESTADO NORMAL del paso. Las tres fuentes publican "cerrado" con el mismo
+# campo para los dos casos, y sin esta tabla el dashboard mezclaba un corte por
+# nieve del Cristo Redentor con pasos cordilleranos que no abren nunca.
+#
+# De donde sale: del padron del Ministerio de Seguridad
+# (`.../pasosinternacionales/listado`, 155 filas -> 154 claves canonicas),
+# campo `fecha_schema`, que viene en formato OSM `opening_hours`. Relevado el
+# 2026-08-15. NO sale de conocimiento general ni de memoria: cada valor es una
+# lectura literal de ese campo.
+#
+#   `fecha_schema` == "24/7 off" o "off"     -> no_habilitado   (22)
+#   `fecha_schema` con un tramo del anio off -> estacional      (1: "Jun-Oct off")
+#   `fecha_schema` con horario declarado     -> operativo       (115)
+#   `fecha_schema` vacio                     -> desconocido     (16)
+#
+# Que hace el codigo con esto (ver `comun.cierre_es_estado_normal`):
+#   no_habilitado -> el cierre NO se emite como evento, nunca.
+#   estacional    -> el cierre NO se emite si el mes de hoy esta en
+#                    `meses_cerrados`; fuera de esos meses SI se emite.
+#   operativo     -> se emite.
+#   desconocido   -> se emite (no podemos probar que sea estructural).
+# El filtro se aplica solo donde la fuente publica un estado pelado sin motivo
+# (`pasos_gna`, y la rama `listado` de `pasos_ar`). Donde hay motivo real
+# (`detalle_consolidado` de AR, `TRANSITABILIDAD` de Chile) no se filtra: ahi
+# la propia fuente distingue el cierre de verdad del de calendario.
+#
+# LIMITES CONOCIDOS (leer antes de confiar):
+#  - `pircas_negras` es el caso mas dudoso: trae `off` a secas siendo `origen` 2
+#    (paso principal). El padron no dice que meses abre, asi que no se puede
+#    clasificar como estacional sin inventar. Se lo deja en `no_habilitado`,
+#    que es lo que el padron literalmente dice, y queda esta nota.
+#  - Los 16 `desconocido` son todos `origen` 0. Es un hueco real: el padron no
+#    publica su horario. No se adivina.
+#  - Los 6 pasos que solo publica Chile (colchane, concordia, hito_cajon,
+#    ollague, tambo_quemado, visviri) no estan en el padron argentino: son
+#    fronteras Chile-Bolivia/Peru. Quedan sin clasificar por definicion.
+#  - Es una foto del padron, no un feed: si el Ministerio habilita un paso hay
+#    que regenerar esta tabla desde `fecha_schema`.
+regimen:
+  # --- no habilitados: el padron declara `24/7 off` (o `off` a secas), es decir
+  #     que el paso no abre nunca. Un CERRADO aca es el estado normal, no una novedad.  (22)
+  alfa_cullen: no_habilitado
+  azufre: no_habilitado
+  azules: no_habilitado
+  buta_mallin: no_habilitado
+  cajon_maipo: no_habilitado
+  calderon: no_habilitado
+  canadon_alfa: no_habilitado
+  casa_piedra: no_habilitado
+  cerro_redondo: no_habilitado
+  condor_daniel_posesion: no_habilitado
+  condor_ii: no_habilitado
+  damas: no_habilitado
+  integracion_planalto: no_habilitado
+  jama_norte: no_habilitado
+  jama_sur: no_habilitado
+  lenas: no_habilitado
+  llaretas: no_habilitado
+  pircas_negras: no_habilitado
+  puentecillas: no_habilitado
+  quebrada_fria: no_habilitado
+  reigolil: no_habilitado
+  vergara: no_habilitado
+
+  # --- estacionales: el padron declara un tramo del anio en `off`. Los meses van
+  #     en `meses_cerrados`. Un CERRADO dentro de esos meses es el cierre de siempre.  (1)
+  agua_negra: estacional
+
+  # --- desconocidos: el padron NO trae `fecha_schema`. Los 16 son de `origen` 0
+  #     (pasos menores sin parte operativo). No sabemos si estan habilitados: se los
+  #     trata como operativos (se emiten) para no ocultar un cierre real, pero queda
+  #     anotado que la clasificacion es un hueco, no una afirmacion.  (16)
+  carirrine: desconocido
+  copahue: desconocido
+  guana: desconocido
+  lago_san_martin_o_higgins: desconocido
+  laguna_sico: desconocido
+  marconi: desconocido
+  miranda: desconocido
+  mondaca: desconocido
+  ojotas: desconocido
+  pascua_lama: desconocido
+  portillo: desconocido
+  portillo_piuquenes: desconocido
+  portillo_ventillo: desconocido
+  socompa: desconocido
+  valle_hermoso: desconocido
+  vuriloche: desconocido
+
+  # --- operativos: el padron declara horario de atencion real. Un CERRADO aca es
+  #     una novedad operativa (nieve, huelga, obra) y se emite.  (115)
+  aguas_blancas_bermejo: operativo
+  alicia_san_antonio: operativo
+  andresito_capanema: operativo
+  barca_porto_xavier: operativo
+  barra_bonita_m_bigua: operativo
+  bernardo_irigoyen_dionisio_cerqueira: operativo
+  cardenal_antonio_samore: operativo
+  clorinda_puerto_jose_falcon: operativo
+  colon_paysandu: operativo
+  colonia_general_belgrano_general_bruguez: operativo
+  concordia_salto: operativo
+  condado_mamora: operativo
+  coyhaique: operativo
+  cristo_redentor: operativo
+  dorotea: operativo
+  futaleufu: operativo
+  gualeguaychu_fray_bentos: operativo
+  hua_hum: operativo
+  huemules: operativo
+  icalma: operativo
+  iguazu_foz_iguazu: operativo
+  ingeniero_pallavicini_ibanez: operativo
+  integracion_austral: operativo
+  isleta_paraje_rojas_silva: operativo
+  jama: operativo
+  jeinimeni: operativo
+  lamadrid_mision_san_leonardo: operativo
+  laurita_casas_viejas: operativo
+  libres_uruguayana: operativo
+  mamuil_malal: operativo
+  mision_paz_pozo_hondo: operativo
+  monte_dinero: operativo
+  pampa_alta: operativo
+  pampas: operativo
+  panambi_vera_cruz: operativo
+  pasarela_fraternidad: operativo
+  pehuenche: operativo
+  pepiri_guazu_sao_miguel: operativo
+  perez_rosales: operativo
+  pichachen: operativo
+  pino_hachado: operativo
+  portezuelo_divisoria: operativo
+  posadas_encarnacion: operativo
+  puerto_alba_posse_porto_maua: operativo
+  puerto_almanza_puerto_williams: operativo
+  puerto_alvear_puerto_itaqui: operativo
+  puerto_bermejo_puerto_pilar: operativo
+  puerto_boca_gualeguaychu_fray_bentos: operativo
+  puerto_candelaria_campichuelo: operativo
+  puerto_chalanas_bermejo: operativo
+  puerto_colon_puerto_paysandu: operativo
+  puerto_colonia_aurora_porto_pratos: operativo
+  puerto_colonia_cano_puerto_pilar: operativo
+  puerto_concepcion_uruguay_paysandu: operativo
+  puerto_concordia_salto: operativo
+  puerto_cruz_itaqui: operativo
+  puerto_eldorado_puerto_mayor_julio_otano: operativo
+  puerto_federacion_villa_constitucion: operativo
+  puerto_formosa_puerto_alberdi: operativo
+  puerto_garruchos_garruchos: operativo
+  puerto_garuhape_puerto_3_mayo: operativo
+  puerto_guazu_guazucito_carmelo: operativo
+  puerto_iguazu_puerto_meira: operativo
+  puerto_iguazu_puerto_tres_fronteras: operativo
+  puerto_ita_ibate_panchito_lopez: operativo
+  puerto_itati_puerto_ita_cora: operativo
+  puerto_ituzaingo_puerto_ayolas: operativo
+  puerto_leoni_puerto_triunfo: operativo
+  puerto_libertad_puerto_domingo_martinez_irala: operativo
+  puerto_luis_constitucion: operativo
+  puerto_mado_puerto_lomas_valentinas: operativo
+  puerto_mani_puerto_bella_vista_sur: operativo
+  puerto_martin_garcia_carmelo: operativo
+  puerto_monte_caseros_bella_union: operativo
+  puerto_montecarlo_puerto_ape_aime: operativo
+  puerto_oasis_capitan_meza: operativo
+  puerto_palmas_puerto_humaita: operativo
+  puerto_paranacito_nueva_palmira: operativo
+  puerto_paranay_colonia_alborada: operativo
+  puerto_patria_patria: operativo
+  puerto_pilcomayo_puerto_ita_enramada: operativo
+  puerto_pinares_carlos_antonio_lopez: operativo
+  puerto_piray_puerto_7_agosto: operativo
+  puerto_posadas_puerto_pacu_cua: operativo
+  puerto_rico_puerto_triunfo: operativo
+  puerto_san_antonio_apipe_puerto_ayolas: operativo
+  puerto_san_ignacio_puerto_paraiso: operativo
+  puerto_san_isidro_san_isidro: operativo
+  puerto_santa_ana_puerto_samuhu: operativo
+  puerto_santa_eloisa_belen: operativo
+  puerto_santa_maria_colonia_florida: operativo
+  puerto_victoria_capitan_urbina: operativo
+  puerto_wanda_puerto_ita_vera: operativo
+  puerto_yahape_puerto_cerrito: operativo
+  puerto_yapeyu_puerto_san_marcos: operativo
+  quiaca_villazon: operativo
+  remanso_verde: operativo
+  rio_bella_vista: operativo
+  rio_don_guillermo: operativo
+  rio_encuentro: operativo
+  rio_frias: operativo
+  rio_manso: operativo
+  rio_mayer_ribera_norte: operativo
+  rio_mosco: operativo
+  rio_puelo: operativo
+  roballos: operativo
+  salvador_mazza_yacuiba: operativo
+  san_antonio_santo_antonio: operativo
+  san_francisco: operativo
+  san_sebastian: operativo
+  santo_tome_sao_borja: operativo
+  sico: operativo
+  soberbio_porto_soberbo: operativo
+  triana: operativo
+  yacireta_yacireta: operativo
+# Meses (numero de mes) en que el paso NO abre, para los `estacional`.
+# Salen del tramo `off` del `fecha_schema`, no de memoria:
+#   agua_negra: 'Mo-Su open 09:00-20:00 "..."; Jun-Oct off' -> junio a octubre.
+meses_cerrados:
+  agua_negra: [6, 7, 8, 9, 10]

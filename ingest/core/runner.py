@@ -130,7 +130,8 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             descripcion_original, vigencia_desde, vigencia_hasta,
             ocurrido_desde, ocurrido_hasta, publicado_en, naturaleza_ventana,
             severidad,
-            extraido_por, modelo_llm, confianza_extraccion, geom, id_externo
+            extraido_por, modelo_llm, confianza_extraccion,
+            probabilidad_ocurrencia, geom, id_externo
         ) VALUES (
             %s, %s, %s::tipo_evento, %s, %s,
             %s, %s, COALESCE(%s::sentido, 'desconocido'), %s, %s, %s,
@@ -138,6 +139,7 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             %s, %s, %s, COALESCE(%s::naturaleza_ventana, 'desconocida'),
             %s::severidad,
             COALESCE(%s::extraido_por, 'regla'), %s, %s,
+            %s,
             CASE WHEN %s::text IS NOT NULL
                       THEN ST_GeogFromText('SRID=4326;' || %s::text)
                  WHEN %s::float8 IS NULL OR %s::float8 IS NULL THEN NULL
@@ -156,7 +158,7 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             str(obs.naturaleza_ventana) if obs.naturaleza_ventana else None,
             str(obs.severidad) if obs.severidad else None,
             str(obs.extraido_por) if obs.extraido_por else None,
-            obs.modelo_llm, obs.confianza_extraccion,
+            obs.modelo_llm, obs.confianza_extraccion, obs.probabilidad_ocurrencia,
             obs.geom_wkt, obs.geom_wkt, obs.lat, obs.lon, obs.lon, obs.lat,
             obs.id_externo,
         ),
@@ -171,6 +173,64 @@ def _imprimir_resumen_dry_run(clave: str, corredor: str | None, resumen: list[tu
     for url, tipo, ruta, descripcion in resumen:
         print(f"{(url or '')[:50]:<52} {tipo:<22} {(ruta or '-'):<8} {descripcion[:40]}")
     print(f"\nTotal observaciones: {len(resumen)}\n")
+
+
+def _registrar_dry_run_con_costo(
+    con,
+    clave: str,
+    corredor: str | None,
+    contadores: dict,
+    duracion_ms: int,
+    costo: float,
+    nota: str | None,
+) -> None:
+    """Deja constancia de un `--dry-run` que igual gastó plata en el LLM.
+
+    Excepción deliberada a "`--dry-run` no escribe en la base", y la segunda de
+    su clase: la primera es el contador mensual de TomTom, que se persiste
+    porque la llamada a la API se hace igual y consume cuota (ver
+    `sources/tomtom/MAPEO.md`). El criterio es el mismo y es de plata, no de
+    datos: **el dry-run no escribe hechos del mundo, pero lo que ya se gastó no
+    se puede "no gastar"**, y un gasto sin registro es exactamente la fuga que
+    se tapó en `reprocess`. La fila va con `dry_run = true`, así que se puede
+    filtrar en cualquier consulta que quiera ver sólo corridas reales.
+
+    Sólo se escribe si hubo costo: un dry-run que no llamó al LLM sigue sin
+    tocar la base.
+    """
+    fila = {
+        "estado": "ok",
+        "items_encontrados": contadores.get("encontrados", 0),
+        "items_nuevos": contadores.get("nuevos", 0),
+        "items_repetidos": contadores.get("repetidos", 0),
+    }
+    texto_nota = f"dry-run (no persiste observaciones). {nota}" if nota else \
+        "dry-run (no persiste observaciones)"
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO ingestion_runs
+                    (source_id, corredor, dry_run, iniciada_en, terminada_en, estado,
+                     items_encontrados, items_nuevos, items_repetidos,
+                     duracion_ms, costo_llm_usd, nota)
+                SELECT id, %s, true, now(), now(), %s::estado_run, %s, %s, %s, %s, %s, %s
+                  FROM sources WHERE clave = %s
+                """,
+                (
+                    corredor, fila["estado"], fila["items_encontrados"],
+                    fila["items_nuevos"], fila["items_repetidos"],
+                    duracion_ms, costo, texto_nota, clave,
+                ),
+            )
+        con.commit()
+        log.warning(
+            "dry-run de %s gastó US$%.6f en LLM: queda registrado en ingestion_runs",
+            clave, costo,
+        )
+    except Exception:
+        con.rollback()
+        log.exception("No se pudo registrar el gasto del dry-run de %s", clave)
 
 
 def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bool = False) -> dict:
@@ -282,6 +342,17 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
         duracion_ms = int((time.monotonic() - inicio) * 1000)
         costo = getattr(getattr(fuente, "llm", None), "costo_acumulado_usd", 0.0) or 0.0
         nota = _nota_de_fuente(fuente)
+        if dry_run and getattr(cliente_llm, "presupuesto_dry_run_agotado", False):
+            aviso = (
+                f"dry-run: tope de gasto LLM alcanzado "
+                f"(US${getattr(cliente_llm, 'tope_dry_run', 0.0):.4f}); "
+                "el resto de los documentos quedó sin clasificar"
+            )
+            nota = f"{nota} — {aviso}" if nota else aviso
+        if dry_run and costo:
+            _registrar_dry_run_con_costo(
+                con, fuente.clave, corredor, contadores, duracion_ms, costo, nota
+            )
         if not dry_run and run_id is not None:
             try:
                 with con.cursor() as cur:
@@ -323,9 +394,14 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
     """Vuelve a extraer sobre un crudo ya guardado.
 
     Documentado a propósito: se BORRAN las observaciones previas de ese
-    raw_document (los eventos que quedan sin observaciones no se borran, se
-    recalculan) y se vuelven a insertar las nuevas, reconsolidando. Los
+    raw_document y se vuelven a insertar las nuevas, reconsolidando. Los
     `raw_documents` nunca se tocan.
+
+    Los eventos que quedan sin NINGUNA observación se eliminan en la misma
+    transacción (`core.dedup.eliminar_eventos_huerfanos`, ahí está el porqué de
+    la excepción a "un evento nunca se borra"). Antes se los dejaba vivos y
+    `marcar_vencidos` los cerraba después: eso generó 970 cáscaras sobre 1.144
+    eventos, que ensuciaban todo conteo sobre `events`.
 
     Un reproceso que usa el LLM gasta tokens igual que una corrida normal, así
     que **registra su propio `ingestion_run`** (con `items_encontrados = 1`, el
@@ -377,6 +453,17 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
                     [(crudo["url"], str(o.tipo), o.ruta, o.descripcion_original) for o in observaciones],
                 )
                 con.rollback()
+                # Un reproceso en dry-run no llama a Sonnet, pero sí puede haber
+                # llamado a Haiku (con tope, ver `core.llm.ClienteLLM`). Si gastó,
+                # se registra: mismo criterio que en `ejecutar_fuente`.
+                costo_seco = getattr(cliente_llm, "costo_acumulado_usd", 0.0) or 0.0
+                if costo_seco:
+                    _registrar_dry_run_con_costo(
+                        con, crudo["clave"], None,
+                        {"encontrados": 1, "nuevos": len(observaciones), "repetidos": 0},
+                        0, costo_seco,
+                        f"reproceso del raw_document {raw_document_id}",
+                    )
                 return {"raw_document_id": raw_document_id, "observaciones": len(observaciones)}
 
             cur.execute(
@@ -391,8 +478,17 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
                 obs_id = _insertar_observacion(cur, obs, raw_document_id, crudo["source_id"])
                 consolidar_observacion(cur, obs_id)
 
-            from core.dedup import recalcular_evento
+            from core.dedup import eliminar_eventos_huerfanos, recalcular_evento
 
+            # Los eventos que se quedaron sin ninguna observacion al borrar las
+            # del crudo se resuelven ACA, en la misma transaccion: si no, el
+            # reproceso deja cascarones sin sostener que despues contaminan toda
+            # tasa base sobre `events` (eran 970 de 1.144). Ver
+            # `core.dedup.eliminar_eventos_huerfanos` para el porque del borrado.
+            huerfanos = eliminar_eventos_huerfanos(cur, eventos_afectados)
+            if huerfanos:
+                log.info("reproceso %s: %s evento(s) huerfano(s) eliminados",
+                         raw_document_id, huerfanos)
             for event_id in eventos_afectados:
                 recalcular_evento(cur, event_id)
 

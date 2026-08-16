@@ -16,6 +16,12 @@ Variables de entorno:
   sin limite). Se aplica despues de ordenar todas las notas de todos los feeds
   por fecha de publicacion descendente, asi el recorte se queda con lo mas
   fresco y no con "los primeros feeds del yaml".
+- `MEDIOS_TOPE_CLASIFICACION_DRY_RUN`: tope de llamadas a Haiku en `--dry-run`
+  (default 20; 0 = sin tope). `--dry-run` no llama a Sonnet pero SI a Haiku (es
+  lo que decide si vale la pena seguir) y no deja fila en `ingestion_runs`, asi
+  que ese gasto no queda registrado en ningun lado. Con 51 feeds una corrida
+  que se supone gratuita puede pasar del centenar de clasificaciones: el tope
+  la vuelve barata y previsible. En corrida real no se aplica.
 - `ANTHROPIC_API_KEY`: si falta, se saltea el paso LLM con un WARNING y la
   corrida termina ok (sin observaciones: no se inventan eventos).
 """
@@ -24,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Iterable
@@ -34,7 +41,7 @@ import httpx
 import yaml
 
 from core.db import DIR_INGEST, conexion
-from core.geo import cargar_corredores
+from core.geo import cargar_corredores, normalizar_ruta
 from core.llm import ClienteLLM, ExtraccionFallida, cargar_prompt
 from core.modelos import (
     ExtraidoPor,
@@ -60,6 +67,9 @@ USER_AGENT = (
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
+# Tope de clasificaciones (Haiku) por corrida en dry-run. Ver el docstring.
+TOPE_CLASIFICACION_DRY_RUN = 20
+
 MODELO_CLASIFICACION = "claude-haiku-4-5"
 MODELO_EXTRACCION = "claude-sonnet-4-6"
 CONFIANZA_MINIMA = 0.6
@@ -68,6 +78,27 @@ CONFIANZA_MINIMA = 0.6
 # feed manda la nota entera.
 MAX_CHARS_LLM = 6000
 MAX_CHARS_DESCRIPCION = 2000
+
+# Bloques de "notas relacionadas" incrustados en el cuerpo del item RSS. En el
+# HTML son un parrafo aparte (`<p><i><b>+ MIRÁ MÁS: </b></i><a href=...>titular
+# ajeno</a></p>`), pero `sin_html` lo aplana y el titular de OTRA nota queda
+# pegado al cuerpo, con su propia ruta adentro. Ver `recortar_teasers`.
+# Se exigen los dos puntos: es lo que separa el marcador de la prosa normal.
+_RE_TEASER = re.compile(r"(?:\+\s*)?mir[aá]\s+m[aá]s\s*:", re.IGNORECASE)
+# El mismo marcador, pero sobre el HTML sin aplanar: ahi el teaser es un <p>
+# entero y se puede borrar exacto. Ver `sin_parrafos_teaser`.
+_RE_P_TEASER = re.compile(
+    r"<p\b[^>]*>(?:(?!</p>)[\s\S])*?(?:\+\s*)?mir[aá]\s+m[aá]s\s*:"
+    r"(?:(?!</p>)[\s\S])*</p>",
+    re.IGNORECASE,
+)
+# Cuantas palabras se descartan despues del marcador. El titular ajeno no
+# termina en punto ni deja ninguna otra marca, asi que el corte es por ventana.
+# Medido sobre los 65 documentos del corpus que traen teaser: los titulares
+# emparejados con un titulo conocido miden entre 13 y 20 palabras, y el
+# veredicto del filtro es el mismo para cualquier ventana entre 10 y 30 (un
+# solo cambio, el falso positivo de la doc 318). 25 deja margen sin costo.
+PALABRAS_TEASER = 25
 
 
 @lru_cache(maxsize=1)
@@ -80,6 +111,20 @@ def medios_activos(corredor: str | None = None) -> list[dict]:
     if corredor:
         medios = [m for m in medios if corredor in (m.get("corredores") or [])]
     return medios
+
+
+def cobertura_por_provincia(solo_activos: bool = True) -> dict[str, list[str]]:
+    """{provincia: [claves de medios]} para medir cobertura jurisdiccional.
+
+    El MVP se propone cubrir las 24 jurisdicciones; esto es lo que dice cuales
+    quedaron sin ningun feed. Los medios sin `provincia` caen en "sin provincia".
+    """
+    medios = medios_activos() if solo_activos else (cargar_config().get("medios") or [])
+    cobertura: dict[str, list[str]] = {}
+    for medio in medios:
+        provincia = (medio.get("provincia") or "").strip() or "sin provincia"
+        cobertura.setdefault(provincia, []).append(medio.get("clave") or "?")
+    return cobertura
 
 
 @lru_cache(maxsize=1)
@@ -102,16 +147,26 @@ def terminos_filtro() -> tuple[tuple[str, ...], tuple[str, ...]]:
     return palabras, tuple(rutas)
 
 
-def tope_notas() -> int | None:
-    crudo = (os.getenv("MEDIOS_MAX_NOTAS") or "").strip()
+def _entero_de_entorno(variable: str, defecto: int | None) -> int | None:
+    crudo = (os.getenv(variable) or "").strip()
     if not crudo:
-        return None
+        return defecto
     try:
         valor = int(crudo)
     except ValueError:
-        log.warning("MEDIOS_MAX_NOTAS=%r no es un entero, lo ignoro", crudo)
-        return None
+        log.warning("%s=%r no es un entero, lo ignoro", variable, crudo)
+        return defecto
     return valor if valor > 0 else None
+
+
+def tope_notas() -> int | None:
+    return _entero_de_entorno("MEDIOS_MAX_NOTAS", None)
+
+
+def tope_clasificacion_dry_run() -> int | None:
+    return _entero_de_entorno(
+        "MEDIOS_TOPE_CLASIFICACION_DRY_RUN", TOPE_CLASIFICACION_DRY_RUN
+    )
 
 
 def bajar_feed(url: str) -> bytes:
@@ -146,13 +201,141 @@ def _publicado(entrada) -> datetime | None:
     return None
 
 
+def _publicado_de_metadatos(metadatos: dict) -> datetime | None:
+    """Fecha de publicacion de la nota (la que `_documento` guardo en ISO)."""
+    crudo = (metadatos or {}).get("publicado")
+    if not crudo:
+        return None
+    try:
+        return datetime.fromisoformat(str(crudo))
+    except ValueError:
+        log.debug("medios: fecha de publicacion no parseable: %r", crudo)
+        return None
+
+
+def recortar_teasers(texto: str | None) -> str:
+    """Saca del cuerpo los titulares de "notas relacionadas".
+
+    El filtro barato pide una palabra de hecho vial Y un termino de ruta, y no
+    le importa de que parte del texto salio cada uno. Un teaser aporta el
+    termino de ruta de OTRA nota: `medios` clasificaba (y pagaba) un atropello
+    urbano en "Chacabuco e Illia" porque el cuerpo traia pegado
+    "+MIRÁ MÁS: Tragedia en la autovía 19". Es el unico falso positivo
+    estructural que sobrevive al filtro de rutas (doc 318 del corpus).
+
+    Solo se usa para decidir si la nota entra: el texto que va al LLM sigue
+    siendo el original, porque el corte es por ventana de palabras y puede
+    llevarse alguna del cuerpo. Perder una palabra en el filtro no cuesta nada
+    (el veredicto no cambio en ninguna nota del corpus); perderla en la
+    extraccion podria costar un km o un horario.
+    """
+    if not texto:
+        return ""
+    partes: list[str] = []
+    pos = 0
+    for m in _RE_TEASER.finditer(texto):
+        if m.start() < pos:  # marcador caido dentro de la ventana anterior
+            continue
+        partes.append(texto[pos:m.start()])
+        fin = m.end()
+        for cuantas, palabra in enumerate(re.finditer(r"\S+", texto[m.end():]), start=1):
+            fin = m.end() + palabra.end()
+            if cuantas >= PALABRAS_TEASER:
+                break
+        pos = fin
+    if not partes:
+        return texto
+    partes.append(texto[pos:])
+    return " ".join(p.strip() for p in partes if p.strip())
+
+
+def _ejes_temporales(obs: Observacion, publicado: datetime | None) -> dict:
+    """Completa los tres ejes de la migracion 022 desde el lado de la fuente.
+
+    El prompt de extraccion todavia puede devolver solo los campos deprecados
+    `vigencia_*`; sin esto, `ocurrido_*` y `publicado_en` quedan en NULL y
+    `medios` -la unica fuente con un tipo dedicado a hechos futuros- aporta cero
+    a la metrica de anticipacion. El mapeo es el mismo que fijo la migracion
+    para esta fuente: `vigencia_* -> ocurrido_*` con `naturaleza_ventana`
+    'desconocida' (el texto habla del hecho pero no dice que clase de ventana
+    es), mas `publicado_en` tomado del `pubDate` del RSS, que la fuente conoce
+    y el modelo no tiene por que adivinar.
+
+    Es tolerante a que el esquema todavia no tenga los campos nuevos: se lee con
+    `getattr(..., None)`. Lo que ya venga del modelo no se pisa, con una
+    excepcion deliberada: `publicado_en` (ver abajo).
+    """
+    ejes: dict = {}
+    if getattr(obs, "ocurrido_desde", None) is None and obs.vigencia_desde is not None:
+        ejes["ocurrido_desde"] = obs.vigencia_desde
+    if getattr(obs, "ocurrido_hasta", None) is None and obs.vigencia_hasta is not None:
+        ejes["ocurrido_hasta"] = obs.vigencia_hasta
+    # `publicado_en` NO respeta lo que dijo el modelo: lo PISA. El `pubDate`
+    # del RSS es dato duro de la fuente; lo del LLM es una conjetura sacada del
+    # cuerpo de la nota, y es justo el campo con el que se mide la anticipacion
+    # (`primera_vez_visto < ocurrido_desde`). Solo se deja lo del modelo cuando
+    # el feed no trajo fecha.
+    if publicado is not None:
+        ejes["publicado_en"] = publicado
+    # `naturaleza_ventana` no se toca: si el prompt no la informa, el default
+    # del modelo ya es 'desconocida', que es lo que corresponde a esta fuente.
+    return {k: v for k, v in ejes.items() if hasattr(obs, k)}
+
+
+def _id_externo_del_hecho(url: str | None, obs: Observacion) -> str | None:
+    """`id_externo` que identifica EL HECHO, no el documento.
+
+    `core.dedup._evento_por_id_externo` fusiona toda observacion de la misma
+    fuente que comparta `id_externo` y `tipo`, y lo hace ANTES de mirar ruta y
+    km. Con la URL de la nota como `id_externo` (lo que hacia esta fuente), una
+    nota que cuenta un corte en la RN9 y otro en la RN33 terminaba en un unico
+    evento "RN9 del km 20 al 380". Reproducido y verificado.
+
+    Por eso la llave lleva, ademas de la URL, los campos que distinguen un hecho
+    de otro dentro de la misma nota. La ruta va normalizada para que "Ruta 9" y
+    "RN9" den la misma llave y una nota corregida siga fusionando con su version
+    anterior. Si el hecho no trae ninguno de esos campos, la llave queda en la
+    URL sola: no hay con que separarlos y fusionarlos es lo correcto.
+    """
+    if not url:
+        return None
+    partes = [
+        normalizar_ruta(obs.ruta) or "",
+        "" if obs.km_desde is None else f"{obs.km_desde:g}",
+        "" if obs.km_hasta is None else f"{obs.km_hasta:g}",
+        str(obs.sentido) if obs.sentido else "",
+        (obs.localidad or "").strip().lower(),
+    ]
+    if not any(partes):
+        return url
+    return f"{url}#{':'.join(partes)}"
+
+
+def sin_parrafos_teaser(html: str | None) -> str:
+    """Saca los parrafos de "notas relacionadas" del HTML del item.
+
+    En el feed el teaser es un `<p>` propio y completo:
+
+        <p><i><b>+ MIRÁ MÁS: </b></i><a href="...">titular de otra nota</a></p>
+
+    Borrarlo aca es EXACTO: se va el marcador y el titular ajeno entero, sin
+    tocar una sola palabra del cuerpo. `recortar_teasers` hace lo mismo por
+    ventana de palabras sobre el texto ya aplanado, y esa version es aproximada;
+    esta se aplica antes de `sin_html`, asi que los documentos nuevos ya no
+    guardan el teaser ni en `contenido_texto` ni en lo que ve el LLM.
+    """
+    if not html:
+        return ""
+    return _RE_P_TEASER.sub(" ", html)
+
+
 def _cuerpo(entrada) -> str:
     """Bajada de la nota: summary o el primer bloque de content, sin HTML."""
     partes = [entrada.get("summary")]
     for bloque in entrada.get("content") or []:
         partes.append(bloque.get("value"))
     for parte in partes:
-        limpio = sin_html(parte)
+        limpio = sin_html(sin_parrafos_teaser(parte))
         if limpio:
             return limpio
     return ""
@@ -172,8 +355,10 @@ class FuenteMedios(FuenteBase):
         self.contadores = {
             "notas": 0,
             "filtradas": 0,
+            "clasificadas": 0,
             "clasificadas_positivas": 0,
             "observaciones": 0,
+            "sin_clasificar_por_tope": 0,
         }
 
     # ---------------------------------------------------------------- descarga
@@ -259,7 +444,9 @@ class FuenteMedios(FuenteBase):
         titulo = (doc.metadatos or {}).get("titulo") or ""
 
         palabras, rutas = terminos_filtro()
-        pasa, coincidencias = pasa_filtro(titulo, texto, list(palabras), list(rutas))
+        pasa, coincidencias = pasa_filtro(
+            titulo, recortar_teasers(texto), list(palabras), list(rutas)
+        )
         if not pasa:
             return []
         self.contadores["filtradas"] += 1
@@ -267,7 +454,10 @@ class FuenteMedios(FuenteBase):
 
         if not self._llm_disponible():
             return []
+        if self._agoto_tope_dry_run():
+            return []
 
+        self.contadores["clasificadas"] += 1
         clasificacion = self._clasificar(doc, texto)
         if clasificacion is None:
             return []
@@ -296,6 +486,28 @@ class FuenteMedios(FuenteBase):
                 "`cli.py reprocess --raw-document <id>`."
             )
         return False
+
+    def _agoto_tope_dry_run(self) -> bool:
+        """En dry-run, corta las llamadas a Haiku pasado el tope.
+
+        `ClienteLLM.dry_run` solo bloquea el modelo caro (Sonnet): Haiku se
+        llama igual y se cobra igual, pero el dry-run no escribe fila en
+        `ingestion_runs`, asi que ese gasto no queda registrado. Con 51 feeds
+        eso deja de ser calderilla, de ahi el tope.
+        """
+        if not self.llm.dry_run:
+            return False
+        tope = tope_clasificacion_dry_run()
+        if tope is None or self.contadores["clasificadas"] < tope:
+            return False
+        if not self.contadores["sin_clasificar_por_tope"]:
+            log.warning(
+                "medios: [dry-run] llegue al tope de %d clasificaciones "
+                "(MEDIOS_TOPE_CLASIFICACION_DRY_RUN), salteo el resto",
+                tope,
+            )
+        self.contadores["sin_clasificar_por_tope"] += 1
+        return True
 
     def _clasificar(self, doc: DocumentoCrudo, texto: str) -> ResultadoClasificacion | None:
         try:
@@ -345,6 +557,7 @@ class FuenteMedios(FuenteBase):
 
         descripcion = texto[:MAX_CHARS_DESCRIPCION]
         metadatos = doc.metadatos or {}
+        publicado = _publicado_de_metadatos(metadatos)
         return [
             obs.model_copy(
                 update={
@@ -357,7 +570,8 @@ class FuenteMedios(FuenteBase):
                         if obs.confianza_extraccion is not None
                         else clasificacion.confianza
                     ),
-                    "id_externo": doc.url,
+                    "id_externo": _id_externo_del_hecho(doc.url, obs),
+                    **_ejes_temporales(obs, publicado),
                 }
             )
             for obs in resultado.observaciones
@@ -404,9 +618,13 @@ class FuenteMedios(FuenteBase):
     def finalizar(self) -> None:
         c = self.contadores
         log.info(
-            "medios: %d notas / %d pasan filtro / %d clasificadas positivas / "
-            "%d observaciones extraidas / costo USD %.6f%s",
-            c["notas"], c["filtradas"], c["clasificadas_positivas"], c["observaciones"],
-            self.llm.costo_acumulado_usd,
+            "medios: %d notas / %d pasan filtro / %d clasificadas / %d positivas / "
+            "%d observaciones extraidas / costo USD %.6f%s%s",
+            c["notas"], c["filtradas"], c["clasificadas"], c["clasificadas_positivas"],
+            c["observaciones"], self.llm.costo_acumulado_usd,
+            (
+                f" / {c['sin_clasificar_por_tope']} salteadas por el tope de dry-run"
+                if c["sin_clasificar_por_tope"] else ""
+            ),
             f" / feeds caidos: {', '.join(self._feeds_rotos)}" if self._feeds_rotos else "",
         )

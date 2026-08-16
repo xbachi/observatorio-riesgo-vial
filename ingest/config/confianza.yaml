@@ -19,8 +19,28 @@ umbral_horas: 24
 # Penalidad si otra fuente contradice el evento.
 penalidad_contradiccion: 0.30
 
+# Tabla de incompatibilidad OPERACIONAL entre tipos de evento.
+#
+# Criterio (unico, explicito): dos tipos son incompatibles cuando no pueden ser
+# ciertos a la vez sobre el mismo hecho porque uno afirma que el transito es
+# IMPOSIBLE y el otro que es POSIBLE aunque degradado. No se listan pares que
+# describen la CAUSA o el fenomeno (obra, accidente, nieve_hielo, viento_fuerte,
+# agua_sobre_calzada, manifestacion_en_curso, otro): esos conviven con cualquier
+# estado de transito (puede haber un corte total POR una obra) y meterlos daria
+# falsos positivos.
+# La relacion es simetrica: alcanza con declarar cada par una sola vez.
+# `frontera_cerrada` vs `corte_total` NO es contradiccion: ambos dicen cerrado.
+tipos_incompatibles:
+  corte_total: [corte_parcial, restriccion_vehicular, frontera_demora]
+  frontera_cerrada: [frontera_demora, corte_parcial, restriccion_vehicular]
+
 # Un evento sin vigencia_hasta vence tras estas horas sin reporte nuevo.
 horas_vencimiento_sin_fin: 6
+
+# Un evento sin reportes hace mas de estas horas se cierra aunque haya
+# declarado un fin lejano (4 ciclos de la fuente mas lenta, 720 min).
+# No aplica si su ventana todavia no empezo. Ver core/dedup.marcar_vencidos.
+horas_abandono_sin_reporte: 48
 
 # Tolerancia de solape de kilometros para considerar el mismo evento.
 tolerancia_km: 15

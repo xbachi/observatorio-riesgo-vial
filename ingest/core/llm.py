@@ -24,6 +24,26 @@ RUTA_PRECIOS = DIR_INGEST / "config" / "precios_llm.yaml"
 
 _RE_BLOQUE_JSON = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 
+# Tope de gasto de un `--dry-run`, en USD por corrida. Ver `ClienteLLM`.
+TOPE_DRY_RUN_USD_DEFECTO = 0.05
+VAR_TOPE_DRY_RUN = "DRY_RUN_TOPE_LLM_USD"
+
+
+def tope_dry_run_usd() -> float:
+    """Tope de gasto por corrida en `--dry-run` (`DRY_RUN_TOPE_LLM_USD`).
+
+    `0` deshabilita por completo el LLM en dry-run (ni siquiera Haiku).
+    """
+    crudo = (os.getenv(VAR_TOPE_DRY_RUN) or "").strip()
+    if not crudo:
+        return TOPE_DRY_RUN_USD_DEFECTO
+    try:
+        valor = float(crudo)
+    except ValueError:
+        log.warning("%s=%r no es un numero, uso el default", VAR_TOPE_DRY_RUN, crudo)
+        return TOPE_DRY_RUN_USD_DEFECTO
+    return max(0.0, valor)
+
 
 class ExtraccionFallida(Exception):
     """El modelo no devolvió un JSON válido tras el reintento."""
@@ -66,17 +86,47 @@ def extraer_json(texto: str) -> Any:
 class ClienteLLM:
     """Envoltorio fino sobre el SDK de Anthropic.
 
-    En `dry_run` no se llama a Sonnet (devuelve None y lo loguea); Haiku sí se
-    llama porque es barato y es lo que decide si vale la pena seguir.
+    Qué pasa en `dry_run`:
+
+    - **Sonnet no se llama nunca** (devuelve `None` y lo loguea). Es la regla
+      del proyecto y no se negocia: la extracción es el paso caro.
+    - **Haiku sí se llama, pero con tope de presupuesto.** Se lo deja porque es
+      lo único que hace útil a un `--dry-run` de `medios`: sin clasificar no se
+      puede ver qué notas pasarían el embudo, que es justamente lo que uno va a
+      mirar. Pero antes se llamaba **sin tope y sin dejar registro**: un
+      `run --source medios --dry-run` con 460 notas en los feeds pagaba una
+      llamada a Haiku por cada nota que pasara el filtro de palabras y ese gasto
+      no aparecía en ningún lado, porque en dry-run el runner no escribe
+      `ingestion_runs`. Es la misma fuga que ya se había tapado en `reprocess`.
+    - El tope sale de `DRY_RUN_TOPE_LLM_USD` (default US$ 0.05, ver
+      `tope_dry_run_usd`). Es un **stop-loss**, no un presupuesto exacto: se
+      chequea antes de cada llamada, así que la que cruza el umbral se completa
+      y a partir de ahí no se llama más. Con `DRY_RUN_TOPE_LLM_USD=0` el
+      dry-run no gasta un centavo.
+    - Agotado el tope, `llamar_json` devuelve `None` (la fuente lo trata igual
+      que un fallo de clasificación: no inventa observaciones) y prende
+      `presupuesto_dry_run_agotado`, que `core/runner.py` deja escrito en la
+      nota de la corrida.
+
+    Lo que **no** puede pasar es gastar en silencio: el costo de un dry-run que
+    llamó al LLM queda registrado en `ingestion_runs` (ver
+    `core.runner.ejecutar_fuente`), con `dry_run = true`.
     """
 
     MODELO_BARATO = "claude-haiku-4-5"
 
-    def __init__(self, dry_run: bool = False, api_key: str | None = None):
+    def __init__(
+        self,
+        dry_run: bool = False,
+        api_key: str | None = None,
+        tope_dry_run: float | None = None,
+    ):
         self.dry_run = dry_run
         self._api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
         self._cliente = None
         self.costo_acumulado_usd = 0.0
+        self.tope_dry_run = tope_dry_run_usd() if tope_dry_run is None else max(0.0, tope_dry_run)
+        self.presupuesto_dry_run_agotado = False
 
     @property
     def cliente(self):
@@ -104,9 +154,19 @@ class ClienteLLM:
         Reintenta una vez agregando el error de validación al mensaje. Si vuelve
         a fallar, lanza `ExtraccionFallida`.
         """
-        if self.dry_run and self._es_modelo_caro(modelo):
-            log.info("[dry-run] omito llamada a %s (%d chars)", modelo, len(texto))
-            return None, {"input_tokens": 0, "output_tokens": 0}, 0.0
+        if self.dry_run:
+            if self._es_modelo_caro(modelo):
+                log.info("[dry-run] omito llamada a %s (%d chars)", modelo, len(texto))
+                return None, {"input_tokens": 0, "output_tokens": 0}, 0.0
+            if self.costo_acumulado_usd >= self.tope_dry_run:
+                if not self.presupuesto_dry_run_agotado:
+                    self.presupuesto_dry_run_agotado = True
+                    log.warning(
+                        "[dry-run] tope de gasto alcanzado (US$%.6f de US$%.4f): "
+                        "no llamo mas al LLM en esta corrida. Se ajusta con %s.",
+                        self.costo_acumulado_usd, self.tope_dry_run, VAR_TOPE_DRY_RUN,
+                    )
+                return None, {"input_tokens": 0, "output_tokens": 0}, 0.0
 
         mensajes: list[dict] = [{"role": "user", "content": texto}]
         ultimo_texto = ""

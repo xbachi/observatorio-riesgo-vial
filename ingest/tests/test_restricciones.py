@@ -19,6 +19,7 @@ from sources.fadeeac.fuente import (
     distancia_edicion,
     fecha_de_celda,
     horario_de_celda,
+    kms_de_tramo,
     mes_por_nombre,
     sentido_de_celda,
     vigencias,
@@ -147,6 +148,48 @@ def test_anio_probable_usa_el_anio_de_la_referencia_para_el_futuro():
     assert anio_probable(25, 12, MODIFIED) == 2026
 
 
+def test_anio_probable_no_manda_al_año_siguiente_una_fecha_del_mes_pasado():
+    """Caso del QA: la pagina republicada mes y medio despues del finde largo.
+
+    FADEEAC sobreescribe UNA sola pagina, asi que `modified` avanza mientras las
+    filas siguen nombrando el fin de semana ya pasado. Con la regla vieja
+    ("si quedo mas de 30 dias atras, es el año que viene") esto daba 2027-08-14:
+    once meses en el futuro. El 14 de agosto mas cercano al 20 de septiembre de
+    2026 es el de 2026, no el de 2027.
+    """
+    republicada = datetime(2026, 9, 20, 10, 0, tzinfo=TZ_ART)
+    assert anio_probable(14, 8, republicada) == 2026
+    assert fecha_de_celda("Viernes 14 de agosto", republicada) == date(2026, 8, 14)
+
+
+def test_anio_probable_no_inventa_anticipacion_de_ocho_mil_horas():
+    """Lo que costaba el bug medido en la metrica que define el proyecto.
+
+    La anticipacion es `vigencia_desde - primera_vez_visto`. Con el año mal
+    elegido, una restriccion ya ocurrida se publicaba como futura con ~8.700 h
+    de ventaja y sola desplazaba el promedio.
+    """
+    republicada = datetime(2026, 9, 20, 10, 0, tzinfo=TZ_ART)
+    fecha = fecha_de_celda("Viernes 14 de agosto", republicada)
+    desde, _ = vigencias(fecha, ((18, 0), (23, 59)))
+    horas = (desde - republicada).total_seconds() / 3600
+    assert horas < 0  # la ventana ya paso, no se anticipa nada
+    assert abs(horas) < 24 * 45
+
+
+def test_anio_probable_cruza_el_fin_de_anio_en_los_dos_sentidos():
+    """Enero anunciado en diciembre salta de año; diciembre no."""
+    fin_de_anio = datetime(2026, 12, 28, 9, 0, tzinfo=TZ_ART)
+    assert anio_probable(2, 1, fin_de_anio) == 2027
+    assert fecha_de_celda("Sábado 2 de enero", fin_de_anio) == date(2027, 1, 2)
+    # Y el feriado de fin de año del mismo diciembre se queda en 2026.
+    assert anio_probable(30, 12, fin_de_anio) == 2026
+    # La pagina sigue publicada en los primeros dias de enero: la restriccion de
+    # los ultimos dias de diciembre es la que acaba de pasar, no la del año que viene.
+    principio_de_anio = datetime(2027, 1, 3, 9, 0, tzinfo=TZ_ART)
+    assert anio_probable(30, 12, principio_de_anio) == 2026
+
+
 # --------------------------------------------------------------------------
 # Horarios y vigencias
 # --------------------------------------------------------------------------
@@ -203,6 +246,59 @@ def test_kms_extremos_toma_los_dos_extremos_del_tramo():
 def test_kms_extremos_con_un_solo_km():
     tramo = "Desde intersección con RP N.º 36 (Pipinas) hasta el Km. 537 (Chapadmalal)"
     assert kms_extremos_en_texto(tramo) == (537.0, 537.0)
+
+
+def test_kms_de_tramo_no_colapsa_el_tramo_en_un_punto():
+    """RP11 real: el unico km que la celda nombra es el FINAL.
+
+    `kms_extremos_en_texto` sobre la celda entera daba (537, 537) y en la base
+    quedo `km_desde = km_hasta = 537`: un tramo que arranca en Pipinas y termina
+    en Chapadmalal (~400 km) declarado como si empezara y terminara en el mismo
+    mojon. La celda dice de que lado esta cada km; el extremo que no tiene km
+    queda en null y no se inventa.
+    """
+    tramo = "Desde intersección con RP N.º 36 (Pipinas) hasta el Km. 537 (Chapadmalal)"
+    assert kms_de_tramo(tramo) == (None, 537.0)
+
+
+def test_kms_de_tramo_con_el_km_del_lado_del_desde():
+    tramo = "Desde el Km 40,5 de la Autopista hasta Mar del Plata"
+    assert kms_de_tramo(tramo) == (40.5, None)
+
+
+def test_kms_de_tramo_con_los_dos_extremos_declarados():
+    """La RP2 declara los dos: ese caso no cambia."""
+    tramo = (
+        "Desde Km. 40,5 del Ramal Bs.As. – Mar del Plata de la Autopista "
+        "Buenos Aires – La Plata hasta el Km 400 (Camet)"
+    )
+    assert kms_de_tramo(tramo) == (40.5, 400.0)
+
+
+def test_kms_de_tramo_sin_km_no_inventa():
+    tramo = (
+        "Desde Rotonda RP N.º 10 (Prolongación Av. 66 - La Plata) hasta la "
+        "intersección con RP Nº 11 (Pipinas)"
+    )
+    assert kms_de_tramo(tramo) == (None, None)
+    assert kms_de_tramo("") == (None, None)
+    assert kms_de_tramo(None) == (None, None)
+
+
+def test_kms_de_tramo_acepta_una_observacion_valida():
+    """Los extremos que salen de aca tienen que pasar la validacion del modelo."""
+    from core.modelos import Observacion, TipoEvento
+
+    km_desde, km_hasta = kms_de_tramo(
+        "Desde intersección con RP N.º 36 (Pipinas) hasta el Km. 537 (Chapadmalal)"
+    )
+    obs = Observacion(
+        tipo=TipoEvento.RESTRICCION_VEHICULAR,
+        descripcion_original="RP11",
+        km_desde=km_desde,
+        km_hasta=km_hasta,
+    )
+    assert (obs.km_desde, obs.km_hasta) == (None, 537.0)
 
 
 def test_kms_extremos_sin_km_no_inventa():
@@ -272,6 +368,30 @@ def test_numero_normaliza_miles_y_decimales_del_pdf():
     assert numero("0.00") == 0.0
     assert numero("") is None
     assert numero("Clausurado") is None
+
+
+def test_numero_lee_el_punto_de_miles_sin_coma():
+    """`'1.243'` es el km 1243, no el km 1,243.
+
+    El PDF no escribe los decimales cuando son cero, asi que los km de cuatro
+    cifras llegan como `1.243` y el parseo los tomaba como decimal: 1.242 km de
+    error, un puente de la RN3 aparecido a 1 km del origen.
+    """
+    assert numero("1.243") == 1243.0
+    assert numero("3.244") == 3244.0
+    assert numero("12.345.678") == 12345678.0
+    # Y no se rompen los decimales legitimos: el punto con menos (o mas) de tres
+    # digitos detras sigue siendo decimal.
+    assert numero("8.73") == 8.73
+    assert numero("1.5") == 1.5
+    assert numero("55,5") == 55.5
+    assert numero("1.243,03") == 1243.03
+
+
+def test_registro_de_puente_con_km_de_cuatro_cifras_sin_decimales():
+    """Misma fila que `test_registro_de_puente_clausurado` pero con el km entero."""
+    fila = ["64", "40", "3.244", "4", "Mendoza", 's/A° Los Chañares Sur "A"', "45", ""]
+    assert _a_registro(fila)["km"] == 3244.0
 
 
 def test_normalizar_cod_ruta():

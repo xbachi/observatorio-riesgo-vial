@@ -1,0 +1,350 @@
+# Reglas del motor de probabilidad por tramo (ver ingest/core/probabilidad.py).
+#
+# ADVERTENCIA QUE NO HAY QUE BORRAR: **ninguno de estos numeros esta calibrado**.
+# Son valores de arranque elegidos por criterio operativo, no ajustados contra
+# datos: al momento de escribirlos el observatorio tiene dias de historia y cero
+# verdad de campo (nadie salio a verificar si el tramo estaba efectivamente
+# cortado). Se eligio reglas explicitas y no un modelo entrenado justamente por
+# eso: con este volumen, un modelo seria humo con aspecto de rigor. Estos pesos
+# se recalibran cuando haya meses de historia y algun mecanismo de verificacion.
+#
+# Todo umbral o peso vive aca. Si aparece un numero magico en probabilidad.py,
+# es un bug.
+
+version: "1"
+
+# Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
+# y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.
+#
+# POR QUE HAY VENTANAS LARGAS (72 h y 168 h)
+# Las tres cortas (6/12/24 h) dejaban afuera POR CONSTRUCCION la unica
+# anticipacion de dias que tiene el sistema. Todo lo demas que ingerimos
+# anticipa horas; la hidrologia anticipa dias: Irai esta 2-3 dias aguas arriba
+# de la RN14 y GloFAS pronostica caudal a 15 dias. Con ventana maxima de 24 h
+# ninguna estacion calificaba (`propagacion_dias_min * 24 <= ventana` era falso
+# para casi todas) y las dos fuentes hidrologicas aportaban cero. 72 h y 168 h
+# les dan donde vivir: a 168 h califican todas las estaciones de ANA y el
+# pronostico de caudal alcanza el pico de una crecida tipica.
+ventanas_horas: [6, 12, 24, 72, 168]
+
+# ---------------------------------------------------------------------------
+# MATCHING EVENTO -> TRAMO
+# ---------------------------------------------------------------------------
+# La geometria es el camino PRINCIPAL y el km el refuerzo, no al reves. Medido
+# sobre los datos reales: por km matchean 3 de 4 eventos con ruta nacional y km,
+# y sin filtrar `km_oficial` un "RP13 km 4" cae en la RP13 de cada provincia que
+# publica una RP13. Por geometria matchean 182 de 280 eventos activos.
+matching:
+  # Radio de ST_DWithin entre la geometria del evento y la traza del tramo.
+  # 2 km: la traza de red_vial viene de mojones cada ~1 km y las fuentes ubican
+  # el hecho con precision de cuadra a manzana. Menos deja afuera eventos
+  # legitimos; mas empieza a agarrar la ruta paralela.
+  radio_geom_m: 2000
+  # Tolerancia al asociar por progresiva. 0 = contencion estricta
+  # [km_desde, km_hasta), que es la semantica documentada de red_vial. El km
+  # SOLO se usa sobre tramos con km_oficial = true (red nacional).
+  tolerancia_km_refuerzo: 0
+  # Radio para asignarle a un tramo el punto de clima mas cercano. 30 km: los
+  # puntos de Open-Meteo estan muestreados sobre la traza de los corredores y a
+  # esa distancia la precipitacion sigue siendo representativa en llanura.
+  radio_weather_m: 30000
+
+# ---------------------------------------------------------------------------
+# UMBRALES DE ESTADO
+# ---------------------------------------------------------------------------
+# INFO es el resto: hay algo cerca pero no se preve impacto.
+umbrales:
+  watch: 0.40
+  warning: 0.65
+  critical: 0.85
+
+# Techo de la combinacion. Nunca afirmamos certeza a partir de inferencia: el
+# 1.00 queda reservado al cierre confirmado por autoridad.
+tope_probabilidad: 0.99
+
+# ---------------------------------------------------------------------------
+# BLOQUEO DURO: CIERRE CONFIRMADO POR AUTORIDAD VIAL
+# ---------------------------------------------------------------------------
+# Si quien tiene la potestad de cerrar la ruta dice que la ruta esta cerrada, no
+# hay probabilidad que discutir. Se evalua ANTES del calculo y corta: la amenaza
+# sale CRITICAL con forzada_por_cierre = true y su unica evidencia es el evento.
+cierre_confirmado:
+  probabilidad: 1.00
+  # Fuentes con potestad sobre la calzada.
+  autoridades_viales:
+    - vialidad_nacional
+    - vialidad_cordoba
+    - vialidad_santa_fe
+    - vialidad_buenos_aires
+    - dvba
+    - rutas_ra
+  # Fuentes con potestad sobre un paso fronterizo (no sobre la ruta en general).
+  autoridades_frontera:
+    - pasos_gna
+    - pasos_ar
+    - pasos_cl
+  tipos_cierre_vial: [corte_total]
+  tipos_cierre_frontera: [frontera_cerrada]
+  # Un cierre anunciado para dentro de tres dias no fuerza CRITICAL en la
+  # ventana de 6 h: tiene que solapar con la ventana que se esta evaluando.
+  exigir_solape_ventana: true
+  # El bloqueo duro exige ademas que la ruta del evento sea compatible con la
+  # del tramo (mismo numero; AU158 y RN158 se consideran la misma via). Medido
+  # sobre los datos reales, sin este filtro el 35% de los bloqueos duros caia
+  # sobre un tramo de OTRA ruta que pasa a menos de 2 km del corte. El evento
+  # igual entra al calculo normal, con el peso alto de `corte_total`.
+  exigir_ruta_compatible: true
+
+# ---------------------------------------------------------------------------
+# EVENTOS REPORTADOS
+# ---------------------------------------------------------------------------
+eventos:
+  # P(tramo no transitable | el hecho de este tipo es cierto y esta sobre el
+  # tramo). Criterio: cuanto le impide pasar a un camion, no que tan grave suena.
+  # `obra` esta bajo a proposito: casi toda obra deja un carril. `viento_fuerte`
+  # tambien: corta para acoplados altos, no para todos.
+  peso_por_tipo:
+    corte_total: 0.90
+    frontera_cerrada: 0.85
+    nieve_hielo: 0.45
+    manifestacion_en_curso: 0.40
+    agua_sobre_calzada: 0.40
+    corte_parcial: 0.25
+    restriccion_vehicular: 0.20
+    accidente: 0.20
+    viento_fuerte: 0.15
+    visibilidad_reducida: 0.15
+    frontera_demora: 0.15
+    obra: 0.10
+    conflicto_anunciado: 0.10
+    otro: 0.05
+  peso_por_defecto: 0.05
+
+  # Decaimiento por antiguedad del reporte. Lineal desde 1.0 hasta `piso` a las
+  # `vida_media_horas`. Las 24 h son las mismas que ya usa confianza.yaml para
+  # penalizar desactualizacion: no inventamos un segundo criterio de frescura.
+  # El piso existe porque un reporte viejo de un corte de montaña sigue siendo
+  # informacion, no ruido.
+  vida_media_horas: 24
+  piso_frescura: 0.30
+
+  # Solape entre la ventana del evento y la ventana de la amenaza, como fraccion.
+  # Un evento sin `ocurrido_hasta` se considera que cubre toda la ventana. El
+  # piso evita que un evento que termina en 1 h desaparezca de la ventana de 24.
+  piso_solape: 0.50
+
+  # Que tan comprometida esta la ventana temporal del evento (migracion 022).
+  # Una ventana observada es un hecho; una pronosticada puede no cumplirse.
+  factor_naturaleza:
+    observada: 1.00
+    anunciada: 0.90
+    desconocida: 0.80
+    pronosticada: 0.70
+
+  # Si el evento tiene `probabilidad_ocurrencia` (migracion 029) se multiplica.
+  # NULL = la fuente no informa: no se aplica factor (NULL no es 0 ni 1).
+  usar_probabilidad_ocurrencia: true
+
+  # Atenuacion cuando la ruta del evento NO es compatible con la del tramo
+  # (numeros distintos; AU158 y RN158 se consideran la misma via).
+  #
+  # POR QUE ATENUAR Y NO DESCARTAR: el match geometrico a 2 km no distingue "la
+  # ruta cortada" de "una ruta que pasa cerca". Un corte en la RN40 no corta la
+  # RP que la cruza, pero tampoco es irrelevante para ella: el cruce mismo puede
+  # estar bloqueado y el desvio le cae encima. Descartarlo perderia esa
+  # informacion; dejarlo sin atenuar producia 6 WARNING sobre rutas provinciales
+  # que probablemente estaban transitables. Con 0.25 esa evidencia sobrevive
+  # como INFO y deja de afirmar un corte que nadie reporto.
+  # Es el mismo criterio que `cierre_confirmado.exigir_ruta_compatible`, un
+  # escalon mas blando: alla descarta el bloqueo duro, aca solo pesa menos.
+  factor_ruta_incompatible: 0.25
+
+# ---------------------------------------------------------------------------
+# ALERTAS SMN
+# ---------------------------------------------------------------------------
+# Entran como eventos (poligono por zona), pero su peso NO sale de
+# `peso_por_tipo`: una alerta es un pronostico de fenomeno sobre un area grande,
+# no un hecho sobre la calzada. Pesan bastante menos que el mismo tipo reportado
+# por una vialidad. El nivel del SMN (amarillo/naranja/rojo) llega mapeado a
+# `severidad`.
+alertas_smn:
+  fuente: smn_alertas
+  peso_por_severidad:
+    baja: 0.05
+    media: 0.12
+    alta: 0.30
+    critica: 0.50
+  peso_por_defecto: 0.10
+
+# ---------------------------------------------------------------------------
+# CLIMA (weather_samples, pronostico dentro de la ventana)
+# ---------------------------------------------------------------------------
+# Rampa lineal: por debajo de `min` no aporta nada, en `max` aporta `peso_max`.
+# Los umbrales son de sentido comun operativo, no de un estudio: 15 mm en 6 h ya
+# molesta en ruta de tierra y banquina, 60 mm anega. Rafagas: 60 km/h obliga a
+# bajar velocidad, 110 km/h vuelca acoplados vacios.
+clima:
+  lluvia:
+    mm_min: 15.0
+    mm_max: 60.0
+    peso_max: 0.35
+  rafaga:
+    kmh_min: 60.0
+    kmh_max: 110.0
+    peso_max: 0.25
+  nieve:
+    cm_min: 2.0
+    cm_max: 15.0
+    peso_max: 0.45
+
+# ---------------------------------------------------------------------------
+# NIVEL DE RIO AGUAS ARRIBA (niveles_rio + config/estaciones_hidro.yaml)
+# ---------------------------------------------------------------------------
+# La estacion mide en Brasil y la onda tarda dias en llegar. Por eso la senal
+# solo aplica cuando la onda PUEDE llegar dentro de la ventana, o sea cuando
+# propagacion_dias_min * 24 <= ventana_horas. Con ventanas de 6/12/24 h eso deja
+# afuera casi todas las estaciones (propagacion 1 a 7 dias): la senal esta
+# implementada y cableada, pero recien sirve con ventanas de varios dias. Es una
+# limitacion real del horizonte pedido, no un bug.
+#
+# `nivel_cm` esta referido al cero de cada regla, que es local y arbitrario: por
+# eso la senal mira la SUBIDA de la serie contra si misma, nunca el valor absoluto.
+rio:
+  horas_tendencia: 48
+  subida_cm_min: 50.0
+  subida_cm_max: 300.0
+  peso_max: 0.35
+
+# ---------------------------------------------------------------------------
+# PRONOSTICO DE CAUDAL (pronostico_caudal, GloFAS v4 via Open-Meteo)
+# ---------------------------------------------------------------------------
+# **ESTA REGLA ESTA SIN CALIBRAR Y NO SE PUEDE CALIBRAR CON LO QUE HAY.**
+# Que se sabe con certeza: cuantos m3/s vienen. Que haria falta para traducir
+# eso a "tramo no transitable": la curva nivel-caudal de cada punto y la cota de
+# calzada del cruce. No tenemos ninguna de las dos, y la API **no publica umbral
+# de inundacion ni periodo de retorno** (verificado; no es que falte buscarlo).
+#
+# Por eso la senal es RELATIVA y nunca absoluta: mide cuanto CRECE el caudal
+# pronosticado dentro de la ventana respecto del caudal de HOY en ese mismo
+# punto (dia 0 de la misma emision). Una razon de 2,0 significa "por ahi va a
+# pasar el doble de agua que hoy", que es una afirmacion que la fuente sostiene.
+# "Va a inundarse" NO lo es, y por eso no se dice.
+#
+# Un umbral absoluto en m3/s seria un numero inventado y produciria cortes
+# falsos, que es exactamente lo que este proyecto no se puede permitir.
+#
+# Reglas de consumo (impuestas por la fuente, no negociables):
+#   * SIEMPRE `WHERE NOT sospechoso`: a 0,05 grados la celda puede caer fuera
+#     del cauce y la API devuelve un numero plausible y falso sin avisar
+#     (Gualeguaychu daba 34 m3/s en vez de 7.429). Esas filas son dato ausente.
+#   * SIEMPRE la emision mas reciente por punto. La tabla guarda todas a
+#     proposito, para poder medir despues si el pronostico acerto; promediarlas
+#     mezcla lo que sabiamos ayer con lo que sabemos hoy.
+#
+# Caveats de la fuente que ACOTAN cuanto se le puede creer:
+#   * Concordia y Posadas estan aguas abajo de represas (Salto Grande,
+#     Itaipu/Yacyreta) que GloFAS no modela: pronostica el agua que LLEGA, no la
+#     que el operador suelta.
+#   * el Paraguay esta subestimado por la laminacion del Pantanal.
+#   En los dos casos sirve la TENDENCIA, no el valor absoluto: la senal es una
+#   razon justamente por eso.
+caudal:
+  # Rampa sobre la razon caudal_max_en_ventana / caudal_hoy. 1.3 = "30% mas
+  # agua que hoy"; 2.5 = "dos veces y media". Ambos son juicio, no medicion.
+  razon_min: 1.30
+  razon_max: 2.50
+  # Techo bajo y deliberado: sin curva nivel-caudal esta senal NO puede afirmar
+  # un corte por si sola. Con 0.30 nunca alcanza WATCH sola (0.40) y solo pesa
+  # acompañada de otra evidencia.
+  peso_max: 0.30
+  # Incertidumbre del ensamble de 50 miembros: (p75 - p25) / caudal. Cuanto mas
+  # abierta la banda, menos se le cree. La dispersion crece con los dias de
+  # antelacion, asi que esto penaliza solo lo que hay que penalizar.
+  piso_factor_dispersion: 0.40
+  # Solo tramos de `rutas_afectadas` que ademas esten a menos de este radio del
+  # punto pronosticado. Sin esto, una crecida en Concordia marcaria los 800 km
+  # de la RN14: el punto esta SOBRE el cruce argentino, asi que la distancia es
+  # informacion real y hay que usarla.
+  radio_km: 50
+
+# ---------------------------------------------------------------------------
+# TASA BASE HISTORICA DEL TRAMO
+# ---------------------------------------------------------------------------
+# Frecuencia historica de eventos sobre el tramo, escalada a la ventana. Con
+# dias de datos esto va a dar 0 o casi 0 para casi todos los tramos, y esta bien:
+# es la respuesta honesta. `dias_minimos` es un cortocircuito explicito: con
+# menos historia que eso la senal devuelve 0 y no se calcula nada, en vez de
+# dividir por un denominador ridiculo y producir un prior inventado.
+tasa_base:
+  dias_minimos: 7
+  tope: 0.15
+
+# ---------------------------------------------------------------------------
+# LA TRAMPA DEL PUENTE
+# ---------------------------------------------------------------------------
+# Un poligono de inundacion puede cruzar la ruta mientras el puente sigue
+# perfectamente transitable varios metros mas arriba. Sin modelo de elevacion no
+# hay forma de distinguirlo, y el resultado son cortes falsos justo donde la
+# ruta cruza el agua.
+#
+# Regla: si el tramo tiene un puente, las senales de origen hidrico NO alcanzan
+# por si solas para inferir el corte. Se atenuan por `factor_sin_confirmacion` y
+# su aporte conjunto se topea por debajo del umbral de WATCH, salvo que exista
+# CONFIRMACION ADICIONAL: un evento de `tipos_confirmacion` reportado por una
+# autoridad sobre ese mismo tramo. Confirmado, la atenuacion no se aplica.
+#
+# LIMITACION: `puentes_limitados` es el listado de puentes con limitacion de
+# PESO de la DNV, no un inventario de cruces de cauce. Es el mejor proxy que hay
+# hoy: donde hay puente hay cruce, pero hay cruces sin puente listado. Ademas
+# solo cubre red nacional. Y al escribir esto la tabla esta VACIA (nunca se
+# corrio `cli.py puentes cargar`), asi que la regla no se dispara todavia.
+puentes:
+  senales_hidricas:
+    - clima_lluvia
+    - rio
+    - caudal
+    - evento_agua_sobre_calzada
+  factor_sin_confirmacion: 0.30
+  # Estrictamente menor que umbrales.watch: sin confirmacion, lo hidrico solo
+  # puede dejar el tramo en INFO.
+  tope_sin_confirmacion: 0.39
+  tipos_confirmacion: [corte_total, corte_parcial, agua_sobre_calzada]
+  # Distancia para considerar que el puente esta en el tramo (usa geom cuando la
+  # hay, ruta+km cuando no).
+  radio_m: 2000
+
+# Estado minimo que se persiste. INFO ya implica "hay algo cerca": un tramo sin
+# ninguna senal nunca genera fila. Subirlo a WATCH reduce el volumen de la tabla
+# a costa de perder el registro de lo que se descarto.
+persistir_estado_minimo: INFO
+
+# ---------------------------------------------------------------------------
+# RETENCION
+# ---------------------------------------------------------------------------
+# El problema: a 5 ventanas x ~3.500 tramos son ~17.000 amenazas y ~28.000
+# filas de evidencia POR CORRIDA, y el scheduler corre cada 30 min. Sin politica
+# eso son ~830.000 amenazas por dia de las cuales la enorme mayoria son copias
+# identicas de la corrida anterior: el estado de un tramo no cambia 48 veces por
+# dia.
+#
+# Criterio, el mismo que se uso para el pronostico de clima en la migracion 025:
+# **lo que sirve para el backtest no se borra; lo redundante si.**
+#
+# 1. REGISTRO DE CAMBIOS, NO MUESTREO. Una amenaza no se inserta si la anterior
+#    del mismo (tramo, ventana) tiene el MISMO estado y una probabilidad que no
+#    se movio mas de `delta_minimo`. No se pierde nada: el valor en cualquier
+#    instante se reconstruye leyendo el ultimo cambio anterior a ese instante.
+#    `heartbeat_horas` fuerza igual una fila cada tantas horas aunque nada haya
+#    cambiado, para que la serie no tenga huecos ambiguos (silencio por "no
+#    cambio" vs. silencio por "no corrio").
+# 2. PURGA DE EVIDENCIA DE LOS INFO. La evidencia es la explicacion, no la
+#    prediccion: para medir si la amenaza acerto alcanza con `amenazas`. La de
+#    los INFO viejos es lo primero que sobra (son el 94% de las filas y nadie
+#    audita por que un tramo estaba tranquilo hace un mes). La de WATCH o peor
+#    NO se borra nunca: esa es la que hay que poder auditar.
+# Las amenazas en si NUNCA se borran: son la serie de predicciones, o sea el
+# insumo del backtest.
+retencion:
+  delta_minimo: 0.05
+  heartbeat_horas: 12
+  dias_evidencia_info: 30

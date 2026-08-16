@@ -11,19 +11,33 @@ Si se rompe, el cruce entre lados deja de funcionar en silencio.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 
 from core.dedup import son_mismo_evento
-from core.modelos import Severidad, TipoEvento
+from core.modelos import NaturalezaVentana, Severidad, TipoEvento
 from core.runner import DocumentoCrudo
 from sources.pasos.ar import FuentePasosAr
 from sources.pasos.cl import FuentePasosCl
 from sources.pasos.comun import (
+    cierre_es_estado_normal,
     minutos_de_demora,
     nombre_canonico,
     normalizar_nombre_paso,
+    regimen_paso,
     revisar_forma,
 )
-from sources.pasos.gna import FuentePasosGna
+from sources.pasos.gna import DIAS_DATO_VIGENTE, FuentePasosGna
+
+
+def _epoch_ms_hace(dias: int) -> int:
+    """Marca de capa de hace `dias` dias, en epoch ms.
+
+    Se calcula contra el reloj a proposito: los filtros de frescura de
+    `pasos_gna` miran la antiguedad del registro, y una constante fija haria
+    que el test cambiara de resultado con el paso del tiempo.
+    """
+    momento = datetime.now(timezone.utc) - timedelta(days=dias)
+    return int(momento.timestamp() * 1000)
 
 # --------------------------------------------------------------------------
 # normalizacion de nombres
@@ -166,10 +180,12 @@ LISTADO = [
      "provincia": "MENDOZA", "estado_prioridad": "CERRADO", "latitud": -32.81, "longitud": -70.07,
      "fecha_schema": 'Mo-Su open 09:00-21:00', "fecha_schema_cancilleria": "Mo-Su 09:00-19:00 open",
      "fecha_hora_consulta": "2026-08-15 17:12:33"},
-    # origen 2 pero cierre ESTACIONAL (token `off`) -> se descarta
-    {"id": 27, "origen": 2, "nombre_paso": "Agua Negra", "pais": "CHILE",
-     "provincia": "SAN JUAN", "estado_prioridad": "CERRADO", "latitud": -30.32, "longitud": -69.23,
-     "fecha_schema": 'Mo-Su open 09:00-20:00 "..."; Jun-Oct off',
+    # origen 2 pero el padron lo declara NO HABILITADO (`off`) -> se descarta
+    # todo el anio. El caso estacional, que depende del mes, se cubre aparte en
+    # `test_el_cierre_estacional_solo_es_normal_dentro_de_sus_meses`.
+    {"id": 26, "origen": 2, "nombre_paso": "Pircas Negras", "pais": "CHILE",
+     "provincia": "LA RIOJA", "estado_prioridad": "CERRADO", "latitud": -28.06, "longitud": -69.29,
+     "fecha_schema": "off",
      "fecha_hora_consulta": "2026-08-15 17:12:33"},
     # origen 0 cerrado -> se descarta (no sabemos por que esta cerrado)
     {"id": 83, "origen": 0, "nombre_paso": "Los Azules", "pais": "CHILE",
@@ -225,7 +241,7 @@ def test_pasos_ar_solo_emite_lo_que_corresponde():
     assert demora.severidad is Severidad.MEDIA  # 30 min
 
     # lo que NO tiene que salir
-    assert "Agua Negra" not in por_localidad          # cierre estacional
+    assert "Pircas Negras" not in por_localidad       # el padron lo da no habilitado
     assert "Los Azules" not in por_localidad          # origen 0
     assert "Pino Hachado" not in por_localidad        # abierto
     assert "Puerto Alba Posse Porto Maua" not in por_localidad  # fuera de horario
@@ -248,25 +264,36 @@ def test_pasos_ar_no_inventa_ruta_y_usa_origen_e_id():
 # pasos_gna
 # --------------------------------------------------------------------------
 
+def _gna_paso(nombre, *, estado="Cerrado", dias=10, objectid=37, coords=(-70.89, -38.66),
+              provincia="Neuquen"):
+    return {
+        "type": "Feature",
+        "properties": {"objectid": objectid, "nombre": nombre, "estado_actual": estado,
+                       "nombre_provincia": provincia, "pais_limitrofe": "Chile",
+                       "motivo_cierre": None, "cierre_motivo": None, "observaciones": None,
+                       "actualizacion": _epoch_ms_hace(dias)},
+        "geometry": {"type": "Point", "coordinates": list(coords)},
+    }
+
+
+def _gna(*features):
+    return DocumentoCrudo(
+        url="x",
+        contenido_texto=json.dumps({"type": "FeatureCollection", "features": list(features)}),
+    )
+
+
 GNA_GEOJSON = {
     "type": "FeatureCollection",
     "features": [
-        {"type": "Feature",
-         "properties": {"objectid": 37, "nombre": "Pino Hachado", "estado_actual": "Cerrado",
-                        "nombre_provincia": "Neuquen", "pais_limitrofe": "Chile",
-                        "motivo_cierre": None, "cierre_motivo": None, "observaciones": None,
-                        "actualizacion": 1785929334000},
-         "geometry": {"type": "Point", "coordinates": [-70.89, -38.66]}},
-        {"type": "Feature",
-         "properties": {"objectid": 55, "nombre": "Coyhaique", "estado_actual": "Abierto",
-                        "nombre_provincia": "Chubut", "pais_limitrofe": "Chile",
-                        "actualizacion": 1785929334000},
-         "geometry": {"type": "Point", "coordinates": [-71.5, -45.5]}},
+        _gna_paso("Pino Hachado"),
+        _gna_paso("Coyhaique", estado="Abierto", objectid=55, coords=(-71.5, -45.5),
+                  provincia="Chubut"),
     ],
 }
 
 
-def test_pasos_gna_solo_los_cerrados_y_con_la_fecha_de_la_capa():
+def test_pasos_gna_solo_los_cerrados_y_con_la_fecha_del_parte():
     obs = FuentePasosGna().extraer(
         DocumentoCrudo(url="x", contenido_texto=json.dumps(GNA_GEOJSON))
     )
@@ -276,10 +303,13 @@ def test_pasos_gna_solo_los_cerrados_y_con_la_fecha_de_la_capa():
     assert paso.tipo is TipoEvento.FRONTERA_CERRADA
     assert paso.id_externo == "37"
     assert paso.lat == -38.66 and paso.lon == -70.89
-    # vigencia_desde es la marca de la capa, no la hora de captura: asi se ve
-    # la antiguedad del dato.
-    assert paso.vigencia_desde is not None
-    assert paso.vigencia_desde.year == 2026
+    # La marca de la capa es la fecha del PARTE, no el inicio del cierre: va a
+    # `publicado_en` (que el dashboard muestra con su antiguedad) y NO a
+    # `vigencia_desde`, que era de donde salian los "cerrado desde 2021".
+    assert paso.vigencia_desde is None
+    assert paso.ocurrido_desde is None
+    assert paso.publicado_en is not None
+    assert paso.naturaleza_ventana is NaturalezaVentana.OBSERVADA
 
 
 # --------------------------------------------------------------------------
@@ -361,3 +391,109 @@ def test_las_tres_fuentes_producen_la_misma_localidad_para_pino_hachado():
         {"tipo": str(desde_gna.tipo), "localidad": desde_gna.localidad, "ruta": None},
         {"tipo": str(desde_cl.tipo), "localidad": desde_cl.localidad, "ruta": None},
     )
+
+
+# --------------------------------------------------------------------------
+# regimen operativo: cierre que es noticia vs cierre que es el estado normal
+# --------------------------------------------------------------------------
+
+
+def test_el_regimen_sale_del_padron_y_lo_que_no_esta_es_desconocido():
+    # horario declarado en `fecha_schema`
+    assert regimen_paso("cristo_redentor") == "operativo"
+    # `24/7 off`: el padron dice que no abre nunca
+    assert regimen_paso("condor_ii") == "no_habilitado"
+    # `Jun-Oct off`
+    assert regimen_paso("agua_negra") == "estacional"
+    # `fecha_schema` vacio: hueco declarado, no se adivina
+    assert regimen_paso("ojotas") == "desconocido"
+    # paso que no esta en el padron argentino (frontera Chile-Bolivia)
+    assert regimen_paso("tambo_quemado") == "desconocido"
+    assert regimen_paso(None) == "desconocido"
+
+
+def test_un_paso_no_habilitado_esta_cerrado_siempre_asi_que_no_es_novedad():
+    for mes in (1, 4, 8, 12):
+        ahora = datetime(2026, mes, 15, tzinfo=timezone.utc)
+        assert cierre_es_estado_normal("condor_ii", ahora) == "no_habilitado"
+
+
+def test_el_cierre_estacional_solo_es_normal_dentro_de_sus_meses():
+    # Agua Negra: 'Jun-Oct off'. En agosto el cierre es el de siempre...
+    assert cierre_es_estado_normal("agua_negra", datetime(2026, 8, 15, tzinfo=timezone.utc)) == (
+        "estacional"
+    )
+    # ...pero en enero, con el paso en temporada, un cierre SI es una novedad.
+    assert cierre_es_estado_normal("agua_negra", datetime(2026, 1, 15, tzinfo=timezone.utc)) is None
+
+
+def test_un_paso_operativo_o_desconocido_nunca_se_filtra_por_regimen():
+    ahora = datetime(2026, 8, 15, tzinfo=timezone.utc)
+    assert cierre_es_estado_normal("cristo_redentor", ahora) is None
+    # `desconocido` no es prueba de nada: ante la duda se emite.
+    assert cierre_es_estado_normal("ojotas", ahora) is None
+
+
+def test_pasos_gna_no_emite_el_cierre_estructural_de_un_paso_no_habilitado():
+    fuente = FuentePasosGna()
+    obs = fuente.extraer(_gna(
+        _gna_paso("Pino Hachado"),
+        _gna_paso("Cóndor II", objectid=12, provincia="Santa Cruz"),
+    ))
+    assert [o.localidad for o in obs] == ["Pino Hachado"]
+    assert fuente._descartados["no_habilitado"] == 1
+    assert "no_habilitado" in (fuente.nota() or "")
+
+
+def test_pasos_gna_no_emite_un_registro_que_gna_no_toca_hace_anios():
+    """El caso Paso Ojotas: dato de 2021 publicado hoy como hecho vigente."""
+    fuente = FuentePasosGna()
+    obs = fuente.extraer(_gna(
+        _gna_paso("Las Ojotas", objectid=1, dias=1786, provincia="San Juan"),
+        _gna_paso("Pino Hachado", dias=DIAS_DATO_VIGENTE - 1),
+    ))
+    assert [o.localidad for o in obs] == ["Pino Hachado"]
+    assert sum(fuente._descartados.values()) == 1
+
+
+def test_pasos_gna_sin_fecha_de_parte_no_se_puede_saber_si_esta_vigente():
+    fuente = FuentePasosGna()
+    paso = _gna_paso("Pino Hachado")
+    paso["properties"]["actualizacion"] = None
+    assert fuente.extraer(_gna(paso)) == []
+    assert fuente._descartados["sin fecha de parte"] == 1
+
+
+def test_el_desglose_de_la_corrida_dice_cuantos_y_por_que():
+    """El desglose va al log y a `ingestion_runs.nota`: descartar en silencio
+    seria tapar el problema en vez de dejarlo medido."""
+    fuente = FuentePasosGna()
+    fuente.extraer(_gna(
+        _gna_paso("Pino Hachado"),                                    # operativo
+        _gna_paso("Socompa", objectid=2, provincia="Salta"),          # desconocido
+        _gna_paso("Vergara", objectid=3, provincia="Mendoza"),        # no habilitado
+        _gna_paso("Agua Negra", objectid=4, provincia="San Juan"),    # estacional (si es Jun-Oct)
+        _gna_paso("Las Ojotas", objectid=5, dias=1786),               # dato viejo
+    ))
+    nota = fuente.nota() or ""
+    assert "1 operativo" in nota and "1 desconocido" in nota
+    assert "1 no_habilitado" in nota
+    assert f"1 dato viejo (>{DIAS_DATO_VIGENTE} d)" in nota
+
+
+def test_pasos_ar_manda_la_fecha_del_parte_a_publicado_en():
+    obs = {o.localidad: o for o in FuentePasosAr().extraer(_doc_ar())}
+    cristo = obs["Sistema Cristo Redentor"]
+    assert cristo.vigencia_desde is None
+    assert cristo.ocurrido_desde is None
+    assert cristo.publicado_en is not None
+    assert cristo.naturaleza_ventana is NaturalezaVentana.OBSERVADA
+
+
+def test_pasos_cl_manda_la_fecha_del_parte_a_publicado_en():
+    obs = _extraer_cl(_cl(TRANSITABILIDAD="TRÁNSITO INTERRUMPIDO"))
+    assert len(obs) == 1
+    assert obs[0].vigencia_desde is None
+    assert obs[0].ocurrido_desde is None
+    assert obs[0].publicado_en is not None
+    assert obs[0].naturaleza_ventana is NaturalezaVentana.OBSERVADA

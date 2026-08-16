@@ -17,11 +17,19 @@ from typing import Iterable
 
 import httpx
 
-from core.modelos import ExtraidoPor, Observacion, Severidad, TipoEvento
+from core.modelos import (
+    ExtraidoPor,
+    NaturalezaVentana,
+    Observacion,
+    Severidad,
+    TipoEvento,
+)
 from core.runner import DocumentoCrudo, FuenteBase
 
 from .comun import (
     CONFIANZA,
+    cargar_config,
+    cierre_es_estado_normal,
     fecha_iso,
     minutos_de_demora,
     nombre_canonico,
@@ -62,13 +70,15 @@ ORIGEN_SIN_EVENTO = 0
 
 MOTIVO_HORARIO = "fuera de horario de atencion al publico"
 
-# `fecha_schema` viene en formato OSM `opening_hours`. No lo parseamos (haria
-# falta una dependencia nueva), pero el token `off` marca el tramo del anio en
-# que el paso NO abre: "Jun-Oct off" (Agua Negra) o directamente "off" (Pircas
-# Negras, que solo abre Dec-Mar). Un CERRADO de un paso asi es el cierre
-# estacional de siempre, no una novedad. Es la misma decision que con el cierre
-# nocturno: si no emitimos cierres de horario rutinarios, tampoco emitimos
-# cierres de temporada rutinarios (ver FUENTE.md).
+# La clasificacion del paso (operativo / estacional / no habilitado) sale de la
+# tabla `regimen` del YAML, que se armo leyendo este mismo `fecha_schema` sobre
+# el padron entero (ver `comun.cierre_es_estado_normal`). Este regex queda como
+# respaldo para los pasos que NO esten en esa tabla: `fecha_schema` viene en
+# formato OSM `opening_hours` y el token `off` marca el tramo del anio en que el
+# paso no abre ("Jun-Oct off" de Agua Negra, o "off" a secas de Pircas Negras).
+# Ojo con la diferencia: el regex descarta el paso estacional TODO el anio,
+# mientras que la tabla lo descarta solo dentro de sus meses `off`, que es lo
+# correcto (un cierre de Agua Negra en enero SI es una novedad).
 # El lookaround evita matchear "off" adentro de otra palabra.
 _RE_TEMPORADA = re.compile(r"(?<![a-z])off(?![a-z])", re.IGNORECASE)
 
@@ -157,8 +167,8 @@ class FuentePasosAr(FuenteBase):
             )
         if self._descartados_temporada:
             log.info(
-                "pasos_ar: %d pasos CERRADO se descartan por cierre estacional "
-                "(`fecha_schema` con token `off`)",
+                "pasos_ar: %d pasos CERRADO se descartan porque el cierre es el "
+                "estado normal del paso (no habilitado o estacional en sus meses `off`)",
                 self._descartados_temporada,
             )
         if self._propio and self._http is not None:
@@ -174,8 +184,8 @@ class FuentePasosAr(FuenteBase):
             )
         if self._descartados_temporada:
             partes.append(
-                f"{self._descartados_temporada} CERRADO descartados por cierre "
-                "estacional (`off` en fecha_schema)"
+                f"{self._descartados_temporada} CERRADO descartados por ser el "
+                "estado normal del paso (no habilitado / estacional)"
             )
         return "; ".join(partes) or None
 
@@ -215,10 +225,10 @@ class FuentePasosAr(FuenteBase):
         if fino is not None:
             armado = self._desde_detalle(fino)
         else:
-            armado = self._desde_listado(paso)
+            armado = self._desde_listado(paso, clave)
         if armado is None:
             return None
-        tipo, severidad, causa, detalle_txt, vigencia_desde = armado
+        tipo, severidad, causa, detalle_txt, publicado_en = armado
 
         pais = (paso.get("pais") or "").strip().title() or None
         provincia = (paso.get("provincia") or "").strip().title() or None
@@ -234,8 +244,20 @@ class FuentePasosAr(FuenteBase):
             localidad=nombre,
             provincia=provincia,
             causa=causa,
-            vigencia_desde=vigencia_desde,
+            # DEPRECADOS y en NULL a proposito: lo que la fuente publica es la
+            # fecha del parte, no el inicio del hecho. Ponerla en
+            # `vigencia_desde` hacia que el dashboard leyera "cerrado desde esa
+            # fecha", que es una afirmacion que el Ministerio nunca hizo.
+            vigencia_desde=None,
             vigencia_hasta=None,
+            # Ejes de la 022: el estado del paso es un hecho constatado
+            # (`observada`), pero ninguno de los dos endpoints dice cuando
+            # empezo, asi que `ocurrido_desde` queda NULL y la fecha del parte
+            # va a `publicado_en`.
+            ocurrido_desde=None,
+            ocurrido_hasta=None,
+            publicado_en=publicado_en,
+            naturaleza_ventana=NaturalezaVentana.OBSERVADA,
             severidad=severidad,
             extraido_por=ExtraidoPor.REGLA,
             confianza_extraccion=CONFIANZA,
@@ -246,18 +268,23 @@ class FuentePasosAr(FuenteBase):
             lon=_a_float(paso.get("longitud")),
         )
 
-    def _desde_listado(self, paso: dict):
+    def _desde_listado(self, paso: dict, clave: str | None = None):
         """Pasos sin parte operativo: solo `estado_prioridad`."""
         if (paso.get("estado_prioridad") or "").strip().upper() != "CERRADO":
             return None
         if paso.get("origen") == ORIGEN_SIN_EVENTO:
             self._descartados_origen0 += 1
             return None
-        # Cierre estacional rutinario: se descarta por el mismo motivo que el
-        # cierre nocturno. Solo aplica en esta rama, la que NO tiene motivo:
-        # si el paso esta en `detalle_consolidado` mandamos el `motivo_cierre`
+        # El cierre es el estado normal del paso (no habilitado, o estacional
+        # dentro de sus meses `off`): se descarta por el mismo motivo que el
+        # cierre nocturno. Solo aplica en esta rama, la que NO tiene motivo: si
+        # el paso esta en `detalle_consolidado` mandamos el `motivo_cierre`
         # real, que si distingue un cierre de verdad de uno de calendario.
-        if _RE_TEMPORADA.search(
+        if cierre_es_estado_normal(clave) is not None:
+            self._descartados_temporada += 1
+            return None
+        # Respaldo para pasos que no estan en la tabla `regimen` del YAML.
+        if clave not in cargar_config()["regimen"] and _RE_TEMPORADA.search(
             f"{paso.get('fecha_schema') or ''} {paso.get('fecha_schema_cancilleria') or ''}"
         ):
             self._descartados_temporada += 1
@@ -273,14 +300,14 @@ class FuentePasosAr(FuenteBase):
             None,
             detalle,
             # El listado no trae marca de actualizacion propia del estado; la
-            # unica fecha es la de la consulta.
+            # unica fecha es la que el servidor pone al armar la respuesta.
             fecha_iso(paso.get("fecha_hora_consulta"), "pasos_ar/listado"),
         )
 
     def _desde_detalle(self, fino: dict):
         """Pasos con parte operativo: estado, motivo y demoras."""
         estado = fino.get("estado") or {}
-        vigencia = fecha_iso(estado.get("ultima_actualizacion"), "pasos_ar/detalle")
+        publicado = fecha_iso(estado.get("ultima_actualizacion"), "pasos_ar/detalle")
         motivo = (estado.get("motivo_cierre") or "").strip()
         extraordinario = (estado.get("motivo_cierre_extraordinario") or "").strip()
         observaciones = (estado.get("observaciones") or "").strip()
@@ -298,7 +325,7 @@ class FuentePasosAr(FuenteBase):
                 Severidad.ALTA,
                 causa,
                 "cerrado. " + (" — ".join(partes) if partes else "Sin motivo informado"),
-                vigencia,
+                publicado,
             )
 
         minutos = minutos_de_demora(estado.get("demoras"))
@@ -313,7 +340,7 @@ class FuentePasosAr(FuenteBase):
             detalle = f"abierto con demora declarada de {minutos} minutos"
             if partes:
                 detalle = f"{detalle}. {' — '.join(partes)}"
-            return (TipoEvento.FRONTERA_DEMORA, severidad, causa, detalle, vigencia)
+            return (TipoEvento.FRONTERA_DEMORA, severidad, causa, detalle, publicado)
 
         # Abierto y sin demora: no genera evento (igual que "HABILITADA" en
         # vialidad_nacional).

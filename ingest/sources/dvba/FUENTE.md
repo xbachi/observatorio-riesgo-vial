@@ -96,3 +96,15 @@ Sólo se fuerza lo que ya sabemos por la fuente, nunca se le agrega información
 `provincial` si vinieron nulos, `extraido_por = llm`, `modelo_llm`,
 `confianza_extraccion = 0.75`, `id_externo = {id_noticia}|{ruta}|{vigencia_desde}`,
 `lat`/`lon` a `None` (la geometría la deriva el dedup de `mojones_km`).
+
+## Si el LLM no devuelve JSON válido
+
+Tras el reintento que hace `ClienteLLM`, `llamar_json` lanza `ExtraccionFallida` y la fuente
+escribe una fila en **`extraction_failures`** (`paso='extraer'`, el texto crudo que devolvió el
+modelo y el id de la noticia dentro del mensaje de error) antes de devolver `[]`. Antes sólo
+quedaba un `log.warning`: la llamada a Sonnet se pagaba, el parte se perdía y la corrida
+cerraba en `ok` sin dejar rastro (regla explícita de `CLAUDE.md`).
+
+`raw_document_id` va en `NULL` a propósito: el runner inserta el crudo **después** de
+`extraer`, así que todavía no tiene id; el crudo igual queda guardado y se puede reprocesar con
+`cli.py reprocess --raw-document <id>`. En `--dry-run` no se escribe nada.

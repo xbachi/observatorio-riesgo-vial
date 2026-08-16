@@ -124,7 +124,14 @@ class Observacion(BaseModel):
     severidad: Severidad | None = None
     extraido_por: ExtraidoPor | None = None
     modelo_llm: str | None = None
+    # OJO: dos magnitudes distintas, no las mezcles (migracion 029).
+    # `confianza_extraccion`: que tan seguro esta el extractor de haber LEIDO
+    #   bien el dato. Una API estructurada es 1.0; un LLM sobre texto libre, menos.
+    # `probabilidad_ocurrencia`: que chance hay de que el hecho OCURRA o persista,
+    #   segun la fuente. Hoy solo TomTom la informa (`probabilityOfOccurrence`).
+    #   `None` = la fuente no informa probabilidad, que NO es lo mismo que 0.
     confianza_extraccion: float | None = None
+    probabilidad_ocurrencia: float | None = None
     id_externo: str | None = None
     lat: float | None = None
     lon: float | None = None
@@ -165,7 +172,10 @@ class Evento(BaseModel):
     naturaleza_ventana: NaturalezaVentana = NaturalezaVentana.DESCONOCIDA
     severidad: Severidad | None = None
     estado: EstadoEvento = EstadoEvento.ACTIVO
+    # `confianza` = cuanto le creemos al reporte; `probabilidad_ocurrencia` =
+    # que chance hay de que el hecho pase. Son magnitudes distintas (029).
     confianza: float = 0.0
+    probabilidad_ocurrencia: float | None = None
     cantidad_fuentes: int = 0
     corredores: list[str] = []
     primera_vez_visto: datetime | None = None

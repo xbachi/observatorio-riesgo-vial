@@ -59,13 +59,19 @@ tiene que poder contarse por separado como evento anticipado.
 - **Si una fecha no se entiende, `vigencia_desde = None`, se loguea y se cuenta en
   `ingestion_runs.nota`. Nunca se inventa una fecha.**
 - **Heurística del año** (`anio_probable`): la celda casi nunca trae el año. La referencia es
-  `modified`. Se prueba `año(modified)`; si la fecha resultante queda **más de 30 días en el
-  pasado respecto de la publicación**, se asume `año+1`.
-  Justificación: FADEEAC publica con días o semanas de anticipación y nunca reedita
-  restricciones viejas, así que un desfase grande hacia atrás sólo puede ser un cambio de año
-  (feriado de enero anunciado en diciembre). Los 30 días toleran que la página siga publicada
-  un tiempo después del fin de semana largo sin saltar de año.
+  `modified`. Se prueban los tres años vecinos (`año-1`, `año`, `año+1`) y gana el que deja la
+  fecha **más cerca** de la publicación; a igual distancia gana el futuro, porque FADEEAC
+  publica antes del fin de semana largo, no después.
   Si la celda trae año explícito, gana el explícito.
+
+  Antes la regla era "el año de `modified`, o el siguiente si la fecha quedó más de 30 días en
+  el pasado". Como la página es **una sola que se sobreescribe**, `modified` avanza mientras
+  las filas siguen nombrando el finde ya pasado: `"Viernes 14 de agosto"` con
+  `modified = 2026-09-20` daba **2027-08-14**, once meses en el futuro. Eso genera una
+  restricción fantasma con ~8.700 h de anticipación que sola arruina el promedio de la métrica
+  de anticipación. Elegir el año más cercano cubre los dos casos reales (la página que sigue
+  publicada después del finde largo y el feriado de enero anunciado en diciembre) sin
+  constantes mágicas.
 
 ## Mapeo
 
@@ -74,13 +80,26 @@ tiene que poder contarse por separado como evento anticipado.
 | `tipo` | siempre `restriccion_vehicular` |
 | `severidad` | siempre `media` |
 | `ruta` | celda RUTA vía `core.geo.normalizar_ruta` (`RP N.º 2 (Autovía 2)` → `RP2`) |
-| `km_desde` / `km_hasta` | `core.texto.kms_extremos_en_texto` sobre la celda TRAMO; `None` si no hay |
+| `km_desde` / `km_hasta` | `kms_de_tramo` sobre la celda TRAMO: parte por el primer «hasta» y lee cada mitad por separado, así el km cae del lado que la celda le asigna. El extremo sin km explícito queda en `None` (ver abajo) |
 | `sentido` | `ASCENDENTE (SALIDA)` → `ascendente`; `DESCENDENTE (REGRESO)` → `descendente` |
 | `vigencia_desde` / `hasta` | fecha + horario en ART (si el fin < inicio, cruza medianoche) |
 | `causa` | **umbral de toneladas + las 12 excepciones**, completas |
 | `provincia` / `jurisdiccion` | `Buenos Aires` / `provincial` |
 | `id_externo` | `{modified}|{fecha}|{ruta}|{sentido}` |
 | `lat` / `lon` | siempre `None`: la geometría la deriva el dedup de `mojones_km` |
+
+### Un solo km declarado no es un tramo de un punto
+
+La celda de TRAMO casi nunca declara los dos extremos en kilómetros: lo normal es que uno sea
+un lugar y el otro un mojón («Desde intersección con RP N.º 36 (Pipinas) hasta el Km. 537
+(Chapadmalal)»). Leyendo min/max sobre la celda entera esos casos daban `km_desde = km_hasta`
+y en la base quedó **RP11 con 537 en los dos extremos**: un tramo de ~400 km declarado como si
+empezara y terminara en el mismo mojón. `kms_de_tramo` parte por el «hasta» y deja en `None`
+el extremo que la celda no expresa en kilómetros — **no se inventa el otro punto**.
+
+Consecuencia conocida: con `km_desde = NULL` el evento no recibe geometría
+(`core.geo.geom_por_ruta_km` exige `km_desde`). Hoy no cambia nada porque `mojones_km` no
+tiene rutas provinciales y estos eventos ya venían sin `geom`.
 
 **El umbral y las excepciones no se pierden**: para una flota, saber que transporta leche
 cruda, animales vivos o combustible cambia por completo la decisión.

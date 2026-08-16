@@ -5,10 +5,13 @@ La tabla completa y el porque de cada decision estan en MAPEO.md.
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 
 from core.modelos import Severidad, TipoEvento
+
+log = logging.getLogger(__name__)
 
 # iconCategory -> tipo de evento del observatorio.
 # Ojo: 6 (Jam / congestion) NO es un corte: es demora, se registra como `otro`.
@@ -47,8 +50,11 @@ SEVERIDAD_POR_MAGNITUD: dict[int, Severidad] = {
     4: Severidad.MEDIA,   # Undefined
 }
 
-# probabilityOfOccurrence -> confianza de extraccion.
-CONFIANZA_POR_PROBABILIDAD: dict[str, float] = {
+# probabilityOfOccurrence -> probabilidad de ocurrencia en [0, 1].
+# Las cuatro etiquetas son el vocabulario cerrado de la API. No hay entrada para
+# "ausente" a proposito: ausencia de dato no es una probabilidad (ver
+# `mapear_probabilidad_ocurrencia`).
+PROBABILIDAD_POR_ETIQUETA: dict[str, float] = {
     "certain": 1.0,
     "probable": 0.8,
     "risk_of": 0.6,
@@ -98,11 +104,35 @@ def mapear_severidad(magnitude_of_delay: int | None, tipo: TipoEvento) -> Severi
     return severidad
 
 
-def mapear_confianza(probability_of_occurrence: str | None) -> float:
-    """probabilityOfOccurrence -> confianza_extraccion (0.6 si no viene)."""
+def mapear_probabilidad_ocurrencia(probability_of_occurrence: str | None) -> float | None:
+    """`probabilityOfOccurrence` -> probabilidad en [0, 1]. `None` si no viene.
+
+    **No es la confianza de la extraccion.** Es la probabilidad de que el hecho
+    ocurra y entra al calculo de confianza del evento como FACTOR
+    MULTIPLICATIVO (`core/confianza.calcular_confianza`, habilitado por la lista
+    `fuentes_probabilidad_ocurrencia` de `config/confianza.yaml`). Hoy viaja en
+    `observations.confianza_extraccion` por falta de campo propio.
+
+    Por eso el campo ausente devuelve `None` y no un valor del medio: si la API
+    no manda `probabilityOfOccurrence` no sabemos nada, y devolver 0.6 le comia
+    un 40% de confianza a un evento que TomTom nunca puso en duda (caso real:
+    obs 1141 "Ruta cerrada por anegamiento" -> evento 982 con 0.36 en vez de
+    0.60). Ausencia de dato != probabilidad media; campo ausente => `null`
+    (regla de CLAUDE.md) y la multiplicacion no se aplica.
+
+    Una etiqueta fuera del vocabulario tampoco se convierte en 0.6, por el mismo
+    motivo: se loguea y va a `null`.
+    """
     if not probability_of_occurrence:
-        return 0.6
-    return CONFIANZA_POR_PROBABILIDAD.get(str(probability_of_occurrence).strip().lower(), 0.6)
+        return None
+    etiqueta = str(probability_of_occurrence).strip().lower()
+    valor = PROBABILIDAD_POR_ETIQUETA.get(etiqueta)
+    if valor is None:
+        log.warning(
+            "tomtom: probabilityOfOccurrence desconocido %r, queda en null",
+            probability_of_occurrence,
+        )
+    return valor
 
 
 def causa_por_icono(icon_category: int | None) -> str | None:

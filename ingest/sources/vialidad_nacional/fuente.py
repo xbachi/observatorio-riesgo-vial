@@ -12,12 +12,13 @@ import io
 import logging
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Iterable
 from zoneinfo import ZoneInfo
 
 import httpx
 
+from core.db import conexion
 from core.geo import normalizar_ruta
 from core.llm import ClienteLLM, ExtraccionFallida, cargar_prompt
 from core.modelos import (
@@ -55,6 +56,10 @@ CLAVE_TRAMO = "filtro-tramo"
 CLAVE_ESTADO = "estado"
 CLAVE_OBSERVACIONES = "observaciones"
 CLAVE_ACTUALIZADO = "actualizado"
+
+# Horizonte maximo, contado desde la publicacion del parte, para aceptar un
+# `vigencia_hasta` que devuelva el LLM. Ver `vigencia_hasta_confiable`.
+HORIZONTE_VIGENCIA_DIAS = 90
 
 ESTADOS = {
     "CORTE TOTAL": (TipoEvento.CORTE_TOTAL, Severidad.ALTA),
@@ -154,6 +159,51 @@ def _fecha_art(valor: str | None) -> datetime | None:
             continue
     log.warning("Vialidad Nacional trajo una fecha ilegible: %r", valor)
     return None
+
+
+def vigencia_hasta_confiable(
+    valor: datetime | None, publicado_en: datetime | None
+) -> datetime | None:
+    """Fin de vigencia del LLM, aceptado solo si es plausible contra el parte.
+
+    Por que hace falta un filtro y no se copia lo que dijo el modelo:
+
+    - `vigencia_hasta` no es un dato mas. Es **el** campo que decide si el
+      evento sigue `activo`: `core/dedup.marcar_vencidos` aplica la regla de las
+      6 h sin reporte **solo cuando es NULL**. Con un valor lejano el evento se
+      queda activo hasta esa fecha aunque Vialidad no lo vuelva a mencionar
+      nunca mas (el caso que encontro el QA: un evento activo 19 meses).
+    - El LLM de esta fuente recibe **solo el texto del tramo**: a diferencia de
+      `medios`, nadie le pasa la fecha del parte. Sin ancla, cualquier fecha
+      absoluta que devuelva es una conjetura, empezando por el año.
+
+    Se acepta la ventana [publicacion - 1 dia, publicacion + HORIZONTE]. Fuera
+    de ahi se registra y se devuelve `None`, que no es perder informacion sino
+    volver al comportamiento correcto: sin fin declarado, el evento vive
+    mientras la fuente lo siga reportando y vence 6 h despues de que deje de
+    hacerlo. El margen de un dia hacia atras tolera el parte que se publica
+    horas despues del inicio.
+
+    OJO: esto acota el daño, no arregla la causa. Cualquier fuente que informe
+    un `vigencia_hasta` lejano y despues deje de reportar el hecho deja un
+    evento activo hasta esa fecha; la regla de vencimiento del core no mira
+    `ultima_actualizacion` cuando hay fin declarado. Ver el informe.
+    """
+    if valor is None:
+        return None
+    if valor.tzinfo is None:  # el LLM se olvido el offset: se asume ART
+        valor = valor.replace(tzinfo=TZ_ART)
+    ancla = publicado_en or datetime.now(TZ_ART)
+    piso = ancla - timedelta(days=1)
+    techo = ancla + timedelta(days=HORIZONTE_VIGENCIA_DIAS)
+    if not (piso <= valor <= techo):
+        log.warning(
+            "vialidad_nacional: descarto vigencia_hasta %s del LLM (parte del %s, "
+            "fuera de [-1 d, +%d d]); el evento vence por falta de reporte",
+            valor.isoformat(), ancla.isoformat(), HORIZONTE_VIGENCIA_DIAS,
+        )
+        return None
+    return valor
 
 
 def bajar_csv() -> str:
@@ -397,7 +447,7 @@ class FuenteVialidadNacional(FuenteBase):
                         sin_confirmar += 1
                     continue
                 llamadas += 1
-                cache[pendiente.texto] = self._extraer_con_llm(prompt, pendiente.texto)
+                cache[pendiente.texto] = self._extraer_con_llm(prompt, pendiente)
             extraida = cache[pendiente.texto]
 
             if pendiente.obs is not None:
@@ -418,13 +468,15 @@ class FuenteVialidadNacional(FuenteBase):
             )
         return resumen
 
-    def _extraer_con_llm(self, prompt: str, texto: str) -> Observacion | None:
+    def _extraer_con_llm(self, prompt: str, pendiente: _Pendiente) -> Observacion | None:
+        texto = pendiente.texto
         try:
             resultado, _, _ = self.llm.llamar_json(
                 MODELO_EXTRACCION, prompt, texto, ResultadoExtraccion
             )
         except ExtraccionFallida as exc:
             log.warning("vialidad_nacional: el LLM no devolvio JSON valido: %s", exc.error)
+            self._anotar_fallo(pendiente, MODELO_EXTRACCION, "extraer", exc.texto_crudo, exc.error)
             return None
         except Exception as exc:  # red, cuota, key invalida: no tira la corrida
             log.warning("vialidad_nacional: fallo la llamada al LLM (%s), sigo con reglas", exc)
@@ -433,15 +485,64 @@ class FuenteVialidadNacional(FuenteBase):
             return None
         return resultado.observaciones[0] if resultado.observaciones else None
 
+    def _anotar_fallo(
+        self, pendiente: _Pendiente, modelo: str, paso: str, texto_crudo: str, error: str
+    ) -> None:
+        """Deja el JSON invalido en `extraction_failures` (regla de CLAUDE.md).
+
+        Sin esto la llamada a Sonnet se pagaba, el tramo se quedaba con lo que
+        dieron las reglas y la corrida cerraba en `ok` sin dejar rastro: la
+        unica huella era un `log.warning`. Mismo patron que
+        `sources/medios/fuente.py`.
+
+        `raw_document_id` va en null a proposito: el runner inserta el crudo
+        recien despues de `extraer`, asi que todavia no tiene id. La referencia
+        del tramo (provincia | ruta | tramo) queda en el mensaje de error.
+
+        Nunca tira la corrida: si no se puede anotar, se loguea y se sigue.
+        """
+        if self.llm.dry_run:
+            return
+        tramo = pendiente.tramo or {}
+        referencia = " | ".join(
+            (tramo.get(clave) or "").strip()
+            for clave in (CLAVE_PROVINCIA, CLAVE_RUTA, CLAVE_TRAMO)
+        )
+        try:
+            with conexion() as con, con.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO extraction_failures
+                        (raw_document_id, source_id, modelo, paso, texto_crudo, error)
+                    SELECT NULL, id, %s, %s, %s, %s FROM sources WHERE clave = %s
+                    """,
+                    (modelo, paso, texto_crudo, f"tramo {referencia}: {error}", self.clave),
+                )
+        except Exception:
+            log.exception("vialidad_nacional: no se pudo anotar el fallo de extraccion")
+
     @staticmethod
     def _completar(obs: Observacion, extraida: Observacion | None) -> None:
-        """El LLM solo rellena lo que la regla dejo en None. Nunca pisa."""
+        """El LLM solo rellena lo que la regla dejo en None. Nunca pisa.
+
+        `vigencia_hasta` pasa ademas por `vigencia_hasta_confiable`: es el unico
+        campo de esta lista que decide si el evento sigue `activo` (ver
+        `core/dedup.marcar_vencidos`), asi que una fecha mal leida no queda como
+        un dato flojo sino como un evento que no vence nunca.
+        """
         if extraida is None:
             return
         aporto = False
-        for campo in ("causa", "km_desde", "km_hasta", "vigencia_hasta"):
-            if getattr(obs, campo) is None and getattr(extraida, campo) is not None:
-                setattr(obs, campo, getattr(extraida, campo))
+        fin_llm = vigencia_hasta_confiable(extraida.vigencia_hasta, obs.publicado_en)
+        aportes = {
+            "causa": extraida.causa,
+            "km_desde": extraida.km_desde,
+            "km_hasta": extraida.km_hasta,
+            "vigencia_hasta": fin_llm,
+        }
+        for campo, valor in aportes.items():
+            if getattr(obs, campo) is None and valor is not None:
+                setattr(obs, campo, valor)
                 aporto = True
         if obs.sentido in (None, Sentido.DESCONOCIDO) and extraida.sentido not in (
             None, Sentido.DESCONOCIDO
@@ -472,6 +573,16 @@ class FuenteVialidadNacional(FuenteBase):
         sentido = sentido_en_texto(texto)
         if sentido == Sentido.DESCONOCIDO and extraida.sentido:
             sentido = extraida.sentido
+        publicado = _fecha_art(tramo.get(CLAVE_ACTUALIZADO))
+        # El prompt ya devuelve los ejes separados: manda `ocurrido_*` y
+        # `vigencia_*` queda solo como espejo deprecado. Se lee primero el eje
+        # bueno y se cae al espejo si el modelo todavia contesta a la vieja.
+        inicio = extraida.ocurrido_desde or extraida.vigencia_desde
+        # Mismo filtro que en `_completar`: el fin de la ventana es el campo que
+        # decide si el evento vence, no se copia crudo del LLM.
+        fin = vigencia_hasta_confiable(
+            extraida.ocurrido_hasta or extraida.vigencia_hasta, publicado
+        )
 
         return Observacion(
             tipo=tipo,
@@ -484,19 +595,27 @@ class FuenteVialidadNacional(FuenteBase):
             localidad=nombre_tramo,
             provincia=provincia,
             causa=extraida.causa,
-            # Igual que la rama por reglas: "actualizado" es publicacion. Lo
-            # unico que habla del fenomeno es lo que el LLM haya sacado del
-            # texto del parte (una obra con ventana anunciada); si no saco
-            # nada, la naturaleza queda `desconocida`.
-            vigencia_desde=_fecha_art(tramo.get(CLAVE_ACTUALIZADO)),
-            vigencia_hasta=extraida.vigencia_hasta,
-            publicado_en=_fecha_art(tramo.get(CLAVE_ACTUALIZADO)),
-            ocurrido_desde=extraida.vigencia_desde,
-            ocurrido_hasta=extraida.vigencia_hasta,
+            # Igual que la rama por reglas: "actualizado" es publicacion, y esa
+            # la sabe la fuente mejor que el LLM (por eso `publicado_en` NO se
+            # toma de `extraida`). Lo unico que habla del fenomeno es lo que el
+            # LLM haya sacado del texto del parte (una obra con ventana
+            # anunciada).
+            vigencia_desde=publicado,
+            vigencia_hasta=fin,
+            publicado_en=publicado,
+            ocurrido_desde=inicio,
+            ocurrido_hasta=fin,
+            # Manda lo que clasifico el modelo; la heuristica de "hay ventana =>
+            # anunciada" queda solo de respaldo para cuando contesta
+            # `desconocida` pero igual trajo fechas.
             naturaleza_ventana=(
-                NaturalezaVentana.ANUNCIADA
-                if (extraida.vigencia_desde or extraida.vigencia_hasta)
-                else NaturalezaVentana.DESCONOCIDA
+                extraida.naturaleza_ventana
+                if extraida.naturaleza_ventana != NaturalezaVentana.DESCONOCIDA
+                else (
+                    NaturalezaVentana.ANUNCIADA
+                    if (inicio or fin)
+                    else NaturalezaVentana.DESCONOCIDA
+                )
             ),
             severidad=extraida.severidad or Severidad.BAJA,
             extraido_por=ExtraidoPor.LLM,

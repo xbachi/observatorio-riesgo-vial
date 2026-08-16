@@ -42,6 +42,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from selectolax.parser import HTMLParser
 
+from core.db import conexion
 from core.geo import normalizar_ruta
 from core.llm import ClienteLLM, ExtraccionFallida, cargar_prompt
 from core.modelos import (
@@ -366,14 +367,14 @@ class FuenteDvba(FuenteBase):
             )
             return []
 
-        extraidas = self._extraer_con_llm(texto)
+        extraidas = self._extraer_con_llm(texto, doc)
         observaciones = [
             o for cruda in extraidas
             if (o := self._normalizar(cruda, id_noticia, titulo, publicacion)) is not None
         ]
         futuras = sum(
             1 for o in observaciones
-            if o.vigencia_desde and publicacion and o.vigencia_desde > publicacion
+            if o.ocurrido_desde and publicacion and o.ocurrido_desde > publicacion
         )
         resumen = (
             f"noticia {id_noticia} ({publicacion.date() if publicacion else '?'}): "
@@ -396,7 +397,7 @@ class FuenteDvba(FuenteBase):
             )
         return " | ".join(partes) if partes else None
 
-    def _extraer_con_llm(self, texto: str) -> list[Observacion]:
+    def _extraer_con_llm(self, texto: str, doc: DocumentoCrudo) -> list[Observacion]:
         try:
             resultado, _, _ = self.llm.llamar_json(
                 MODELO_EXTRACCION,
@@ -407,6 +408,7 @@ class FuenteDvba(FuenteBase):
             )
         except ExtraccionFallida as exc:
             log.warning("dvba: el LLM no devolvio JSON valido: %s", exc.error)
+            self._anotar_fallo(doc, MODELO_EXTRACCION, "extraer", exc.texto_crudo, exc.error)
             return []
         except Exception as exc:  # red, cuota, key invalida: no tira la corrida
             log.warning("dvba: fallo la llamada al LLM (%s), la noticia queda sin observaciones", exc)
@@ -414,6 +416,37 @@ class FuenteDvba(FuenteBase):
         if resultado is None:  # dry-run: no se llama a Sonnet
             return []
         return resultado.observaciones
+
+    def _anotar_fallo(
+        self, doc: DocumentoCrudo, modelo: str, paso: str, texto_crudo: str, error: str
+    ) -> None:
+        """Deja el JSON invalido en `extraction_failures` (regla de CLAUDE.md).
+
+        Sin esto la llamada a Sonnet se pagaba, el parte se perdia y la corrida
+        cerraba en `ok` sin dejar rastro: la unica huella era un `log.warning`
+        que nadie mira. Mismo patron que `sources/medios/fuente.py`.
+
+        `raw_document_id` va en null a proposito: el runner inserta el crudo
+        recien despues de `extraer`, asi que todavia no tiene id. El id de la
+        noticia y la URL quedan en el mensaje de error para poder encontrarlo.
+
+        Nunca tira la corrida: si no se puede anotar, se loguea y se sigue.
+        """
+        if self.llm.dry_run:
+            return
+        referencia = (doc.metadatos or {}).get("id_noticia") or doc.url or "-"
+        try:
+            with conexion() as con, con.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO extraction_failures
+                        (raw_document_id, source_id, modelo, paso, texto_crudo, error)
+                    SELECT NULL, id, %s, %s, %s, %s FROM sources WHERE clave = %s
+                    """,
+                    (modelo, paso, texto_crudo, f"noticia {referencia}: {error}", self.clave),
+                )
+        except Exception:
+            log.exception("dvba: no se pudo anotar el fallo de extraccion")
 
     def _normalizar(
         self,
@@ -434,6 +467,12 @@ class FuenteDvba(FuenteBase):
                 str(cruda.tipo), id_noticia,
             )
         ruta = normalizar_ruta(cruda.ruta)
+        # Eje canonico primero, espejo deprecado despues. El dia que se retire
+        # `vigencia_*` del prompt esto sigue funcionando; leer `vigencia_desde`
+        # a secas dejaba `id_externo` en "id|ruta|None" para TODAS las
+        # observaciones de la noticia y las colapsaba en una sola (el mismo bug
+        # de "eventos Frankenstein" que ya se corrigio en `medios`).
+        inicio = cruda.ocurrido_desde or cruda.vigencia_desde
         datos = cruda.model_dump()
         datos.update(
             ruta=ruta,
@@ -444,12 +483,12 @@ class FuenteDvba(FuenteBase):
             extraido_por=ExtraidoPor.LLM,
             modelo_llm=MODELO_EXTRACCION,
             confianza_extraccion=CONFIANZA,
-            id_externo=f"{id_noticia}|{ruta}|{cruda.vigencia_desde}",
+            id_externo=f"{id_noticia}|{ruta}|{inicio}",
             # Ejes temporales de 022_ejes_temporales.sql. El prompt devuelve la
             # ventana en `vigencia_*` (misma convencion que extraer_evento.md);
             # aca se copia a `ocurrido_*`, que es el eje canonico. `vigencia_*`
             # se conserva solo por compatibilidad con el dashboard.
-            ocurrido_desde=cruda.ocurrido_desde or cruda.vigencia_desde,
+            ocurrido_desde=inicio,
             ocurrido_hasta=cruda.ocurrido_hasta or cruda.vigencia_hasta,
             # Fecha del comunicado de la DVBA: con esto se mide la anticipacion
             # real (cuantos dias antes del feriado se anuncio la restriccion).

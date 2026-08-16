@@ -7,6 +7,7 @@ interpolaciones con una aproximacion metrica local (factor cos(lat)).
 from __future__ import annotations
 
 import math
+import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -417,3 +418,94 @@ def geom_por_ruta_km(
     if posicion is None:
         return None
     return f"POINT({posicion[0]} {posicion[1]})"
+
+
+# --------------------------------------------------------------------------
+# Red vial en tramos (tabla `red_vial`, ver db/migrations/024)
+# --------------------------------------------------------------------------
+
+# Largo del tramo de red, en kilometros. Es LA decision de diseño de
+# `red_vial` y la unica que no se puede cambiar sin perder el historico
+# acumulado por tramo: la justificacion completa esta en
+# db/migrations/024_red_vial.sql. Resumen: 10 km es menor que la tolerancia de
+# dedup (+-15 km), asi que un evento nunca se escapa del tramo por el redondeo
+# de la progresiva, y es lo bastante grande para que el tramo no quede vacio de
+# eventos para siempre (1 km) ni mezcle realidades distintas (50 km).
+#
+# Configurable por entorno para poder probar otras granularidades sin tocar
+# codigo; el valor efectivo tambien se puede pasar por CLI (`--largo-km`).
+LARGO_TRAMO_KM = float(os.getenv("RED_VIAL_LARGO_KM") or 10.0)
+
+
+def cortar_en_tramos(
+    km_min: float, km_max: float, largo_km: float = LARGO_TRAMO_KM
+) -> list[tuple[float, float]]:
+    """Tramos de la grilla anclada al km 0 que cubren [km_min, km_max].
+
+    Devuelve pares `(km_desde, km_hasta)` con `km_hasta` EXCLUSIVE. Los bordes
+    son siempre multiplos de `largo_km`, no dependen de `km_min`/`km_max`: por
+    eso el tramo es estable en el tiempo aunque cambie la cobertura de datos.
+    Logica pura (no toca la base) para poder testearla.
+    """
+    if largo_km <= 0:
+        raise ValueError("largo_km tiene que ser positivo")
+    a, b = (km_min, km_max) if km_min <= km_max else (km_max, km_min)
+    primero = math.floor(a / largo_km)
+    ultimo = math.floor(b / largo_km)
+    # `km_max` justo sobre un borde no abre un tramo nuevo: el rango es
+    # semiabierto y ese km ya no pertenece al tramo anterior, pero tampoco hay
+    # nada despues que cubrir.
+    if ultimo > primero and math.isclose(b, ultimo * largo_km, abs_tol=1e-9):
+        ultimo -= 1
+    return [
+        (round(i * largo_km, 6), round((i + 1) * largo_km, 6))
+        for i in range(primero, ultimo + 1)
+    ]
+
+
+def partir_linea_por_km(
+    coords, largo_km: float = LARGO_TRAMO_KM, km_inicial: float = 0.0
+) -> list[tuple[float, float, list[tuple[float, float]]]]:
+    """Parte una polilinea en pedazos de `largo_km` medidos SOBRE la traza.
+
+    `coords` es una lista de (lon, lat). Devuelve
+    `[(km_desde, km_hasta, [(lon, lat), ...]), ...]`, con los cortes
+    interpolados sobre el segmento donde caen, de modo que los pedazos son
+    contiguos y no se pierde ni se repite geometria. El ultimo pedazo puede ser
+    mas corto que `largo_km`.
+
+    Se usa para la red PROVINCIAL, que no tiene mojones: ahi el km es un
+    desplazamiento medido sobre la traza desde `km_inicial`, no una progresiva
+    oficial. Logica pura (no toca la base) para poder testearla.
+    """
+    if largo_km <= 0:
+        raise ValueError("largo_km tiene que ser positivo")
+    puntos = [(float(p[0]), float(p[1])) for p in coords]
+    if len(puntos) < 2:
+        return []
+
+    tramos: list[tuple[float, float, list[tuple[float, float]]]] = []
+    actual: list[tuple[float, float]] = [puntos[0]]
+    km_desde = float(km_inicial)
+    acumulado = 0.0  # recorrido dentro del tramo abierto
+
+    for a, b in zip(puntos, puntos[1:]):
+        largo = haversine_km(a[1], a[0], b[1], b[0])
+        if largo <= 0:
+            continue
+        recorrido = 0.0
+        while acumulado + (largo - recorrido) >= largo_km:
+            recorrido += largo_km - acumulado
+            corte = _interpolar(a, b, recorrido / largo)
+            actual.append(corte)
+            tramos.append((km_desde, km_desde + largo_km, actual))
+            km_desde += largo_km
+            actual = [corte]
+            acumulado = 0.0
+        acumulado += largo - recorrido
+        if actual[-1] != b:
+            actual.append(b)
+
+    if len(actual) >= 2 and acumulado > 0:
+        tramos.append((km_desde, km_desde + acumulado, actual))
+    return tramos

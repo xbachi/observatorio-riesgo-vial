@@ -1,0 +1,292 @@
+# Puntos de pronostico de caudal sobre los rios que cortan rutas argentinas.
+#
+# Fuente de verdad editable de la fuente `inundacion` (Open-Meteo Flood API,
+# que sirve GloFAS v4 en JSON). Ver ingest/sources/inundacion/FUENTE.md.
+# Las filas van a la tabla `pronostico_caudal`: son PRONOSTICOS, no eventos ni
+# observaciones. No generan observations ni events.
+#
+# Complementa a `estaciones_hidro.yaml` (fuente `ana`): ANA da nivel MEDIDO rio
+# arriba en Brasil (dato duro, ya ocurrido); esto da caudal PRONOSTICADO hasta
+# 15 dias sobre puntos argentinos. Las dos juntas son la anticipacion
+# hidrologica del sistema.
+#
+# ---------------------------------------------------------------------------
+# LA TRAMPA: por que hay lat/lon nominal Y lat/lon calibrado
+# ---------------------------------------------------------------------------
+# La grilla de GloFAS es de 0,05 grados (~5 km) y la red de drenaje del modelo
+# NO coincide con el cauce real: esta corrida unas celdas al costado. Si se
+# consulta con las coordenadas de la ciudad o del puente, la API devuelve el
+# caudal de la celda vecina —planicie de inundacion, un arroyo, o nada— y lo
+# hace SIN error, SIN null y SIN aviso: devuelve un numero plausible y falso.
+#
+# `lat_nominal`/`lon_nominal` son la coordenada de la CIUDAD, que es lo que un
+# humano tipearia. Se guardan al lado de la calibrada para que el error quede
+# registrado y para poder repetir la medicion. Medido el 2026-08-15, en una
+# misma llamada (nominal -> calibrado):
+#
+#   Santa Fe (Parana)         0,14 m3/s  ->  12.646,37 m3/s   x90.331
+#   Rosario (Parana)          0,20 m3/s  ->  13.898,53 m3/s   x69.493
+#   Corrientes (Parana)       0,55 m3/s  ->  12.049,36 m3/s   x21.908
+#   Colon (Uruguay)           0,59 m3/s  ->   7.327,25 m3/s   x12.419
+#   Posadas (Parana)          1,33 m3/s  ->   8.809,49 m3/s    x6.624
+#   Paso de los Libres (Uy)   3,35 m3/s  ->   6.279,59 m3/s    x1.875
+#   Gualeguaychu (Uruguay)   34,16 m3/s  ->   7.429,19 m3/s      x217
+#   Concordia (Uruguay)   7.193,49 m3/s  ->   7.193,49 m3/s        =
+#   Formosa (Paraguay)    1.451,11 m3/s  ->   1.451,11 m3/s        =
+#   Santo Tome (Salado)     938,72 m3/s  ->     873,98 m3/s        ~
+#
+# Los tres ultimos son las EXCEPCIONES: ahi la ciudad quedo justo encima del
+# cauce del modelo y la coordenada nominal ya servia. No hay forma de saber de
+# antemano cual de los diez cae en cual grupo: por eso se calibran todos.
+#
+# Metodo de calibracion (reproducible, ver FUENTE.md):
+#   1. barrido de 7x7 celdas (+-0,15 grados en pasos de 0,05) alrededor del
+#      punto nominal, en UNA sola llamada multi-punto;
+#   2. se imprime la grilla completa y se identifica a ojo el CAUCE, que se ve
+#      como una linea continua de celdas con caudal del mismo orden; el maximo
+#      del barrido NO alcanza como criterio automatico, porque en Santa Fe y en
+#      Santo Tome el barrido tapa dos rios distintos (Parana y Salado) y el
+#      maximo se va al rio equivocado;
+#   3. de esa linea se elige la celda mas cercana al cruce de la ruta;
+#   4. se verifica el ORDEN DE MAGNITUD contra el rio real (el Parana en
+#      Corrientes son decenas de miles de m3/s, no decenas).
+#
+# `lat`/`lon` calibrados son el CENTRO de celda que devuelve la API (termina en
+# ,x25 o ,x75), no una coordenada arbitraria: pedir el centro garantiza que no
+# se cae en la celda de al lado por un redondeo.
+#
+# ---------------------------------------------------------------------------
+# `caudal_referencia_m3s` y la verificacion de cordura
+# ---------------------------------------------------------------------------
+# Es el caudal observado en la celda calibrada el dia de la calibracion
+# (2026-08-15, pronostico del dia 0). NO es una media historica ni un umbral de
+# crecida: es un ancla de ORDEN DE MAGNITUD para detectar que la celda dejo de
+# estar sobre el cauce (por un cambio de la red de drenaje del modelo o por un
+# error de edicion en este archivo).
+#
+# El codigo compara cada caudal pronosticado contra esta referencia: si se
+# aparta mas de `factor_cordura` veces (hacia arriba o hacia abajo), la fila se
+# guarda con `sospechoso = true` y se loguea WARNING. NO se descarta la fila
+# —perder la evidencia impediria ver que el modelo movio el cauce— pero
+# `sospechoso` es un dato ausente a todos los efectos: quien lea la tabla tiene
+# que filtrar `WHERE NOT sospechoso`.
+#
+# El factor 10 (un orden de magnitud) es holgado a proposito para un rio
+# grande: el Parana en Corrientes va de ~6.000 m3/s en la bajante historica de
+# 2021 a >40.000 m3/s en una crecida grande, o sea que se mueve entre 0,5x y
+# 3,5x de la referencia y nunca dispara la alarma; la basura de las celdas
+# vecinas esta 1.000 a 70.000 veces por debajo y siempre la dispara.
+
+fuente: open-meteo-flood
+url: https://flood-api.open-meteo.com/v1/flood
+modelo: GloFAS v4 (glofas_seamless_v4, default de Open-Meteo)
+calibrado_el: 2026-08-15
+
+# Dias de pronostico que pide cada corrida. La API admite hasta 210; 15 es el
+# horizonte util de GloFAS y es lo que pide el observatorio.
+dias_pronostico: 15
+
+# Factor global de la verificacion de cordura (ver arriba). Se puede pisar por
+# punto con `factor_cordura` en el punto.
+factor_cordura: 10
+
+puntos:
+
+  # ------------------------------------------------------------- RIO PARANA
+  # De aguas arriba hacia abajo. El caudal crece rio abajo (Posadas 8.800 ->
+  # Corrientes 12.000 -> Santa Fe 12.600 -> Rosario 13.900), que es la
+  # verificacion fisica de que las cuatro celdas estan sobre el mismo cauce.
+
+  - clave: parana_posadas
+    nombre: Posadas - puente San Roque González de Santa Cruz
+    rio: Paraná
+    provincia: Misiones
+    lat_nominal: -27.3671
+    lon_nominal: -55.8961
+    lat: -27.3750
+    lon: -55.9250
+    caudal_referencia_m3s: 8809.49
+    rutas_afectadas: [RN12, RN105]
+    activo: true
+    notas: >-
+      Tapa el agujero documentado en sources/ana/FUENTE.md: no hay ninguna
+      estacion de ANA con telemetria en el Alto Parana cerca de la frontera
+      (todas son de ITAIPU/IAT-PR y no publican), asi que hoy este pronostico
+      es la UNICA anticipacion hidrologica sobre la RN12. Nominal: 1,33 m3/s.
+
+  - clave: parana_corrientes
+    nombre: Corrientes - puente Gral. Belgrano (Chaco-Corrientes)
+    rio: Paraná
+    provincia: Corrientes
+    lat_nominal: -27.4806
+    lon_nominal: -58.8341
+    lat: -27.4750
+    lon: -58.9250
+    caudal_referencia_m3s: 12049.36
+    rutas_afectadas: [RN12, RN16, RN11]
+    activo: true
+    notas: >-
+      Aguas abajo de la confluencia con el Paraguay. La celda esta ~10 km al
+      oeste del puente porque el cauce del modelo corre por ahi; el reach
+      inmediatamente aguas arriba da 11.667 m3/s. Nominal: 0,55 m3/s.
+
+  - clave: parana_santa_fe
+    nombre: Paraná - Santa Fe (túnel subfluvial)
+    rio: Paraná
+    provincia: Entre Ríos / Santa Fe
+    lat_nominal: -31.6333
+    lon_nominal: -60.7000
+    lat: -31.6750
+    lon: -60.5750
+    caudal_referencia_m3s: 12646.37
+    rutas_afectadas: [RN168, RN11, RN12, RN174]
+    activo: true
+    notas: >-
+      Cauce principal, AGUAS ARRIBA de la desembocadura del Salado. La celda
+      -31,7250/-60,6750 da 13.582 m3/s: es el mismo Parana ya sumado al Salado
+      (12.646 + 938), no otro rio. Se eligio la de aguas arriba para que este
+      punto y `salado_santo_tome` midan cosas independientes.
+      Nominal (Santa Fe capital): 0,14 m3/s, el peor caso medido.
+
+  - clave: parana_rosario
+    nombre: Rosario - puente Rosario-Victoria
+    rio: Paraná
+    provincia: Santa Fe / Entre Ríos
+    lat_nominal: -32.9468
+    lon_nominal: -60.6393
+    lat: -32.9250
+    lon: -60.6750
+    caudal_referencia_m3s: 13898.53
+    rutas_afectadas: [RN174, RN9, RN11, RN34]
+    activo: true
+    notas: >-
+      Unico punto de esta fuente que toca un corredor del observatorio (c1
+      Rosario-Cordoba por la RN9). Nominal: 0,20 m3/s.
+
+  # ------------------------------------------------------------ RIO URUGUAY
+  # Los cuatro cruces internacionales de la RN14, de norte a sur. El caudal
+  # crece rio abajo (6.280 -> 7.193 -> 7.327 -> 7.429): misma verificacion.
+
+  - clave: uruguay_paso_libres
+    nombre: Paso de los Libres - puente a Uruguaiana
+    rio: Uruguay
+    provincia: Corrientes
+    lat_nominal: -29.7128
+    lon_nominal: -57.0872
+    lat: -29.7250
+    lon: -57.1250
+    caudal_referencia_m3s: 6279.59
+    rutas_afectadas: [RN14, RN117]
+    activo: true
+    notas: >-
+      Enfrente de la estacion 77150000 (Uruguaiana) de la fuente `ana`: es el
+      unico punto donde se puede contrastar el pronostico de caudal contra una
+      medicion real de nivel del mismo tramo. Nominal: 3,35 m3/s.
+
+  - clave: uruguay_concordia
+    nombre: Concordia - represa de Salto Grande
+    rio: Uruguay
+    provincia: Entre Ríos
+    lat_nominal: -31.3897
+    lon_nominal: -58.0206
+    lat: -31.3750
+    lon: -58.0250
+    caudal_referencia_m3s: 7193.49
+    rutas_afectadas: [RN14, RN015, RN135]
+    activo: true
+    notas: >-
+      OJO, es el unico punto donde la coordenada nominal ya caia sobre el cauce
+      (7.193 m3/s): la celda calibrada es la misma. No es que aca no haya
+      trampa, es que la ciudad quedo justo encima del cauce del modelo; a 5 km
+      al noreste (-31,35/-57,95) el mismo dia daba 0,05 m3/s.
+      AGUAS ABAJO DE SALTO GRANDE: el caudal esta REGULADO por la represa, asi
+      que GloFAS (que no modela la operacion del embalse) pronostica el agua
+      que llega, no la que la CTM decide soltar. Leerlo como presion sobre el
+      sistema, no como nivel garantizado en Concordia.
+
+  - clave: uruguay_colon
+    nombre: Colón - puente a Paysandú
+    rio: Uruguay
+    provincia: Entre Ríos
+    lat_nominal: -32.2242
+    lon_nominal: -58.1400
+    lat: -32.2250
+    lon: -58.1750
+    caudal_referencia_m3s: 7327.25
+    rutas_afectadas: [RN135, RN14]
+    activo: true
+    notas: >-
+      El cauce del modelo corre ~5 km al oeste del cauce real. Nominal: 0,59.
+
+  - clave: uruguay_gualeguaychu
+    nombre: Gualeguaychú - puente Libertador San Martín (Fray Bentos)
+    rio: Uruguay
+    provincia: Entre Ríos
+    lat_nominal: -33.0090
+    lon_nominal: -58.5172
+    lat: -33.1250
+    lon: -58.3250
+    caudal_referencia_m3s: 7429.19
+    rutas_afectadas: [RN136, RN14]
+    activo: true
+    notas: >-
+      Ultimo cruce internacional antes del delta. La coordenada del PUENTE
+      (-33,115/-58,305) ya cae sobre el cauce; la de la CIUDAD, 12 km al
+      noroeste, da 34,16 m3/s, que es el caso mas peligroso de todos: 34 m3/s
+      es un numero que un humano podria creerse para un rio chico y no dispara
+      ninguna alarma intuitiva. Es el ejemplo de por que no alcanza con mirar
+      si el valor "parece" razonable.
+
+  # ----------------------------------------------------------- RIO PARAGUAY
+
+  - clave: paraguay_formosa
+    nombre: Formosa
+    rio: Paraguay
+    provincia: Formosa
+    lat_nominal: -26.1775
+    lon_nominal: -58.1781
+    lat: -26.1750
+    lon: -58.1750
+    caudal_referencia_m3s: 1451.11
+    rutas_afectadas: [RN11, RN81]
+    activo: true
+    notas: >-
+      Segundo punto (con Concordia y el Salado) donde la coordenada nominal ya
+      caia sobre el cauce. Complementa a Ladario y Porto Murtinho de la fuente `ana`, que
+      estan 1.000+ km aguas arriba y anticipan semanas: esto anticipa 15 dias
+      pero sobre el tramo que efectivamente moja la RN11.
+      1.451 m3/s es bajo para el Paraguay (media historica ~2.500-4.000): el
+      rio esta en aguas bajas y ademas GloFAS subestima esta cuenca por el
+      efecto de laminacion del Pantanal.
+
+  # -------------------------------------------------------- RIO SALADO (SF)
+
+  - clave: salado_santo_tome
+    nombre: Salado del Norte - cruce de la RN11 (Santo Tomé)
+    rio: Salado del Norte
+    provincia: Santa Fe
+    lat_nominal: -31.6667
+    lon_nominal: -60.7667
+    lat: -31.6250
+    lon: -60.7750
+    caudal_referencia_m3s: 874.00
+    rutas_afectadas: [RN11, RN168, RN A007]
+    activo: true
+    # Un rio de llanura oscila MUCHO mas que uno grande: el Salado pasa de
+    # ~20 m3/s en estiaje a ~3.500 m3/s en la crecida de 2003 (la que inundo
+    # Santa Fe). Con factor 10 el estiaje real (20 m3/s < 87) se marcaria
+    # sospechoso siendo verdadero. Con 30 la ventana es 29-26.220 m3/s, que
+    # cubre el rango real y sigue atrapando la basura de las celdas vecinas,
+    # que aca esta entre 0,1 y 4,5 m3/s (200 a 8.700 veces por debajo).
+    factor_cordura: 30
+    notas: >-
+      Unico rio de esta lista con historia de anegamiento de la TRAZA y no de
+      corte de puente: la crecida de 2003 corto la RN11 y la RN168.
+      La coordenada nominal (Santo Tome) tambien cae sobre el cauce, pero en la
+      celda de al lado (-31,675/-60,775, 938,72 m3/s): se eligio la de aguas
+      arriba, mas cerca del cruce de la RN11.
+      Barrido fino verificado: el cauce del modelo es la linea
+      -31,525/-60,825 (872) -> -31,625/-60,775 (874) -> -31,675/-60,775 (939)
+      -> -31,725/-60,725 (941) -> desemboca en el Parana en -31,725/-60,675
+      (13.582). En el barrido ancho de 7x7 el MAXIMO cae sobre el Parana, no
+      sobre el Salado: por eso el criterio del maximo no se automatizo.

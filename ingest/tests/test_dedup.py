@@ -1,6 +1,16 @@
 from datetime import datetime, timedelta, timezone
 
-from core.dedup import buscar_evento_candidato, son_mismo_evento
+from core.dedup import (
+    buscar_evento_candidato,
+    detectar_contradicciones,
+    eliminar_eventos_huerfanos,
+    marcar_vencidos,
+    probabilidad_consolidada,
+    probabilidad_de_ocurrencia,
+    recalcular_confianzas_desactualizadas,
+    recalcular_evento,
+    son_mismo_evento,
+)
 
 AHORA = datetime(2026, 8, 15, 12, 0, tzinfo=timezone.utc)
 
@@ -261,3 +271,437 @@ def test_id_externo_igual_pero_otro_tipo_no_matchea(cursor):
         obs(ruta=None, tipo="corte_parcial", source_id=source_id, id_externo="TESTFID1"),
     )
     assert candidato is None
+
+
+# --- contradicciones entre fuentes ----------------------------------------
+# Caso real: en Pino Hachado, Gendarmería reporta el paso `frontera_cerrada` y
+# Chile `frontera_demora`. Como toda la dedup exige mismo `tipo`, las dos
+# observaciones caen en EVENTOS DISTINTOS: por eso la detección cruza también
+# los eventos hermanos que describen el mismo hecho.
+
+PASO_TEST = "Paso Test ZZZ"
+
+
+def _insertar_evento_paso(cur, tipo: str, localidad: str = PASO_TEST) -> int:
+    cur.execute(
+        """
+        INSERT INTO events (tipo, localidad, estado, primera_vez_visto, ultima_actualizacion)
+        VALUES (%s::tipo_evento, %s, 'activo', now(), now())
+        RETURNING id
+        """,
+        (tipo, localidad),
+    )
+    return cur.fetchone()["id"]
+
+
+def _insertar_obs(cur, event_id: int | None, tipo: str, clave: str, horas_atras: int = 0) -> int:
+    cur.execute("SELECT id FROM sources WHERE clave = %s", (clave,))
+    fila = cur.fetchone()
+    assert fila is not None, f"falta la fuente {clave} en `sources`"
+    cur.execute(
+        """
+        INSERT INTO observations (source_id, event_id, tipo, localidad,
+                                  descripcion_original, creado_en)
+        VALUES (%s, %s, %s::tipo_evento, %s, 'test',
+                now() - make_interval(hours => %s))
+        RETURNING id
+        """,
+        (fila["id"], event_id, tipo, PASO_TEST, horas_atras),
+    )
+    return cur.fetchone()["id"]
+
+
+def test_detecta_contradiccion_entre_fuentes_distintas(cursor):
+    cerrado = _insertar_evento_paso(cursor, "frontera_cerrada")
+    demora = _insertar_evento_paso(cursor, "frontera_demora")
+    _insertar_obs(cursor, cerrado, "frontera_cerrada", "pasos_gna")
+    _insertar_obs(cursor, demora, "frontera_demora", "pasos_cl")
+
+    pares = detectar_contradicciones(cursor, cerrado)
+    assert len(pares) == 1
+    assert pares[0]["fuente"] == "pasos_gna"
+    assert pares[0]["fuente_contraria"] == "pasos_cl"
+    assert pares[0]["evento_contrario"] == demora
+    # simétrica: el otro evento también la ve
+    assert detectar_contradicciones(cursor, demora)[0]["fuente_contraria"] == "pasos_gna"
+
+
+def test_misma_fuente_en_dos_momentos_no_es_contradiccion(cursor):
+    """Una fuente que ayer decía cerrado y hoy dice demora ACTUALIZÓ su reporte;
+    contradecirse a sí misma no es desacuerdo entre fuentes."""
+    cerrado = _insertar_evento_paso(cursor, "frontera_cerrada")
+    demora = _insertar_evento_paso(cursor, "frontera_demora")
+    _insertar_obs(cursor, cerrado, "frontera_cerrada", "pasos_gna", horas_atras=5)
+    _insertar_obs(cursor, demora, "frontera_demora", "pasos_gna", horas_atras=0)
+
+    assert detectar_contradicciones(cursor, cerrado) == []
+    assert detectar_contradicciones(cursor, demora) == []
+
+
+def test_tipos_compatibles_no_son_contradiccion(cursor):
+    """Las dos fuentes dan el paso cerrado: coinciden, no discrepan."""
+    uno = _insertar_evento_paso(cursor, "frontera_cerrada")
+    _insertar_obs(cursor, uno, "frontera_cerrada", "pasos_gna")
+    _insertar_obs(cursor, uno, "frontera_cerrada", "pasos_cl")
+    assert detectar_contradicciones(cursor, uno) == []
+
+
+def test_otro_paso_no_contradice(cursor):
+    """Mismo desacuerdo de tipos pero en lugares distintos: no es el mismo hecho."""
+    cerrado = _insertar_evento_paso(cursor, "frontera_cerrada")
+    demora = _insertar_evento_paso(cursor, "frontera_demora", localidad="Otro Paso Test")
+    _insertar_obs(cursor, cerrado, "frontera_cerrada", "pasos_gna")
+    _insertar_obs(cursor, demora, "frontera_demora", "pasos_cl")
+    assert detectar_contradicciones(cursor, cerrado) == []
+
+
+def test_contradiccion_penaliza_la_confianza(cursor):
+    from core.dedup import recalcular_evento
+
+    cerrado = _insertar_evento_paso(cursor, "frontera_cerrada")
+    demora = _insertar_evento_paso(cursor, "frontera_demora")
+    _insertar_obs(cursor, cerrado, "frontera_cerrada", "pasos_gna")
+    _insertar_obs(cursor, demora, "frontera_demora", "pasos_cl")
+
+    recalcular_evento(cursor, cerrado)  # propaga al otro lado
+    cursor.execute(
+        "SELECT id, confianza, contradicciones FROM events WHERE id IN (%s, %s)",
+        (cerrado, demora),
+    )
+    filas = cursor.fetchall()
+    # oficial 0.70 - 0.30 de penalidad; ambos lados quedan marcados
+    assert all(float(f["confianza"]) == 0.40 for f in filas)
+    assert all(len(f["contradicciones"]) == 1 for f in filas)
+
+
+# --- probabilidad de ocurrencia --------------------------------------------
+
+
+def _fila_obs(clave: str, prob, horas: int = 0, confianza_extraccion=None) -> dict:
+    """Observación tal como la arma `recalcular_evento`.
+
+    `probabilidad_ocurrencia` y `confianza_extraccion` son campos DISTINTOS
+    (migración 029): el primero dice qué chance hay de que el hecho ocurra, el
+    segundo qué tan segura está la extracción de haber leído bien.
+    """
+    return {
+        "src_clave": clave,
+        "probabilidad_ocurrencia": prob,
+        "confianza_extraccion": confianza_extraccion,
+        "creado_en": AHORA - timedelta(hours=horas),
+    }
+
+
+def test_probabilidad_solo_de_fuentes_que_la_informan():
+    assert probabilidad_de_ocurrencia([_fila_obs("tomtom", 0.6)]) == 0.6
+
+
+def test_probabilidad_toma_la_ultima_de_cada_fuente():
+    filas = [_fila_obs("tomtom", 0.4, horas=5), _fila_obs("tomtom", 1.0, horas=0)]
+    assert probabilidad_de_ocurrencia(filas) == 1.0
+
+
+def test_una_fuente_afirmativa_anula_la_probabilidad():
+    """Una fuente que no informa probabilidad (NULL) afirma el hecho: no
+    corresponde descontarle confianza al evento por la probabilidad de otra."""
+    filas = [_fila_obs("tomtom", 0.4), _fila_obs("vialidad_nacional", None)]
+    assert probabilidad_de_ocurrencia(filas) is None
+
+
+def test_no_se_lee_confianza_de_extraccion_como_probabilidad():
+    """El bug que cerró la migración 029: `confianza_extraccion` NO es una
+    probabilidad. Una fuente con LLM que dice "leí esto con 0.9 de seguridad"
+    no está diciendo "esto pasa con probabilidad 0.9"."""
+    filas = [_fila_obs("vialidad_nacional", None, confianza_extraccion=0.9)]
+    assert probabilidad_de_ocurrencia(filas) is None
+
+    filas = [
+        _fila_obs("tomtom", 0.4, confianza_extraccion=1.0),
+        _fila_obs("medios", None, confianza_extraccion=0.95),
+    ]
+    assert probabilidad_de_ocurrencia(filas) is None
+
+    # El caso que el parche viejo no podía distinguir: TomTom estaba en la lista
+    # del YAML, así que su `confianza_extraccion` se leía como probabilidad
+    # aunque no hubiera ninguna probabilidad informada.
+    filas = [_fila_obs("tomtom", None, confianza_extraccion=0.9)]
+    assert probabilidad_de_ocurrencia(filas) is None
+
+
+def test_no_hace_falta_estar_en_la_lista_del_yaml():
+    """Antes sólo se miraba a las fuentes de `fuentes_probabilidad_ocurrencia`
+    (hoy `[tomtom]`) y cualquier otra quedaba ignorada aunque informara una
+    probabilidad real. Ahora manda el dato, no una lista de configuración: una
+    fuente nueva que llene la columna cuenta sin tocar el YAML."""
+    filas = [_fila_obs("fuente_nueva_que_no_esta_en_el_yaml", 0.3)]
+    assert probabilidad_de_ocurrencia(filas) == 0.3
+
+
+def test_probabilidad_cero_no_es_lo_mismo_que_null():
+    """0.0 es un dato ("no va a pasar"); None es ausencia de dato."""
+    assert probabilidad_de_ocurrencia([_fila_obs("tomtom", 0.0)]) == 0.0
+    assert probabilidad_de_ocurrencia([_fila_obs("tomtom", None)]) is None
+
+
+def test_sin_observaciones_no_hay_probabilidad():
+    assert probabilidad_de_ocurrencia([]) is None
+
+
+# --- consolidación del campo `events.probabilidad_ocurrencia` --------------
+
+
+def test_probabilidad_consolidada_toma_el_maximo_de_las_que_informan():
+    """El CAMPO del evento se consolida distinto del FACTOR de confianza: acá
+    las observaciones que dejan NULL no votan, no anulan el resultado."""
+    filas = [_fila_obs("tomtom", 0.4), _fila_obs("tomtom", 0.8), _fila_obs("medios", None)]
+    assert probabilidad_consolidada(filas) == 0.8
+    # el mismo conjunto NO aplica factor de confianza, porque `medios` no informa
+    assert probabilidad_de_ocurrencia(filas) is None
+
+
+def test_probabilidad_consolidada_sin_informantes_es_none():
+    assert probabilidad_consolidada([_fila_obs("medios", None)]) is None
+    assert probabilidad_consolidada([]) is None
+
+
+# --- eventos huérfanos -----------------------------------------------------
+
+
+def test_elimina_evento_sin_observaciones(cursor):
+    huerfano = _insertar_evento_paso(cursor, "corte_total")
+    sostenido = _insertar_evento_paso(cursor, "corte_parcial")
+    _insertar_obs(cursor, sostenido, "corte_parcial", "pasos_gna")
+
+    assert eliminar_eventos_huerfanos(cursor, [huerfano, sostenido]) == 1
+    cursor.execute("SELECT id FROM events WHERE id IN (%s, %s)", (huerfano, sostenido))
+    assert [f["id"] for f in cursor.fetchall()] == [sostenido]
+
+
+def test_no_toca_eventos_fuera_de_la_lista(cursor):
+    huerfano = _insertar_evento_paso(cursor, "corte_total")
+    assert eliminar_eventos_huerfanos(cursor, []) == 0
+    cursor.execute("SELECT count(*) AS n FROM events WHERE id = %s", (huerfano,))
+    assert cursor.fetchone()["n"] == 1
+
+
+# --- penalidad por evento desactualizado -----------------------------------
+#
+# El bug: `calcular_confianza` descuenta 0.20 cuando pasaron más de 24 h sin
+# novedades, pero la confianza sólo se calculaba al consolidar una observación
+# nueva. Un evento que dejaba de reportarse conservaba su confianza original
+# para siempre: la penalidad existía en el código y no en los datos.
+
+
+def _evento_activo_con_fin_futuro(cur, confianza: float, horas_atras: int) -> int:
+    """Evento que `marcar_vencidos` NO cierra (fin de vigencia en el futuro)
+    pero cuya última observación es vieja: el caso exacto de la penalidad."""
+    cur.execute(
+        """
+        INSERT INTO events (tipo, localidad, estado, confianza, vigencia_hasta,
+                            primera_vez_visto, ultima_actualizacion)
+        VALUES ('corte_total'::tipo_evento, %s, 'activo', %s, now() + interval '10 days',
+                now() - make_interval(hours => %s), now() - make_interval(hours => %s))
+        RETURNING id
+        """,
+        (PASO_TEST, confianza, horas_atras, horas_atras),
+    )
+    event_id = cur.fetchone()["id"]
+    _insertar_obs(cur, event_id, "corte_total", "pasos_gna", horas_atras=horas_atras)
+    return event_id
+
+
+def _confianza(cur, event_id: int) -> float:
+    cur.execute("SELECT confianza FROM events WHERE id = %s", (event_id,))
+    return float(cur.fetchone()["confianza"])
+
+
+def test_evento_sin_reportes_pierde_confianza(cursor):
+    """30 h sin novedades: fuente oficial 0.70 − 0.20 de penalidad = 0.50."""
+    viejo = _evento_activo_con_fin_futuro(cursor, confianza=0.70, horas_atras=30)
+    assert recalcular_confianzas_desactualizadas(cursor) >= 1
+    assert _confianza(cursor, viejo) == 0.50
+
+
+def test_evento_reportado_hace_poco_no_se_penaliza(cursor):
+    """La otra mitad: no basta con que baje la confianza de algo, tiene que
+    bajar sólo la de lo que está desactualizado."""
+    fresco = _evento_activo_con_fin_futuro(cursor, confianza=0.70, horas_atras=2)
+    recalcular_confianzas_desactualizadas(cursor)
+    assert _confianza(cursor, fresco) == 0.70
+
+
+def test_recalculo_es_idempotente(cursor):
+    """El scheduler lo llama cada 30 min: correrlo de nuevo no vuelve a
+    descontar. Sin esto, un evento abandonado llegaría a 0 en un día."""
+    viejo = _evento_activo_con_fin_futuro(cursor, confianza=0.70, horas_atras=30)
+    recalcular_confianzas_desactualizadas(cursor)
+    assert _confianza(cursor, viejo) == 0.50
+    for _ in range(3):
+        recalcular_confianzas_desactualizadas(cursor)
+    assert _confianza(cursor, viejo) == 0.50
+
+
+def test_evento_vencido_conserva_su_confianza_historica(cursor):
+    """Un `vencido` ya no se cree ni se deja de creer: su confianza es el
+    registro de cuánto le creímos mientras estaba vivo."""
+    viejo = _evento_activo_con_fin_futuro(cursor, confianza=0.70, horas_atras=30)
+    cursor.execute("UPDATE events SET estado = 'vencido' WHERE id = %s", (viejo,))
+    assert recalcular_confianzas_desactualizadas(cursor) == 0
+    assert _confianza(cursor, viejo) == 0.70
+
+
+def test_marcar_vencidos_aplica_la_penalidad(cursor):
+    """Regresión del bug reportado: el recálculo tiene que estar enganchado al
+    pipeline. Con el código viejo `marcar_vencidos` dejaba la confianza intacta
+    porque nada recalculaba nunca."""
+    viejo = _evento_activo_con_fin_futuro(cursor, confianza=0.70, horas_atras=30)
+    marcar_vencidos(cursor)
+    cursor.execute("SELECT estado::text AS estado FROM events WHERE id = %s", (viejo,))
+    assert cursor.fetchone()["estado"] == "activo"  # sigue vigente: no lo cerró
+    assert _confianza(cursor, viejo) == 0.50  # pero ya no le creemos lo mismo
+
+
+# --- events.probabilidad_ocurrencia ----------------------------------------
+#
+# La migración 029 creó el campo y lo llenó de una vez con el backfill de
+# TomTom, pero `recalcular_evento` no lo escribía: cualquier evento consolidado
+# después de la migración lo dejaba en NULL para siempre.
+
+
+def _obs_con_probabilidad(cur, event_id: int, clave: str, probabilidad) -> int:
+    cur.execute("SELECT id FROM sources WHERE clave = %s", (clave,))
+    source_id = cur.fetchone()["id"]
+    cur.execute(
+        """
+        INSERT INTO observations (source_id, event_id, tipo, localidad,
+                                  descripcion_original, probabilidad_ocurrencia,
+                                  confianza_extraccion, creado_en)
+        VALUES (%s, %s, 'corte_total'::tipo_evento, %s, 'test', %s, 1.0, now())
+        RETURNING id
+        """,
+        (source_id, event_id, PASO_TEST, probabilidad),
+    )
+    return cur.fetchone()["id"]
+
+
+def _prob_evento(cur, event_id: int):
+    cur.execute("SELECT probabilidad_ocurrencia FROM events WHERE id = %s", (event_id,))
+    valor = cur.fetchone()["probabilidad_ocurrencia"]
+    return None if valor is None else float(valor)
+
+
+def test_recalcular_evento_escribe_la_probabilidad(cursor):
+    event_id = _insertar_evento_paso(cursor, "corte_total")
+    _obs_con_probabilidad(cursor, event_id, "tomtom", 0.4)
+    _obs_con_probabilidad(cursor, event_id, "tomtom", 0.8)
+    assert _prob_evento(cursor, event_id) is None  # arranca vacío
+
+    recalcular_evento(cursor, event_id)
+    assert _prob_evento(cursor, event_id) == 0.8  # máximo, no promedio ni último
+
+
+def test_la_observacion_que_no_informa_no_baja_la_probabilidad(cursor):
+    """NULL es ausencia de dato: no vota, no arrastra el máximo hacia abajo."""
+    event_id = _insertar_evento_paso(cursor, "corte_total")
+    _obs_con_probabilidad(cursor, event_id, "tomtom", 0.8)
+    _obs_con_probabilidad(cursor, event_id, "pasos_gna", None)
+
+    recalcular_evento(cursor, event_id)
+    assert _prob_evento(cursor, event_id) == 0.8
+
+
+def test_sin_ninguna_probabilidad_el_campo_queda_null(cursor):
+    event_id = _insertar_evento_paso(cursor, "corte_total")
+    _obs_con_probabilidad(cursor, event_id, "pasos_gna", None)
+
+    recalcular_evento(cursor, event_id)
+    assert _prob_evento(cursor, event_id) is None
+
+
+def test_la_probabilidad_no_sale_de_la_confianza_de_extraccion(cursor):
+    """`confianza_extraccion = 1.0` en las observaciones de arriba no puede
+    filtrarse al campo de probabilidad: son magnitudes distintas."""
+    event_id = _insertar_evento_paso(cursor, "corte_total")
+    _obs_con_probabilidad(cursor, event_id, "vialidad_nacional", None)
+
+    recalcular_evento(cursor, event_id)
+    assert _prob_evento(cursor, event_id) is None
+    cursor.execute("SELECT confianza FROM events WHERE id = %s", (event_id,))
+    # oficial 0.70 sin factor de probabilidad (nadie la informa) ni penalidades
+    assert float(cursor.fetchone()["confianza"]) == 0.70
+
+
+# --- eventos abandonados ---------------------------------------------------
+#
+# La regla de las 6 h sin reporte sólo miraba los eventos SIN `vigencia_hasta`.
+# Cualquier fuente que declarara un fin lejano dejaba el evento activo hasta esa
+# fecha aunque no lo reportara nunca más (caso medido: evento 981, TomTom, con
+# `endTime` a mes y medio y una sola observación).
+
+
+def _evento_con_fin_lejano(cur, horas_atras: int, ocurrido_desde_sql: str) -> int:
+    cur.execute(
+        f"""
+        INSERT INTO events (tipo, localidad, estado, confianza, vigencia_hasta,
+                            ocurrido_desde, ocurrido_hasta,
+                            primera_vez_visto, ultima_actualizacion)
+        VALUES ('corte_total'::tipo_evento, %s, 'activo', 0.6,
+                now() + interval '45 days', {ocurrido_desde_sql},
+                now() + interval '45 days',
+                now() - make_interval(hours => %s), now() - make_interval(hours => %s))
+        RETURNING id
+        """,
+        (PASO_TEST, horas_atras, horas_atras),
+    )
+    event_id = cur.fetchone()["id"]
+    _insertar_obs(cur, event_id, "corte_total", "tomtom", horas_atras=horas_atras)
+    return event_id
+
+
+def _estado(cur, event_id: int) -> str | None:
+    cur.execute("SELECT estado::text AS estado FROM events WHERE id = %s", (event_id,))
+    fila = cur.fetchone()
+    return fila["estado"] if fila else None
+
+
+def test_evento_abandonado_con_fin_lejano_se_cierra(cursor):
+    """50 h sin que ninguna fuente lo mencione y la ventana ya empezó."""
+    abandonado = _evento_con_fin_lejano(cursor, 50, "now() - interval '3 days'")
+    marcar_vencidos(cursor)
+    assert _estado(cursor, abandonado) == "vencido"
+
+
+def test_evento_con_reporte_reciente_no_se_cierra(cursor):
+    """10 h: cadencia lenta, no abandono. El umbral son 48 h = cuatro ciclos de
+    la fuente más lenta del sistema (720 min)."""
+    vivo = _evento_con_fin_lejano(cursor, 10, "now() - interval '3 days'")
+    marcar_vencidos(cursor)
+    assert _estado(cursor, vivo) == "activo"
+
+
+def test_no_se_cierra_lo_que_todavia_no_ocurrio(cursor):
+    """La salvaguarda que hace que la regla sea usable: un feriado anunciado con
+    dos semanas de anticipación se publica UNA vez (el documento repetido ni
+    siquiera genera observación nueva). Cerrarlo por abandono sería matar el
+    evento antes de que ocurra, que es justo lo que el observatorio mide."""
+    anunciado = _evento_con_fin_lejano(cursor, 50, "now() + interval '10 days'")
+    marcar_vencidos(cursor)
+    assert _estado(cursor, anunciado) == "activo"
+
+
+def test_la_regla_vieja_sigue_valiendo(cursor):
+    """Sin fin declarado y 8 h sin reporte: se cierra por la regla de 6 h, sin
+    esperar las 48 del abandono."""
+    cursor.execute(
+        """
+        INSERT INTO events (tipo, localidad, estado, primera_vez_visto, ultima_actualizacion)
+        VALUES ('corte_total'::tipo_evento, %s, 'activo',
+                now() - interval '8 hours', now() - interval '8 hours')
+        RETURNING id
+        """,
+        (PASO_TEST,),
+    )
+    sin_fin = cursor.fetchone()["id"]
+    _insertar_obs(cursor, sin_fin, "corte_total", "tomtom", horas_atras=8)
+    marcar_vencidos(cursor)
+    assert _estado(cursor, sin_fin) == "vencido"

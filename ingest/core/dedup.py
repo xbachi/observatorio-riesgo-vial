@@ -22,15 +22,22 @@ Decisiones documentadas:
     exigir `ruta`. Es el mismo problema que resolvio `_evento_por_id_externo`
     para `smn_alertas`, pero ahi el identificador es propio de cada fuente y
     aca hace falta cruzar fuentes distintas, asi que la llave es el nombre.
+  - **Contradicciones**: ver `detectar_contradicciones`. Ojo con el detalle
+    contraintuitivo: dos fuentes que se contradicen NO terminan en el mismo
+    evento, porque toda la dedup exige mismo `tipo` (Pino Hachado: Gendarmeria
+    lo da `frontera_cerrada` y Chile `frontera_demora` => dos eventos). Por eso
+    la deteccion mira tambien los eventos hermanos que describen el mismo hecho.
+  - **Eventos huerfanos**: ver `eliminar_eventos_huerfanos`.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from core.confianza import calcular_confianza, config_por_defecto
+from core.confianza import calcular_confianza, config_por_defecto, son_tipos_incompatibles
 from core.geo import (
     UMBRAL_MOJON_KM,
     corredores_para_punto,
@@ -332,6 +339,344 @@ def consolidar_ejes_temporales(filas: list[dict]) -> dict:
     }
 
 
+def describen_el_mismo_hecho(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
+    """True si `a` y `b` hablan del mismo hecho vial, **sin mirar el tipo**.
+
+    Es `son_mismo_evento` menos la exigencia de que los tipos coincidan: sirve
+    para cruzar dos eventos que la dedup separo justamente porque discrepan en
+    el tipo (Gendarmeria dice `frontera_cerrada`, Chile `frontera_demora` del
+    mismo paso). Para pasos fronterizos la llave sigue siendo la `localidad`.
+    """
+    if se_dedupe_por_localidad(a) or se_dedupe_por_localidad(b):
+        loc_a = _normalizar_texto(_leer(a, "localidad"))
+        loc_b = _normalizar_texto(_leer(b, "localidad"))
+        return loc_a is not None and loc_a == loc_b and _solapan_vigencias(a, b)
+    return son_mismo_evento(a, b, tolerancia_km)
+
+
+def _ultima_por_fuente(cur, event_id: int) -> list[dict]:
+    """La observacion MAS RECIENTE de cada fuente que sostiene el evento.
+
+    Una fuente por fila a proposito: dos observaciones de la misma fuente en
+    momentos distintos son una ACTUALIZACION, no un desacuerdo, y compararlas
+    entre si daria contradicciones fantasma.
+    """
+    cur.execute(
+        """
+        SELECT DISTINCT ON (o.source_id)
+               o.source_id, s.clave, o.tipo::text AS tipo, o.creado_en
+          FROM observations o
+          JOIN sources s ON s.id = o.source_id
+         WHERE o.event_id = %s
+         ORDER BY o.source_id, o.creado_en DESC, o.id DESC
+        """,
+        (event_id,),
+    )
+    return cur.fetchall()
+
+
+def _eventos_del_mismo_hecho(cur, evento: dict, tolerancia_km: float) -> list[dict]:
+    """Eventos activos de tipo incompatible que describen el mismo hecho."""
+    cfg = config_por_defecto()
+    tabla = cfg.get("tipos_incompatibles") or {}
+    tipo = str(evento["tipo"])
+    incompatibles = sorted(
+        set(tabla.get(tipo) or []) | {t for t, otros in tabla.items() if tipo in (otros or [])}
+    )
+    if not incompatibles:
+        return []
+
+    cur.execute(
+        """
+        SELECT id, tipo::text AS tipo, ruta, km_desde, km_hasta, provincia,
+               localidad, vigencia_desde, vigencia_hasta, primera_vez_visto
+          FROM events
+         WHERE id <> %s
+           AND estado IN ('activo', 'dudoso')
+           AND tipo::text = ANY(%s)
+        """,
+        (evento["id"], incompatibles),
+    )
+    return [c for c in cur.fetchall() if describen_el_mismo_hecho(evento, c, tolerancia_km)]
+
+
+def detectar_contradicciones(cur, event_id: int) -> list[dict]:
+    """Fuentes que se contradicen sobre el hecho que sostiene `event_id`.
+
+    Definicion de contradiccion (las tres condiciones a la vez):
+      1. las dos observaciones describen EL MISMO HECHO (mismo evento, o dos
+         eventos que `describen_el_mismo_hecho`);
+      2. vienen de FUENTES DISTINTAS — misma fuente en dos momentos es una
+         actualizacion, no un desacuerdo;
+      3. sus tipos son operacionalmente incompatibles segun la tabla
+         `tipos_incompatibles` del YAML (`son_tipos_incompatibles`).
+
+    Devuelve una lista ordenada y estable de pares, no un booleano: el dato
+    interesante es QUIEN discrepa con QUIEN, y eso es lo que se guarda en
+    `events.contradicciones` para el dashboard. Lista vacia = sin contradiccion.
+    """
+    cfg = config_por_defecto()
+    tol = float(cfg.get("tolerancia_km", 15))
+
+    cur.execute(
+        """
+        SELECT id, tipo::text AS tipo, ruta, km_desde, km_hasta, provincia,
+               localidad, vigencia_desde, vigencia_hasta, primera_vez_visto
+          FROM events WHERE id = %s
+        """,
+        (event_id,),
+    )
+    evento = cur.fetchone()
+    if evento is None:
+        return []
+
+    propias = _ultima_por_fuente(cur, event_id)
+    if not propias:
+        return []
+
+    ajenas: list[tuple[int, dict]] = []
+    # Dentro del propio evento (hoy raro: la dedup agrupa por tipo, pero un
+    # cambio de reglas puede dejar tipos mezclados en un mismo evento).
+    ajenas.extend((event_id, fila) for fila in propias)
+    for hermano in _eventos_del_mismo_hecho(cur, evento, tol):
+        ajenas.extend((hermano["id"], fila) for fila in _ultima_por_fuente(cur, hermano["id"]))
+
+    pares: list[dict] = []
+    vistos: set[tuple] = set()
+    for propia in propias:
+        for otro_id, ajena in ajenas:
+            if propia["source_id"] == ajena["source_id"]:
+                continue  # misma fuente: actualizacion, no contradiccion
+            if not son_tipos_incompatibles(propia["tipo"], ajena["tipo"], cfg):
+                continue
+            clave = (propia["clave"], ajena["clave"], otro_id)
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+            pares.append(
+                {
+                    "fuente": propia["clave"],
+                    "tipo": propia["tipo"],
+                    "fuente_contraria": ajena["clave"],
+                    "tipo_contrario": ajena["tipo"],
+                    "evento_contrario": otro_id,
+                }
+            )
+    return sorted(pares, key=lambda p: (p["fuente"], p["fuente_contraria"], p["evento_contrario"]))
+
+
+def probabilidad_de_ocurrencia(filas: list[dict], config: dict | None = None) -> float | None:
+    """Probabilidad de que el hecho ocurra, si TODAS las fuentes la informan.
+
+    Lee `observations.probabilidad_ocurrencia` (migracion 029), que es el campo
+    con ese significado y nada mas. Antes se leia `confianza_extraccion`
+    filtrando por la lista `fuentes_probabilidad_ocurrencia` del YAML: era un
+    parche para no confundir dos magnitudes distintas metidas en la misma
+    columna (probabilidad de que el hecho ocurra vs. seguridad del extractor de
+    haber leido bien). Con un campo por significado el parche sobra: cualquier
+    fuente nueva que publique una probabilidad la escribe donde corresponde y no
+    hay que tocar ninguna lista.
+
+    Reglas:
+      - `NULL` significa "esta fuente no informa probabilidad". **NULL no es 0
+        ni es 1**: es ausencia de dato.
+      - si alguna fuente del evento NO la informa, devuelve `None` (el factor no
+        se aplica): esa fuente afirma el hecho, y no corresponde descontarle
+        probabilidad a algo que alguien reporta como ya ocurrido;
+      - entre las que si la informan se toma la MAYOR (la lectura mas
+        afirmativa) de la ultima observacion de cada fuente.
+
+    `filas` son observaciones con `src_clave`, `creado_en` y
+    `probabilidad_ocurrencia` (las que arma `recalcular_evento`).
+
+    `config` ya no se usa (quedo por compatibilidad de firma con los llamadores;
+    la decision dejo de depender de la configuracion).
+    """
+    if not filas:
+        return None
+
+    ultima_por_fuente: dict[str, dict] = {}
+    for fila in sorted(filas, key=lambda f: (f.get("creado_en") is not None, f.get("creado_en"))):
+        ultima_por_fuente[fila.get("src_clave")] = fila
+
+    valores: list[float] = []
+    for fila in ultima_por_fuente.values():
+        probabilidad = fila.get("probabilidad_ocurrencia")
+        if probabilidad is None:
+            return None  # alguien afirma el hecho sin ponerle probabilidad
+        valores.append(float(probabilidad))
+    return max(valores) if valores else None
+
+
+def probabilidad_consolidada(filas: list[dict]) -> float | None:
+    """`events.probabilidad_ocurrencia`: maximo entre las observaciones que la
+    informan. `None` si ninguna la informa.
+
+    OJO, no confundir con `probabilidad_de_ocurrencia`, que es parecida pero
+    responde otra pregunta y por eso tiene otra regla:
+
+      - esta funcion consolida el CAMPO del evento: las observaciones que dejan
+        `NULL` no votan (no arrastran el maximo hacia abajo) y el maximo gana
+        porque la lectura mas afirmativa es la que manda. Es la semantica que
+        documenta la migracion 029 y la que consume `core/probabilidad.py`.
+      - `probabilidad_de_ocurrencia` decide si se aplica el FACTOR en la
+        confianza, y ahi una sola fuente que no informa alcanza para no aplicar
+        nada: si alguien afirma el hecho sin ponerle probabilidad, descontarle
+        confianza al evento por la probabilidad que puso otro seria castigar al
+        hecho por una informacion que nadie contradijo.
+    """
+    valores = [
+        float(f["probabilidad_ocurrencia"])
+        for f in filas
+        if f.get("probabilidad_ocurrencia") is not None
+    ]
+    return max(valores) if valores else None
+
+
+def confianza_de_filas(
+    filas: list[dict],
+    ahora: datetime,
+    contradicha: bool,
+    config: dict | None = None,
+) -> float:
+    """Confianza de un evento a partir de sus observaciones.
+
+    Vive aparte porque tiene DOS llamadores que tienen que dar exactamente el
+    mismo numero: `recalcular_evento` (cuando llega una observacion nueva) y
+    `recalcular_confianzas_desactualizadas` (cuando lo unico que cambio es el
+    reloj). Si cada uno armara el calculo por su cuenta, la penalidad por
+    desactualizacion podria quedar aplicada con criterios distintos.
+
+    `filas` son observaciones con `src_id`, `categoria_confianza`, `src_clave`,
+    `creado_en` y `confianza_extraccion` (las que arma `recalcular_evento`).
+    """
+    # una entrada por fuente independiente (no por observacion repetida)
+    categorias_unicas: list[str] = []
+    vistos: set[int] = set()
+    for fila in filas:
+        if fila["src_id"] not in vistos:
+            vistos.add(fila["src_id"])
+            categorias_unicas.append(fila["categoria_confianza"])
+
+    return calcular_confianza(
+        categorias_unicas,
+        max(f["creado_en"] for f in filas),
+        ahora,
+        contradicha=contradicha,
+        config=config,
+        probabilidad_ocurrencia=probabilidad_de_ocurrencia(filas, config),
+    )
+
+
+def recalcular_confianzas_desactualizadas(cur, ahora: datetime | None = None) -> int:
+    """Aplica la penalidad por evento desactualizado a los eventos que siguen
+    activos. Devuelve cuantos cambiaron de confianza.
+
+    El problema que resuelve: `calcular_confianza` descuenta
+    `penalidad_desactualizado` cuando pasaron mas de `umbral_horas` sin
+    novedades, pero la confianza SOLO se calculaba al consolidar una observacion
+    nueva. Un evento que dejo de reportarse se quedaba con la confianza del dia
+    que se reporto por ultima vez: la penalidad existia en el codigo y no
+    existia en los datos. El unico termino de la formula que depende del reloj
+    es ese, asi que alcanza con volver a calcular cuando el reloj avanza.
+
+    Se engancha en `marcar_vencidos` (que ya recorre los eventos activos cada 30
+    min desde el scheduler) en vez de crear un comando propio.
+
+    Alcance deliberado:
+      - solo eventos `activo`. Un `vencido` ya no se cree ni se deja de creer:
+        su confianza es el registro historico de cuanto le creimos mientras
+        estaba vivo, y reescribirla despues solo agrega ruido.
+      - solo los que NO tienen ninguna observacion mas nueva que el umbral. Los
+        demas ya tienen la confianza al dia (se recalculo al consolidar) y
+        recalcularlos seria trabajo puro. Como el tiempo solo avanza, esto es
+        idempotente: una vez penalizado sigue penalizado hasta que llegue una
+        observacion nueva, que dispara `recalcular_evento`.
+      - la contradiccion NO se vuelve a detectar (`detectar_contradicciones` es
+        cara y nada cambio en las observaciones): se reusa lo que ya quedo
+        guardado en `events.contradicciones`.
+    """
+    cfg = config_por_defecto()
+    momento = ahora or datetime.now(timezone.utc)
+    corte = momento - timedelta(hours=float(cfg.get("umbral_horas", 24)))
+
+    cur.execute(
+        """
+        SELECT e.id AS event_id, e.confianza AS confianza_previa,
+               e.contradicciones,
+               o.creado_en, o.probabilidad_ocurrencia,
+               s.id AS src_id, s.categoria_confianza, s.clave AS src_clave
+          FROM events e
+          JOIN observations o ON o.event_id = e.id
+          JOIN sources s ON s.id = o.source_id
+         WHERE e.estado = 'activo'
+           AND NOT EXISTS (
+                SELECT 1 FROM observations o2
+                 WHERE o2.event_id = e.id AND o2.creado_en >= %s
+           )
+         ORDER BY e.id
+        """,
+        (corte,),
+    )
+
+    por_evento: dict[int, list[dict]] = {}
+    for fila in cur.fetchall():
+        por_evento.setdefault(fila["event_id"], []).append(fila)
+
+    cambiados = 0
+    for event_id, filas in por_evento.items():
+        previa = float(filas[0]["confianza_previa"] or 0.0)
+        nueva = confianza_de_filas(
+            filas, momento, contradicha=bool(filas[0]["contradicciones"]), config=cfg
+        )
+        if abs(nueva - previa) < 1e-6:
+            continue
+        cur.execute("UPDATE events SET confianza = %s WHERE id = %s", (nueva, event_id))
+        cambiados += 1
+        log.debug("evento %s: confianza %.4f -> %.4f por desactualizacion",
+                  event_id, previa, nueva)
+
+    return cambiados
+
+
+def eliminar_eventos_huerfanos(cur, event_ids: list[int] | None = None) -> int:
+    """Borra los eventos que quedaron sin ninguna observacion.
+
+    Excepcion **deliberada** a "un evento nunca se borra, cambia de estado"
+    (CLAUDE.md). Esa regla protege hechos reportados: si una fuente afirmo algo,
+    queremos poder auditarlo aunque despues se desmienta. Un evento sin
+    observaciones no es un hecho reportado sino residuo tecnico de
+    `cli.py reprocess`, que borra las observaciones de un crudo y deja el
+    cascaron: nadie lo sostiene, no hay nada que auditar (la evidencia sigue
+    intacta en `raw_documents`, que si es inmutable) y en cambio ensucia toda
+    tasa base calculada sobre `events` — `cli.py stats` agrupa por dia, tipo y
+    corredor sin filtrar `estado`, asi que cerrarlos como `vencido` no alcanzaba:
+    se seguian contando. Antes de este cambio eran 970 de 1.144.
+
+    Con `event_ids` se limita a esos eventos (uso normal: los tocados por un
+    reproceso, en la misma transaccion). Sin argumento barre toda la tabla.
+    """
+    if event_ids is not None and not event_ids:
+        return 0
+    if event_ids is None:
+        cur.execute(
+            """
+            DELETE FROM events e
+             WHERE NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
+            """
+        )
+    else:
+        cur.execute(
+            """
+            DELETE FROM events e
+             WHERE e.id = ANY(%s)
+               AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
+            """,
+            (list(event_ids),),
+        )
+    return cur.rowcount or 0
+
+
 def consolidar_observacion(cur, obs_id: int) -> int:
     """Enlaza la observacion a un evento (o lo crea) y recalcula el evento."""
     cur.execute(
@@ -405,11 +750,19 @@ def completar_geom_derivada(cur, event_id: int) -> bool:
     return True
 
 
-def recalcular_evento(cur, event_id: int) -> None:
-    """Recalcula campos derivados del evento a partir de sus observaciones."""
+def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
+    """Recalcula campos derivados del evento a partir de sus observaciones.
+
+    Incluye la deteccion de contradicciones (`detectar_contradicciones`), que
+    ademas de penalizar la `confianza` guarda el detalle en
+    `events.contradicciones`. Como una contradiccion es simetrica, con
+    `propagar=True` se recalcula tambien el evento del otro lado (una sola vez,
+    sin recursion) para que ambos queden penalizados y no dependa de cual se
+    haya consolidado ultimo.
+    """
     cur.execute(
         """
-        SELECT o.*, s.categoria_confianza, s.id AS src_id
+        SELECT o.*, s.categoria_confianza, s.id AS src_id, s.clave AS src_clave
           FROM observations o
           JOIN sources s ON s.id = o.source_id
          WHERE o.event_id = %s
@@ -422,17 +775,11 @@ def recalcular_evento(cur, event_id: int) -> None:
         return
 
     source_ids = {f["src_id"] for f in filas}
-    # una entrada por fuente independiente (no por observacion repetida)
-    categorias_unicas: list[str] = []
-    vistos: set[int] = set()
-    for fila in filas:
-        if fila["src_id"] not in vistos:
-            vistos.add(fila["src_id"])
-            categorias_unicas.append(fila["categoria_confianza"])
 
     ahora = datetime.now(timezone.utc)
     ultima = max(f["creado_en"] for f in filas)
-    confianza = calcular_confianza(categorias_unicas, ultima, ahora, contradicha=False)
+    contradicciones = detectar_contradicciones(cur, event_id)
+    confianza = confianza_de_filas(filas, ahora, contradicha=bool(contradicciones))
 
     corredores = _corredores_del_evento(cur, event_id, filas)
     ejes = consolidar_ejes_temporales(filas)
@@ -459,6 +806,10 @@ def recalcular_evento(cur, event_id: int) -> None:
             naturaleza_ventana = %s::naturaleza_ventana,
             severidad = COALESCE(%s::severidad, severidad),
             confianza = %s,
+            -- Magnitud DISTINTA de `confianza` (ver migracion 029): esto es la
+            -- chance de que el hecho ocurra, no cuanto le creemos al reporte.
+            probabilidad_ocurrencia = %s,
+            contradicciones = %s::jsonb,
             cantidad_fuentes = %s,
             corredores = %s,
             -- Si ninguna observacion trae geometria, se conserva la que
@@ -499,6 +850,8 @@ def recalcular_evento(cur, event_id: int) -> None:
             ejes["naturaleza_ventana"],
             _primero_no_nulo(filas, "severidad"),
             confianza,
+            probabilidad_consolidada(filas),
+            json.dumps(contradicciones),
             len(source_ids),
             corredores,
             event_id,
@@ -508,6 +861,10 @@ def recalcular_evento(cur, event_id: int) -> None:
             event_id,
         ),
     )
+
+    if propagar:
+        for otro_id in sorted({p["evento_contrario"] for p in contradicciones} - {event_id}):
+            recalcular_evento(cur, otro_id, propagar=False)
 
 
 def _corredores_del_evento(cur, event_id: int, filas: list[dict]) -> list[str]:
@@ -538,11 +895,56 @@ def _corredores_del_evento(cur, event_id: int, filas: list[dict]) -> list[str]:
 
 
 def marcar_vencidos(cur, ahora: datetime | None = None) -> int:
-    """Marca como vencidos los eventos con vigencia pasada o sin reportes."""
+    """Marca como vencidos los eventos con vigencia pasada o abandonados.
+
+    Tres reglas, en orden de fuerza:
+
+    1. **Fin declarado ya pasado** (`vigencia_hasta < ahora`). La fuente dijo
+       cuando termina y ya termino.
+    2. **Sin fin declarado y sin reportes** hace mas de
+       `horas_vencimiento_sin_fin` (6 h). No sabemos cuando termina y nadie lo
+       vuelve a mencionar: se asume terminado.
+    3. **Abandonado**: hace mas de `horas_abandono_sin_reporte` (48 h) que
+       ninguna fuente lo menciona, aunque haya declarado un fin lejano.
+
+    La regla 3 tapa un agujero real: la 2 solo miraba los eventos **sin**
+    `vigencia_hasta`, asi que cualquier fuente que declarara un fin lejano
+    dejaba el evento activo hasta esa fecha aunque no lo reportara nunca mas.
+    Caso medido: el evento 981 (TomTom, `endTime` 2026-09-30) se quedaba activo
+    un mes y medio con una sola observacion del 15 de agosto.
+
+    Por que 48 h y no 24: la fuente mas lenta del sistema corre cada 720 min
+    (`inundacion`, `fadeeac`, `dvba`), asi que 48 h son **cuatro ciclos
+    completos** de la fuente mas lenta sin que el hecho reaparezca. Con 24 h
+    serian dos, y alcanzaria una corrida fallida mas una lenta para cerrar un
+    evento vigente. Ademas el runner **no** refresca una observacion cuando el
+    documento vuelve identico (dedupea por `contenido_hash`), asi que
+    `ultima_actualizacion` avanza mas lento que la frecuencia de la fuente y
+    conviene ser generoso.
+
+    **Salvaguarda imprescindible** (`ocurrido_desde <= ahora`): la regla 3 NO se
+    aplica a un evento cuya ventana todavia no empezo. Un feriado anunciado con
+    dos semanas de anticipacion se publica una vez y no se vuelve a publicar
+    (el documento repetido ni siquiera genera observacion nueva): sin esta
+    condicion lo cerrariamos **antes de que ocurra**, que es exactamente el
+    hecho que el observatorio existe para anticipar. Hoy hay 63 eventos activos
+    con la ventana en el futuro (8 `anunciada` + 55 `pronosticada`) que la regla
+    cruda habria matado.
+
+    Ademas aplica la penalidad por desactualizacion a los que siguen activos
+    (`recalcular_confianzas_desactualizadas`). Va aca, y no en un comando
+    propio, porque es el unico punto del pipeline que ya corre periodicamente
+    recorriendo los eventos activos. El orden importa: primero se cierran los
+    vencidos y despues se recalcula, asi no se gasta en eventos que acaban de
+    morir. El contador de confianzas recalculadas NO se suma al valor devuelto
+    (que significa "eventos cerrados"): se loguea aparte.
+    """
     cfg = config_por_defecto()
     horas = int(cfg.get("horas_vencimiento_sin_fin", 6))
+    horas_abandono = int(cfg.get("horas_abandono_sin_reporte", 48))
     momento = ahora or datetime.now(timezone.utc)
     corte = momento - timedelta(hours=horas)
+    corte_abandono = momento - timedelta(hours=horas_abandono)
 
     cur.execute(
         """
@@ -550,26 +952,25 @@ def marcar_vencidos(cur, ahora: datetime | None = None) -> int:
            SET estado = 'vencido'
          WHERE estado = 'activo'
            AND (
-                (vigencia_hasta IS NOT NULL AND vigencia_hasta < %s)
-             OR (vigencia_hasta IS NULL AND ultima_actualizacion < %s)
+                (vigencia_hasta IS NOT NULL AND vigencia_hasta < %(momento)s)
+             OR (vigencia_hasta IS NULL AND ultima_actualizacion < %(corte)s)
+             OR (
+                    ultima_actualizacion < %(corte_abandono)s
+                AND (ocurrido_desde IS NULL OR ocurrido_desde <= %(momento)s)
+                )
            )
         """,
-        (momento, corte),
+        {"momento": momento, "corte": corte, "corte_abandono": corte_abandono},
     )
     vencidos = cur.rowcount or 0
 
-    # Eventos que quedaron sin ninguna observacion (p.ej. tras `reprocess` con un
-    # prompt o una regla mejor): no se borran nunca, pero se cierran para que no
-    # ensucien el feed. `cantidad_fuentes` refleja que ya no los sostiene nadie.
-    cur.execute(
-        """
-        UPDATE events e
-           SET estado = 'vencido',
-               cantidad_fuentes = 0,
-               notas_revision = coalesce(e.notas_revision || ' | ', '')
-                                || 'Cerrado automaticamente: quedo sin observaciones.'
-         WHERE e.estado <> 'vencido'
-           AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
-        """
-    )
-    return vencidos + (cur.rowcount or 0)
+    recalculados = recalcular_confianzas_desactualizadas(cur, momento)
+    if recalculados:
+        log.info("confianza recalculada por desactualizacion en %d evento(s)", recalculados)
+
+    # Eventos que quedaron sin ninguna observacion (p.ej. tras `reprocess`): se
+    # borran, no se cierran. Cerrarlos como `vencido` no alcanzaba porque los
+    # conteos de `stats` no filtran estado y seguian contaminando la tasa base.
+    # El porque de la excepcion a "un evento nunca se borra" esta en
+    # `eliminar_eventos_huerfanos`.
+    return vencidos + eliminar_eventos_huerfanos(cur)

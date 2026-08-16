@@ -5,6 +5,12 @@ evento es que las tres fuentes llamen igual al mismo paso. Eso es
 `normalizar_nombre_paso`, con la tabla editable en
 `ingest/config/pasos_fronterizos.yaml`.
 
+Lo segundo es el **regimen operativo** del paso (`regimen_paso`,
+`cierre_es_estado_normal`): la tabla `regimen` del mismo YAML, sacada del campo
+`fecha_schema` del padron del Ministerio de Seguridad, dice si un paso abre con
+horario, si es estacional, o si no abre nunca. Sirve para no publicar como
+novedad un cierre que es el estado normal del paso (ver FUENTE.md).
+
 Los endpoints de `pasos_ar` son internos y no documentados: `revisar_forma`
 loguea WARNING si el JSON deja de traer un campo esperado, en vez de romper.
 """
@@ -37,6 +43,11 @@ def cargar_config(ruta: str | None = None) -> dict:
         "ignorar": {str(p).lower() for p in datos.get("ignorar", [])},
         "alias": {str(k): str(v) for k, v in (datos.get("alias") or {}).items()},
         "nombres": {str(k): str(v) for k, v in (datos.get("nombres") or {}).items()},
+        "regimen": {str(k): str(v) for k, v in (datos.get("regimen") or {}).items()},
+        "meses_cerrados": {
+            str(k): {int(m) for m in (v or [])}
+            for k, v in (datos.get("meses_cerrados") or {}).items()
+        },
     }
 
 
@@ -85,6 +96,50 @@ def nombre_canonico(clave: str | None, config: dict | None = None) -> str | None
     if clave in cfg["nombres"]:
         return cfg["nombres"][clave]
     return " ".join(p.capitalize() for p in clave.split("_"))
+
+
+REGIMEN_DESCONOCIDO = "desconocido"
+
+
+def regimen_paso(clave: str | None, config: dict | None = None) -> str:
+    """Regimen operativo del paso: operativo | estacional | no_habilitado | desconocido.
+
+    Sale de la tabla `regimen` del YAML, que a su vez sale del campo
+    `fecha_schema` del padron del Ministerio de Seguridad (formato OSM
+    `opening_hours`). Un paso que no esta en la tabla es `desconocido`: no
+    sabemos nada de el, y lo que no se sabe no se inventa.
+    """
+    if not clave:
+        return REGIMEN_DESCONOCIDO
+    cfg = config or cargar_config()
+    return cfg["regimen"].get(clave, REGIMEN_DESCONOCIDO)
+
+
+def cierre_es_estado_normal(
+    clave: str | None, ahora: datetime | None = None, config: dict | None = None
+) -> str | None:
+    """Devuelve el motivo por el que un "cerrado" NO es una novedad, o None.
+
+    Un paso que no abre nunca (`no_habilitado`) o que esta dentro de su tramo
+    del anio en `off` (`estacional`) esta cerrado *por definicion*: publicarlo
+    como evento vigente es lo mismo que publicar el cierre nocturno de un paso
+    con horario. Es la decision que ya estaba tomada para Agua Negra
+    (`Jun-Oct off`) y para el cierre "Fuera de Horario de Atencion al Publico",
+    extendida al resto del padron.
+
+    Devuelve `"no_habilitado"` / `"estacional"` para poder contarlo y dejarlo
+    en el log y en `ingestion_runs.nota`, en vez de descartar en silencio.
+    """
+    cfg = config or cargar_config()
+    regimen = regimen_paso(clave, cfg)
+    if regimen == "no_habilitado":
+        return "no_habilitado"
+    if regimen == "estacional":
+        momento = ahora or datetime.now(timezone.utc)
+        # El padron declara los meses en hora local; el mes no cambia por 3 h.
+        if momento.month in cfg["meses_cerrados"].get(clave, set()):
+            return "estacional"
+    return None
 
 
 def revisar_forma(registros, esperados, etiqueta: str) -> set[str]:

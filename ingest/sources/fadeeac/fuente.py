@@ -75,10 +75,6 @@ PROVINCIA = "Buenos Aires"
 JURISDICCION = "provincial"
 CONFIANZA = 0.85
 
-# Si la fecha derivada del año de `modified` cae mas de estos dias en el pasado,
-# se asume el año siguiente. Ver `anio_probable`.
-DIAS_TOLERANCIA_PASADO = 30
-
 # Distancia de edicion maxima para aceptar un mes mal escrito ("agsoto").
 UMBRAL_DISTANCIA_MES = 2
 
@@ -97,6 +93,8 @@ VARIANTES_MES = {
 }
 
 _RE_FECHA = re.compile(r"(\d{1,2})\s*de\s+([^\W\d_]+)(?:\s+de\s+(\d{4}))?", re.IGNORECASE)
+# Separador de los dos extremos de la celda de tramo ("Desde A hasta B").
+_RE_HASTA = re.compile(r"\bhasta\b", re.IGNORECASE)
 _RE_HORARIO = re.compile(r"(\d{1,2})[:.](\d{2})\s*(?:a|al|hasta|-|–|—|y)\s*(\d{1,2})[:.](\d{2})")
 _RE_TONELADAS = re.compile(
     r"(?:mayor|superior|más|mas)\s+a\s+(\d{1,3}(?:[.,]\d+)?)\s*toneladas?", re.IGNORECASE
@@ -189,26 +187,40 @@ def mes_por_nombre(nombre: str | None) -> int | None:
 def anio_probable(dia: int, mes: int, referencia: datetime) -> int:
     """Año de una fecha sin año, derivado de `modified`.
 
-    Heuristica documentada: se prueba primero el año de `referencia` (la fecha en
-    que FADEEAC publico la pagina). Si la fecha resultante queda mas de
-    `DIAS_TOLERANCIA_PASADO` dias **en el pasado respecto de la publicacion**, se
-    asume el año siguiente.
+    Se prueban los tres años vecinos de la publicacion y gana el que deja la
+    fecha **mas cerca** de ella; si dos empatan en distancia, gana el futuro
+    (FADEEAC publica antes del fin de semana largo, no despues).
 
-    Por que: FADEEAC publica con dias o semanas de anticipacion y nunca reedita
-    restricciones viejas, asi que un desfase grande hacia atras solo puede
-    significar cambio de año (el feriado de enero anunciado en diciembre). El
-    margen de 30 dias tolera que la pagina siga publicada un tiempo despues del
-    fin de semana largo sin saltar de año.
+    Por que asi y no "el año de la referencia, o el siguiente si quedo muy
+    atras": esa regla solo miraba hacia adelante y disparaba el salto de año
+    apenas la fecha quedaba 30 dias en el pasado. Con la pagina republicada un
+    mes y medio despues (que es lo que hace FADEEAC: es UNA sola pagina que se
+    sobreescribe), `"Viernes 14 de agosto"` con `modified = 2026-09-20` daba
+    **2027-08-14**: 11 meses en el futuro. Eso no es un error cosmetico, es una
+    restriccion fantasma con ~8.700 h de anticipacion que sola arruina el
+    promedio de la metrica de anticipacion (`primera_vez_visto <
+    vigencia_desde`), que es la razon de ser del proyecto.
+
+    Elegir el año mas cercano cubre los dos casos reales sin constantes magicas:
+    la pagina que sigue publicada despues del finde largo (se queda en el año
+    de la referencia) y el feriado de enero anunciado en diciembre (salta al
+    siguiente, porque el 1 de enero del año que viene esta a 12 dias y el de
+    este a 353).
     """
     referencia_dia = referencia.date()
-    for anio in (referencia.year, referencia.year + 1):
+    mejor_clave: tuple[int, int] | None = None
+    mejor_anio = referencia.year
+    for anio in (referencia.year - 1, referencia.year, referencia.year + 1):
         try:
             candidata = date(anio, mes, dia)
         except ValueError:  # 29/02 en año no bisiesto
             continue
-        if candidata >= referencia_dia - timedelta(days=DIAS_TOLERANCIA_PASADO):
-            return anio
-    return referencia.year
+        delta = (candidata - referencia_dia).days
+        # Menor distancia primero; a igual distancia, el futuro (0 < 1).
+        clave = (abs(delta), 0 if delta >= 0 else 1)
+        if mejor_clave is None or clave < mejor_clave:
+            mejor_clave, mejor_anio = clave, anio
+    return mejor_anio
 
 
 def fecha_de_celda(celda: str | None, referencia: datetime) -> date | None:
@@ -233,6 +245,48 @@ def fecha_de_celda(celda: str | None, referencia: datetime) -> date | None:
     except ValueError:
         log.warning("fadeeac: fecha imposible %r (dia %d, mes %d)", texto, dia, mes)
         return None
+
+
+def kms_de_tramo(celda: str | None) -> tuple[float | None, float | None]:
+    """(km_desde, km_hasta) de una celda «Desde A hasta B», cada km de SU lado.
+
+    La celda de tramo de FADEEAC casi nunca declara los dos extremos en
+    kilometros: lo normal es que uno sea un lugar y el otro un mojon.
+
+        RP N.º 11  — «Desde intersección con RP N.º 36 (Pipinas) hasta el
+                      Km. 537 (Chapadmalal)»
+        AU La Plata — «Desde la Ciudad Autónoma de Buenos Aires hasta el
+                      km. 40,5 del Ramal Buenos Aires – Mar del Plata»
+        RP N.º 2   — «Desde Km. 40,5 ... hasta el Km 400 (Camet)»
+
+    Con `core.texto.kms_extremos_en_texto` sobre la celda entera, los dos
+    primeros daban `min == max` y un tramo de cientos de km quedaba colapsado en
+    un punto (verificado en la base: RP11 con `km_desde = km_hasta = 537`). Eso
+    no es un dato aproximado, es un dato falso: afirma que la restriccion empieza
+    y termina en Chapadmalal cuando arranca en Pipinas, ~400 km antes.
+
+    La celda si dice de que lado esta cada kilometro, asi que se parte por el
+    primer «hasta» y se lee cada mitad por separado. Si de un lado no hay ningun
+    km, ese extremo queda en `null`: **no se inventa el otro punto** (regla dura
+    de CLAUDE.md). El caso con los dos extremos declarados (RP2: 40,5 a 400)
+    sigue saliendo igual que antes.
+    """
+    texto = " ".join((celda or "").split())
+    if not texto:
+        return None, None
+
+    m = _RE_HASTA.search(texto)
+    if m is None:
+        # Sin «hasta» la celda no declara dos extremos: lo que haya es un punto
+        # suelto y el final queda en null.
+        unico, _ = kms_extremos_en_texto(texto)
+        return unico, None
+
+    desde, _ = kms_extremos_en_texto(texto[: m.start()])
+    _, hasta = kms_extremos_en_texto(texto[m.end() :])
+    if desde is not None and hasta is not None and hasta < desde:
+        desde, hasta = hasta, desde
+    return desde, hasta
 
 
 def horario_de_celda(celda: str | None) -> tuple[tuple[int, int], tuple[int, int]] | None:
@@ -534,8 +588,9 @@ class FuenteFadeeac(FuenteBase):
     ) -> Observacion:
         celda_ruta, celda_tramo = fila_ruta[0], fila_ruta[1]
         ruta = normalizar_ruta(celda_ruta)
-        # Los km salen de la celda `tramo` o no salen (regla dura del proyecto).
-        km_desde, km_hasta = kms_extremos_en_texto(celda_tramo)
+        # Los km salen de la celda `tramo` o no salen (regla dura del proyecto),
+        # y cada uno del lado que la celda le asigna (ver `kms_de_tramo`).
+        km_desde, km_hasta = kms_de_tramo(celda_tramo)
 
         descripcion = (
             f"{celda_ruta} — {celda_tramo} | {ventana.celda_fecha}, "

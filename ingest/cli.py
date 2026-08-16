@@ -239,9 +239,18 @@ def cmd_stats(args) -> int:
             )
             _tabla("eventos anticipados (ocurrido_desde − primera_vez_visto)", cur.fetchall())
 
+            # Las corridas en seco NO cuentan como corridas de la fuente: son
+            # pruebas, no ingesta, y sumarlas al conteo infla la salud aparente
+            # de la fuente (`medios` tenia 13 corridas, 2 de ellas dry-run).
+            # El COSTO sí suma todo: `ingestion_runs` registra los dry-run que
+            # gastaron LLM porque la plata se gasto de verdad, y ocultarla seria
+            # mentir sobre el gasto. Por eso la columna aparte: si una fila
+            # muestra 0 corridas con costo > 0, todo ese gasto fue en seco.
             cur.execute(
                 """
-                SELECT s.clave, r.estado::text AS estado, count(*) AS corridas,
+                SELECT s.clave, r.estado::text AS estado,
+                       count(*) FILTER (WHERE NOT r.dry_run) AS corridas,
+                       count(*) FILTER (WHERE r.dry_run) AS corridas_dry_run,
                        round(sum(r.costo_llm_usd), 6) AS costo_llm_usd
                   FROM ingestion_runs r JOIN sources s ON s.id = r.source_id
                  WHERE r.iniciada_en >= %s
@@ -382,6 +391,41 @@ def cmd_mojones_cargar(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# red vial
+# --------------------------------------------------------------------------
+
+
+def cmd_red_vial_cargar(args) -> int:
+    """Arma `red_vial` (tramos fijos) desde mojones_km y la capa Rutas_RA."""
+    from core.geo import LARGO_TRAMO_KM
+    from sources.red_vial.carga import cargar_red_vial
+
+    resultado = cargar_red_vial(
+        forzar=args.forzar,
+        largo_km=args.largo_km or LARGO_TRAMO_KM,
+        incluir_provinciales=not args.solo_nacionales,
+    )
+    if resultado["estado"] == "ya_cargada":
+        print(
+            f"red_vial ya tiene {resultado['existentes']} tramos: no hago nada. "
+            "Usá --forzar para recalcular (es idempotente, conserva los id)."
+        )
+        return 0
+    print(
+        f"red_vial: largo={resultado['largo_km']} km nacionales={resultado['nacionales']} "
+        f"provinciales={resultado['provinciales']} insertados={resultado['insertados']} "
+        f"actualizados={resultado['actualizados']} total={resultado['total']} "
+        f"rutas={resultado['rutas']} con_geometria={resultado['con_geom']}"
+    )
+    if resultado["tramos_otro_largo"]:
+        print(
+            f"aviso: {resultado['tramos_otro_largo']} tramos quedaron cargados con otro "
+            "largo. Cambiar el largo del tramo pierde el histórico acumulado."
+        )
+    return 0
+
+
+# --------------------------------------------------------------------------
 # puentes
 # --------------------------------------------------------------------------
 
@@ -409,6 +453,47 @@ def cmd_puentes_cargar(args) -> int:
         f"total_con_geometria={resultado['total_con_geometria']}"
     )
     print(f"pdf: {resultado['url']}")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# amenazas
+# --------------------------------------------------------------------------
+
+
+def cmd_amenazas_calcular(args) -> int:
+    """Motor de probabilidad por tramo (ver core/probabilidad.py)."""
+    from core.probabilidad import calcular_amenazas
+
+    con = obtener_conexion()
+    try:
+        resumen = calcular_amenazas(
+            con,
+            ventanas=[args.ventana] if args.ventana else None,
+            dry_run=args.dry_run,
+        )
+    finally:
+        con.close()
+
+    m = resumen["matching"]
+    print(
+        f"matching evento->tramo: {m['eventos_matcheados']}/{m['eventos_activos']} eventos activos "
+        f"({m['pares']} pares, {m['tramos_con_evento']} tramos); "
+        f"por km {m['eventos_por_km']}"
+    )
+    print(
+        f"reglas v{resumen['version_reglas']} | historia {resumen['dias_historia']} d | "
+        f"rutas con subida de río {resumen['estaciones_con_subida']}"
+        + (" | DRY-RUN (no escribe)" if resumen["dry_run"] else "")
+    )
+    for ventana, datos in sorted(resumen["ventanas"].items()):
+        dist = " ".join(f"{k}={v}" for k, v in datos["distribucion"].items())
+        print(
+            f"ventana {ventana}h: amenazas={datos['amenazas']} "
+            f"escritas={datos['escritas']} crecida={datos['tramos_con_crecida']} "
+            f"máx={datos['maxima']:.3f} "
+            f"forzadas_por_cierre={datos['forzadas_por_cierre']} | {dist}"
+        )
     return 0
 
 
@@ -472,6 +557,24 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_moj_car.set_defaults(func=cmd_mojones_cargar)
 
+    p_red = sub.add_parser("red-vial", help="tramos fijos de la red vial (dato derivado)")
+    sub_red = p_red.add_subparsers(dest="sub", required=True)
+    p_red_car = sub_red.add_parser("cargar", help="armar los tramos desde mojones_km y Rutas_RA")
+    p_red_car.add_argument(
+        "--forzar", action="store_true",
+        help="recalcular aunque la tabla ya tenga datos (upsert, conserva los id)",
+    )
+    p_red_car.add_argument(
+        "--largo-km", dest="largo_km", type=float,
+        help="largo del tramo en km (default RED_VIAL_LARGO_KM o 10). "
+             "Cambiarlo pierde el histórico acumulado por tramo",
+    )
+    p_red_car.add_argument(
+        "--solo-nacionales", action="store_true",
+        help="no bajar la capa provincial Rutas_RA (no requiere credenciales SINAME)",
+    )
+    p_red_car.set_defaults(func=cmd_red_vial_cargar)
+
     p_pue = sub.add_parser("puentes", help="puentes limitados de la red nacional (dato estático)")
     sub_pue = p_pue.add_subparsers(dest="sub", required=True)
     p_pue_car = sub_pue.add_parser("cargar", help="descargar el PDF de puentes limitados")
@@ -483,6 +586,18 @@ def construir_parser() -> argparse.ArgumentParser:
         "--url", help="URL del PDF (por defecto se descubre desde la página de la DNV)",
     )
     p_pue_car.set_defaults(func=cmd_puentes_cargar)
+
+    p_ame = sub.add_parser("amenazas", help="motor de probabilidad por tramo (inferencia propia)")
+    sub_ame = p_ame.add_subparsers(dest="sub", required=True)
+    p_ame_cal = sub_ame.add_parser("calcular", help="calcular amenazas por tramo y ventana")
+    # Sin `choices`: la lista de ventanas es config, no codigo. El default son
+    # las de `ventanas_horas` en reglas_probabilidad.yaml (6/12/24/72/168).
+    p_ame_cal.add_argument(
+        "--ventana", type=int, metavar="HORAS",
+        help="horizonte en horas (default: todos los de reglas_probabilidad.yaml)",
+    )
+    p_ame_cal.add_argument("--dry-run", action="store_true", help="calcular sin escribir en DB")
+    p_ame_cal.set_defaults(func=cmd_amenazas_calcular)
 
     p_sin = sub.add_parser("siname", help="portal SINAME (acceso autenticado)")
     sub_sin = p_sin.add_subparsers(dest="sub", required=True)

@@ -9,6 +9,12 @@ siempre `[]` y las filas se escriben en `weather_samples` desde el hook
 la conexion y la transaccion abiertas, pero no las exponia a la fuente. En
 dry-run el runner pasa `cur=None` y aca solo se imprime el resumen de lo que
 se escribiria.
+
+Cada corrida trae `HORAS_PASADAS` horas ya observadas y `HORAS_FUTURAS`
+pronosticadas. Las dos cosas se guardan y NO se pisan entre si: la clave lleva
+`emitido_en` (la hora de la corrida), asi que para un mismo punto y hora
+conviven la prediccion de cada corrida anterior y la observacion final. Ver
+`db/migrations/025_weather_pronostico.sql` y FUENTE.md.
 """
 
 from __future__ import annotations
@@ -57,18 +63,21 @@ COLUMNAS = {
     "temperature_2m": "temperatura_c",
 }
 
-# La clave es la posicion real (lat_r/lon_r, generadas por redondeo) + la hora,
-# no `punto_idx`: ver db/migrations/015_weather_samples_clave.sql. Por eso el
-# UPDATE no toca `lat`/`lon` (moverlas moveria la clave) ni el metadato
-# `corredor`/`punto_idx`, que conserva el del primer corredor que muestreo el
-# punto: cuando dos corredores comparten un punto es la misma medicion.
+# La clave es la posicion real (lat_r/lon_r, generadas por redondeo) + la hora
+# medida + la hora de EMISION, no `punto_idx`: ver las migraciones 015 y 025.
+# `emitido_en` esta en la clave para que la prediccion no se pise con la
+# observacion cuando la hora finalmente ocurre (ver `HORAS_PASADAS` /
+# `HORAS_FUTURAS`). Por eso el UPDATE no toca `lat`/`lon` (moverlas moveria la
+# clave) ni el metadato `corredor`/`punto_idx`, que conserva el del primer
+# corredor que muestreo el punto: cuando dos corredores comparten un punto es
+# la misma medicion.
 SQL_UPSERT = """
 INSERT INTO weather_samples (
-    corredor, punto_idx, lat, lon, medido_en,
+    corredor, punto_idx, lat, lon, medido_en, emitido_en,
     precipitacion_mm, rafaga_kmh, viento_kmh, visibilidad_m, nieve_cm,
     temperatura_c, fuente, capturado_en
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', now())
-ON CONFLICT (lat_r, lon_r, medido_en) DO UPDATE SET
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', now())
+ON CONFLICT (lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     precipitacion_mm = EXCLUDED.precipitacion_mm,
     rafaga_kmh = EXCLUDED.rafaga_kmh,
     viento_kmh = EXCLUDED.viento_kmh,
@@ -130,6 +139,33 @@ def _momento(texto: str, offset_s: int) -> datetime:
     )
 
 
+def hora_de_emision(ahora: datetime | None = None) -> datetime:
+    """Instante de emision de la corrida: la hora en punto, en UTC.
+
+    Es igual para todas las filas del mismo documento (no como `capturado_en`,
+    que es `now()` fila por fila) y es el instante que separa lo ya observado
+    de lo pronosticado. Ver db/migrations/025_weather_pronostico.sql.
+    """
+    momento = ahora or datetime.now(timezone.utc)
+    return momento.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
+def emision_del_documento(metadatos: dict | None, tiempos: list, offset_s: int) -> datetime:
+    """`emitido_en` del documento, para que `filas()` sea reproducible.
+
+    Se guarda en los metadatos al descargar. Si el documento es viejo y no la
+    trae (reproceso de un `raw_document` anterior a la migracion 025) se deduce
+    de la serie: Open-Meteo devuelve primero las `HORAS_PASADAS` ya observadas,
+    asi que el elemento `HORAS_PASADAS` es la hora corriente de esa corrida.
+    """
+    guardada = (metadatos or {}).get("emitido_en")
+    if guardada:
+        return datetime.fromisoformat(guardada).astimezone(timezone.utc)
+    if len(tiempos) > HORAS_PASADAS:
+        return _momento(tiempos[HORAS_PASADAS], offset_s).astimezone(timezone.utc)
+    return hora_de_emision()
+
+
 class FuenteClima(FuenteBase):
     """Un `DocumentoCrudo` por corredor; sin observaciones, solo `weather_samples`."""
 
@@ -162,6 +198,10 @@ class FuenteClima(FuenteBase):
                 metadatos={
                     "corredor": c.id,
                     "puntos": [[round(lat, 5), round(lon, 5)] for lat, lon in puntos],
+                    # Instante de emision de esta corrida: queda en el crudo
+                    # para que reprocesar el documento reescriba las MISMAS
+                    # filas y no invente una corrida nueva.
+                    "emitido_en": hora_de_emision().isoformat(),
                 },
             )
 
@@ -205,12 +245,16 @@ class FuenteClima(FuenteBase):
             else:
                 lat, lon = float(bloque.get("latitude")), float(bloque.get("longitude"))
 
+            emitido_en = emision_del_documento(doc.metadatos, tiempos, offset_s)
+
             series = {v: (horario.get(v) or []) for v in VARIABLES}
             for i, texto in enumerate(tiempos):
                 valores = [
                     (series[v][i] if i < len(series[v]) else None) for v in VARIABLES
                 ]
-                filas.append((corredor, idx, lat, lon, _momento(texto, offset_s), *valores))
+                filas.append(
+                    (corredor, idx, lat, lon, _momento(texto, offset_s), emitido_en, *valores)
+                )
         return filas
 
     def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
@@ -239,16 +283,23 @@ class FuenteClima(FuenteBase):
         corredor = meta.get("corredor")
         puntos = len(meta.get("puntos") or [])
         momentos = sorted({f[4] for f in filas})
+        emisiones = sorted({f[5] for f in filas})
+        pronosticadas = sum(1 for f in filas if f[4] >= f[5])
         print(
             f"\n[dry-run] weather_samples corredor={corredor} puntos={puntos} "
-            f"horas={len(momentos)} filas={len(filas)}"
+            f"horas={len(momentos)} filas={len(filas)} "
+            f"(pronostico={pronosticadas} observacion={len(filas) - pronosticadas})"
         )
         if momentos:
             print(f"  rango medido_en: {momentos[0].isoformat()} .. {momentos[-1].isoformat()}")
-        cabecera = ("punto", "lat", "lon", "medido_en", *COLUMNAS.values())
+        if emisiones:
+            print(f"  emitido_en: {emisiones[0].isoformat()}")
+        cabecera = ("punto", "lat", "lon", "medido_en", "pronostico", *COLUMNAS.values())
         print("  " + " ".join(str(c)[:16].ljust(16) for c in cabecera))
         for fila in filas[:5]:
-            celdas = [fila[1], fila[2], fila[3], fila[4].isoformat(), *fila[5:]]
+            celdas = [
+                fila[1], fila[2], fila[3], fila[4].isoformat(), fila[4] >= fila[5], *fila[6:]
+            ]
             print("  " + " ".join(str(c)[:16].ljust(16) for c in celdas))
         if len(filas) > 5:
             print(f"  ... {len(filas) - 5} filas mas (no se escriben en dry-run)")

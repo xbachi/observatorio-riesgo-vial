@@ -116,6 +116,13 @@ Se usa **sólo sobre el campo `observaciones`** y sólo cuando tiene texto libre
    `km_hasta`, `sentido` y `vigencia_hasta` si el texto los trae. El resultado del LLM **no pisa** lo
    que la regla ya extrajo: sólo rellena campos que quedaron en `None` (o `sentido = desconocido`).
    Si aportó algo ⇒ `extraido_por='llm'` y `modelo_llm='claude-sonnet-4-6'`.
+   **`vigencia_hasta` pasa además por `vigencia_hasta_confiable`**: se acepta sólo si cae entre
+   un día antes de la publicación del parte y `HORIZONTE_VIGENCIA_DIAS` (90) después. Es el único
+   campo que decide si el evento sigue `activo` — `core/dedup.marcar_vencidos` aplica la regla de
+   las 6 h sin reporte **sólo cuando es NULL** — y el LLM de esta fuente recibe *sólo el texto del
+   tramo*, sin la fecha del parte, así que cualquier fecha absoluta que devuelva es una conjetura
+   (empezando por el año). Fuera de rango se loguea y queda `NULL`, que es el comportamiento
+   correcto: el evento vive mientras la fuente lo siga reportando.
 2. **Confirmar eventos escondidos en tramos HABILITADA**: si `observaciones` menciona palabras clave
    fuertes (`corte`, `intransitable`, `anegad`, `restricci`, `desvío`/`desvio`, `obra`) se le pregunta
    al LLM. Sólo si el LLM devuelve al menos una observación se genera una observación
@@ -127,6 +134,11 @@ Se usa **sólo sobre el campo `observaciones`** y sólo cuando tiene texto libre
 
 Detalles operativos:
 
+- **Si el LLM no devuelve JSON válido** tras el reintento, la fuente escribe una fila en
+  **`extraction_failures`** (`paso='extraer'`, texto crudo del modelo, y provincia/ruta/tramo en el
+  mensaje de error) y sigue con lo que dieron las reglas. Antes sólo quedaba un `log.warning`: se
+  pagaba Sonnet y no quedaba rastro. `raw_document_id` va en `NULL` (el runner inserta el crudo
+  después de `extraer`). En `--dry-run` no se escribe nada.
 - **Sin `ANTHROPIC_API_KEY` el paso 2 se saltea entero** con un `WARNING` (una sola vez por corrida) y
   la corrida sigue en verde con las observaciones de reglas. En ese caso **los tramos HABILITADA con
   palabras clave se ignoran**: no hay forma de confirmarlos y no se inventan eventos.

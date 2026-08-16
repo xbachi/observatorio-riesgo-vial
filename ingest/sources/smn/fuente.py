@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Iterable
 from zoneinfo import ZoneInfo
 
@@ -119,18 +119,50 @@ def tipo_de_alerta(cod: str, texto: str | None) -> TipoEvento:
     return TipoEvento.OTRO
 
 
-def ventana_del_dia(fecha: str | None) -> tuple[datetime, datetime] | None:
-    """`'2026-08-15'` -> (00:00, 24:00) de ese dia en hora argentina."""
+def dia_de_ventana(fecha: str | None) -> date | None:
+    """`'2026-08-15'` (o `'2026-08-15 00:00:00'`) -> `date(2026, 8, 15)`."""
     limpio = _texto(fecha)
     if not limpio:
         return None
     try:
-        dia = datetime.strptime(limpio[:10], "%Y-%m-%d").date()
+        return datetime.strptime(limpio[:10], "%Y-%m-%d").date()
     except ValueError:
         log.warning("smn_alertas: fecha de ventana ilegible %r", fecha)
         return None
+
+
+def ventana_del_dia(fecha: str | None) -> tuple[datetime, datetime] | None:
+    """`'2026-08-15'` -> (00:00, 24:00) de ese dia en hora argentina."""
+    dia = dia_de_ventana(fecha)
+    if dia is None:
+        return None
     inicio = datetime.combine(dia, time.min, tzinfo=TZ_ART)
     return inicio, inicio + timedelta(days=1)
+
+
+def clave_de_ventana(id_zona, cod: str, fecha: str | None) -> str | None:
+    """`id_externo` de una alerta: zona + fenomeno + **el dia real** del aviso.
+
+    El indice de la ventana (1..4) NO sirve como llave: es una posicion relativa
+    al dia de la corrida. `date1` es hoy en esta corrida y manana en la que
+    viene, asi que `zona:cod:1` apuntaba cada dia a otra ventana. Como
+    `core/dedup._evento_por_id_externo` usa `id_externo` como la señal mas
+    fuerte (y aca es la unica: la alerta es por zona, sin ruta), el evento de
+    ayer se quedaba con la observacion de hoy, se le corria `vigencia_hasta` y
+    no vencia nunca; y el aviso para manana, que ayer vino como `:2` y hoy como
+    `:1`, quedaba partido en dos eventos.
+
+    Con la fecha, la misma ventana real conserva su llave entre corridas: el
+    aviso para el 2026-08-16 es `zona:cod:2026-08-16` lo vea quien lo vea.
+
+    Devuelve `None` si la capa no trae fecha legible: sin dia no se puede
+    identificar la ventana y **no se inventa una llave** (la observacion se
+    guarda igual, sin `id_externo`).
+    """
+    dia = dia_de_ventana(fecha)
+    if dia is None:
+        return None
+    return f"{id_zona}:{cod}:{dia.isoformat()}"
 
 
 class FuenteSmnAlertas(FuenteBase):
@@ -200,7 +232,9 @@ class FuenteSmnAlertas(FuenteBase):
                         color=color,
                         texto=texto,
                         rango=rango,
-                        id_externo=f"{id_zona}:{cod}:{ventana}",
+                        id_externo=clave_de_ventana(
+                            id_zona, cod, props.get(f"date{ventana}")
+                        ),
                         geom_wkt=geom_wkt,
                         fecha=_texto(props.get(f"date{ventana}")),
                     )
@@ -221,7 +255,7 @@ class FuenteSmnAlertas(FuenteBase):
                     color=color,
                     texto=None,
                     rango=rango_hoy,
-                    id_externo=f"{id_zona}:{cod}:1",
+                    id_externo=clave_de_ventana(id_zona, cod, props.get("date1")),
                     geom_wkt=geom_wkt,
                     fecha=_texto(props.get("date1")),
                 )
@@ -237,7 +271,7 @@ class FuenteSmnAlertas(FuenteBase):
         color: tuple[str, Severidad],
         texto: str | None,
         rango: tuple[datetime, datetime] | None,
-        id_externo: str,
+        id_externo: str | None,
         geom_wkt: str | None,
         fecha: str | None,
     ) -> Observacion:

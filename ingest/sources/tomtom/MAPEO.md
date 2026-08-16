@@ -64,9 +64,22 @@ Decisiones:
 - `4 (Undefined)` va a `media` y no a `baja`: hay demora reportada, TomTom
   simplemente no la clasifica; tratarla como mínima subestimaría el evento.
 
-## probabilityOfOccurrence → `confianza_extraccion`
+## probabilityOfOccurrence → probabilidad de ocurrencia (hoy en `confianza_extraccion`)
 
-`certain` → 1.0 · `probable` → 0.8 · `risk_of` → 0.6 · `improbable` → 0.4 · ausente → 0.6.
+`certain` → 1.0 · `probable` → 0.8 · `risk_of` → 0.6 · `improbable` → 0.4 ·
+**ausente o desconocido → `null`**.
+
+El número **no** es la confianza del extractor: es la probabilidad de que el
+hecho ocurra, y `core/confianza.calcular_confianza` la aplica como **factor
+multiplicativo** sobre la base de la fuente (lo habilita la lista
+`fuentes_probabilidad_ocurrencia` de `config/confianza.yaml`). Viaja en
+`observations.confianza_extraccion` por falta de campo propio.
+
+Por eso el campo ausente va en `null` y no a 0.6: ausencia de dato no es
+probabilidad media, y ese 0.6 inventado le descontaba un 40% a eventos que
+TomTom nunca puso en duda (caso real: obs 1141 «Ruta cerrada por anegamiento»,
+RN9 → evento 982 con confianza 0.36 en vez de 0.60). Con `null` la
+multiplicación simplemente no se aplica.
 
 ## Resto de los campos
 

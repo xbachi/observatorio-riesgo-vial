@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.blocking import BlockingScheduler
@@ -73,6 +73,29 @@ def job_marcar_vencidos() -> None:
         con.close()
 
 
+def job_amenazas() -> None:
+    """Motor de probabilidad por tramo. Corre DESPUES de la ingesta.
+
+    Cada 30 min y no por corredor: lee todo lo que hay en base (eventos, clima,
+    nivel de rio) y no descarga nada, asi que iterar corredores solo duplicaria
+    trabajo. Va junto a `marcar_vencidos` porque necesita el estado de los
+    eventos ya actualizado: una amenaza sostenida por un evento que en realidad
+    vencio es exactamente el falso positivo que hay que evitar.
+    """
+    from core.probabilidad import calcular_amenazas
+
+    con = obtener_conexion()
+    try:
+        resumen = calcular_amenazas(con)
+        for ventana, datos in sorted(resumen["ventanas"].items()):
+            log.info("amenazas %sh: %s", ventana, datos["distribucion"])
+    except Exception:
+        con.rollback()
+        log.exception("Falló el cálculo de amenazas")
+    finally:
+        con.close()
+
+
 class Programador:
     """Reprograma los jobs de fuentes cada 10 min para tomar cambios en `activa`."""
 
@@ -122,6 +145,14 @@ def main() -> None:
         job_marcar_vencidos,
         trigger=IntervalTrigger(minutes=30, timezone=TZ),
         id="marcar_vencidos",
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        job_amenazas,
+        # 5 min despues de marcar_vencidos, para que corra sobre eventos ya cerrados.
+        trigger=IntervalTrigger(minutes=30, timezone=TZ, start_date=datetime.now(TZ) + timedelta(minutes=5)),
+        id="amenazas",
         max_instances=1,
         coalesce=True,
     )
