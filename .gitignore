@@ -8,3 +8,6 @@ node_modules/
 web/.next/
 web/out/
 .DS_Store
+
+# Investigación aportada por el usuario: no se sube al repo (ver README del bundle)
+Riesgo_Logistico_SINAME_Master_Bundle_v3.zip
