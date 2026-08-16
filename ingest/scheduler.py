@@ -120,7 +120,7 @@ def job_heartbeat(componente: str = COMPONENTE_HEARTBEAT) -> None:
     fuentes no publicaron nada": el sistema se queda quieto y parece sano. Con
     `tiepre` (SMN) eso deja de ser un detalle — su archivo se borra al día
     siguiente y no admite backfill, así que un día sin correr se pierde para
-    siempre.
+    siempre. Lo mismo `ina_pluviometros` (INA): la vista horaria retiene 24 h.
 
     Escribe también `pid`: si el latido está al día pero el pid cambia todo el
     tiempo, el proceso se está muriendo y `KeepAlive` lo relanza en loop, que es

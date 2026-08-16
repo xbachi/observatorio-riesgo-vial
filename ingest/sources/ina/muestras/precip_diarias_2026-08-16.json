@@ -1,0 +1,120 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "precip_diarias_view.fid--7e5b4651_1a00c025e07_-74b",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -58.2508318,
+     -32.0827784
+    ]
+   },
+   "geometry_name": "geom",
+   "properties": {
+    "sitecode": 8428,
+    "red": "Dirección de Hidráulica de Entre Ríos - Red pluviométrica",
+    "nombre": "Mabragaña - Brigada Abigeato",
+    "series_id": 44242,
+    "var_id": 1,
+    "proc_id": 1,
+    "unit_id": 22,
+    "timestart": "2026-08-09T09:00:00.000Z",
+    "timeend": "2026-08-16T09:00:00.000Z",
+    "suma": 0,
+    "n_obs": 5,
+    "media_diaria": 0,
+    "minimo": 0,
+    "maximo": 0,
+    "valor": "{\"2026-08-09 09:00:00\" : \"0.00\", \"2026-08-10 09:00:00\" : \"0.00\", \"2026-08-11 09:00:00\" : \"0.00\", \"2026-08-14 09:00:00\" : \"0.00\", \"2026-08-15 09:00:00\" : \"0.00\"}",
+    "id_externo": "4",
+    "id": 4,
+    "public": true,
+    "public_his_plata": false,
+    "tipo": "P",
+    "redid": 46
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "precip_diarias_view.fid--7e5b4651_1a00c025e07_-626",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -60.14,
+     -25.67638889
+    ]
+   },
+   "geometry_name": "geom",
+   "properties": {
+    "sitecode": 7317,
+    "red": "RHN - SAT",
+    "nombre": "RMA03_PTL - Puente Lavalle",
+    "series_id": 39460,
+    "var_id": 1,
+    "proc_id": 1,
+    "unit_id": 22,
+    "timestart": "2026-08-09T09:00:00.000Z",
+    "timeend": "2026-08-16T09:00:00.000Z",
+    "suma": 163,
+    "n_obs": 7,
+    "media_diaria": 23.29,
+    "minimo": 22,
+    "maximo": 24,
+    "valor": "{\"2026-08-14 09:00:00\" : \"23.00\", \"2026-08-09 09:00:00\" : \"23.00\", \"2026-08-10 09:00:00\" : \"24.00\", \"2026-08-11 09:00:00\" : \"22.00\", \"2026-08-12 09:00:00\" : \"24.00\", \"2026-08-13 09:00:00\" : \"23.00\", \"2026-08-15 09:00:00\" : \"24.00\"}",
+    "id_externo": "104",
+    "id": 925,
+    "public": true,
+    "public_his_plata": true,
+    "tipo": "A",
+    "redid": 27
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "precip_diarias_view.fid--7e5b4651_1a00c025e07_-618",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -62.67861111,
+     -39.45916667
+    ]
+   },
+   "geometry_name": "geom",
+   "properties": {
+    "sitecode": 7356,
+    "red": "RHN - SAT",
+    "nombre": "RMA10_PL - Pedro Luro",
+    "series_id": 39499,
+    "var_id": 1,
+    "proc_id": 1,
+    "unit_id": 22,
+    "timestart": "2026-08-09T09:00:00.000Z",
+    "timeend": "2026-08-16T09:00:00.000Z",
+    "suma": 3.2,
+    "n_obs": 7,
+    "media_diaria": 0.46,
+    "minimo": 0,
+    "maximo": 3,
+    "valor": "{\"2026-08-15 09:00:00\" : \"3.00\", \"2026-08-14 09:00:00\" : \"0.00\", \"2026-08-13 09:00:00\" : \"0.00\", \"2026-08-12 09:00:00\" : \"0.00\", \"2026-08-11 09:00:00\" : \"0.20\", \"2026-08-10 09:00:00\" : \"0.00\", \"2026-08-09 09:00:00\" : \"0.00\"}",
+    "id_externo": "140",
+    "id": 964,
+    "public": true,
+    "public_his_plata": true,
+    "tipo": "A",
+    "redid": 27
+   }
+  }
+ ],
+ "totalFeatures": 3,
+ "numberMatched": 3,
+ "numberReturned": 3,
+ "timeStamp": "2026-08-16T23:23:54.505Z",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::4326"
+  }
+ }
+}

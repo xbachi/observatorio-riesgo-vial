@@ -15,6 +15,7 @@ from sources.dvba.fuente import FuenteDvba
 from sources.fadeeac.fuente import FuenteFadeeac
 from sources.fwi.fuente import FuenteFwi
 from sources.ina.fuente import FuenteIna
+from sources.ina.pluviometros import FuenteInaPluviometros
 from sources.ina.wfs import FuenteInaWfs
 from sources.inundacion.fuente import FuenteInundacion
 from sources.medios.fuente import FuenteMedios
@@ -68,6 +69,12 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # estaciones sin umbral que triplican la cobertura vial. Las dos conviven a
     # proposito: `ina` trae el umbral, `ina_wfs` trae la densidad.
     "ina_wfs": FuenteInaWfs,
+    # Tercer producto del mismo GeoServer: precipitacion MEDIDA por pluviometro
+    # (horaria 39 estaciones / diaria 399). Es MEDICION y va a `weather_samples`
+    # con `fuente` = ina-pluviometro (horaria, la que lee el motor como rol
+    # `observacion` de `lluvia`), -3h y -diario: no genera observations ni
+    # events. La vista horaria retiene 24 h y no tiene backfill.
+    "ina_pluviometros": FuenteInaPluviometros,
     "inundacion": FuenteInundacion,
     "medios": FuenteMedios,
     "pasos_ar": FuentePasosAr,

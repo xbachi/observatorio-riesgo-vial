@@ -640,3 +640,118 @@ WHERE e.operador = 'ina' AND e.nivel_alerta_cm IS NOT NULL
 GROUP BY e.codigo, e.nombre
 ORDER BY pct DESC;
 ```
+
+---
+
+# Los pluviómetros: precipitación MEDIDA, y por qué es `weather_samples`
+
+Tercer producto del mismo GeoServer `public2` (verificado el 2026-08-16). Es la
+fuente `ina_pluviometros` (`sources/ina/pluviometros.py`), con fila propia en
+`sources` (migración 066) por el mismo criterio que `snmf` / `focos_viirs`: otra
+frecuencia, otra tabla destino, otra nota, otra cobertura.
+
+Es **medición**, la capa que no es hecho reportado ni inferencia. No genera
+`observations` ni `events` (una lluvia de 40 mm no es "un corte de ruta"), no
+toca `amenazas`. Va a `weather_samples`, como `smn-tiepre`, y es lo que hace
+que la señal `lluvia_observada` del motor (rol `observacion` del fenómeno
+`lluvia`, `core/probabilidad._leer_lluvia_observada_por_tramo`) tenga dato:
+`lluvia_observada.fuentes = [ina-pluviometro]` en `reglas_probabilidad.yaml`
+era el contrato y esto es lo que lo cumple.
+
+## Las tres vistas
+
+| Vista | Estaciones (2026-08-16) | Contenido | Retención | `weather_samples.fuente` |
+|---|---|---|---|---|
+| `public2:precip_horario_view` | 39 (todas `RHN - SAT`) | 24 valores horarios por estación (`var_id` 31 `precip_horaria`, mm) | **las últimas 24 h y nada más** | `ina-pluviometro` |
+| `public2:precip_3horario_view` | 0 | (vacía; se pide igual) | — | `ina-pluviometro-3h` |
+| `public2:precip_diarias_view` | 399 (213 `RHN - SAT`, 184 Hidráulica de Entre Ríos, 2 EMAs ER) | 7 valores diarios 09:00 → 09:00 ART (`var_id` 1, mm) | 7 días | `ina-pluviometro-diario` |
+
+Campos: `nombre`, `id_externo`, `series_id`, `red`, `unid`/`sitecode`, `geom`
+(Point lon/lat), `timestart`, `timeend`, `suma`, `n_obs`, y **`valor`, que es
+un TEXTO con un JSON adentro** `{"2026-08-15 18:00:00": "0.200000003", …}` —
+la serie entera embebida en una sola propiedad. `suma` coincide con la suma de
+`valor` en las 437 features (0 discrepancias medidas). Peso: 48 kB la horaria,
+322 kB la diaria.
+
+## Tres decisiones que no son obvias
+
+**1. Las claves de `valor` son hora ART aunque `timestart` diga `Z`.**
+La vista publica `timestart = 2026-08-15T18:00:00.000Z` y claves
+`"2026-08-15 18:00:00"`. Comparado contra la API `a5` de la MISMA serie
+(39586, Pedro Luro): la secuencia horaria de `valor` (0 · 0,2 · 0,6 · 0 · 0,2)
+coincide con la de `a5` en `21Z · 22Z · 23Z · 00Z · 01Z`, o sea corrida tres
+horas; y la diaria (43895, Ugarteche) arranca en `a5` a las `12:00Z` cuando la
+vista dice `09:00`. Las claves son ART (UTC−3, sin horario de verano) y el `Z`
+es un artefacto de GeoServer sobre un `timestamp` sin zona. Se parsean como ART
+y se guardan en UTC. Si algún día la vista pasa a publicar con zona, el parser
+la respeta (`_momento_local`).
+
+**2. `medido_en` es el CIERRE del intervalo; `emitido_en = medido_en + 1 h`.**
+Cada clave es el inicio de la acumulación (`a5`: `timestart` 21Z → `timeend`
+22Z, valor = lo que llovió entre las dos). En `weather_samples` la fila lleva
+`medido_en = inicio + acumulación`, igual que Open-Meteo ("preceding hour sum")
+y ERA5, para que el self-join pronosticado-contra-observado sobre `(lat_r,
+lon_r, medido_en)` compare la misma hora. `emitido_en` sigue la convención de
+`tiepre`: `es_pronostico` es una columna generada `medido_en >= emitido_en`, y
+con `+1 h` queda `false` siempre y la clave `(fuente, lat_r, lon_r, medido_en,
+emitido_en)` depende del dato y no de la corrida — 24 corridas que ven la
+misma hora escriben la misma fila (`ON CONFLICT … DO UPDATE`, idempotente).
+`capturado_en` usa `SQL_CAPTURADO_EN` para que un `reprocess` conserve cuándo
+se bajó el crudo.
+
+**3. Tres acumulados, tres `fuente`, nunca una misma fila.**
+`precipitacion_mm` no tiene columna de período: en toda la tabla era el
+acumulado de UNA hora, y el motor lo **suma** por `(fuente, estacion)` en 12 h y
+24 h. Si la diaria compartiera `fuente` con la horaria, Pedro Luro (que está en
+las dos) contaría su lluvia dos veces: 24 filas de 1 h + 1 fila de 24 h. Por
+eso la diaria es `ina-pluviometro-diario` y la 3-horaria `ina-pluviometro-3h`,
+y **sólo `ina-pluviometro` (la horaria) está en `lluvia_observada.fuentes`**.
+La diaria no sirve para el acumulado de 12 h y el motor no la lee; queda para
+calibrar contra ERA5/Open-Meteo y porque cubre 360 estaciones que no tienen
+horaria. Test: `tests/test_ina_pluviometros.py::test_segunda_corrida_no_duplica_y_diaria_no_se_suma_a_la_horaria`
+escribe las dos series de una estación sintética y verifica que el motor suma
+24 y no 48.
+
+## Cadencia y qué se pierde
+
+**La horaria retiene 24 h y no tiene backfill** (la API `a5` no expone estas
+series con permiso público). Con una corrida cada 12 h no se pierde nada; con
+menos, sí, y para siempre — mismo régimen que `tiepre`. Pero el motor exige
+además que la ÚLTIMA lectura tenga menos de `lluvia_observada.vigencia_horas`
+(3 h), y la vista ya llega con **2 a 3 h de atraso**: a las 20:28 ART del
+2026-08-16 la última hora cerrada era las 18:00 (a5 ya tenía hasta las 20:00).
+Por eso `frecuencia_minutos = 60`: con 360 la señal estaría viva unos minutos
+por ciclo. Los tres GET suman ~370 kB por hora; `raw_documents` deduplica por
+hash, así que la diaria (cambia una vez al día) no se reescribe.
+
+## Qué NO afirma
+
+* **No es lluvia sobre la calzada.** Es lluvia sobre el pluviómetro de la
+  estación; el motor la lleva al tramo más cercano a ≤25 km
+  (`radio_lluvia_observada_m`) y ese salto —y su error, sobre todo en lluvia
+  convectiva— es del motor, no de la fuente.
+* **No es una alerta ni un umbral.** El INA no publica umbral de precipitación;
+  el que aplica el motor es el del SMN, regionalizado.
+* **No cubre el país.** 39 estaciones horarias, casi todas en el Litoral, la
+  cuenca del Salado y el Colorado; la diaria suma Entre Ríos denso y poco más.
+  Un tramo sin estación a 25 km no tiene señal, y eso es lo correcto.
+* **No valida el sensor.** Se descartan negativos (centinelas) y valores por
+  encima de 300 mm/h · 500 mm/3 h · 800 mm/día, y se cuentan en la nota de la
+  corrida. Un sensor pegado (Puente Lavalle: exactamente 1 mm en cada una de
+  las 24 horas del 16-08) pasa; detectarlo es trabajo del motor o de un
+  chequeo aparte, no del ingestor.
+
+## Comandos
+
+```bash
+uv run cli.py run --source ina_pluviometros --dry-run   # imprime por capa, no escribe
+uv run cli.py run --source ina_pluviometros
+```
+
+```sql
+-- Últimas 24 h por estación horaria, como las ve el motor
+SELECT estacion, count(*) AS horas, sum(precipitacion_mm) AS mm_24h, max(medido_en)
+  FROM weather_samples
+ WHERE fuente = 'ina-pluviometro' AND medido_en > now() - interval '24 hours'
+ GROUP BY estacion ORDER BY mm_24h DESC;
+```
