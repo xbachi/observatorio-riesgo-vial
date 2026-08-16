@@ -128,7 +128,7 @@ def persistir_extra(self, cur, doc) -> dict | None
 
 Upsert por `(lat_r, lon_r, medido_en, emitido_en)`: al solaparse las ventanas
 entre corridas, sólo se actualiza lo que vuelve a traer **la misma corrida**
-(`capturado_en = now()`); lo que trae una corrida distinta es una fila nueva.
+(`capturado_en = now()`, o `raw_documents.capturado_en` si es un `reprocess`, ver `SQL_CAPTURADO_EN` en `core/runner.py`); lo que trae una corrida distinta es una fila nueva.
 
 El `DocumentoCrudo` (uno por **lote**) guarda el JSON crudo completo con
 `content_type='application/json'` y

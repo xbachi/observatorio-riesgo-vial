@@ -405,6 +405,9 @@ class FuenteSmnAcp(FuenteBase):
 
     clave = CLAVE
     itera_corredores = False  # la capa es nacional
+    # `persistir_extra` cierra los avisos que ya no estan en la capa: con un
+    # crudo viejo cerraria hoy lo que ese dia no existia. Ver el hook.
+    persistir_extra_en_reproceso = False
 
     def __init__(self, cliente: ClienteSiname | None = None):
         self._cliente = cliente
@@ -592,8 +595,9 @@ class FuenteSmnAcp(FuenteBase):
         `dedup._evento_por_clave_estable` reabre EL MISMO evento. Un cierre de
         mas cuesta una revision, no un evento duplicado.
 
-        `reprocess` no llama a este hook (ver `core/runner.reprocesar_raw_document`),
-        asi que reprocesar un crudo viejo no puede cerrar nada de hoy.
+        `reprocess` no llama a este hook (`persistir_extra_en_reproceso = False`,
+        ver `core/runner.reprocesar_raw_document`), asi que reprocesar un crudo
+        viejo no puede cerrar nada de hoy.
 
         Devuelve `None` a proposito: los contadores de `ingestion_runs` cuentan
         DOCUMENTOS, y lo que se cierra aca son eventos.

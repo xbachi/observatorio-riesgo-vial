@@ -39,7 +39,7 @@ import httpx
 from core.db import obtener_conexion
 from core.geo import PASO_GRILLA_CLIMA, celdas_de_red
 from core.modelos import Observacion
-from core.runner import DocumentoCrudo, FuenteBase
+from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
 
@@ -136,12 +136,12 @@ COLUMNAS = {
 # clave) ni los metadatos de posicion (`corredor`/`punto_idx`/`celda_id`): para
 # una posicion dada son siempre los mismos, y en las filas viejas conservan el
 # corredor que muestreo ese punto.
-SQL_UPSERT = """
+SQL_UPSERT = f"""
 INSERT INTO weather_samples (
     corredor, punto_idx, celda_id, lat, lon, medido_en, emitido_en,
     precipitacion_mm, rafaga_kmh, viento_kmh, visibilidad_m, nieve_cm,
     temperatura_c, fuente, capturado_en
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', now())
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', {SQL_CAPTURADO_EN})
 ON CONFLICT (fuente, lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     precipitacion_mm = EXCLUDED.precipitacion_mm,
     rafaga_kmh = EXCLUDED.rafaga_kmh,
@@ -149,7 +149,7 @@ ON CONFLICT (fuente, lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     visibilidad_m = EXCLUDED.visibilidad_m,
     nieve_cm = EXCLUDED.nieve_cm,
     temperatura_c = EXCLUDED.temperatura_c,
-    capturado_en = now()
+    capturado_en = EXCLUDED.capturado_en
 RETURNING (xmax = 0) AS insertada
 """
 

@@ -203,6 +203,9 @@ class FuenteShn(FuenteBase):
 
     clave = CLAVE
     itera_corredores = False
+    # El hook cierra el episodio ante un CESE: es una mutacion de eventos, no
+    # una serie, y un reproceso no cambia el estado de ningun evento.
+    persistir_extra_en_reproceso = False
 
     def __init__(self) -> None:
         self._zonas_vacias: list[str] = []

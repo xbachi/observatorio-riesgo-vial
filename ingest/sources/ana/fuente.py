@@ -27,7 +27,7 @@ import yaml
 
 from core.db import DIR_INGEST
 from core.modelos import Observacion
-from core.runner import DocumentoCrudo, FuenteBase
+from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
 
@@ -49,12 +49,12 @@ TZ_ANA = timezone(timedelta(hours=-3))
 # <ErrorTable><Error>...</Error></ErrorTable> dentro de un HTTP 200.
 MARCA_SIN_DATOS = "sem dados para esta esta"
 
-SQL_UPSERT = """
+SQL_UPSERT = f"""
 INSERT INTO niveles_rio (
     codigo_estacion, nombre_estacion, rio, pais,
     nivel_cm, caudal_m3s, lluvia_mm, medido_en, capturado_en, geom
 ) VALUES (
-    %s, %s, %s, %s, %s, %s, %s, %s, now(),
+    %s, %s, %s, %s, %s, %s, %s, %s, {SQL_CAPTURADO_EN},
     CASE WHEN %s::float8 IS NULL OR %s::float8 IS NULL THEN NULL
          ELSE ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography END
 )
@@ -62,7 +62,7 @@ ON CONFLICT (codigo_estacion, medido_en) DO UPDATE SET
     nivel_cm     = EXCLUDED.nivel_cm,
     caudal_m3s   = EXCLUDED.caudal_m3s,
     lluvia_mm    = EXCLUDED.lluvia_mm,
-    capturado_en = now()
+    capturado_en = EXCLUDED.capturado_en
 RETURNING (xmax = 0) AS insertada
 """
 

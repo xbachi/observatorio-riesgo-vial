@@ -54,7 +54,7 @@ from datetime import date, datetime, timezone
 from typing import Iterable
 
 from core.modelos import Observacion
-from core.runner import DocumentoCrudo, FuenteBase
+from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 from sources.siname.cliente import ClienteSiname, ErrorSiname
 
 log = logging.getLogger(__name__)
@@ -269,7 +269,7 @@ def descargar_indices(cliente: ClienteSiname | None = None) -> tuple[list[dict],
     return filas, sin_token
 
 
-SQL_UPSERT = """
+SQL_UPSERT = f"""
 INSERT INTO indices_peligro_fuego (
     fuente, codigo, estacion, region, cod_prov, tipo_estacion,
     lat, lon, geom,
@@ -290,7 +290,7 @@ INSERT INTO indices_peligro_fuego (
     %s::boolean,
     %s::float8, %s::float8, %s::float8, %s::float8, %s::float8, %s::float8,
     %s::float8, %s::float8, %s::float8, %s::float8, %s::boolean,
-    %s::timestamptz, now()
+    %s::timestamptz, {SQL_CAPTURADO_EN}
 )
 ON CONFLICT (fuente, codigo, fecha, calculado_en) DO UPDATE SET
     estacion            = EXCLUDED.estacion,
@@ -301,7 +301,7 @@ ON CONFLICT (fuente, codigo, fecha, calculado_en) DO UPDATE SET
     indice_de_peligro   = EXCLUDED.indice_de_peligro,
     indice_reproducible = EXCLUDED.indice_reproducible,
     fwi                 = EXCLUDED.fwi,
-    capturado_en        = now()
+    capturado_en        = EXCLUDED.capturado_en
 RETURNING (xmax = 0) AS insertada
 """
 

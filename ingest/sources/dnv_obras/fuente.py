@@ -372,6 +372,10 @@ def claves_del_documento(datos: dict) -> list[str]:
 class FuenteDnvObras(FuenteBase):
     """Obras en ejecución de la DNV (WFS `dnv:Obras_en_ejecución`)."""
 
+    # `persistir_extra` cierra/reabre obras según la capa: MUTA EVENTOS, y un
+    # reproceso no es un hecho nuevo en el mundo (ver runner._reprocesar_crudo).
+    persistir_extra_en_reproceso = False
+
     clave = CLAVE
     itera_corredores = False
 

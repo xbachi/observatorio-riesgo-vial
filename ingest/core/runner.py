@@ -29,6 +29,26 @@ EXTENSIONES = {
     "text/plain": "txt",
 }
 
+# `capturado_en` de una fila de serie escrita por `persistir_extra`. En una
+# corrida normal es `now()`; en un reproceso, `raw_documents.capturado_en` del
+# crudo que se relee, que el runner deja en un GUC local de la transaccion
+# (`_marcar_capturado_en`). Es el mismo mecanismo que `revisiones.marcar_contexto`
+# y por la misma razon: la fecha en que leimos algo no cambia porque lo releamos.
+# `core/backtest.py` filtra `weather_samples.capturado_en <= T` para saber que
+# filas existian en T: si un reproceso las fechara hoy, el backtest las perderia.
+GUC_CAPTURADO_EN = "observatorio.capturado_en"
+SQL_CAPTURADO_EN = (
+    f"COALESCE(NULLIF(current_setting('{GUC_CAPTURADO_EN}', true), '')::timestamptz, now())"
+)
+
+
+def _marcar_capturado_en(cur, capturado_en: datetime | None) -> None:
+    """GUC LOCAL (muere con la transaccion) que lee `SQL_CAPTURADO_EN`."""
+    cur.execute(
+        "SELECT set_config(%s, %s, true)",
+        (GUC_CAPTURADO_EN, "" if capturado_en is None else capturado_en.isoformat()),
+    )
+
 
 @dataclass
 class DocumentoCrudo:
@@ -38,6 +58,11 @@ class DocumentoCrudo:
     content_type: str | None = None
     id_externo: str | None = None
     metadatos: dict = field(default_factory=dict)
+    # Cuando se bajo ESTE documento. `None` en una corrida normal (= ahora);
+    # en un reproceso el runner lo carga con `raw_documents.capturado_en`, y es
+    # lo que `persistir_extra` tiene que usar como `capturado_en` de sus filas
+    # (ver `SQL_CAPTURADO_EN`): releer un crudo no cambia cuando lo leimos.
+    capturado_en: datetime | None = None
 
     def hash(self) -> str:
         h = hashlib.sha256()
@@ -65,6 +90,15 @@ class FuenteBase:
 
     clave: str = ""
     itera_corredores: bool = False
+    # Si `persistir_extra` escribe SERIES (mediciones, geografia: filas con
+    # clave propia y upsert idempotente), `reprocess` lo vuelve a llamar sobre
+    # el crudo, porque releer un documento tiene que reescribir tambien lo que
+    # se derivo de el. Si en cambio el hook MUTA EVENTOS segun lo que hay (o
+    # falta) en el snapshot —`smn_acp`, `shn`, `dnv_obras` cierran lo que ya
+    # no aparece—, se pone en False: reprocesar un crudo de hace un mes
+    # cerraria hoy lo que ese dia no estaba, y `reprocess` no cambia el estado
+    # de ningun evento.
+    persistir_extra_en_reproceso: bool = True
 
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
         raise NotImplementedError
@@ -75,7 +109,13 @@ class FuenteBase:
     def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
         """Hook opcional para series que no son observaciones (ej. `weather_samples`).
 
-        El runner lo llama después de `extraer`, dentro de la misma transacción.
+        El runner lo llama después de `extraer`, dentro de la misma transacción,
+        tanto en la corrida normal como en `reprocess` (salvo que la fuente
+        ponga `persistir_extra_en_reproceso = False`). Tiene que ser
+        idempotente: upsert por la clave natural de la serie, con
+        `emitido_en` derivado del documento (metadatos o `medido_en`) y nunca
+        de la hora de la corrida, y `capturado_en = SQL_CAPTURADO_EN` para que
+        un reproceso conserve cuándo se bajó realmente el crudo.
         En dry-run pasa `cur=None`: la fuente no debe escribir, sólo imprimir.
         Si devuelve un dict con claves `encontrados`/`nuevos`/`repetidos`, esos
         valores reemplazan al conteo por documento en `ingestion_runs`.
@@ -485,157 +525,221 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
     que **registra su propio `ingestion_run`** (con `items_encontrados = 1`, el
     crudo reprocesado) para que el costo aparezca en la salud de fuentes y en
     métricas. Sin esto el gasto de `reprocess` quedaba invisible.
-    """
-    from core.registro import obtener_fuente
 
+    **También reescribe las series.** Las fuentes de medición (`clima` →
+    `weather_samples`, `conae` → `condicion_antecedente`, `tiepre`, `fwi`,
+    `snmf`, `ina`, `ana`, `inundacion`…) no producen observaciones: escriben
+    por `persistir_extra`. Hasta acá `reprocess` sólo llamaba a `extraer`, así
+    que releer un crudo de esas fuentes no reescribía ni una fila (medido:
+    reproceso del crudo 5338 de `conae`, 145 celdas, 0 filas tocadas). Ahora
+    llama al mismo hook que la corrida normal, con `doc.capturado_en` =
+    `raw_documents.capturado_en` (no `now()`, ver `SQL_CAPTURADO_EN`) y dentro
+    de la misma transacción marcada `reproceso`. Quedan afuera, por
+    `persistir_extra_en_reproceso = False`, los hooks que cierran eventos según
+    lo que falta en el snapshot (`smn_acp`, `shn`, `dnv_obras`): con ellos un
+    crudo viejo cerraría hoy lo que ese día no existía.
+
+    La lógica vive en `_reprocesar_crudo(cur, crudo, dry_run)` para poder
+    probarla dentro de una transacción que se revierte; esta función sólo abre
+    la conexión, carga el crudo y decide commit/rollback.
+    """
     con = obtener_conexion()
     try:
         with con.cursor() as cur:
-            cur.execute(
-                """
-                SELECT r.*, s.clave
-                  FROM raw_documents r JOIN sources s ON s.id = r.source_id
-                 WHERE r.id = %s
-                """,
-                (raw_document_id,),
-            )
-            crudo = cur.fetchone()
-            if crudo is None:
-                raise ValueError(f"No existe el raw_document {raw_document_id}")
-
-            fuente = obtener_fuente(crudo["clave"])()
-            # Sin esto un `reprocess --dry-run` llamaba igual a Sonnet y gastaba.
-            cliente_llm = getattr(fuente, "llm", None)
-            if cliente_llm is not None:
-                cliente_llm.dry_run = dry_run
-
-            contenido_bytes = None
-            if crudo["contenido_binario_path"]:
-                ruta = Path(crudo["contenido_binario_path"])
-                if ruta.exists():
-                    contenido_bytes = ruta.read_bytes()
-
-            doc = DocumentoCrudo(
-                url=crudo["url"],
-                contenido_texto=crudo["contenido_texto"],
-                contenido_bytes=contenido_bytes,
-                content_type=crudo["content_type"],
-                metadatos=crudo["metadatos"] or {},
-            )
-            observaciones = fuente.extraer(doc)
-
+            crudo = _cargar_crudo(cur, raw_document_id)
+            resultado = _reprocesar_crudo(cur, crudo, dry_run=dry_run)
             if dry_run:
-                _imprimir_resumen_dry_run(
-                    crudo["clave"],
-                    None,
-                    [(crudo["url"], str(o.tipo), o.ruta, o.descripcion_original) for o in observaciones],
-                )
                 con.rollback()
                 # Un reproceso en dry-run no llama a Sonnet, pero sí puede haber
                 # llamado a Haiku (con tope, ver `core.llm.ClienteLLM`). Si gastó,
                 # se registra: mismo criterio que en `ejecutar_fuente`.
-                costo_seco = getattr(cliente_llm, "costo_acumulado_usd", 0.0) or 0.0
-                if costo_seco:
+                if resultado["costo_llm_usd"]:
                     _registrar_dry_run_con_costo(
                         con, crudo["clave"], None,
-                        {"encontrados": 1, "nuevos": len(observaciones), "repetidos": 0},
-                        0, costo_seco,
+                        {"encontrados": 1, "nuevos": resultado["observaciones"], "repetidos": 0},
+                        0, resultado["costo_llm_usd"],
                         f"reproceso del raw_document {raw_document_id}",
                     )
-                return {"raw_document_id": raw_document_id, "observaciones": len(observaciones)}
-
-            cur.execute(
-                "SELECT DISTINCT event_id FROM observations WHERE raw_document_id = %s AND event_id IS NOT NULL",
-                (raw_document_id,),
-            )
-            eventos_afectados = [f["event_id"] for f in cur.fetchall()]
-
-            # Un reproceso NO es un cambio del hecho en el mundo: es que
-            # volvimos a leer el mismo documento. El trigger de
-            # `event_revisiones` (migración 053) necesita saberlo para no
-            # inflar el historial: sin esta marca, cada reproceso parecería un
-            # cambio de la realidad y el backtest mediría volatilidad nuestra
-            # en vez de volatilidad de las rutas. Con ella, un reproceso que da
-            # los mismos valores no deja ninguna fila, y uno que cambia algo
-            # (cambió el extractor, cambió el prompt) la deja marcada
-            # `reproceso` para poder excluirla.
-            marcar_contexto(cur, motivo="reproceso")
-
-            cur.execute("DELETE FROM observations WHERE raw_document_id = %s", (raw_document_id,))
-
-            # `creado_en` = cuando leimos ESTE documento, no cuando lo
-            # releimos. Ver el docstring: sin esto un reproceso le devolvia la
-            # frescura al evento y le regalaba +0,2 de confianza.
-            eventos_nuevos: list[int] = []
-            for obs in observaciones:
-                obs_id = _insertar_observacion(
-                    cur, obs, raw_document_id, crudo["source_id"],
-                    creado_en=crudo["capturado_en"],
-                )
-                eventos_nuevos.append(consolidar_observacion(cur, obs_id))
-
-            from core.dedup import eliminar_eventos_huerfanos, recalcular_evento
-
-            # Control de identidad. Si el reproceso hizo bien su trabajo, los
-            # eventos que quedan son los mismos de antes; cualquier id que
-            # aparezca aca y no estuviera en `eventos_afectados` es un evento
-            # recreado, o sea identidad perdida. Se avisa fuerte porque el
-            # sintoma es invisible hasta que alguien quiere calibrar.
-            recreados = sorted(set(eventos_nuevos) - set(eventos_afectados))
-            perdidos = sorted(set(eventos_afectados) - set(eventos_nuevos))
-            if recreados:
-                log.warning(
-                    "reproceso %s: %d evento(s) creados de nuevo en vez de re-vinculados "
-                    "(%s%s). Falta `clave_estable` para esta fuente.",
-                    raw_document_id, len(recreados), recreados[:5],
-                    "..." if len(recreados) > 5 else "",
-                )
             else:
-                log.info(
-                    "reproceso %s: %d observacion(es) re-vinculadas a %d evento(s) existentes",
-                    raw_document_id, len(observaciones), len(set(eventos_nuevos)),
-                )
-
-            # Los eventos que se quedaron sin ninguna observacion al borrar las
-            # del crudo se resuelven ACA, en la misma transaccion: si no, el
-            # reproceso deja cascarones sin sostener. Se limita a los eventos
-            # que este reproceso pudo dejar huerfanos.
-            huerfanos = eliminar_eventos_huerfanos(cur, perdidos)
-            if huerfanos:
-                log.info("reproceso %s: %s evento(s) huerfano(s) resueltos",
-                         raw_document_id, huerfanos)
-            for event_id in eventos_afectados:
-                recalcular_evento(cur, event_id)
-
-            # El reproceso puede haber gastado tokens: queda registrado como corrida
-            # propia para que el costo no se pierda (ver docstring).
-            costo = getattr(getattr(fuente, "llm", None), "costo_acumulado_usd", 0.0) or 0.0
-            nota = f"reproceso del raw_document {raw_document_id}"
-            nota_fuente = _nota_de_fuente(fuente)
-            if nota_fuente:
-                nota = f"{nota} — {nota_fuente}"
-            # Si no hubo gasto pero la fuente tiene algo que decir (ej. se agoto
-            # el presupuesto antes de empezar), la corrida se registra igual.
-            if costo or nota_fuente:
-                cur.execute(
-                    """
-                    INSERT INTO ingestion_runs
-                        (source_id, iniciada_en, terminada_en, estado,
-                         items_encontrados, items_nuevos, items_repetidos,
-                         duracion_ms, costo_llm_usd, nota)
-                    VALUES (%s, now(), now(), 'ok', 1, %s, 0, 0, %s, %s)
-                    """,
-                    (
-                        crudo["source_id"],
-                        len(observaciones),
-                        costo,
-                        nota,
-                    ),
-                )
-        con.commit()
-        return {"raw_document_id": raw_document_id, "observaciones": len(observaciones)}
+                con.commit()
+        return {k: v for k, v in resultado.items() if k != "costo_llm_usd"}
     except Exception:
         con.rollback()
         raise
     finally:
         con.close()
+
+
+def _cargar_crudo(cur, raw_document_id: int) -> dict:
+    cur.execute(
+        """
+        SELECT r.*, s.clave
+          FROM raw_documents r JOIN sources s ON s.id = r.source_id
+         WHERE r.id = %s
+        """,
+        (raw_document_id,),
+    )
+    crudo = cur.fetchone()
+    if crudo is None:
+        raise ValueError(f"No existe el raw_document {raw_document_id}")
+    return crudo
+
+
+# Hooks `persistir_extra` que MUTAN EVENTOS y no pueden correr en un reproceso
+# aunque su clase no lo declare (ver `FuenteBase.persistir_extra_en_reproceso`).
+# Hoy vacio: `dnv_obras`, `smn_acp` y `shn` lo declaran en su clase. Queda como
+# red de seguridad para una fuente que se olvide de declararlo.
+_EXTRA_QUE_MUTA_EVENTOS: frozenset[str] = frozenset()
+
+
+def _reprocesar_crudo(cur, crudo: dict, dry_run: bool = False) -> dict:
+    """Relee un crudo ya cargado dentro de la transaccion de `cur`.
+
+    No hace commit ni rollback: eso lo decide quien llama (en dry-run,
+    rollback). Devuelve `raw_document_id`, `observaciones`, `extra` (lo que
+    devolvio `persistir_extra`, o None) y `costo_llm_usd`.
+    """
+    from core.registro import obtener_fuente
+
+    raw_document_id = crudo["id"]
+    fuente = obtener_fuente(crudo["clave"])()
+    # Sin esto un `reprocess --dry-run` llamaba igual a Sonnet y gastaba.
+    cliente_llm = getattr(fuente, "llm", None)
+    if cliente_llm is not None:
+        cliente_llm.dry_run = dry_run
+
+    contenido_bytes = None
+    if crudo["contenido_binario_path"]:
+        ruta = Path(crudo["contenido_binario_path"])
+        if ruta.exists():
+            contenido_bytes = ruta.read_bytes()
+
+    doc = DocumentoCrudo(
+        url=crudo["url"],
+        contenido_texto=crudo["contenido_texto"],
+        contenido_bytes=contenido_bytes,
+        content_type=crudo["content_type"],
+        metadatos=crudo["metadatos"] or {},
+        capturado_en=crudo["capturado_en"],
+    )
+    observaciones = fuente.extraer(doc)
+
+    # Un reproceso NO es un cambio del hecho en el mundo: es que
+    # volvimos a leer el mismo documento. El trigger de
+    # `event_revisiones` (migración 053) necesita saberlo para no
+    # inflar el historial: sin esta marca, cada reproceso parecería un
+    # cambio de la realidad y el backtest mediría volatilidad nuestra
+    # en vez de volatilidad de las rutas. Con ella, un reproceso que da
+    # los mismos valores no deja ninguna fila, y uno que cambia algo
+    # (cambió el extractor, cambió el prompt) la deja marcada
+    # `reproceso` para poder excluirla. Se marca ANTES de las series
+    # para que todo lo que escriba el hook caiga bajo el mismo contexto.
+    marcar_contexto(cur, motivo="reproceso")
+    _marcar_capturado_en(cur, crudo["capturado_en"])
+
+    # Las series derivadas del crudo (`weather_samples`, `condicion_antecedente`,
+    # `niveles_rio`...) se reescriben con el mismo hook que la corrida normal.
+    # En dry-run el hook recibe `cur=None` y solo imprime, igual que en
+    # `ejecutar_fuente`.
+    extra = None
+    if (
+        getattr(fuente, "persistir_extra_en_reproceso", True)
+        and fuente.clave not in _EXTRA_QUE_MUTA_EVENTOS
+    ):
+        extra = fuente.persistir_extra(None if dry_run else cur, doc)
+        if extra and not dry_run:
+            log.info("reproceso %s: series reescritas: %s", raw_document_id, extra)
+    else:
+        log.info(
+            "reproceso %s: `persistir_extra` de %s muta eventos, no se llama en un reproceso",
+            raw_document_id, fuente.clave,
+        )
+
+    costo = getattr(cliente_llm, "costo_acumulado_usd", 0.0) or 0.0
+    resultado = {
+        "raw_document_id": raw_document_id,
+        "observaciones": len(observaciones),
+        "extra": extra,
+        "costo_llm_usd": costo,
+    }
+
+    if dry_run:
+        _imprimir_resumen_dry_run(
+            crudo["clave"],
+            None,
+            [(crudo["url"], str(o.tipo), o.ruta, o.descripcion_original) for o in observaciones],
+        )
+        return resultado
+
+    cur.execute(
+        "SELECT DISTINCT event_id FROM observations WHERE raw_document_id = %s AND event_id IS NOT NULL",
+        (raw_document_id,),
+    )
+    eventos_afectados = [f["event_id"] for f in cur.fetchall()]
+
+    cur.execute("DELETE FROM observations WHERE raw_document_id = %s", (raw_document_id,))
+
+    # `creado_en` = cuando leimos ESTE documento, no cuando lo
+    # releimos. Ver el docstring: sin esto un reproceso le devolvia la
+    # frescura al evento y le regalaba +0,2 de confianza.
+    eventos_nuevos: list[int] = []
+    for obs in observaciones:
+        obs_id = _insertar_observacion(
+            cur, obs, raw_document_id, crudo["source_id"],
+            creado_en=crudo["capturado_en"],
+        )
+        eventos_nuevos.append(consolidar_observacion(cur, obs_id))
+
+    from core.dedup import eliminar_eventos_huerfanos, recalcular_evento
+
+    # Control de identidad. Si el reproceso hizo bien su trabajo, los
+    # eventos que quedan son los mismos de antes; cualquier id que
+    # aparezca aca y no estuviera en `eventos_afectados` es un evento
+    # recreado, o sea identidad perdida. Se avisa fuerte porque el
+    # sintoma es invisible hasta que alguien quiere calibrar.
+    recreados = sorted(set(eventos_nuevos) - set(eventos_afectados))
+    perdidos = sorted(set(eventos_afectados) - set(eventos_nuevos))
+    if recreados:
+        log.warning(
+            "reproceso %s: %d evento(s) creados de nuevo en vez de re-vinculados "
+            "(%s%s). Falta `clave_estable` para esta fuente.",
+            raw_document_id, len(recreados), recreados[:5],
+            "..." if len(recreados) > 5 else "",
+        )
+    else:
+        log.info(
+            "reproceso %s: %d observacion(es) re-vinculadas a %d evento(s) existentes",
+            raw_document_id, len(observaciones), len(set(eventos_nuevos)),
+        )
+
+    # Los eventos que se quedaron sin ninguna observacion al borrar las
+    # del crudo se resuelven ACA, en la misma transaccion: si no, el
+    # reproceso deja cascarones sin sostener. Se limita a los eventos
+    # que este reproceso pudo dejar huerfanos.
+    huerfanos = eliminar_eventos_huerfanos(cur, perdidos)
+    if huerfanos:
+        log.info("reproceso %s: %s evento(s) huerfano(s) resueltos",
+                 raw_document_id, huerfanos)
+    for event_id in eventos_afectados:
+        recalcular_evento(cur, event_id)
+
+    # El reproceso puede haber gastado tokens: queda registrado como corrida
+    # propia para que el costo no se pierda (ver docstring).
+    nota = f"reproceso del raw_document {raw_document_id}"
+    nota_fuente = _nota_de_fuente(fuente)
+    if nota_fuente:
+        nota = f"{nota} — {nota_fuente}"
+    # Si no hubo gasto pero la fuente tiene algo que decir (ej. se agoto
+    # el presupuesto antes de empezar), la corrida se registra igual.
+    if costo or nota_fuente:
+        cur.execute(
+            """
+            INSERT INTO ingestion_runs
+                (source_id, iniciada_en, terminada_en, estado,
+                 items_encontrados, items_nuevos, items_repetidos,
+                 duracion_ms, costo_llm_usd, nota)
+            VALUES (%s, now(), now(), 'ok', 1, %s, 0, 0, %s, %s)
+            """,
+            (crudo["source_id"], len(observaciones), costo, nota),
+        )
+    return resultado

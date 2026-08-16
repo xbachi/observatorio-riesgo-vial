@@ -135,8 +135,10 @@ def cmd_run(args) -> int:
 
 def cmd_reprocess(args) -> int:
     resultado = reprocesar_raw_document(args.raw_document, dry_run=args.dry_run)
+    extra = resultado.get("extra")
     print(f"reprocesado raw_document={resultado['raw_document_id']} "
-          f"observaciones={resultado['observaciones']}")
+          f"observaciones={resultado['observaciones']}"
+          + (f" series={extra}" if extra else ""))
     return 0
 
 

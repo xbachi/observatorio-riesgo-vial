@@ -29,7 +29,7 @@ import yaml
 
 from core.db import DIR_INGEST
 from core.modelos import Observacion
-from core.runner import DocumentoCrudo, FuenteBase
+from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ TOLERANCIA_CELDA = 0.06
 
 FACTOR_CORDURA_DEFAULT = 10.0
 
-SQL_UPSERT = """
+SQL_UPSERT = f"""
 INSERT INTO pronostico_caudal (
     punto, nombre_punto, rio, lat, lon, fecha, emitido_en,
     caudal_m3s, caudal_media_m3s, caudal_mediana_m3s,
@@ -72,7 +72,7 @@ INSERT INTO pronostico_caudal (
     %s, %s, %s, %s, %s, %s, %s,
     %s, %s, %s,
     %s, %s, %s, %s,
-    %s, %s, now(),
+    %s, %s, {SQL_CAPTURADO_EN},
     ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
 )
 ON CONFLICT (punto, fecha, emitido_en) DO UPDATE SET
@@ -84,7 +84,7 @@ ON CONFLICT (punto, fecha, emitido_en) DO UPDATE SET
     caudal_p25_m3s     = EXCLUDED.caudal_p25_m3s,
     caudal_p75_m3s     = EXCLUDED.caudal_p75_m3s,
     sospechoso         = EXCLUDED.sospechoso,
-    capturado_en       = now()
+    capturado_en       = EXCLUDED.capturado_en
 RETURNING (xmax = 0) AS insertada
 """
 

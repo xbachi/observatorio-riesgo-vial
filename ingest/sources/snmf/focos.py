@@ -43,7 +43,7 @@ import httpx
 
 from core.db import obtener_conexion
 from core.modelos import Observacion
-from core.runner import DocumentoCrudo, FuenteBase
+from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 from sources.snmf.config import cargar_config
 
 log = logging.getLogger(__name__)
@@ -197,7 +197,7 @@ def cercanos_a_red_vial(cur, focos: list[dict], radio_m: float) -> list[dict]:
 
 # --------------------------------------------------------------------------
 
-SQL_UPSERT = """
+SQL_UPSERT = f"""
 INSERT INTO focos_calor (
     fuente, satelite, medido_en, lat, lon, geom,
     confianza, frp_mw, brillo_ti4_k, brillo_ti5_k, dia_noche, version,
@@ -206,7 +206,7 @@ INSERT INTO focos_calor (
     %s, %s, %s, %s::float8, %s::float8,
     ST_SetSRID(ST_MakePoint(%s::float8, %s::float8), 4326)::geography,
     %s, %s::float8, %s::float8, %s::float8, %s, %s,
-    %s, %s::float8, now()
+    %s, %s::float8, {SQL_CAPTURADO_EN}
 )
 ON CONFLICT (fuente, satelite, medido_en, lat_r, lon_r) DO UPDATE SET
     confianza         = EXCLUDED.confianza,
@@ -217,7 +217,7 @@ ON CONFLICT (fuente, satelite, medido_en, lat_r, lon_r) DO UPDATE SET
     version           = EXCLUDED.version,
     tramo_id          = EXCLUDED.tramo_id,
     distancia_tramo_m = EXCLUDED.distancia_tramo_m,
-    capturado_en      = now()
+    capturado_en      = EXCLUDED.capturado_en
 RETURNING (xmax = 0) AS insertada
 """
 

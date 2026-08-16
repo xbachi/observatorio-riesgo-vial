@@ -37,7 +37,7 @@ import httpx
 
 from core.db import obtener_conexion
 from core.modelos import Observacion
-from core.runner import DocumentoCrudo, FuenteBase
+from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 from sources.conae import valores
 from sources.conae.capas import Capa, elegir, parsear_capacidades
 
@@ -125,14 +125,14 @@ PROPIEDAD = {
     "psm": "PERCENTIL_HUMEDAD_DE_SUELO",
     "psm_kr": "PERCENTIL_HUMEDAD_DE_SUELO",
 }
-SQL_UPSERT = """
+SQL_UPSERT = f"""
 INSERT INTO condicion_antecedente (
     celda_id, lat, lon, fecha,
     api_mm, api_percentil, api_percentil_desde, api_percentil_hasta,
     cn_dinamico, agua_pct, agua_clase,
     humedad_suelo_pct, humedad_percentil, humedad_clase, humedad_fecha,
     humedad_krigeada, capas, capturado_en
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, {SQL_CAPTURADO_EN})
 ON CONFLICT (celda_id, fecha) DO UPDATE SET
     api_mm = EXCLUDED.api_mm,
     api_percentil = EXCLUDED.api_percentil,
@@ -147,7 +147,7 @@ ON CONFLICT (celda_id, fecha) DO UPDATE SET
     humedad_fecha = EXCLUDED.humedad_fecha,
     humedad_krigeada = EXCLUDED.humedad_krigeada,
     capas = EXCLUDED.capas,
-    capturado_en = now()
+    capturado_en = EXCLUDED.capturado_en
 RETURNING (xmax = 0) AS insertada
 """
 

@@ -49,7 +49,7 @@ import yaml
 
 from core.db import DIR_INGEST
 from core.modelos import Observacion
-from core.runner import DocumentoCrudo, FuenteBase
+from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 from sources.tiepre.cliente import descargar_tiepre, nombre_archivo
 from sources.tiepre.parser import Medicion, parsear_archivo
 
@@ -66,18 +66,18 @@ FUENTE_SERIE = "smn-tiepre"
 # Ver el docstring del módulo.
 DESFASE_EMISION = timedelta(hours=1)
 
-SQL_UPSERT = """
+SQL_UPSERT = f"""
 INSERT INTO weather_samples (
     lat, lon, medido_en, emitido_en,
     visibilidad_m, temperatura_c, viento_kmh,
     estacion, estado_tiempo, fuente, capturado_en
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, {SQL_CAPTURADO_EN})
 ON CONFLICT (fuente, lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     visibilidad_m = EXCLUDED.visibilidad_m,
     temperatura_c = EXCLUDED.temperatura_c,
     viento_kmh    = EXCLUDED.viento_kmh,
     estado_tiempo = EXCLUDED.estado_tiempo,
-    capturado_en  = now()
+    capturado_en  = EXCLUDED.capturado_en
 RETURNING (xmax = 0) AS insertada
 """
 

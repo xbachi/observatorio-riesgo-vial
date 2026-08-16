@@ -386,3 +386,238 @@ def test_reprocesar_dos_veces_no_agrega_revisiones(cursor):
         "SELECT count(*) AS n FROM event_revisiones WHERE event_id = %s", (event_id,)
     )
     assert cursor.fetchone()["n"] == antes
+
+
+# --------------------------------------------------------------------------
+# 4. el reproceso reescribe las SERIES (`persistir_extra`), no solo observaciones
+# --------------------------------------------------------------------------
+#
+# Bug medido: `reprocess --raw-document 5338` (conae, 145 celdas) releía el
+# documento y no tocaba una sola fila de `condicion_antecedente`, porque
+# `reprocesar_raw_document` sólo llamaba a `extraer`. Se prueba con `clima`
+# de verdad contra `weather_samples`, dentro del fixture que revierte.
+
+
+def _documento_clima(emision_utc: datetime) -> tuple[str, dict]:
+    """JSON mínimo de Open-Meteo (1 punto, 4 horas alrededor de la emisión) y
+    los metadatos con los que `clima` guarda el crudo, con `emitido_en` FIJO
+    para que la fila no dependa de la hora de la corrida ni del reproceso."""
+    import json
+
+    horas = [emision_utc + timedelta(hours=h) for h in range(-2, 2)]
+    contenido = json.dumps(
+        {
+            "latitude": -33.0,
+            "longitude": -60.0,
+            "utc_offset_seconds": 0,
+            "hourly": {
+                "time": [h.strftime("%Y-%m-%dT%H:%M") for h in horas],
+                "precipitation": [1.0, 2.0, 3.0, 4.0],
+                "wind_gusts_10m": [0.0] * 4,
+                "wind_speed_10m": [0.0] * 4,
+                "visibility": [10000.0] * 4,
+                "snowfall": [0.0] * 4,
+                "temperature_2m": [15.0] * 4,
+            },
+        }
+    )
+    metadatos = {
+        "corredor": "c1",
+        "puntos": [[-33.0, -60.0]],
+        "emitido_en": emision_utc.isoformat(),
+    }
+    return contenido, metadatos
+
+
+def _crudo_clima(cur, capturado_en: datetime, emision_utc: datetime) -> dict:
+    """Inserta el crudo como lo dejaría una corrida normal y lo devuelve como
+    lo lee `reprocesar_raw_document`."""
+    import json
+
+    from core.runner import _cargar_crudo
+
+    contenido, metadatos = _documento_clima(emision_utc)
+    source_id = _source_id(cur, "clima")
+    cur.execute(
+        """
+        INSERT INTO raw_documents (source_id, url, contenido_hash, contenido_texto,
+                                   content_type, metadatos, capturado_en)
+        VALUES (%s, 'http://test/clima', %s, %s, 'application/json', %s, %s)
+        RETURNING id
+        """,
+        (
+            source_id, f"hash-reproceso-clima-{emision_utc.isoformat()}", contenido,
+            json.dumps(metadatos), capturado_en,
+        ),
+    )
+    return _cargar_crudo(cur, cur.fetchone()["id"])
+
+
+def _muestras(cur, emision_utc: datetime) -> list[dict]:
+    cur.execute(
+        """
+        SELECT medido_en, emitido_en, capturado_en, precipitacion_mm
+          FROM weather_samples
+         WHERE fuente = 'open-meteo' AND emitido_en = %s
+           AND lat_r = round(-33.0::numeric, 2) AND lon_r = round(-60.0::numeric, 2)
+         ORDER BY medido_en
+        """,
+        (emision_utc,),
+    )
+    return cur.fetchall()
+
+
+# Una emisión que no puede chocar con filas reales: `emitido_en` forma la clave.
+EMISION_TEST = datetime(2001, 1, 1, 12, 0, tzinfo=timezone.utc)
+CAPTURA_TEST = datetime(2001, 1, 1, 12, 7, tzinfo=timezone.utc)
+
+
+def test_el_reproceso_reescribe_las_series_con_la_fecha_real_de_captura(cursor):
+    from core.runner import _reprocesar_crudo
+
+    crudo = _crudo_clima(cursor, CAPTURA_TEST, EMISION_TEST)
+    assert _muestras(cursor, EMISION_TEST) == []
+
+    resultado = _reprocesar_crudo(cursor, crudo, dry_run=False)
+
+    filas = _muestras(cursor, EMISION_TEST)
+    assert len(filas) == 4
+    assert resultado["extra"] == {"encontrados": 4, "nuevos": 4}
+    # `emitido_en` sale del documento y `capturado_en` del crudo: releer hoy
+    # un documento de 2001 no lo convierte en un dato de hoy.
+    assert {f["emitido_en"] for f in filas} == {EMISION_TEST}
+    assert {f["capturado_en"] for f in filas} == {CAPTURA_TEST}
+
+
+def test_reprocesar_las_series_dos_veces_es_idempotente(cursor):
+    """Ni duplica filas ni corre `emitido_en`/`capturado_en`; y si alguien pisó
+    un valor, el reproceso lo vuelve a dejar como dice el documento."""
+    from core.runner import _reprocesar_crudo
+
+    crudo = _crudo_clima(cursor, CAPTURA_TEST, EMISION_TEST)
+    _reprocesar_crudo(cursor, crudo, dry_run=False)
+    cursor.execute(
+        """
+        UPDATE weather_samples SET precipitacion_mm = 999
+         WHERE fuente = 'open-meteo' AND emitido_en = %s
+        """,
+        (EMISION_TEST,),
+    )
+    # y una fila purgada (como hace `purgar_pronosticos_weather`)
+    cursor.execute(
+        """
+        DELETE FROM weather_samples
+         WHERE fuente = 'open-meteo' AND emitido_en = %s AND medido_en = %s
+        """,
+        (EMISION_TEST, EMISION_TEST + timedelta(hours=1)),
+    )
+
+    resultado = _reprocesar_crudo(cursor, crudo, dry_run=False)
+
+    filas = _muestras(cursor, EMISION_TEST)
+    assert len(filas) == 4
+    assert resultado["extra"] == {"encontrados": 4, "nuevos": 1}
+    assert [f["precipitacion_mm"] for f in filas] == [1.0, 2.0, 3.0, 4.0]
+    assert {f["emitido_en"] for f in filas} == {EMISION_TEST}
+    assert {f["capturado_en"] for f in filas} == {CAPTURA_TEST}
+
+
+def test_el_reproceso_en_dry_run_no_escribe_series(cursor):
+    from core.runner import _reprocesar_crudo
+
+    crudo = _crudo_clima(cursor, CAPTURA_TEST, EMISION_TEST)
+
+    resultado = _reprocesar_crudo(cursor, crudo, dry_run=True)
+
+    assert _muestras(cursor, EMISION_TEST) == []
+    # el hook igual contó lo que HABRÍA escrito, como en `ejecutar_fuente`
+    assert resultado["extra"] == {"encontrados": 4, "nuevos": 0}
+
+
+def test_el_hook_corre_bajo_el_contexto_de_reproceso(cursor, monkeypatch):
+    """Lo que escriba `persistir_extra` cae en la misma transacción marcada
+    `reproceso` y con `capturado_en` del crudo (`SQL_CAPTURADO_EN`)."""
+    import core.registro
+    from core.revisiones import motivo_actual
+    from core.runner import SQL_CAPTURADO_EN, FuenteBase, _reprocesar_crudo
+
+    visto: dict = {}
+
+    class FuenteEspia(FuenteBase):
+        clave = "clima"
+
+        def extraer(self, doc):
+            return []
+
+        def persistir_extra(self, cur, doc):
+            visto["motivo"] = motivo_actual(cur)
+            visto["doc_capturado_en"] = doc.capturado_en
+            cur.execute(f"SELECT {SQL_CAPTURADO_EN} AS c")
+            visto["sql_capturado_en"] = cur.fetchone()["c"]
+            return {"encontrados": 1, "nuevos": 1}
+
+    monkeypatch.setattr(core.registro, "obtener_fuente", lambda clave: FuenteEspia)
+    crudo = _crudo_clima(cursor, CAPTURA_TEST, EMISION_TEST)
+
+    resultado = _reprocesar_crudo(cursor, crudo, dry_run=False)
+
+    assert resultado["extra"] == {"encontrados": 1, "nuevos": 1}
+    assert visto == {
+        "motivo": "reproceso",
+        "doc_capturado_en": CAPTURA_TEST,
+        "sql_capturado_en": CAPTURA_TEST,
+    }
+
+
+def test_un_hook_que_muta_eventos_no_corre_en_el_reproceso(cursor, monkeypatch):
+    """`smn_acp`, `shn` (`persistir_extra_en_reproceso = False`) y `dnv_obras`
+    cierran eventos según lo que falta en el snapshot: reprocesar un crudo
+    viejo con ellos cerraría hoy lo que ese día no existía."""
+    import core.registro
+    from core.runner import FuenteBase, _reprocesar_crudo
+
+    llamadas: list[str] = []
+
+    def fuente_con(clave: str, bandera: bool):
+        class Fuente(FuenteBase):
+            def extraer(self, doc):
+                return []
+
+            def persistir_extra(self, cur, doc):
+                llamadas.append(self.clave)
+                return {"encontrados": 1, "nuevos": 1}
+
+        Fuente.clave = clave
+        Fuente.persistir_extra_en_reproceso = bandera
+        return Fuente
+
+    crudo = _crudo_clima(cursor, CAPTURA_TEST, EMISION_TEST)
+
+    monkeypatch.setattr(core.registro, "obtener_fuente", lambda c: fuente_con("smn_acp", False))
+    assert _reprocesar_crudo(cursor, crudo, dry_run=False)["extra"] is None
+    monkeypatch.setattr(core.registro, "obtener_fuente", lambda c: fuente_con("dnv_obras", False))
+    assert _reprocesar_crudo(cursor, crudo, dry_run=False)["extra"] is None
+    monkeypatch.setattr(core.registro, "obtener_fuente", lambda c: fuente_con("clima", True))
+    assert _reprocesar_crudo(cursor, crudo, dry_run=False)["extra"] == {"encontrados": 1, "nuevos": 1}
+
+    assert llamadas == ["clima"]
+
+
+def test_las_fuentes_que_cierran_eventos_lo_declaran():
+    from sources.shn.fuente import FuenteShn
+    from sources.smn_acp.fuente import FuenteSmnAcp
+
+    assert FuenteShn.persistir_extra_en_reproceso is False
+    assert FuenteSmnAcp.persistir_extra_en_reproceso is False
+
+
+def test_las_fuentes_que_mutan_eventos_lo_declaran_en_su_clase():
+    """La lista de fuentes cuyo `persistir_extra` cierra o reabre eventos vive en
+    la CLASE (`persistir_extra_en_reproceso = False`), no en una lista aparte
+    del runner que alguien olvide actualizar."""
+    from sources.dnv_obras.fuente import FuenteDnvObras
+    from sources.shn.fuente import FuenteShn
+    from sources.smn_acp.fuente import FuenteSmnAcp
+
+    for clase in (FuenteDnvObras, FuenteShn, FuenteSmnAcp):
+        assert clase.persistir_extra_en_reproceso is False, clase.__name__
