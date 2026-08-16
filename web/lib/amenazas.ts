@@ -27,6 +27,7 @@ export const FENOMENOS = [
   "nieve",
   "visibilidad",
   "crecida",
+  "fuego",
   "bloqueo",
   "conflicto",
 ] as const;
@@ -37,6 +38,7 @@ const ETIQUETAS_FENOMENO: Record<string, string> = {
   nieve: "Nieve",
   visibilidad: "Visibilidad reducida",
   crecida: "Crecida",
+  fuego: "Fuego",
   bloqueo: "Ruta bloqueada",
   conflicto: "Conflicto",
 };
@@ -52,6 +54,8 @@ const GLOSAS_FENOMENO: Record<string, string> = {
     "Visibilidad reducida. La medición viene de una estación de superficie del SMN, no de un modelo: es de las pocas cosas que el sistema OBSERVA en vez de pronosticar.",
   crecida:
     "Crecida del río en el cruce. Puede venir del pronóstico de caudal (GloFAS) o de la medición de una estación aguas arriba; ninguna de las dos afirma que la ruta se corte.",
+  fuego:
+    "Fuego cerca del tramo: el índice de peligro que publica el organismo, un foco detectado por satélite, o un incendio reportado. Lo que corta la ruta no es el fuego sino el humo, y eso sólo lo confirma una estación de superficie que declare humo o polvo — no alcanza con que la visibilidad esté baja, porque en invierno la baja la niebla.",
   bloqueo:
     "Hechos reportados que impiden o limitan el paso: cortes, obras, accidentes, demoras de frontera. Son partes de fuentes en el terreno, no inferencias meteorológicas.",
   conflicto:
@@ -87,6 +91,218 @@ export function etiquetaRol(rol: string) {
   return ETIQUETAS_ROL[rol] ?? rol;
 }
 
+// ---------------------------------------------------------------------------
+// PROCEDENCIA: de qué está hecho el número
+// ---------------------------------------------------------------------------
+//
+// El motor emite un 0,42 y hasta hoy la pantalla no decía de qué estaba hecho.
+// Ese 0,42 puede venir de un umbral oficial del SMN calibrado contra impacto
+// real (sólo Patagonia), de un umbral oficial que es percentil climatológico
+// (todo el resto del país), del nivel de alerta oficial de una estación del
+// INA, o de un peso elegido a ojo que el propio YAML declara sin calibrar. Los
+// cuatro salían iguales, y un naranja del NEA y uno de Chubut no son la misma
+// afirmación: el primero dice «llovió más que casi nunca», el segundo dice
+// «hubo consecuencias».
+//
+// ⚠️ REGLA DE PANTALLA: esto NO puede tapar el número. El estado de calibración
+// es un sello chico y monocromo al lado del fenómeno, nunca un cartel al lado
+// de la probabilidad. Quien mira una alerta quiere saber cuánto y dónde; de qué
+// está hecha es la segunda pregunta, y tiene que estar ahí cuando se la hace.
+//
+// ⚠️ SON DOS EJES Y ESTE VOCABULARIO DESCRIBE UNO: el UMBRAL, o sea quién puso
+// el corte. El otro —quién tradujo ese nivel a probabilidad— hoy es siempre
+// nuestro y siempre sin calibrar, y por eso `notaPeso()` va una sola vez al pie
+// en vez de repetirse en cada sello: ninguna señal está calibrada de punta a
+// punta, ni siquiera la más oficial.
+
+/** Vocabulario cerrado, el mismo de `procedencia.vocabulario` y del CHECK. */
+export const CALIBRACIONES = [
+  "umbral_oficial_calibrado_impacto",
+  "umbral_oficial_climatologico",
+  "umbral_oficial_operativo",
+  "umbral_oficial_sin_base_declarada",
+  "afirmacion_de_autoridad",
+  "juicio_propio_sin_calibrar",
+  "no_declarada",
+] as const;
+
+export type Calibracion = (typeof CALIBRACIONES)[number];
+
+type FichaCalibracion = {
+  /** Lo que entra en el sello. Corto a propósito: es un chip, no una frase. */
+  sello: string;
+  /** Lo que aparece al pasar el mouse. Acá sí se explica. */
+  glosa: string;
+  /** ¿El corte lo puso un organismo? Es el eje del conteo por composición. */
+  oficial: boolean;
+  clases: string;
+};
+
+const FICHAS: Record<Calibracion, FichaCalibracion> = {
+  umbral_oficial_calibrado_impacto: {
+    sello: "umbral oficial · calibrado",
+    glosa:
+      "El corte lo publica el organismo Y salió de comparar eventos pasados contra datos de impacto real. Es el único escalón que afirma «esto rompe cosas». Hoy lo alcanza una sola cosa en todo el sistema: los umbrales de lluvia patagónicos del SMN (Anaya y otros, 2020).",
+    oficial: true,
+    clases: "border-emerald-300 bg-emerald-50 text-emerald-900",
+  },
+  umbral_oficial_climatologico: {
+    sello: "umbral oficial · climatología",
+    glosa:
+      "El corte lo publica el organismo, pero es percentil climatológico: dice «esto es raro acá», no «esto rompe cosas acá». Seis de las ocho regiones de lluvia del SMN. No se puede comparar con un umbral calibrado contra impacto como si fueran la misma escala.",
+    oficial: true,
+    clases: "border-sky-300 bg-sky-50 text-sky-900",
+  },
+  umbral_oficial_operativo: {
+    sello: "umbral oficial · operativo",
+    glosa:
+      "El corte lo publica el organismo y lo usa para declarar una emergencia suya, sin publicar de dónde lo sacó. Es oficial y accionable, pero no está validado contra impacto vial: el nivel de evacuación del INA es el de la población ribereña, no el de la calzada.",
+    oficial: true,
+    clases: "border-sky-300 bg-sky-50 text-sky-900",
+  },
+  umbral_oficial_sin_base_declarada: {
+    sello: "umbral oficial · sin base declarada",
+    glosa:
+      "El corte lo publica el organismo y el organismo no dice de dónde salió. Se informa así en vez de suponerlo: inventar la procedencia sería peor que no tenerla. Viento y nieve del SMN, y el color de un alerta ya emitido.",
+    oficial: true,
+    clases: "border-sky-300 bg-sky-50 text-sky-900",
+  },
+  afirmacion_de_autoridad: {
+    sello: "afirmado por la autoridad",
+    glosa:
+      "No hay umbral ni peso: una fuente con potestad sobre la calzada afirma el hecho. El 1,00 del cierre confirmado no es una inferencia calibrada, es una definición.",
+    oficial: true,
+    clases: "border-emerald-300 bg-emerald-50 text-emerald-900",
+  },
+  juicio_propio_sin_calibrar: {
+    sello: "criterio propio · sin calibrar",
+    glosa:
+      "Ningún organismo puso ningún corte en esta cadena: el número es nuestro de punta a punta, elegido por criterio operativo y nunca ajustado contra verdad de campo.",
+    oficial: false,
+    clases: "border-amber-300 bg-amber-50 text-amber-900",
+  },
+  no_declarada: {
+    sello: "origen sin declarar",
+    glosa:
+      "Esta señal no declaró de qué está hecha. No significa «calibrada» ni «propia»: significa que nadie lo dijo. Es el valor por defecto a propósito, para que olvidarse sea visible.",
+    oficial: false,
+    clases: "border-red-300 bg-red-50 text-red-900",
+  },
+};
+
+const CALIBRACION_POR_DEFECTO: Calibracion = "no_declarada";
+
+export function esCalibracion(v: unknown): v is Calibracion {
+  return typeof v === "string" && (CALIBRACIONES as readonly string[]).includes(v);
+}
+
+export function fichaCalibracion(clase: string) {
+  return FICHAS[esCalibracion(clase) ? clase : CALIBRACION_POR_DEFECTO];
+}
+
+export type ProcedenciaGrupo = {
+  /** La del aporte que sostiene el número de este fenómeno. */
+  dominante: Calibracion;
+  /** Todas las presentes: dentro de un fenómeno pueden convivir clases distintas. */
+  clases: Calibracion[];
+  organismos: string[];
+};
+
+/** Lee la procedencia de un grupo del jsonb, sin confiar en su forma. */
+export function leerProcedencia(crudo: unknown): ProcedenciaGrupo {
+  const o =
+    typeof crudo === "object" && crudo !== null
+      ? (crudo as Record<string, unknown>)
+      : {};
+  const clases = Array.isArray(o.clases)
+    ? o.clases.filter(esCalibracion)
+    : [];
+  return {
+    // Sin dato NO se asume calibrada: se asume que nadie lo dijo.
+    dominante: esCalibracion(o.dominante) ? o.dominante : CALIBRACION_POR_DEFECTO,
+    clases: clases.length > 0 ? clases : [CALIBRACION_POR_DEFECTO],
+    organismos: Array.isArray(o.organismos)
+      ? o.organismos.filter((x): x is string => typeof x === "string")
+      : [],
+  };
+}
+
+export const COMPOSICIONES = [
+  "con_senal_sin_declarar",
+  "solo_origen_oficial",
+  "mixta",
+  "solo_juicio_propio",
+] as const;
+
+export type Composicion = (typeof COMPOSICIONES)[number];
+
+const FICHAS_COMPOSICION: Record<Composicion, { titulo: string; glosa: string }> = {
+  con_senal_sin_declarar: {
+    titulo: "Alguna señal no declara su origen",
+    glosa:
+      "Una amenaza con un hueco no se puede describir por lo que sí declaró, así que la composición se degrada entera. Debería ser imposible: si aparece, hay una señal nueva sin procedencia.",
+  },
+  solo_origen_oficial: {
+    titulo: "Se apoya sólo en cortes de organismos",
+    glosa:
+      "Todos los umbrales que decidieron los niveles los publicó un organismo (SMN, INA, SNMF) o el hecho lo afirma una autoridad vial. Aun así, la traducción de esos niveles a probabilidad es nuestra y no está calibrada.",
+  },
+  mixta: {
+    titulo: "Mezcla umbrales oficiales con criterio propio",
+    glosa:
+      "Convive al menos un corte de organismo con al menos una señal que es nuestra de punta a punta. El número final no se puede atribuir a ninguno de los dos por separado.",
+  },
+  solo_juicio_propio: {
+    titulo: "Es criterio propio, sin calibrar",
+    glosa:
+      "Ningún organismo puso ningún corte detrás de este número: sale enteramente de pesos elegidos por criterio operativo y nunca ajustados contra verdad de campo.",
+  },
+};
+
+/**
+ * De qué está hecha la amenaza entera, derivada de sus grupos.
+ *
+ * Se calcula acá y no se lee de una columna a propósito: el desglose ya viaja
+ * en `amenazas.senales` y así la pantalla no depende de que la consulta
+ * agregue una columna más. La regla es la misma que la del motor —lo sin
+ * declarar gana, y alcanza un peso propio para que deje de ser sólo oficial—,
+ * que es la lectura conservadora.
+ */
+export function composicionDeGrupos(
+  desglose: Record<string, GrupoSenal>,
+): { composicion: Composicion; clases: Calibracion[] } {
+  const clases = [
+    ...new Set(Object.values(desglose).flatMap((g) => g.procedencia.clases)),
+  ].sort();
+  if (clases.length === 0) {
+    return { composicion: "con_senal_sin_declarar", clases: [] };
+  }
+  const sinDeclarar = clases.includes("no_declarada");
+  const oficiales = clases.filter((c) => FICHAS[c].oficial);
+  const propias = clases.filter((c) => c === "juicio_propio_sin_calibrar");
+  const composicion: Composicion = sinDeclarar
+    ? "con_senal_sin_declarar"
+    : oficiales.length > 0 && propias.length === 0
+      ? "solo_origen_oficial"
+      : propias.length > 0 && oficiales.length === 0
+        ? "solo_juicio_propio"
+        : "mixta";
+  return { composicion, clases };
+}
+
+export function fichaComposicion(c: Composicion) {
+  return FICHAS_COMPOSICION[c];
+}
+
+/**
+ * El segundo eje, dicho una sola vez. Va al pie y no en cada sello porque es
+ * igual para todas: repetirlo en cada fenómeno lo volvería ruido y dejaría de
+ * leerse justo donde importa.
+ */
+export function notaPeso() {
+  return "Ninguna señal está calibrada de punta a punta: el umbral decide el nivel, pero la traducción de ese nivel a «probabilidad de que el tramo no sea transitable» la elegimos nosotros y no está ajustada contra verdad de campo.";
+}
+
 /** Un grupo del jsonb `amenazas.senales`, ya indexado por fenómeno. */
 export type GrupoSenal = {
   clave: string;
@@ -101,6 +317,8 @@ export type GrupoSenal = {
   motivo: string | null;
   nivel: string | null;
   veces: number | null;
+  /** De qué está hecho este fenómeno (ver el bloque de PROCEDENCIA más abajo). */
+  procedencia: ProcedenciaGrupo;
 };
 
 /** Lee `amenazas.senales` sin confiar en su forma: es jsonb libre. */
@@ -128,6 +346,7 @@ export function leerDesglose(crudo: unknown): Record<string, GrupoSenal> {
       motivo: typeof o.motivo === "string" ? o.motivo : null,
       nivel: typeof o.nivel === "string" ? o.nivel : null,
       veces: typeof o.veces === "number" ? o.veces : null,
+      procedencia: leerProcedencia(o.procedencia),
     };
   }
   return salida;
@@ -198,7 +417,25 @@ export type GrupoAmenaza = {
   /** El inicio de racha más antiguo del grupo: "desde cuándo pasa esto". */
   estado_desde: Date;
   provincias: string[];
+  // -------------------------------------------------------------------
+  // RIESGO. `null` = ningún tramo del grupo tiene dato de tránsito.
+  // -------------------------------------------------------------------
+  // Se toma el MÁXIMO del grupo y no el promedio: el grupo es "un problema"
+  // (RN9 km 100–260) y lo que lo prioriza es su tramo más expuesto, no la media
+  // con los tramos rurales del medio. Promediar escondería justamente el punto
+  // por el que hay que empezar.
+  riesgo_max: number | null;
+  exposicion_max: number | null;
+  tmda_max: number | null;
+  /** Cuántos tramos del grupo NO tienen dato de tránsito. Se muestra. */
+  tramos_sin_exposicion: number;
 };
+
+/** El máximo de una lista que puede tener nulos, sin convertirlos en 0. */
+function maximoConNulos(valores: Array<number | null>): number | null {
+  const numeros = valores.filter((v): v is number => v !== null && v !== undefined);
+  return numeros.length > 0 ? Math.max(...numeros) : null;
+}
 
 /** Tolerancia al comparar kilómetros (los tramos vienen de `numeric`). */
 const EPSILON_KM = 0.001;
@@ -232,6 +469,10 @@ export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
       if (new Date(f.estado_desde) < new Date(ultimo.estado_desde)) {
         ultimo.estado_desde = f.estado_desde;
       }
+      ultimo.riesgo_max = maximoConNulos([ultimo.riesgo_max, f.riesgo]);
+      ultimo.exposicion_max = maximoConNulos([ultimo.exposicion_max, f.exposicion]);
+      ultimo.tmda_max = maximoConNulos([ultimo.tmda_max, f.tmda]);
+      if (f.exposicion === null) ultimo.tramos_sin_exposicion += 1;
       continue;
     }
 
@@ -248,6 +489,10 @@ export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
       senales: [...f.senales],
       estado_desde: f.estado_desde,
       provincias: f.provincia ? [f.provincia] : [],
+      riesgo_max: f.riesgo,
+      exposicion_max: f.exposicion,
+      tmda_max: f.tmda,
+      tramos_sin_exposicion: f.exposicion === null ? 1 : 0,
     });
   }
 
@@ -266,6 +511,87 @@ export function ordenarPorGravedad(a: GrupoAmenaza, b: GrupoAmenaza) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// ORDEN POR RIESGO — y por qué NO se mezcla con el orden por probabilidad
+// ---------------------------------------------------------------------------
+//
+// `Riesgo = Amenaza × Exposición × Vulnerabilidad` (doctrina OMM, WMO-No. 1150).
+// El motor calculaba sólo la amenaza, así que 26 tramos cerrados con
+// probabilidad 1,00 eran 26 problemas indistinguibles.
+//
+// La regla de la pantalla, y no admite atajos:
+//
+//   * el ESTADO (Informativo/Atención/Alerta/Crítico) sigue saliendo SOLO de la
+//     probabilidad, que es la única magnitud verificable contra la realidad;
+//   * el ORDEN sale del riesgo;
+//   * un tramo SIN dato de tránsito no tiene riesgo, y eso NO es riesgo cero.
+//
+// Ese último punto es el que obliga a partir la lista en dos en vez de ordenar
+// todo junto con un `?? 0`. Con `?? 0`, los 16.946 tramos sin TMDA —toda la red
+// provincial— se hundirían al fondo con una prioridad que nadie midió. Y con
+// `?? Infinity` pasaría lo contrario. La única salida honesta es no mezclar los
+// dos criterios en la misma columna: dos bloques, cada uno con SU criterio
+// escrito arriba.
+
+export function tieneRiesgo(g: GrupoAmenaza) {
+  return g.riesgo_max !== null;
+}
+
+/** Mayor riesgo primero. Sólo se aplica a grupos que TIENEN riesgo. */
+export function ordenarPorRiesgo(a: GrupoAmenaza, b: GrupoAmenaza) {
+  return (
+    (b.riesgo_max ?? 0) - (a.riesgo_max ?? 0) ||
+    b.probabilidad_max - a.probabilidad_max ||
+    a.ruta.localeCompare(b.ruta) ||
+    a.km_desde - b.km_desde
+  );
+}
+
+export type ListaPriorizada = {
+  /** Con dato de tránsito: ordenados por riesgo. */
+  priorizados: GrupoAmenaza[];
+  /** Sin dato de tránsito: ordenados por probabilidad, y se dice que lo están. */
+  sin_exposicion: GrupoAmenaza[];
+};
+
+/**
+ * Parte los grupos en los dos bloques y ordena cada uno con SU criterio.
+ *
+ * No es una decisión estética. Ordenar todo junto exigiría inventar un riesgo
+ * para los tramos sin TMDA, y cualquier número que se invente ahí es una
+ * afirmación sobre 16.946 tramos de los que no sabemos cuánto transita.
+ */
+export function priorizar(grupos: GrupoAmenaza[]): ListaPriorizada {
+  return {
+    priorizados: grupos.filter(tieneRiesgo).sort(ordenarPorRiesgo),
+    sin_exposicion: grupos.filter((g) => !tieneRiesgo(g)).sort(ordenarPorGravedad),
+  };
+}
+
+/**
+ * El riesgo como texto. Escala propia y deliberadamente DISTINTA de la de la
+ * probabilidad: no se formatea como porcentaje porque no es una probabilidad.
+ * Un 0,93 de riesgo no significa "93 % de chances" de nada.
+ */
+export function formatearRiesgo(valor: number | null | undefined) {
+  if (valor === null || valor === undefined) return "—";
+  return valor.toLocaleString("es-AR", {
+    minimumFractionDigits: 3,
+    maximumFractionDigits: 3,
+  });
+}
+
+/** Percentil de tránsito, en palabras y en número. */
+export function formatearExposicion(valor: number | null | undefined) {
+  if (valor === null || valor === undefined) return "sin dato de tránsito";
+  return `percentil ${Math.round(valor * 100)}`;
+}
+
+export function formatearTmda(valor: number | null | undefined) {
+  if (valor === null || valor === undefined) return "—";
+  return `${valor.toLocaleString("es-AR")} veh/día`;
+}
+
 /**
  * Resumen por ruta, para la sección INFO. Ahí no interesa el tramo puntual sino
  * "en qué rutas hay ruido de fondo y cuánto", así que se agrupa por ruta entera
@@ -281,6 +607,8 @@ export type ResumenRuta = {
   amenaza_id: number;
   km_desde: number;
   km_hasta: number;
+  /** `null` = ninguno de los tramos de la ruta tiene dato de tránsito. */
+  riesgo_max: number | null;
 };
 
 export function resumirPorRuta(filas: FilaAmenaza[]): ResumenRuta[] {
@@ -297,9 +625,11 @@ export function resumirPorRuta(filas: FilaAmenaza[]): ResumenRuta[] {
         amenaza_id: f.id,
         km_desde: f.km_desde,
         km_hasta: f.km_hasta,
+        riesgo_max: f.riesgo,
       });
       continue;
     }
+    actual.riesgo_max = maximoConNulos([actual.riesgo_max, f.riesgo]);
     actual.tramos += 1;
     actual.km_desde = Math.min(actual.km_desde, f.km_desde);
     actual.km_hasta = Math.max(actual.km_hasta, f.km_hasta);

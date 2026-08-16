@@ -626,6 +626,13 @@ export function etiquetaSenal(senal: string) {
     clima_visibilidad: "Visibilidad observada",
     clima_nieve: "Nieve pronosticada",
     tasa_base: "Frecuencia histórica del tramo",
+    indice_fuego: "Peligro de incendio pronosticado",
+    foco_calor: "Foco de calor visto por satélite",
+    // `fuego` es una clave de FENÓMENO, no de señal. Entra acá porque
+    // `etiquetaGrupo()` (lib/amenazas.ts) cae a `etiquetaSenal()` cuando el
+    // fenómeno no está en su tabla, y sin esto el desglose mostraría un
+    // "fuego" pelado sin explicación.
+    fuego: "Fuego",
   };
   if (fijas[senal]) return fijas[senal];
   if (senal.startsWith("evento_")) {
@@ -658,6 +665,12 @@ export function glosaSenal(senal: string) {
     clima_nieve: "Nieve acumulada pronosticada sobre el punto de clima más cercano al tramo.",
     tasa_base:
       "Frecuencia histórica de eventos sobre el tramo. Con la historia que hay hoy devuelve cero para casi todo, y esa es la respuesta honesta.",
+    indice_fuego:
+      "Índice de peligro de incendio (FWI) que el Servicio Nacional de Manejo del Fuego publica para hoy y los tres días siguientes. La clase 1 a 5 y los cortes de clase son del organismo y son distintos en cada estación: acá no se reclasifica nada. Lo que NO afirma: que la ruta se vaya a cortar. Dice que las condiciones son propicias para que el fuego arranque y se propague, que es varios pasos antes de que el humo cruce la traza.",
+    foco_calor:
+      "Un píxel de 375 m que un satélite VIIRS vio caliente cerca de la traza. No es un incendio reportado por nadie: es una medición. Pesa poco mientras ninguna estación de superficie declare humo o polvo en suspensión, y se atenúa cuando la firma es la de una antorcha de gas (potencia radiativa baja y detección nocturna) — aproximación declarada, no una máscara de instalaciones petroleras.",
+    fuego:
+      "Todo lo que habla de fuego sobre este tramo, junto: el índice de peligro del SNMF, los focos de calor del satélite y los incendios que el sistema federal de manejo del fuego reportó. Se toma la lectura más alta, no la suma: un píxel caliente y un incendio cargado en el formulario sobre el mismo lugar son el mismo fuego visto dos veces. Lo que la segunda mirada aporta es corroboración, no un segundo fuego. Y ninguna de las tres afirma que la ruta se corte: lo que corta no es el fuego sino el humo.",
   };
   if (fijas[senal]) return fijas[senal];
   if (senal.startsWith("evento_")) {

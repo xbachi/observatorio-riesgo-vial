@@ -543,6 +543,84 @@ export async function listarObservacionesDeEventos(
   `;
 }
 
+// --------------------------------------------- Revisiones de un evento
+
+/**
+ * Historial de un evento (`event_revisiones`, migración 053): qué afirmaba el
+ * sistema sobre él en cada momento.
+ *
+ * `events` se actualiza en su lugar, así que la ficha del evento sólo muestra
+ * el AHORA. Esto muestra el antes: si entró como corte parcial y tres horas
+ * después pasó a total, acá se ve el salto y a qué hora. La pantalla de
+ * amenazas ya mostraba su historial; los eventos no tenían el equivalente.
+ *
+ * `motivo` importa leerlo: `backfill` es una reconstrucción de la migración
+ * (los valores de hoy proyectados hacia atrás, no un estado observado) y
+ * `reproceso` es un cambio nuestro de lectura sobre el mismo documento, no un
+ * cambio del mundo.
+ */
+export type FilaRevision = {
+  id: number;
+  conocido_desde: Date;
+  conocido_hasta: Date | null;
+  motivo: string;
+  campos_cambiados: string[];
+  ingestion_run_id: number | null;
+  tipo: string;
+  severidad: string | null;
+  estado: string;
+  naturaleza_ventana: string;
+  ruta: string | null;
+  km_desde: number | null;
+  km_hasta: number | null;
+  confianza: number;
+  probabilidad_ocurrencia: number | null;
+  cantidad_fuentes: number;
+  contradicho: boolean;
+  vigencia_desde: Date | null;
+  vigencia_hasta: Date | null;
+  ocurrido_desde: Date | null;
+  ocurrido_hasta: Date | null;
+  publicado_en: Date | null;
+  ultima_actualizacion: Date;
+};
+
+export async function listarRevisionesDeEvento(
+  eventoId: number,
+  limite = 50,
+): Promise<FilaRevision[]> {
+  return sql<FilaRevision[]>`
+    SELECT
+      r.id::int                        AS id,
+      r.conocido_desde,
+      r.conocido_hasta,
+      r.motivo::text                   AS motivo,
+      r.campos_cambiados,
+      r.ingestion_run_id::int          AS ingestion_run_id,
+      r.tipo::text                     AS tipo,
+      r.severidad::text                AS severidad,
+      r.estado::text                   AS estado,
+      r.naturaleza_ventana::text       AS naturaleza_ventana,
+      r.ruta,
+      r.km_desde::float8               AS km_desde,
+      r.km_hasta::float8               AS km_hasta,
+      r.confianza::float8              AS confianza,
+      r.probabilidad_ocurrencia::float8 AS probabilidad_ocurrencia,
+      r.cantidad_fuentes,
+      r.contradicho,
+      r.vigencia_desde,
+      r.vigencia_hasta,
+      r.ocurrido_desde,
+      r.ocurrido_hasta,
+      r.publicado_en,
+      r.ultima_actualizacion
+    FROM event_revisiones r
+    WHERE r.event_id = ${eventoId}
+    ORDER BY r.conocido_desde DESC
+    LIMIT ${limite}
+  `;
+}
+
 // ------------------------------------------------------ Documento crudo
 
 export type DocumentoCrudo = {
@@ -1165,6 +1243,20 @@ export type FilaAmenaza = {
   /** Inicio de la racha actual en este estado (ver nota en la consulta). */
   estado_desde: Date;
   version_reglas: string;
+  // ---------------------------------------------------------------------
+  // RIESGO = probabilidad × exposición × vulnerabilidad (doctrina OMM).
+  // ---------------------------------------------------------------------
+  // Tres campos SEPARADOS de `probabilidad` y de `estado`, y así tienen que
+  // seguir. `probabilidad` significa P(tramo no transitable) y es lo único
+  // verificable contra la realidad; el riesgo es un índice de PRIORIDAD.
+  // `null` en `exposicion` significa "no sabemos cuánto transita por acá", que
+  // NO es cero: el tramo se ordena por probabilidad y la pantalla lo dice.
+  exposicion: number | null;
+  vulnerabilidad: number | null;
+  riesgo: number | null;
+  /** TMDA (veh/día) de la sección que contiene al tramo, si hay estación. */
+  tmda: number | null;
+  tmda_anio: number | null;
 };
 
 /**
@@ -1208,6 +1300,28 @@ const NOMBRES_SENALES = sql`
 `;
 
 /**
+ * Las tres columnas de la doctrina OMM, siempre juntas y siempre después de la
+ * probabilidad.
+ *
+ * No es una preferencia de orden: `probabilidad` significa P(tramo no
+ * transitable) y es lo único verificable contra la realidad; `riesgo` es un
+ * índice de PRIORIDAD que además mezcla cuánto transita por ahí. Van separadas
+ * en el tipo, separadas en la consulta y separadas en la pantalla, para que
+ * nadie las lea como la misma cosa.
+ *
+ * `riesgo` es `null` exactamente cuando `exposicion` es `null` (lo garantiza un
+ * CHECK en la migración 056): sin dato de tránsito no hay prioridad que
+ * calcular, y eso NO es prioridad cero.
+ */
+const RIESGO = sql`
+  v.exposicion::float8     AS exposicion,
+  v.vulnerabilidad::float8 AS vulnerabilidad,
+  v.riesgo::float8         AS riesgo,
+  r.tmda::int              AS tmda,
+  r.tmda_anio::int         AS tmda_anio
+`;
+
+/**
  * Estado actual de todos los tramos con al menos una señal, para una ventana.
  *
  * Se trae la ventana entera (≈3.500 filas) y se agrupa en el servidor: son
@@ -1236,11 +1350,39 @@ export async function listarAmenazas(ventana: number): Promise<FilaAmenaza[]> {
       v.hasta,
       v.calculado_en,
       ${ESTADO_DESDE}           AS estado_desde,
-      v.version_reglas
+      v.version_reglas,
+      ${RIESGO}
     FROM vig v
     JOIN red_vial r ON r.id = v.tramo_id
     ORDER BY r.ruta, r.km_desde
   `;
+}
+
+export type CoberturaExposicion = {
+  tramos: number;
+  con_tmda: number;
+  km_oficial: number;
+  anio: number | null;
+};
+
+/**
+ * Cuánto de la red tiene dato de tránsito. Se consulta y no se escribe a mano
+ * en el texto de la pantalla a propósito: un cartel que dice «cubre el 16,7 %»
+ * mientras la base cubre otra cosa es peor que no decir nada, porque el lector
+ * no tiene forma de saber cuál de los dos está viejo.
+ *
+ * `km_oficial` viaja porque es el TECHO estructural: el aforo se mapea por
+ * progresiva y la red provincial no tiene progresiva oficial (migración 024).
+ */
+export async function coberturaExposicion(): Promise<CoberturaExposicion> {
+  const filas = await sql<CoberturaExposicion[]>`
+    SELECT count(*)::int                            AS tramos,
+           count(tmda)::int                         AS con_tmda,
+           count(*) FILTER (WHERE km_oficial)::int  AS km_oficial,
+           max(tmda_anio)::int                      AS anio
+      FROM red_vial
+  `;
+  return filas[0] ?? { tramos: 0, con_tmda: 0, km_oficial: 0, anio: null };
 }
 
 export type MetaAmenazas = {
@@ -1291,6 +1433,8 @@ export async function metaAmenazas(ventana: number): Promise<MetaAmenazas> {
 export type AmenazaDetalle = FilaAmenaza & {
   /** El jsonb completo: `{senal: {aporte, veces, detalles: [...]}}`. */
   senales_detalle: Record<string, unknown>;
+  /** `{base, factor, tope, motivos: [...], exposicion, exposicion_desconocida}`. */
+  riesgo_detalle: Record<string, unknown>;
 };
 
 export async function obtenerAmenaza(
@@ -1312,11 +1456,13 @@ export async function obtenerAmenaza(
       v.forzada_por_cierre,
       ${NOMBRES_SENALES}     AS senales,
       v.senales              AS senales_detalle,
+      v.riesgo_detalle,
       v.desde,
       v.hasta,
       v.calculado_en,
       ${ESTADO_DESDE}        AS estado_desde,
-      v.version_reglas
+      v.version_reglas,
+      ${RIESGO}
     FROM vig v
     JOIN red_vial r ON r.id = v.tramo_id
   `;
@@ -1348,7 +1494,8 @@ export async function amenazasDelTramo(
       v.hasta,
       v.calculado_en,
       ${ESTADO_DESDE}        AS estado_desde,
-      v.version_reglas
+      v.version_reglas,
+      ${RIESGO}
     FROM vig v
     JOIN red_vial r ON r.id = v.tramo_id
     ORDER BY v.ventana_horas
@@ -1852,5 +1999,271 @@ export async function firmarConsecuenciaEnDb(
         verificado_en  = now(),
         nota           = COALESCE(${nota}, nota)
     WHERE hecho_id = ${hechoId}
+  `;
+}
+
+// ---------------------------------------------------------------- Alertas
+//
+// La pieza que cierra el círculo: el aviso se responde ACÁ MISMO, y esa
+// respuesta escribe la fila de `impactos` con `origen = 'manual'` que hoy es el
+// único número del sistema que está en cero. Ver `db/migrations/060_alertas.sql`
+// e `ingest/core/alertas.py`.
+//
+// Si esto fuera una cola de revisión aparte no la llenaría nadie; que sea la
+// respuesta a un aviso que llegó es toda la apuesta.
+
+export type SenalDeAlerta = {
+  senal: string | null;
+  fenomeno: string | null;
+  rol: string | null;
+  aporte: number | null;
+  antiguedad_horas: number | null;
+  resumen: string | null;
+  event_id: number | null;
+};
+
+export type FilaAlerta = {
+  id: number;
+  emitida_en: Date;
+  calculado_en: Date;
+  ventana_horas: number;
+  estado: string;
+  estado_previo: string | null;
+  motivo: string;
+  ruta: string;
+  km_desde: number;
+  km_hasta: number;
+  provincias: string[];
+  fenomenos: string[];
+  roles: string[];
+  corroborada: boolean;
+  forzada_por_cierre: boolean;
+  tramos: number;
+  tramo_id: number;
+  probabilidad_max: number;
+  riesgo_max: number | null;
+  desde: Date;
+  hasta: Date;
+  entrega: string;
+  /** Lo que se le MOSTRÓ al operador, congelado en el momento de emitir. */
+  senales: SenalDeAlerta[];
+  respondida: boolean;
+  con_verdad_de_campo: boolean;
+  decision: string | null;
+  que_paso: string | null;
+  impacto_id: number | null;
+  respondido_por: string | null;
+  respondida_en: Date | null;
+  respuesta_nota: string | null;
+};
+
+/**
+ * Últimas alertas con su respuesta.
+ *
+ * `senales` sale del jsonb CONGELADO (`alertas.cuerpo`) y no de recalcular la
+ * evidencia viva: la pantalla tiene que mostrar lo mismo que se mostró cuando
+ * se emitió, o la respuesta del operador deja de ser interpretable.
+ */
+export async function listarAlertas(
+  limite = 25,
+  soloPendientes = false,
+): Promise<FilaAlerta[]> {
+  return sql<FilaAlerta[]>`
+    SELECT
+      a.id::int                   AS id,
+      a.emitida_en,
+      a.calculado_en,
+      a.ventana_horas,
+      a.estado::text              AS estado,
+      a.estado_previo::text       AS estado_previo,
+      a.motivo::text              AS motivo,
+      a.ruta,
+      a.km_desde::float8          AS km_desde,
+      a.km_hasta::float8          AS km_hasta,
+      a.provincias,
+      a.fenomenos,
+      a.roles,
+      a.corroborada,
+      a.forzada_por_cierre,
+      a.tramos,
+      a.tramo_id::int             AS tramo_id,
+      a.probabilidad_max::float8  AS probabilidad_max,
+      a.riesgo_max::float8        AS riesgo_max,
+      a.desde,
+      a.hasta,
+      a.entrega::text             AS entrega,
+      COALESCE(a.cuerpo -> 'senales', '[]'::jsonb) AS senales,
+      a.respondida,
+      a.con_verdad_de_campo,
+      a.decision::text            AS decision,
+      a.que_paso::text            AS que_paso,
+      a.impacto_id::int           AS impacto_id,
+      a.respondido_por,
+      a.respondida_en,
+      a.respuesta_nota
+    FROM alertas_con_respuesta a
+    WHERE ${soloPendientes ? sql`NOT a.respondida` : sql`true`}
+    ORDER BY a.emitida_en DESC, a.id DESC
+    LIMIT ${limite}
+  `;
+}
+
+export type RendimientoAlertas = {
+  emitidas: number;
+  respondidas: number;
+  con_verdad_de_campo: number;
+  impactos_manuales: number;
+  entregadas: number;
+  fallidas: number;
+  sin_canal: number;
+  primera: Date | null;
+  ultima: Date | null;
+};
+
+/**
+ * Si esta pieza sirve o no. La columna que importa NO es `emitidas`: es
+ * `impactos_manuales`, o sea las filas de verdad de campo que existen sólo
+ * porque alguien contestó un aviso.
+ */
+export async function rendimientoAlertas(): Promise<RendimientoAlertas> {
+  const [fila] = await sql<RendimientoAlertas[]>`
+    SELECT emitidas::int, respondidas::int, con_verdad_de_campo::int,
+           impactos_manuales::int, entregadas::int, fallidas::int,
+           sin_canal::int, primera, ultima
+      FROM alertas_rendimiento
+  `;
+  return (
+    fila ?? {
+      emitidas: 0,
+      respondidas: 0,
+      con_verdad_de_campo: 0,
+      impactos_manuales: 0,
+      entregadas: 0,
+      fallidas: 0,
+      sin_canal: 0,
+      primera: null,
+      ultima: null,
+    }
+  );
+}
+
+/**
+ * Guarda la respuesta del operador y, si dice QUÉ PASÓ, escribe la verdad de
+ * campo en `impactos` con `origen = 'manual'`.
+ *
+ * Réplica exacta de `ingest/core/alertas.responder` (misma escritura, mismo
+ * `detalle`), igual que `firmarConsecuenciaEnDb` replica `firmar_impactos_de_hecho`:
+ * el dashboard no puede llamar a Python y no hay API intermedia (CLAUDE.md).
+ * Si una de las dos cambia, la otra tiene que cambiar con ella.
+ *
+ * Dos cosas que NO se pueden tocar sin romper la calibración:
+ *   * `hecho_id` queda en NULL: la verdad de campo NO se materializa como
+ *     efecto colateral de la consolidación de eventos. Es un dato independiente
+ *     y tiene que quedar distinguible de nuestra derivación automática.
+ *   * se escribe UNA fila, sobre el tramo líder, aunque la alerta agrupe 20
+ *     tramos: una persona que contesta hizo UNA observación, no veinte.
+ */
+export async function responderAlertaEnDb(
+  alertaId: number,
+  decision: string,
+  quePaso: string | null,
+  nota: string | null,
+  respondidoPor = "dashboard",
+) {
+  const [alerta] = await sql<
+    {
+      id: number;
+      tramo_id: number;
+      ruta: string;
+      km_desde: number;
+      km_hasta: number;
+      fenomenos: string[];
+      desde: Date;
+      hasta: Date;
+      estado: string;
+      ventana_horas: number;
+      tramos: number;
+    }[]
+  >`
+    SELECT id::int, tramo_id::int, ruta, km_desde::float8 AS km_desde,
+           km_hasta::float8 AS km_hasta, fenomenos, desde, hasta,
+           estado::text AS estado, ventana_horas, tramos
+      FROM alertas WHERE id = ${alertaId}
+  `;
+  if (!alerta) throw new Error(`No existe la alerta ${alertaId}`);
+
+  let impactoId: number | null = null;
+  if (quePaso) {
+    // `alertas.fenomenos` MEZCLA fenómenos con nombres de señal: las señales
+    // que no describen ningún fenómeno (`cierre_confirmado`, `tasa_base`) entran
+    // ahí para poder etiquetar el aviso. Eso está bien para el mensaje y mal
+    // para `impactos.fenomeno`, que es una dimensión del catálogo de
+    // calibración. Se filtra contra los fenómenos reales del motor y lo que no
+    // lo sea entra como `reporte_vial`, que es lo que es.
+    // Espejo de FENOMENOS_DEL_MOTOR / FENOMENO_A_IMPACTO en ingest/core/alertas.py.
+    const DEL_MOTOR = [
+      "lluvia",
+      "viento",
+      "nieve",
+      "visibilidad",
+      "crecida",
+      "fuego",
+      "bloqueo",
+      "conflicto",
+    ];
+    const reales = [...(alerta.fenomenos ?? [])]
+      .filter((f) => DEL_MOTOR.includes(f))
+      .sort();
+    const crudo = reales[0] ?? null;
+    // El motor llama `viento` a lo que en el catálogo se mide como `rafaga`.
+    const fenomeno =
+      crudo === null ? "reporte_vial" : crudo === "viento" ? "rafaga" : crudo;
+    const detalle = {
+      origen_dato: "respuesta_a_alerta",
+      alerta_id: alerta.id,
+      estado_alertado: alerta.estado,
+      ventana_horas: alerta.ventana_horas,
+      ruta: alerta.ruta,
+      km_desde: alerta.km_desde,
+      km_hasta: alerta.km_hasta,
+      tramos_del_grupo: alerta.tramos,
+      fenomenos: alerta.fenomenos ?? [],
+      testimonios: 1,
+    };
+    // La ventana es [desde, min(now, hasta)]: el operador sólo puede atestiguar
+    // sobre lo que YA pasó. Afirmar sobre el resto sería inventar.
+    const [impacto] = await sql<{ id: number }[]>`
+      INSERT INTO impactos (tramo_id, hecho_id, fenomeno, desde, hasta,
+                            consecuencia, origen, verificado_por, verificado_en,
+                            nota, detalle)
+      VALUES (${alerta.tramo_id}, NULL, ${fenomeno}, ${alerta.desde},
+              GREATEST(${alerta.desde}, LEAST(${alerta.hasta}, now())),
+              ${quePaso}::consecuencia_impacto, 'manual', ${respondidoPor}, now(),
+              ${nota}, ${JSON.stringify(detalle)}::jsonb)
+      ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL
+      DO UPDATE SET consecuencia   = excluded.consecuencia,
+                    origen         = 'manual',
+                    verificado_por = excluded.verificado_por,
+                    verificado_en  = excluded.verificado_en,
+                    hasta          = excluded.hasta,
+                    nota           = COALESCE(excluded.nota, impactos.nota),
+                    detalle        = impactos.detalle || excluded.detalle
+      RETURNING id::int
+    `;
+    impactoId = impacto?.id ?? null;
+  }
+
+  await sql`
+    INSERT INTO alerta_respuestas (alerta_id, respondida_en, respondido_por,
+                                   decision, que_paso, impacto_id, nota)
+    VALUES (${alertaId}, now(), ${respondidoPor}, ${decision}::decision_operador,
+            ${quePaso}::consecuencia_impacto, ${impactoId}, ${nota})
+    ON CONFLICT (alerta_id) DO UPDATE SET
+      respondida_en  = excluded.respondida_en,
+      respondido_por = excluded.respondido_por,
+      decision       = excluded.decision,
+      que_paso       = COALESCE(excluded.que_paso, alerta_respuestas.que_paso),
+      impacto_id     = COALESCE(excluded.impacto_id, alerta_respuestas.impacto_id),
+      nota           = COALESCE(excluded.nota, alerta_respuestas.nota)
   `;
 }

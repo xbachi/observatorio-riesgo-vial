@@ -1,12 +1,19 @@
 import Link from "next/link";
-import type { MetaAmenazas } from "@/lib/consultas";
+import type { CoberturaExposicion, MetaAmenazas } from "@/lib/consultas";
 import type { ConteoAmenazas, GrupoSenal } from "@/lib/amenazas";
 import {
+  composicionDeGrupos,
   esGrupoHidrico,
   etiquetaGrupo,
+  fichaCalibracion,
+  fichaComposicion,
+  formatearExposicion,
+  formatearRiesgo,
+  formatearTmda,
   fraseCorroboracion,
   frasePlural,
   glosaGrupo,
+  notaPeso,
 } from "@/lib/amenazas";
 import {
   ADVERTENCIA_HIDRICA,
@@ -199,6 +206,177 @@ export function Probabilidad({
   );
 }
 
+// ---------------------------------------------------------------------------
+// RIESGO — columna propia, nunca la misma que la probabilidad
+// ---------------------------------------------------------------------------
+
+/**
+ * `Riesgo = Amenaza × Exposición × Vulnerabilidad` (doctrina OMM, WMO-No. 1150).
+ *
+ * Va en su PROPIA columna, al lado de la probabilidad y nunca en lugar de ella,
+ * y no se formatea como porcentaje: un riesgo de 0,927 no significa «92,7 % de
+ * chances» de nada. Es un índice de prioridad.
+ *
+ * Cuando no hay dato de tránsito el componente NO dibuja un cero: dice que no
+ * se sabe. Es la diferencia entre «por acá no pasa nadie» y «no sabemos cuánto
+ * pasa por acá», y confundirlas mandaría al fondo de la lista a los 16.946
+ * tramos sin aforo publicado —toda la red provincial—.
+ */
+export function Riesgo({
+  valor,
+  exposicion,
+  vulnerabilidad,
+  tmda,
+}: {
+  valor: number | null;
+  exposicion: number | null;
+  vulnerabilidad?: number | null;
+  tmda?: number | null;
+}) {
+  if (valor === null || exposicion === null) {
+    return (
+      <span
+        className="text-[11px] text-neutral-400"
+        title="No hay estación de conteo de la DNV que cubra este tramo, así que no sabemos cuánto transita por acá. NO es «no pasa nadie»: es «no lo medimos». Por eso el tramo no se ordena por riesgo sino por probabilidad."
+      >
+        sin dato de tránsito
+      </span>
+    );
+  }
+  const partes = [
+    `Riesgo = probabilidad × exposición × vulnerabilidad`,
+    `exposición ${formatearExposicion(exposicion)}${
+      tmda != null ? ` (${formatearTmda(tmda)})` : ""
+    }`,
+    vulnerabilidad != null ? `vulnerabilidad ${vulnerabilidad.toFixed(2)}` : null,
+    "Índice de PRIORIDAD, no una probabilidad. El estado sale de la probabilidad, no de acá.",
+  ].filter(Boolean);
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 tabular-nums"
+      title={partes.join(" · ")}
+    >
+      <span className="w-12 text-right text-xs font-medium text-neutral-900">
+        {formatearRiesgo(valor)}
+      </span>
+      <BarraExposicion valor={exposicion} />
+    </span>
+  );
+}
+
+/**
+ * El percentil de tránsito como barra chiquita, sin umbrales dibujados: la
+ * exposición no tiene umbrales operativos: no hay un «percentil de alerta».
+ */
+export function BarraExposicion({
+  valor,
+  ancho = 40,
+}: {
+  valor: number;
+  ancho?: number;
+}) {
+  const v = Math.max(0, Math.min(1, valor));
+  const alto = 10;
+  return (
+    <svg
+      width={ancho}
+      height={alto}
+      viewBox={`0 0 ${ancho} ${alto}`}
+      className="shrink-0"
+      role="img"
+      aria-label={`Exposición: ${formatearExposicion(v)}`}
+    >
+      <rect x={0} y={3} width={ancho} height={4} rx={2} fill="#e5e5e5" />
+      <rect
+        x={0}
+        y={3}
+        width={Math.max(v * ancho, 1)}
+        height={4}
+        rx={2}
+        fill="#525252"
+      />
+    </svg>
+  );
+}
+
+/**
+ * El cartel que explica por qué hay dos criterios de orden en la misma página.
+ * Va arriba de las listas y dice la cobertura real, porque un ranking por
+ * riesgo que sólo cubre el 16,7 % de la red no es un ranking de la red.
+ */
+export function AvisoRiesgo({
+  priorizados,
+  sinExposicion,
+  cobertura,
+}: {
+  priorizados: number;
+  sinExposicion: number;
+  cobertura: CoberturaExposicion;
+}) {
+  const total = priorizados + sinExposicion;
+  const pct =
+    cobertura.tramos > 0
+      ? (100 * cobertura.con_tmda) / cobertura.tramos
+      : 0;
+  return (
+    <div className="rounded-md border border-neutral-300 bg-neutral-50 p-3 text-[11px] leading-relaxed text-neutral-700">
+      <p className="text-xs font-medium text-neutral-900">
+        Dos preguntas distintas: qué tan probable es, y cuánto importa
+      </p>
+      <p className="mt-1">
+        El <strong>estado</strong> (Informativo/Atención/Alerta/Crítico) sale{" "}
+        <strong>sólo de la probabilidad</strong>, que es lo único que algún día
+        se va a poder verificar contra la realidad. El <strong>orden</strong>{" "}
+        sale del <strong>riesgo</strong> ={" "}
+        <em>probabilidad × exposición × vulnerabilidad</em> (doctrina OMM,
+        WMO-No. 1150): un corte confirmado sobre un tramo por el que pasan 7.800
+        camiones por día y uno sobre un tramo por el que pasan 50 tienen la
+        misma probabilidad y no son el mismo problema.
+      </p>
+      <p className="mt-1">
+        La exposición es el <strong>percentil de TMDA</strong> (tránsito medio
+        diario anual{cobertura.anio ? ` ${cobertura.anio}` : ""}) de la DNV. Hoy
+        cubre{" "}
+        <strong>
+          {formatearNumero(cobertura.con_tmda)} de los{" "}
+          {formatearNumero(cobertura.tramos)} tramos
+        </strong>{" "}
+        de la red ({formatearNumero(pct, 1)} %). El techo estructural son los{" "}
+        {formatearNumero(cobertura.km_oficial)} tramos con progresiva oficial:
+        el aforo se mapea por kilómetro y la red provincial no tiene progresiva
+        contra la cual mapearlo.
+      </p>
+      <p className="mt-1">
+        {total === 0 ? (
+          <>
+            En esta ventana no hay ningún grupo por encima de Informativo que
+            ordenar.
+          </>
+        ) : sinExposicion === 0 ? (
+          <>
+            Los <strong>{priorizados}</strong>{" "}
+            {priorizados === 1 ? "grupo" : "grupos"} de esta ventana tienen dato
+            de tránsito y van ordenados por riesgo.
+          </>
+        ) : (
+          <>
+            <strong>
+              {sinExposicion} de {total}
+            </strong>{" "}
+            {sinExposicion === 1 ? "grupo va" : "grupos van"} en una lista
+            aparte, ordenada por probabilidad:{" "}
+            <strong>
+              sin dato de tránsito no hay prioridad que calcular, y eso no es
+              prioridad cero
+            </strong>
+            .
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
 /**
  * Barra con los tres umbrales dibujados encima (SVG a mano, sin librería).
  * Sin las marcas, el largo de la barra no dice nada: con ellas se ve de un
@@ -371,6 +549,99 @@ export function Corroboracion({ grupo }: { grupo: GrupoSenal }) {
 }
 
 // ---------------------------------------------------------------------------
+// PROCEDENCIA EN PANTALLA
+// ---------------------------------------------------------------------------
+//
+// La regla de diseño acá es una sola y manda sobre todo lo demás: **el estado
+// de calibración importa, pero no puede tapar el número**. Quien mira una
+// alerta pregunta primero cuánto y dónde; de qué está hecha es la segunda
+// pregunta, y tiene que estar exactamente ahí cuando se la hace, no antes.
+//
+// Por eso: sello chico y de una línea al lado del FENÓMENO (nunca al lado de la
+// probabilidad), la explicación en el `title`, y el segundo eje —que el peso
+// siempre es nuestro y sin calibrar— una sola vez al pie en vez de repetido en
+// cada chip.
+
+/** Sello de calibración de un fenómeno. Chico, una línea, sin ícono. */
+export function SelloCalibracion({
+  clase,
+  className,
+}: {
+  clase: string;
+  className?: string;
+}) {
+  const ficha = fichaCalibracion(clase);
+  return (
+    <span
+      title={ficha.glosa}
+      className={cn(
+        "inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+        ficha.clases,
+        className,
+      )}
+    >
+      {ficha.sello}
+    </span>
+  );
+}
+
+/**
+ * Los sellos de un grupo. Muestra el del aporte DOMINANTE —el que sostiene el
+ * número— y, sólo si hay más de una clase, las otras atenuadas.
+ *
+ * Que un fenómeno tenga clases distintas no es raro ni un borde: `crecida` mide
+ * contra el nivel de alerta oficial del INA y también con una rampa nuestra
+ * sobre el caudal de GloFAS. El número final puede venir de cualquiera de los
+ * dos, así que decir sólo el dominante escondería la mitad.
+ */
+export function CalibracionGrupo({ grupo }: { grupo: GrupoSenal }) {
+  const { dominante, clases } = grupo.procedencia;
+  const otras = clases.filter((c) => c !== dominante);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <SelloCalibracion clase={dominante} />
+      {otras.map((c) => (
+        <SelloCalibracion key={c} clase={c} className="opacity-60" />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * De qué está hecha la amenaza entera. Una línea, debajo del número, nunca
+ * encima: es contexto del número, no una advertencia que compita con él.
+ */
+export function ComposicionAmenaza({
+  desglose,
+}: {
+  desglose: Record<string, GrupoSenal>;
+}) {
+  const { composicion, clases } = composicionDeGrupos(desglose);
+  const ficha = fichaComposicion(composicion);
+  const alarma =
+    composicion === "con_senal_sin_declarar" || composicion === "solo_juicio_propio";
+  return (
+    <div
+      className={cn(
+        "rounded-md border p-2.5 text-[11px] leading-relaxed",
+        alarma
+          ? "border-amber-200 bg-amber-50/60 text-amber-900"
+          : "border-neutral-200 bg-neutral-50 text-neutral-700",
+      )}
+    >
+      <p className="font-medium">De qué está hecho este número: {ficha.titulo.toLowerCase()}</p>
+      <p className="mt-1">{ficha.glosa}</p>
+      <p className="mt-1.5 flex flex-wrap items-center gap-1">
+        {clases.map((c) => (
+          <SelloCalibracion key={c} clase={c} />
+        ))}
+      </p>
+      <p className="mt-1.5 text-neutral-600">{notaPeso()}</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Resumen de la ventana
 // ---------------------------------------------------------------------------
 
@@ -472,6 +743,16 @@ export function NotaMetodologica({
           ingest/config/reglas_probabilidad.yaml
         </code>
         .
+      </p>
+      <p className="mt-1">
+        <strong>De qué está hecho cada número.</strong> No todas las señales
+        valen lo mismo como afirmación, y eso viaja con el dato: cada fenómeno
+        lleva un sello que dice si el corte que decidió su nivel lo publicó un
+        organismo y con qué base. Un naranja del NEA sale de un{" "}
+        <em>percentil climatológico</em> («llovió más que casi nunca») y uno de
+        Chubut de un umbral <em>calibrado contra impacto real</em> («hubo
+        consecuencias»): el SMN sólo calibró contra impacto en la Patagonia. Se
+        ve en cada amenaza, al lado del fenómeno. {notaPeso()}
       </p>
       <p className="mt-1">
         Ventana de {formatearVentana(ventana)} · reglas versión{" "}

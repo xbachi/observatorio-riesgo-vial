@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  observatorio.backup — backup diario de la base, con launchd.
+
+  POR QUÉ SEPARADO DEL SCHEDULER
+  ==============================
+  El scheduler es un proceso LARGO que se supervisa con `KeepAlive`; el backup
+  es un comando CORTO que se dispara a una hora. Son dos regímenes distintos y
+  mezclarlos empeora los dos: un backup adentro del proceso de ingesta se cae
+  con él, y justo el día que el scheduler está roto es el día que más falta
+  hace el respaldo.
+
+  `StartCalendarInterval` es lo que launchd hace igual de bien que cron, y con
+  una ventaja: si la máquina estaba dormida a la hora programada, el job corre
+  al despertar en vez de saltearse el día.
+
+  POR QUÉ ESTO NO ES OPCIONAL
+  ===========================
+  `raw_documents` guarda la única copia de fuentes que NO tienen backfill:
+  `tiepre` del SMN borra su archivo al día siguiente y los focos VIIRS retienen
+  7 días en el origen. Lo que no está respaldado, no se puede volver a bajar de
+  ninguna parte.
+
+  A LAS 04:30
+  ===========
+  Después de que pase la ingesta de la madrugada y bastante antes de que
+  alguien use la máquina. El backup toma ~15 s sobre 716 MB, así que no compite
+  con nada.
+
+  LO QUE ESTO **NO** RESUELVE, Y HAY QUE SABERLO
+  ==============================================
+    * El dump queda en el MISMO DISCO que la base. Contra un borrado accidental
+      o una migración que rompe datos, sirve; contra que el disco muera, no.
+      Copiar `~/backups/observatorio` a otra máquina o a un disco externo sigue
+      siendo trabajo manual y es el riesgo principal sin cubrir.
+    * No hay retención: los backups se acumulan. A ~42 MB por corrida son ~15 GB
+      al año, y el disco de esta máquina ya estuvo al límite. Hay que podar.
+    * No hay verificación periódica de los backups viejos. `verify-backup.sh`
+      existe y hay que correrlo cada tanto a mano.
+
+  INSTALACIÓN
+  ===========
+    mkdir -p ~/Library/LaunchAgents ~/Library/Logs/observatorio
+    cp ops/observatorio.backup.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/observatorio.backup.plist
+
+  PROBARLO SIN ESPERAR A MAÑANA
+  =============================
+    launchctl kickstart -p gui/$(id -u)/observatorio.backup
+    tail -f ~/Library/Logs/observatorio/backup.log
+
+  BAJA
+  ====
+    launchctl bootout gui/$(id -u)/observatorio.backup
+
+  OJO CON LAS RUTAS: launchd no lee tu shell. El `PATH` de acá abajo pone el
+  Postgres 17 PRIMERO a propósito: el `pg_dump` del PATH normal es de libpq 18,
+  y un dump hecho con 18 NO se restaura en un servidor 17. El script aborta si
+  las versiones no coinciden, pero mejor que no llegue a esa comprobación.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>observatorio.backup</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/sebpelella/logisticaapp/ops/backup-observatorio.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/sebpelella/logisticaapp</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/opt/postgresql@17/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>4</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+
+    <!-- Un comando corto: NO se relanza si falla. Que quede el error en el log
+         y se vea en la próxima corrida; relanzar en bucle un dump que revienta
+         sólo llena el disco. -->
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+
+    <key>StandardOutPath</key>
+    <string>/Users/sebpelella/Library/Logs/observatorio/backup.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/sebpelella/Library/Logs/observatorio/backup.log</string>
+</dict>
+</plist>

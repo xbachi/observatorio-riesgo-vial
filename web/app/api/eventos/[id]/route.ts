@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   listarObservacionesDeEvento,
+  listarRevisionesDeEvento,
   obtenerEvento,
 } from "@/lib/consultas";
 
@@ -22,6 +23,9 @@ export async function GET(
     return NextResponse.json({ error: "Evento no encontrado" }, { status: 404 });
   }
 
-  const observaciones = await listarObservacionesDeEvento(eventoId);
-  return NextResponse.json({ evento, observaciones });
+  const [observaciones, revisiones] = await Promise.all([
+    listarObservacionesDeEvento(eventoId),
+    listarRevisionesDeEvento(eventoId),
+  ]);
+  return NextResponse.json({ evento, observaciones, revisiones });
 }

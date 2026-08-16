@@ -62,7 +62,6 @@ que es inmutable por trigger. Lo que no se crea es una observación que diría
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Iterable
 

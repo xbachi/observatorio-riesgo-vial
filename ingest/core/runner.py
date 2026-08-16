@@ -14,6 +14,7 @@ from typing import Iterable
 from core.db import DIR_INGEST, obtener_conexion
 from core.dedup import consolidar_observacion
 from core.modelos import Observacion
+from core.revisiones import marcar_contexto
 
 log = logging.getLogger(__name__)
 
@@ -121,8 +122,19 @@ def _guardar_binario(clave: str, hash_hex: str, contenido: bytes, content_type: 
     return str(archivo)
 
 
-def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) -> int:
+def _insertar_observacion(
+    cur,
+    obs: Observacion,
+    raw_id: int,
+    source_id: int,
+    creado_en: datetime | None = None,
+) -> int:
     """Inserta una observacion cruda.
+
+    `creado_en` es "cuando leimos esto". En una corrida normal se deja en
+    `None` y lo pone el default de la columna (`now()`), que es correcto porque
+    la lectura esta pasando en ese instante. En un REPROCESO hay que pasarlo:
+    ver `reprocesar_raw_document`.
 
     **Todos los parametros sueltos van con cast explicito** (`::text`,
     `::numeric`). No es cosmetica y no es por el `prepare_threshold`: psycopg 3
@@ -156,7 +168,7 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             ocurrido_desde, ocurrido_hasta, publicado_en, naturaleza_ventana,
             severidad,
             extraido_por, modelo_llm, confianza_extraccion,
-            probabilidad_ocurrencia, geom, id_externo
+            probabilidad_ocurrencia, geom, id_externo, creado_en
         ) VALUES (
             %s, %s, %s::tipo_evento, %s, %s,
             %s::numeric, %s::numeric, COALESCE(%s::sentido, 'desconocido'), %s, %s, %s,
@@ -169,7 +181,8 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
                       THEN ST_GeogFromText('SRID=4326;' || %s::text)
                  WHEN %s::float8 IS NULL OR %s::float8 IS NULL THEN NULL
                  ELSE ST_SetSRID(ST_MakePoint(%s::float8, %s::float8), 4326)::geography END,
-            %s::text
+            %s::text,
+            COALESCE(%s::timestamptz, now())
         )
         RETURNING id
         """,
@@ -185,7 +198,7 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             str(obs.extraido_por) if obs.extraido_por else None,
             obs.modelo_llm, obs.confianza_extraccion, obs.probabilidad_ocurrencia,
             obs.geom_wkt, obs.geom_wkt, obs.lat, obs.lon, obs.lon, obs.lat,
-            obs.id_externo,
+            obs.id_externo, creado_en,
         ),
     )
     return cur.fetchone()["id"]
@@ -341,6 +354,12 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                     )
                     raw_id = cur.fetchone()["id"]
 
+                    # Contexto para el trigger de `event_revisiones` (migración
+                    # 053): qué corrida provocó cada revisión. Es GUC local, se
+                    # muere con esta transacción y no contamina el documento
+                    # siguiente.
+                    marcar_contexto(cur, run_id=run_id)
+
                     for obs in observaciones:
                         obs_id = _insertar_observacion(cur, obs, raw_id, source["id"])
                         consolidar_observacion(cur, obs_id)
@@ -443,6 +462,25 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
     `vencido` si alguna `amenaza_evidencia` los apunta y solo se borran si no
     los mira nadie.
 
+    **Un reproceso no toca el reloj del evento.** Las observaciones se
+    reinsertan con `creado_en = raw_documents.capturado_en`, o sea el momento en
+    que realmente leímos ese documento por primera vez, y no `now()`. Sin esto,
+    releer un documento de tres días le devolvía la frescura al evento: la
+    penalidad de −0,2 por más de 24 h sin actualizar desaparecía y **la
+    confianza saltaba 0,2 sin que nadie hubiera reportado nada**. De paso, con
+    esto "cuándo leímos esto por primera vez" vuelve a ser reconstruible: antes
+    se pisaba en cada reproceso y el dato se perdía para siempre.
+
+    Ojo con lo que NO se recupera: `events.ultima_actualizacion` se escribe con
+    `GREATEST`, así que un evento al que un reproceso viejo ya le adelantó el
+    reloj se queda con esa marca. El arreglo evita el daño nuevo, no revierte el
+    hecho.
+
+    **Y no cambia el estado de un evento por el solo hecho de releer**: ver
+    `dedup._evento_por_clave_estable`, que en un reproceso sólo reabre un
+    `vencido` si la evidencia releída, con su fecha real, alcanzaría para
+    sostenerlo (`dedup.evidencia_sostiene_el_evento`).
+
     Un reproceso que usa el LLM gasta tokens igual que una corrida normal, así
     que **registra su propio `ingestion_run`** (con `items_encontrados = 1`, el
     crudo reprocesado) para que el costo aparezca en la salud de fuentes y en
@@ -512,11 +550,28 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
             )
             eventos_afectados = [f["event_id"] for f in cur.fetchall()]
 
+            # Un reproceso NO es un cambio del hecho en el mundo: es que
+            # volvimos a leer el mismo documento. El trigger de
+            # `event_revisiones` (migración 053) necesita saberlo para no
+            # inflar el historial: sin esta marca, cada reproceso parecería un
+            # cambio de la realidad y el backtest mediría volatilidad nuestra
+            # en vez de volatilidad de las rutas. Con ella, un reproceso que da
+            # los mismos valores no deja ninguna fila, y uno que cambia algo
+            # (cambió el extractor, cambió el prompt) la deja marcada
+            # `reproceso` para poder excluirla.
+            marcar_contexto(cur, motivo="reproceso")
+
             cur.execute("DELETE FROM observations WHERE raw_document_id = %s", (raw_document_id,))
 
+            # `creado_en` = cuando leimos ESTE documento, no cuando lo
+            # releimos. Ver el docstring: sin esto un reproceso le devolvia la
+            # frescura al evento y le regalaba +0,2 de confianza.
             eventos_nuevos: list[int] = []
             for obs in observaciones:
-                obs_id = _insertar_observacion(cur, obs, raw_document_id, crudo["source_id"])
+                obs_id = _insertar_observacion(
+                    cur, obs, raw_document_id, crudo["source_id"],
+                    creado_en=crudo["capturado_en"],
+                )
                 eventos_nuevos.append(consolidar_observacion(cur, obs_id))
 
             from core.dedup import eliminar_eventos_huerfanos, recalcular_evento

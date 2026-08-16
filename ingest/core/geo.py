@@ -335,22 +335,52 @@ def posicion_interpolada(
     return (float(mojon["lon"]), float(mojon["lat"]))
 
 
-def _mojones_de_ruta(cur, ruta: str, km_desde: float, km_hasta: float) -> list[dict]:
+# Relaciones de las que se pueden leer anclas (ruta, km, geom). El nombre se
+# interpola en el SQL, asi que la lista blanca NO es decorativa: es lo que
+# impide que llegue ahi un identificador arbitrario.
+#
+#   * `mojones_km`      capa del portal SINAME, 27.140 puntos / 107 rutas. Es el
+#                       DEFAULT y lo sigue siendo a proposito: es la que
+#                       geolocaliza los eventos, y cambiarla moveria eventos ya
+#                       ubicados en las rutas donde las dos capas discrepan.
+#   * `anclas_ruta_km`  vista de la migracion 062: anclas del GeoServer de DNV
+#                       (75.956 puntos / 117 rutas) mas las rutas que DNV no
+#                       publica. Es la que dibuja `red_vial`.
+RELACIONES_ANCLAS = ("mojones_km", "anclas_ruta_km")
+
+
+def _validar_relacion(relacion: str) -> str:
+    if relacion not in RELACIONES_ANCLAS:
+        raise ValueError(
+            f"relacion de anclas desconocida: {relacion!r}. "
+            f"Validas: {', '.join(RELACIONES_ANCLAS)}."
+        )
+    return relacion
+
+
+def _mojones_de_ruta(
+    cur, ruta: str, km_desde: float, km_hasta: float, relacion: str = "mojones_km"
+) -> list[dict]:
     cur.execute(
-        """
+        f"""
         SELECT km::float8 AS km,
                ST_X(geom::geometry) AS lon,
                ST_Y(geom::geometry) AS lat
-          FROM mojones_km
+          FROM {_validar_relacion(relacion)}
          WHERE ruta = %s AND km BETWEEN %s AND %s
-         ORDER BY km
+         -- El desempate por coordenada NO es cosmetico: en `anclas_ruta_km`
+         -- conviven varias capas y es normal que un poste y una alcantarilla
+         -- caigan en el mismo km. Con `ORDER BY km` a secas el orden entre
+         -- ellas lo elige el planner y el LINESTRING del tramo podia salir
+         -- distinto en cada corrida (la recarga dejaba de ser idempotente).
+         ORDER BY km, lon, lat
         """,
         (ruta, km_desde, km_hasta),
     )
     return cur.fetchall()
 
 
-def _mojones_vecinos(cur, ruta: str, km: float) -> list[dict]:
+def _mojones_vecinos(cur, ruta: str, km: float, relacion: str = "mojones_km") -> list[dict]:
     """El mojon inmediatamente anterior y el inmediatamente posterior a `km`.
 
     Devuelve 0, 1 o 2 filas. Que falte uno de los dos significa que `km` cae
@@ -358,12 +388,13 @@ def _mojones_vecinos(cur, ruta: str, km: float) -> list[dict]:
     quedado corta: por eso se puede distinguir "interpolar" de "extrapolar".
     Ambas mitades usan `ix_mojones_km_ruta_km`.
     """
+    tabla = _validar_relacion(relacion)
     cur.execute(
-        """
+        f"""
         (SELECT km::float8 AS km,
                 ST_X(geom::geometry) AS lon,
                 ST_Y(geom::geometry) AS lat
-           FROM mojones_km
+           FROM {tabla}
           WHERE ruta = %s AND km <= %s
           ORDER BY km DESC
           LIMIT 1)
@@ -371,7 +402,7 @@ def _mojones_vecinos(cur, ruta: str, km: float) -> list[dict]:
         (SELECT km::float8 AS km,
                 ST_X(geom::geometry) AS lon,
                 ST_Y(geom::geometry) AS lat
-           FROM mojones_km
+           FROM {tabla}
           WHERE ruta = %s AND km >= %s
           ORDER BY km ASC
           LIMIT 1)
@@ -387,6 +418,7 @@ def geom_por_ruta_km(
     km_desde: float | None,
     km_hasta: float | None = None,
     umbral_km: float = UMBRAL_MOJON_KM,
+    relacion: str = "mojones_km",
 ) -> str | None:
     """WKT de la posicion de `ruta` + km, usando `mojones_km`. None si no se puede.
 
@@ -397,6 +429,10 @@ def geom_por_ruta_km(
       el km cae fuera del rango cubierto por la ruta se usa el mojon del
       extremo, y solo si esta a menos de `umbral_km` (ver `UMBRAL_MOJON_KM`).
       Si no, None: no inventamos posiciones.
+
+    `relacion` elige de que capa de anclas se lee (ver `RELACIONES_ANCLAS`). El
+    default sigue siendo `mojones_km` para no mover la posicion de los eventos
+    ya geolocalizados; `red_vial` se dibuja con `anclas_ruta_km`.
     """
     ruta_normalizada = normalizar_ruta(ruta)
     if not ruta_normalizada or km_desde is None:
@@ -408,7 +444,9 @@ def geom_por_ruta_km(
         desde, hasta = hasta, desde
 
     if hasta > desde:
-        tramo = mojones_en_rango(_mojones_de_ruta(cur, ruta_normalizada, desde, hasta), desde, hasta)
+        tramo = mojones_en_rango(
+            _mojones_de_ruta(cur, ruta_normalizada, desde, hasta, relacion), desde, hasta
+        )
         if len(tramo) >= 2:
             puntos = ", ".join(f"{m['lon']} {m['lat']}" for m in tramo)
             return f"LINESTRING({puntos})"
@@ -416,7 +454,7 @@ def geom_por_ruta_km(
     # Punto: pedimos solo los dos mojones que encierran el km. Si falta alguno
     # es porque el km queda fuera del rango de la ruta, y ahi manda el umbral.
     posicion = posicion_interpolada(
-        _mojones_vecinos(cur, ruta_normalizada, desde), desde, umbral_km
+        _mojones_vecinos(cur, ruta_normalizada, desde, relacion), desde, umbral_km
     )
     if posicion is None:
         return None

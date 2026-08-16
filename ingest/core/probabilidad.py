@@ -110,6 +110,42 @@ class Aporte:
     observation_id: int | None = None
     fenomeno: str | None = None
     rol: str | None = None
+    # DE QUE ESTA HECHO ESTE APORTE: quien puso el umbral y con que base, y que
+    # el peso es nuestro y sin calibrar. Lo llena `anotar_procedencias` en un
+    # solo lugar (ver ahi por que) y NUNCA el constructor de cada señal. Vacio
+    # significa "todavia no se resolvio", no "calibrado": al persistir se lee
+    # con `.get("clase") or NO_DECLARADA`.
+    procedencia: dict = field(default_factory=dict)
+
+
+@dataclass
+class Modulador:
+    """Algo que MULTIPLICA la probabilidad de un fenomeno sin aportar por si solo.
+
+    Es el "factor adverso" del criterio de alerta del SMN (v4, bloque
+    `moduladores` del YAML). No tiene `fenomeno` ni `rol` propios: no es una
+    mirada sobre el hecho, es una condicion que cambia su impacto. Por eso no
+    entra en `Amenaza.aportes` ni cuenta para la corroboracion, y por eso NO
+    puede crear una amenaza donde no habia ninguna señal.
+
+    `aplicado = False` significa que el modulador se resolvio (hay dato, hay
+    tramo) pero decidio no actuar, y `motivo` dice por que. Se conserva igual en
+    el desglose: que un modulador se haya abstenido tambien es informacion.
+    """
+
+    nombre: str
+    fenomenos: tuple[str, ...]
+    factor: float
+    detalle: dict = field(default_factory=dict)
+    # Tope al noisy-OR de TODOS los fenomenos que modula (la trampa del puente:
+    # "lo hidrico junto no pasa de INFO"). `None` = sin tope conjunto.
+    tope_conjunto: float | None = None
+    aplicado: bool = True
+    motivo: str | None = None
+    # Si es True y el aporte dominante del fenomeno ya lleva
+    # `confirmado_por_mecanismo`, el modulador se abstiene (humo: no contar dos
+    # veces la misma columna de humo).
+    omitir_si_dominante_confirmado: bool = False
 
 
 @dataclass
@@ -122,13 +158,51 @@ class Amenaza:
     estado: str
     forzada_por_cierre: bool
     aportes: list[Aporte]
+    # LECTURAS QUE NO APORTAN (v4): observaciones que se consultaron y dieron
+    # VERDE (la estacion mas cercana midio 20 km/h; el pluviometro sumo 3 mm).
+    # No entran a `aportes` —valor 0, no cuentan como rol, no corroboran— pero
+    # se persisten en `amenaza_evidencia` con `aporte = 0`, porque son la
+    # diferencia entre "nadie lo vio" y "una estacion a 12 km midio y no lo
+    # vio". Es lo que hace auditable la penalidad al pronostico sin respaldo.
+    lecturas: list[Aporte] = field(default_factory=list)
     # Desglose {fenomeno_o_senal: {...}} para la columna jsonb. Lo calcula
     # `combinar_aportes` junto con la probabilidad, porque es literalmente el
     # rastro de esa cuenta: recalcularlo aparte permitiria que divergieran.
     senales: dict = field(default_factory=dict)
+    # ------------------------------------------------------------------
+    # RIESGO = probabilidad x exposicion x vulnerabilidad (doctrina OMM).
+    # ------------------------------------------------------------------
+    # Los tres son CAMPOS APARTE y ninguno participa del calculo de
+    # `probabilidad` ni de `estado`. `probabilidad` significa P(tramo no
+    # transitable) y es lo unico verificable contra la realidad; si se le
+    # multiplicara el transito, el backtest se volveria imposible para siempre.
+    # `exposicion = None` es "no sabemos cuanto pasa por aca", que NO es cero, y
+    # arrastra `riesgo = None`: el tramo se ordena por probabilidad y se dice.
+    exposicion: float | None = None
+    vulnerabilidad: float | None = None
+    riesgo: float | None = None
+    # {motivos: [...], base: 1.0, ...}: por que la vulnerabilidad no es la base.
+    riesgo_detalle: dict = field(default_factory=dict)
+    # ------------------------------------------------------------------
+    # DE QUE ESTA HECHO EL NUMERO (ver `composicion_de_aportes`).
+    # ------------------------------------------------------------------
+    # `version_reglas` ya decia QUE reglas corrieron; esto dice si esas reglas
+    # estan calibradas y por quien, que es otra pregunta y la que le importa a
+    # quien consume la amenaza. Un naranja del NEA (percentil climatologico) y
+    # uno de Chubut (calibrado contra impacto) dejan de salir iguales.
+    composicion: str = "con_senal_sin_declarar"
+    procedencia: dict = field(default_factory=dict)
 
 
-FENOMENOS = ("lluvia", "viento", "nieve", "visibilidad", "crecida", "bloqueo", "conflicto")
+FENOMENOS = (
+    "lluvia", "viento", "nieve", "visibilidad", "crecida",
+    # `fuego` es el primer fenomeno del sistema con los TRES roles cubiertos por
+    # fuentes independientes: el indice de peligro del SNMF (pronostico), los
+    # focos de VIIRS (observacion) y los incendios reportados por `snmf`
+    # (reporte). Ver el bloque `fuego` de reglas_probabilidad.yaml.
+    "fuego",
+    "bloqueo", "conflicto",
+)
 ROLES = ("pronostico", "observacion", "reporte")
 
 
@@ -171,6 +245,30 @@ def fenomeno_de_senal(senal: str, cfg: dict) -> str | None:
 def fenomeno_de_tipo_evento(tipo: str | None, cfg: dict) -> str | None:
     """Fenomeno de un evento reportado, por su `tipo`. `otro` no tiene."""
     valor = (_correlacion(cfg).get("fenomeno_por_tipo_evento") or {}).get(tipo)
+    return valor if valor in FENOMENOS else None
+
+
+def fenomeno_de_fuente_evento(fuentes, cfg: dict) -> str | None:
+    """Fenomeno de un evento por QUIEN lo publica, cuando el tipo no lo dice.
+
+    Existe por un caso concreto: los incendios del SNMF entran como
+    `tipo = otro` a proposito (migracion 050), porque `tipo_evento` describe el
+    EFECTO VIAL y la capa no publica ninguno. El FENOMENO, en cambio, lo dice la
+    fuente: el sistema federal de manejo del fuego solo carga incendios.
+
+    Sin esto el incendio reportado quedaria sin fenomeno y se combinaria por
+    noisy-OR contra el foco de VIIRS y contra el indice de peligro, o sea que el
+    mismo fuego se contaria hasta tres veces como si fueran hechos separados.
+
+    Si mas de una fuente del evento declara fenomeno se devuelve `None`: dos
+    fuentes que dicen que el hecho es de fenomenos distintos no se resuelven
+    eligiendo una por orden alfabetico.
+    """
+    tabla = (_correlacion(cfg).get("fenomeno_por_fuente_evento") or {})
+    candidatos = {tabla.get(f) for f in (fuentes or [])} - {None}
+    if len(candidatos) != 1:
+        return None
+    valor = candidatos.pop()
     return valor if valor in FENOMENOS else None
 
 
@@ -250,29 +348,157 @@ def factor_corroboracion(
     return 1.0, "rol_unico", corroborable
 
 
-def combinar_aportes(aportes: list[Aporte], cfg: dict) -> tuple[float, dict]:
-    """(probabilidad, desglose por fenomeno). El corazon de la v3.
+def _tope_modulacion(base: float, cfg: dict) -> float:
+    """Lo que la señal sola mas la corroboracion podrian dar: `base x factor_max`.
+
+    Es el techo que ningun modulador puede superar (v4). Se mide sobre la BASE
+    del fenomeno y no sobre el valor ya corroborado, para que corroboracion y
+    modulacion no se apilen: x1,20 x1,30 no puede dar mas que x1,40.
+    """
+    c = _correlacion(cfg).get("corroboracion") or {}
+    return max(0.0, min(1.0, base * float(c.get("factor_max", 1.0))))
+
+
+def _aplicar_moduladores_al_grupo(
+    fenomeno: str,
+    grupo: list[Aporte],
+    base: float,
+    valor: float,
+    moduladores: list[Modulador],
+    cfg: dict,
+) -> tuple[float, dict]:
+    """(valor modulado, rastro) para UN fenomeno. Ver el bloque `moduladores`.
+
+    El rastro es lo que va a `amenazas.senales[fenomeno]`: cada modulador que
+    hablaba de este fenomeno, actuara o no, con su factor y su motivo. Si un
+    modulador actua y no queda rastro, la amenaza miente sobre de que esta
+    hecha.
+    """
+    rastro: list[dict] = []
+    factor_total = 1.0
+    dominante = max(grupo, key=lambda a: a.valor) if grupo else None
+    for m in moduladores:
+        if fenomeno not in m.fenomenos:
+            continue
+        aplicado = bool(m.aplicado)
+        motivo = m.motivo
+        if (
+            aplicado
+            and m.omitir_si_dominante_confirmado
+            and dominante is not None
+            and dominante.detalle.get("confirmado_por_mecanismo")
+        ):
+            aplicado = False
+            motivo = "confirmacion_ya_en_la_senal_dominante"
+        if aplicado:
+            factor_total *= float(m.factor)
+        rastro.append(
+            {
+                "modulador": m.nombre,
+                "fenomeno": fenomeno,
+                "factor": round(float(m.factor), 4),
+                "aplicado": aplicado,
+                "motivo": motivo,
+                # `tope_conjunto` viaja aca porque es lo que explica un
+                # reescalado posterior (`escalado_por_tope_conjunto`).
+                "tope_conjunto": m.tope_conjunto,
+            }
+            | dict(m.detalle)
+        )
+    if not rastro:
+        return valor, {}
+
+    modulado = valor * factor_total
+    tope = _tope_modulacion(base, cfg)
+    topeado = False
+    if factor_total > 1.0 and modulado > tope:
+        modulado = tope
+        topeado = True
+    modulado = max(0.0, min(1.0, modulado))
+    return modulado, {
+        "moduladores": rastro,
+        "factor_modulacion": round(factor_total, 4),
+        "aporte_sin_modular": round(valor, 4),
+        "tope_modulacion": round(tope, 4),
+        "topeado_por_modulacion": topeado,
+    }
+
+
+def _aplicar_topes_conjuntos(
+    desglose: dict[str, dict],
+    valores: dict[str, float],
+    moduladores: list[Modulador],
+) -> None:
+    """Reescala en conjunto los fenomenos de un modulador con `tope_conjunto`.
+
+    Es la segunda mitad de la trampa del puente: ademas de atenuar cada
+    fenomeno hidrico, su noisy-OR no puede pasar del tope. Como el noisy-OR no
+    es lineal se itera hasta entrar; converge en dos o tres pasos. Se
+    reescala proporcionalmente para no volver arbitrario el orden entre
+    fenomenos. Muta `valores` y anota en `desglose`.
+    """
+    for m in moduladores:
+        if m.tope_conjunto is None or not m.aplicado:
+            continue
+        claves = [
+            k for k, item in desglose.items()
+            if item.get("fenomeno") in m.fenomenos
+            and any(
+                r.get("modulador") == m.nombre and r.get("aplicado")
+                for r in item.get("moduladores") or []
+            )
+        ]
+        if not claves:
+            continue
+        tope = float(m.tope_conjunto)
+        acumulada = 1.0
+        for _ in range(20):
+            combinado = combinar_noisy_or([valores[k] for k in claves])
+            if combinado <= tope:
+                break
+            escala = tope / combinado
+            acumulada *= escala
+            for k in claves:
+                valores[k] *= escala
+        if acumulada < 1.0:
+            for k in claves:
+                desglose[k]["escalado_por_tope_conjunto"] = round(acumulada, 4)
+                desglose[k]["aporte"] = round(valores[k], 4)
+
+
+def combinar_aportes(
+    aportes: list[Aporte],
+    cfg: dict,
+    moduladores: list[Modulador] | tuple[Modulador, ...] = (),
+) -> tuple[float, dict]:
+    """(probabilidad, desglose por fenomeno). El corazon de la v3 (+ v4).
 
     DENTRO de un fenomeno: MAXIMO x factor de corroboracion. No noisy-OR, porque
     dos señales del mismo fenomeno son la misma cosa medida dos veces y sumarlas
     como evidencia independiente infla el numero (caso medido: Calingasta).
+
+    Despues (v4), y todavia dentro del fenomeno: x los MODULADORES que le
+    hablan, con tope `base x factor_max` (`_aplicar_moduladores_al_grupo`), y
+    el tope conjunto de los que lo declaran (`_aplicar_topes_conjuntos`).
 
     ENTRE fenomenos: noisy-OR, que es donde la independencia se defiende.
 
     Los aportes SIN fenomeno (tasa base, cierre confirmado, alertas de
     temperatura extrema) no entran a ninguna de las dos reglas nuevas: cada
     señal arma su propio grupo y adentro se combina con noisy-OR, exactamente
-    como antes de la v3. Sin fenomeno no hay correlacion que argumentar.
+    como antes de la v3. Sin fenomeno no hay correlacion que argumentar, y
+    tampoco modulador: los moduladores se declaran por fenomeno.
 
     El desglose que devuelve es el que se persiste en `amenazas.senales`: no se
     recalcula en otro lado justamente para que no pueda divergir del numero.
     """
+    moduladores = list(moduladores or ())
     grupos: dict[str, list[Aporte]] = {}
     for ap in aportes:
         grupos.setdefault(ap.fenomeno or ap.senal, []).append(ap)
 
     desglose: dict[str, dict] = {}
-    parciales: list[float] = []
+    valores: dict[str, float] = {}
     for clave, grupo in grupos.items():
         fenomeno = grupo[0].fenomeno
         roles = sorted({ap.rol for ap in grupo if ap.rol})
@@ -282,9 +508,39 @@ def combinar_aportes(aportes: list[Aporte], cfg: dict) -> tuple[float, dict]:
             "roles": roles,
             "senales": sorted({ap.senal for ap in grupo}),
             "detalles": [
-                ap.detalle | {"aporte": round(ap.valor, 4), "senal": ap.senal, "rol": ap.rol}
+                ap.detalle
+                | {
+                    "aporte": round(ap.valor, 4),
+                    "senal": ap.senal,
+                    "rol": ap.rol,
+                    # La procedencia viaja PEGADA a cada lectura y no solo
+                    # agregada arriba: dentro de un mismo fenomeno pueden
+                    # convivir un umbral oficial y un peso propio (crecida:
+                    # `rio_umbral` del INA y `caudal` de GloFAS), y el promedio
+                    # de los dos no describe a ninguno.
+                    "procedencia": ap.procedencia or {"clase": NO_DECLARADA},
+                }
                 for ap in grupo
             ],
+            # Resumen del grupo, que es lo que lee la pantalla sin abrir el
+            # detalle: la clase del aporte DOMINANTE (el que sostiene el numero
+            # de este fenomeno) y el conjunto completo de clases presentes.
+            "procedencia": {
+                "clases": sorted(
+                    {(ap.procedencia or {}).get("clase") or NO_DECLARADA for ap in grupo}
+                ),
+                "dominante": (
+                    max(grupo, key=lambda a: a.valor).procedencia or {}
+                ).get("clase")
+                or NO_DECLARADA,
+                "organismos": sorted(
+                    {
+                        (ap.procedencia or {}).get("organismo")
+                        for ap in grupo
+                        if (ap.procedencia or {}).get("organismo")
+                    }
+                ),
+            },
         }
         if fenomeno is None:
             base = valor = combinar_noisy_or([ap.valor for ap in grupo])
@@ -310,16 +566,177 @@ def combinar_aportes(aportes: list[Aporte], cfg: dict) -> tuple[float, dict]:
                 "motivo": motivo,
                 "combinacion": "maximo_x_corroboracion",
             }
+            # v4: los moduladores, DESPUES de la corroboracion y con su tope.
+            valor, rastro = _aplicar_moduladores_al_grupo(
+                fenomeno, grupo, base, valor, moduladores, cfg
+            )
+            if rastro:
+                item |= rastro | {"aporte": round(valor, 4)}
         nivel = _peor_nivel(grupo)
         if nivel is not None:
             item["nivel"] = nivel
         # Se combina el valor SIN redondear: el redondeo es para mostrar. Con el
         # valor redondeado la probabilidad final se movia ±0,001 sin que hubiera
         # cambiado ninguna evidencia.
-        parciales.append(valor)
+        valores[clave] = valor
         desglose[clave] = item
 
-    return combinar_noisy_or(parciales), desglose
+    _aplicar_topes_conjuntos(desglose, valores, moduladores)
+    return combinar_noisy_or(list(valores.values())), desglose
+
+
+# ---------------------------------------------------------------------------
+# MODULADORES (v4): resolucion de cada uno a partir del dato del tramo
+# ---------------------------------------------------------------------------
+# Ver el bloque `moduladores` del YAML. Aca solo esta la traduccion dato ->
+# factor; que hace el factor lo decide `combinar_aportes`.
+
+
+def _moduladores_cfg(cfg: dict) -> dict:
+    return cfg.get("moduladores") or {}
+
+
+def factor_por_puntos(
+    valor: float | None,
+    puntos: list,
+    piso: float,
+    techo: float,
+    sin_dato: float = 1.0,
+) -> float:
+    """Lineal por tramos entre `puntos = [[x, factor], ...]`, saturada en los bordes.
+
+    Fuera del primer y del ultimo punto NO se extrapola: se satura en el factor
+    del borde (y ademas se acota a `piso`/`techo`). `None` devuelve `sin_dato`:
+    nunca se supone saturacion por ausencia de informacion.
+    """
+    if valor is None:
+        return float(sin_dato)
+    pares = sorted((float(x), float(f)) for x, f in (puntos or []))
+    if not pares:
+        return float(sin_dato)
+    x = float(valor)
+    if x <= pares[0][0]:
+        f = pares[0][1]
+    elif x >= pares[-1][0]:
+        f = pares[-1][1]
+    else:
+        f = pares[-1][1]
+        for (x0, f0), (x1, f1) in zip(pares, pares[1:]):
+            if x0 <= x <= x1:
+                f = f0 if x1 == x0 else f0 + (f1 - f0) * (x - x0) / (x1 - x0)
+                break
+    return max(float(piso), min(float(techo), f))
+
+
+def modulador_puente(tiene_puente: bool, confirmado: bool, cfg: dict) -> Modulador | None:
+    """La trampa del puente como modulador (v4). Ver `moduladores.puente`.
+
+    `None` si el tramo no tiene puente: no hay nada que declarar. Con puente y
+    CONFIRMACION de una autoridad vial se devuelve el modulador con
+    `aplicado = False`, para que el desglose diga que el puente estaba y que la
+    confirmacion lo levanto.
+    """
+    p = _moduladores_cfg(cfg).get("puente") or {}
+    if not tiene_puente or not p:
+        return None
+    return Modulador(
+        nombre="puente",
+        fenomenos=tuple(p.get("fenomenos") or ("lluvia", "crecida")),
+        factor=float(p.get("factor", 0.3)),
+        tope_conjunto=(
+            float(p["tope_conjunto"]) if p.get("tope_conjunto") is not None else None
+        ),
+        aplicado=not confirmado,
+        motivo="confirmado_por_autoridad" if confirmado else None,
+        detalle={"tiene_puente": True, "confirmado": bool(confirmado)},
+    )
+
+
+def modulador_antecedente(antecedente: dict | None, cfg: dict) -> Modulador | None:
+    """Precipitacion antecedente de la CONAE (percentil del API) como modulador.
+
+    `antecedente` viene de `_leer_antecedente_por_tramo`: {api_percentil,
+    api_mm, fecha, dias_atraso, humedad_clase, agua_clase, ...}. `None` (sin
+    fila para el tramo) devuelve `None`: no hay nada que declarar. Con fila
+    pero sin percentil, o con dato viejo, el modulador existe con factor
+    `sin_dato` (1,00) y lo dice: nunca se supone saturacion por ausencia.
+    """
+    a = _moduladores_cfg(cfg).get("precipitacion_antecedente") or {}
+    if antecedente is None or not a:
+        return None
+    variable = str(a.get("variable", "api_percentil"))
+    valor = antecedente.get(variable)
+    atraso = antecedente.get("dias_atraso")
+    motivo = None
+    if valor is None:
+        motivo = "sin_dato"
+        factor = float(a.get("sin_dato", 1.0))
+    elif atraso is not None and float(atraso) > float(a.get("dias_atraso_max", 3)):
+        motivo = "dato_viejo"
+        factor = float(a.get("sin_dato", 1.0))
+    else:
+        factor = factor_por_puntos(
+            float(valor),
+            a.get("puntos") or [],
+            float(a.get("piso", 0.85)),
+            float(a.get("techo", 1.30)),
+            float(a.get("sin_dato", 1.0)),
+        )
+    return Modulador(
+        nombre="precipitacion_antecedente",
+        fenomenos=tuple(a.get("fenomenos") or ("lluvia", "crecida")),
+        factor=factor,
+        aplicado=motivo is None,
+        motivo=motivo,
+        detalle={
+            "variable": variable,
+            "valor": float(valor) if valor is not None else None,
+            "api_mm": antecedente.get("api_mm"),
+            "fecha": antecedente.get("fecha"),
+            "dias_atraso": atraso,
+            "humedad_clase": antecedente.get("humedad_clase"),
+            "agua_clase": antecedente.get("agua_clase"),
+            "organismo": "conae",
+        },
+    )
+
+
+def modulador_humo(humo: dict | None, cfg: dict) -> Modulador | None:
+    """Humo o polvo en suspension declarado por una estacion cerca del tramo.
+
+    `humo` viene de `_leer_humo_por_tramo`: {estacion, estado_tiempo,
+    mecanismo, distancia_km, medido_en, horas_desde_medicion}. Ver
+    `moduladores.humo_observado` para por que esto NO reemplaza la
+    confirmacion del foco y por que se abstiene cuando el dominante ya esta
+    confirmado.
+    """
+    h = _moduladores_cfg(cfg).get("humo_observado") or {}
+    if not humo or not h:
+        return None
+    return Modulador(
+        nombre="humo_observado",
+        fenomenos=tuple(h.get("fenomenos") or ("fuego",)),
+        factor=float(h.get("factor", 1.25)),
+        omitir_si_dominante_confirmado=bool(h.get("omitir_si_dominante_confirmado", True)),
+        detalle=dict(humo) | {"organismo": "smn"},
+    )
+
+
+def resolver_moduladores(
+    cfg: dict,
+    *,
+    tiene_puente: bool = False,
+    confirmado: bool = False,
+    antecedente: dict | None = None,
+    humo: dict | None = None,
+) -> list[Modulador]:
+    """Todos los moduladores que le hablan a este tramo, actuen o no."""
+    salida = [
+        modulador_puente(tiene_puente, confirmado, cfg),
+        modulador_antecedente(antecedente, cfg),
+        modulador_humo(humo, cfg),
+    ]
+    return [m for m in salida if m is not None]
 
 
 def rampa(valor: float | None, minimo: float, maximo: float, peso_max: float) -> float:
@@ -571,7 +988,12 @@ def aporte_evento(
     else:
         peso = float((ev.get("peso_por_tipo") or {}).get(tipo, ev.get("peso_por_defecto", 0.05)))
         senal = f"evento_{tipo}"
-        fenomeno_aporte = fenomeno_de_tipo_evento(tipo, cfg)
+        # El TIPO manda; la fuente solo responde cuando el tipo no dice nada
+        # (`otro`). Ver `fenomeno_de_fuente_evento`: es el camino por el que un
+        # incendio del SNMF llega al fenomeno `fuego` sin inventar un enum.
+        fenomeno_aporte = fenomeno_de_tipo_evento(tipo, cfg) or fenomeno_de_fuente_evento(
+            fuentes, cfg
+        )
         # Un evento es siempre un REPORTE: alguien en el terreno afirma que esta
         # pasando. Es el rol que puede corroborar un pronostico meteorologico.
         rol = "reporte"
@@ -682,7 +1104,7 @@ def _escala_umbral(
     return {}
 
 
-def _base_umbral(fenomeno: str, region: str | None) -> str:
+def _base_umbral(fenomeno: str, region: str | None, altitud: str = "llanura") -> str:
     """Estatus epistemico del umbral que se aplico. NO es decorativo.
 
     Umbrales.pdf pag. 5: los umbrales de lluvia de la Patagonia salieron de un
@@ -691,13 +1113,288 @@ def _base_umbral(fenomeno: str, region: str | None) -> str:
     nunca"; uno de Chubut dice "hubo consecuencias". No son la misma afirmacion
     y el motor no puede borrar la diferencia al convertirlos en un numero.
 
-    El PDF declara la base SOLO para lluvia. Para viento y nieve no dice de
-    donde salen los umbrales, y eso se reporta como `no_declarada` en vez de
-    suponerlo: inventar la procedencia seria peor que no tenerla.
+    El PDF declara la base SOLO para lluvia. Para viento, nieve y advertencias
+    no dice de donde salen los umbrales, y eso se lee del propio
+    `umbrales_smn.yaml` como `no_declarada` en vez de suponerlo aca: inventar la
+    procedencia seria peor que no tenerla, y hardcodearla en este archivo
+    significaria que el dia que el SMN la publique haya que tocar codigo.
+
+    La fila es distinta segun el fenomeno porque el SMN indexa distinto: lluvia
+    por REGION, viento y nieve por PERFIL (que sale de region + altitud).
     """
-    if fenomeno != "lluvia":
+    tabla = cargar_umbrales()
+    if fenomeno == "lluvia":
+        fila = tabla["lluvia"].get(region) or {}
+    elif fenomeno == "viento":
+        fila = tabla["viento"].get(perfil_viento(region, altitud, tabla)) or {}
+    elif fenomeno == "nieve":
+        fila = tabla["nieve"].get(perfil_nieve(region, altitud, tabla)) or {}
+    elif fenomeno == "visibilidad":
+        fila = tabla.get("advertencias") or {}
+    else:
         return "no_declarada"
-    return (cargar_umbrales()["lluvia"].get(region) or {}).get("base") or "no_declarada"
+    return fila.get("base") or "no_declarada"
+
+
+# ---------------------------------------------------------------------------
+# PROCEDENCIA: de que esta hecho el numero
+# ---------------------------------------------------------------------------
+# Ver el bloque `procedencia` de reglas_probabilidad.yaml, que es donde vive la
+# argumentacion. Aca solo esta la resolucion.
+#
+# ⚠️ SON DOS EJES Y ESTE VOCABULARIO DESCRIBE UNO SOLO: **el umbral**, o sea
+# quien puso el corte que decide el nivel. El otro eje —quien puso la traduccion
+# de ese nivel a P(tramo no transitable)— hoy es siempre nuestro y siempre sin
+# calibrar, y viaja aparte en `peso_global`. Ninguna señal del motor esta
+# calibrada de punta a punta, ni siquiera la lluvia patagonica.
+
+#: Vocabulario CERRADO. Tiene que coincidir con `procedencia.vocabulario` del
+#: YAML y con el CHECK de `amenaza_evidencia.calibracion` (migracion 061). Los
+#: tres los compara `tests/test_procedencia.py`: si divergen, se cae.
+CALIBRACIONES = (
+    "umbral_oficial_calibrado_impacto",
+    "umbral_oficial_climatologico",
+    "umbral_oficial_operativo",
+    "umbral_oficial_sin_base_declarada",
+    "afirmacion_de_autoridad",
+    "juicio_propio_sin_calibrar",
+    "no_declarada",
+)
+
+#: El default. NUNCA se asume calibrada: se asume que nadie lo dijo.
+NO_DECLARADA = "no_declarada"
+
+#: De que esta hecha una amenaza entera. Mismo criterio de vocabulario cerrado.
+COMPOSICIONES = (
+    "con_senal_sin_declarar",
+    "solo_origen_oficial",
+    "mixta",
+    "solo_juicio_propio",
+)
+
+
+def _proc(cfg: dict) -> dict:
+    return cfg.get("procedencia") or {}
+
+
+def clase_es_oficial(clase: str, cfg: dict) -> bool:
+    """True si el corte lo puso un organismo. Sale del YAML, no de una lista aca."""
+    return bool(((_proc(cfg).get("vocabulario") or {}).get(clase) or {}).get("oficial"))
+
+
+def procedencia_de_senal(senal: str, cfg: dict, zona: dict | None = None) -> dict:
+    """De que esta hecha ESTA señal, con su clase del vocabulario cerrado.
+
+    Devuelve siempre un dict con al menos `clase`, `oficial` y `peso`. Cuando la
+    señal no esta declarada en ningun lado, `clase` es `no_declarada`: es el
+    unico default honesto y es el que hace que olvidarse sea VISIBLE.
+
+    La resolucion tiene tres caminos, en este orden:
+
+    1. `por_senal[senal].base_desde` — la clase DEPENDE DEL TRAMO. Es el caso de
+       las tres señales de clima: el mismo `clima_lluvia` es
+       `umbral_oficial_calibrado_impacto` en Chubut y
+       `umbral_oficial_climatologico` en el NEA, porque el SMN calibro contra
+       impacto solo en la Patagonia. Esa es exactamente la distincion que hasta
+       hoy se perdia al convertir las dos cosas en un numero.
+    2. `por_senal[senal].clase` — fija.
+    3. `por_familia` por prefijo (`evento_`), porque agregar un `tipo_evento`
+       obliga a agregarle un peso nuestro y ese peso es nuestro por construccion.
+
+    Sin region no se puede resolver el camino 1: se devuelve `no_declarada` y NO
+    se cae en el escalon oficial mas alto. Un tramo sin zona es un tramo sobre el
+    que no sabemos con que umbral se lo midio, igual que `clasificar()` levanta
+    `SinUmbral` en vez de devolver verde.
+    """
+    p = _proc(cfg)
+    fila = dict((p.get("por_senal") or {}).get(senal) or {})
+    if not fila:
+        for prefijo, familia in (p.get("por_familia") or {}).items():
+            if senal.startswith(str(prefijo)):
+                fila = dict(familia or {})
+                fila["familia"] = prefijo
+                break
+
+    clase = fila.get("clase")
+    base = None
+    if not clase and fila.get("base_desde"):
+        zona = zona or {}
+        region = zona.get("region")
+        fenomeno = str(fila["base_desde"])
+        # `advertencias` no depende de la region; el resto si.
+        if region or fenomeno == "advertencias":
+            base = _base_umbral(
+                "visibilidad" if fenomeno == "advertencias" else fenomeno,
+                region,
+                zona.get("altitud") or "llanura",
+            )
+            clase = (p.get("base_a_clase") or {}).get(base)
+
+    if clase not in CALIBRACIONES:
+        clase = str(p.get("clase_por_defecto") or NO_DECLARADA)
+    if clase not in CALIBRACIONES:
+        clase = NO_DECLARADA
+
+    salida = {
+        "clase": clase,
+        "oficial": clase_es_oficial(clase, cfg),
+        # El segundo eje. Va en CADA señal y no solo en la amenaza a proposito:
+        # es lo que impide leer `umbral_oficial_calibrado_impacto` como "numero
+        # calibrado". El umbral es del organismo; el peso, nuestro y sin ajustar.
+        "peso": str(p.get("peso_global") or "juicio_propio_sin_calibrar"),
+        "declarada": clase != NO_DECLARADA,
+    }
+    for clave in ("organismo", "referencia", "nota", "familia"):
+        if fila.get(clave):
+            salida[clave] = fila[clave]
+    if base:
+        salida["base_declarada"] = base
+    return salida
+
+
+def anotar_procedencias(
+    aportes: list[Aporte], cfg: dict, zona: dict | None = None
+) -> list[Aporte]:
+    """Le cuelga a cada aporte su procedencia. Un solo lugar, a proposito.
+
+    Se resuelve aca y no en cada constructor de `Aporte` por dos razones: el
+    camino `base_desde` necesita la zona del tramo (que los constructores de
+    eventos no reciben) y, sobre todo, porque un solo punto de resolucion es lo
+    que permite que la regla "sin declarar ⇒ visible" no tenga excepciones.
+    """
+    for ap in aportes:
+        ap.procedencia = procedencia_de_senal(ap.senal, cfg, zona)
+    return aportes
+
+
+def composicion_de_aportes(aportes: list[Aporte], cfg: dict) -> dict:
+    """De que esta hecha la amenaza entera, mirando todas sus señales.
+
+    El orden de las reglas no es arbitrario: `con_senal_sin_declarar` gana sobre
+    todo lo demas porque una amenaza con un hueco no se puede describir por lo
+    que si declaro. Despues, "solo oficial" exige que TODAS lo sean: alcanza un
+    peso propio para que la amenaza sea mixta, que es la lectura conservadora.
+    """
+    clases = [
+        (ap.procedencia or {}).get("clase") or NO_DECLARADA for ap in aportes
+    ]
+    conteo: dict[str, int] = {}
+    for clase in clases:
+        conteo[clase] = conteo.get(clase, 0) + 1
+    sin_declarar = sorted(
+        {
+            ap.senal
+            for ap in aportes
+            if ((ap.procedencia or {}).get("clase") or NO_DECLARADA) == NO_DECLARADA
+        }
+    )
+    oficiales = [c for c in clases if clase_es_oficial(c, cfg)]
+    propias = [c for c in clases if c == "juicio_propio_sin_calibrar"]
+
+    if sin_declarar:
+        composicion = "con_senal_sin_declarar"
+    elif oficiales and not propias:
+        composicion = "solo_origen_oficial"
+    elif propias and not oficiales:
+        composicion = "solo_juicio_propio"
+    else:
+        composicion = "mixta"
+
+    return {
+        "composicion": composicion,
+        "clases": dict(sorted(conteo.items())),
+        "senales_sin_declarar": sin_declarar,
+        # El segundo eje, en la amenaza y no solo en la señal: aunque la
+        # composicion diga `solo_origen_oficial`, el numero paso por un peso
+        # nuestro sin calibrar. Sin esta linea, `solo_origen_oficial` se leeria
+        # como "amenaza calibrada", que es falso para todas.
+        "peso": str(_proc(cfg).get("peso_global") or "juicio_propio_sin_calibrar"),
+        "version_vocabulario": str(_proc(cfg).get("version_vocabulario") or "0"),
+    }
+
+
+#: Señales fijas que el motor sabe emitir, ademas de la familia `evento_<tipo>`.
+#: Es una lista a mano y tiene que serlo: no hay forma de derivarla del YAML
+#: (una señal nueva nace en el codigo, no en la configuracion). Justamente por
+#: eso `validar_procedencias` NO es la unica defensa — ver su docstring.
+SENALES_FIJAS = (
+    "alerta_smn",
+    "clima_lluvia",
+    "clima_rafaga",
+    "clima_nieve",
+    "clima_visibilidad",
+    "viento_observado",
+    "lluvia_observada",
+    "rio",
+    "rio_umbral",
+    "prior_crecida",
+    "caudal",
+    "indice_fuego",
+    "foco_calor",
+    "cierre_confirmado",
+    "tasa_base",
+)
+
+
+def senales_declarables(cfg: dict) -> list[str]:
+    """Todas las señales que esta configuracion puede producir.
+
+    `SENALES_FIJAS` mas un `evento_<tipo>` por cada tipo con peso en el YAML.
+    """
+    tipos = sorted((cfg.get("eventos", {}).get("peso_por_tipo") or {}))
+    return sorted(set(SENALES_FIJAS) | {f"evento_{t}" for t in tipos})
+
+
+def validar_procedencias(cfg: dict) -> list[str]:
+    """Avisa por cada señal declarable que NO resuelva una procedencia.
+
+    Es la PRIMERA de las tres defensas contra "una señal nueva entro sin decir de
+    que esta hecha", y ninguna de las tres alcanza sola:
+
+    1. **Esta**, estatica: corre en cada `calcular_amenazas` (via
+       `validar_reglas`) y en un test. Agarra el caso comun —alguien agrega un
+       `tipo_evento` o toca `por_senal`— pero NO puede agarrar una señal nueva
+       inventada en el codigo, porque no hay de donde enumerarla.
+    2. **El default**, en runtime: `procedencia_de_senal` devuelve
+       `no_declarada` y eso viaja a `amenaza_evidencia.calibracion` y al
+       desglose. La señal nueva aparece marcada en cada fila que produce.
+    3. **La composicion**, agregada: cualquier amenaza que la toque queda con
+       `composicion = con_senal_sin_declarar`, que es lo que cuenta el resumen de
+       la corrida y lo que muestra la pantalla. Una señal sin declarar no puede
+       esconderse en el promedio: contamina la amenaza entera, a proposito.
+
+    El vocabulario tambien se valida: si el YAML declara una clase que no esta en
+    `CALIBRACIONES` (o al reves), el CHECK de la migracion 061 la rechazaria al
+    escribir y el error saldria recien en la base. Mejor que salga aca.
+    """
+    avisos: list[str] = []
+    p = _proc(cfg)
+    if not p:
+        return ["procedencia: falta el bloque entero en reglas_probabilidad.yaml"]
+
+    del_yaml = set(p.get("vocabulario") or {})
+    if del_yaml != set(CALIBRACIONES):
+        faltan = sorted(set(CALIBRACIONES) - del_yaml)
+        sobran = sorted(del_yaml - set(CALIBRACIONES))
+        avisos.append(
+            "procedencia.vocabulario no coincide con core.probabilidad.CALIBRACIONES"
+            + (f"; faltan {faltan}" if faltan else "")
+            + (f"; sobran {sobran}" if sobran else "")
+        )
+
+    for senal in senales_declarables(cfg):
+        # Se resuelve con una zona ficticia con region: sin region las señales de
+        # clima no pueden resolver su base y darian un falso positivo. Lo que se
+        # esta chequeando aca es que la señal ESTE DECLARADA, no que un tramo
+        # concreto tenga umbral.
+        clase = procedencia_de_senal(senal, cfg, {"region": "nea"})["clase"]
+        if clase == NO_DECLARADA:
+            avisos.append(
+                f"procedencia: la señal '{senal}' no declara de que esta hecha; "
+                "va a salir como `no_declarada` y va a contaminar la composicion "
+                "de toda amenaza que la use"
+            )
+    return avisos
 
 
 def mecanismo_visibilidad(estado_tiempo: str | None, cfg: dict) -> str | None:
@@ -784,7 +1481,7 @@ def aportes_clima(
                     "zona_smn": zona.get("zona"),
                     "nivel": nivel,
                     "nivel_intensidad": nivel_crudo,
-                    "base_umbral": _base_umbral(fenomeno, region),
+                    "base_umbral": _base_umbral(fenomeno, region, altitud),
                     "horas_antelacion": round(antelacion, 1),
                     "probabilidad_plazo": probabilidad_por_plazo(antelacion),
                     "punto": clima.get("punto"),
@@ -993,6 +1690,420 @@ def aporte_visibilidad(
             "frescura": round(frescura, 4),
             "observada": True,
         },
+    )
+
+
+def _frescura_observacion(horas: float | None, bloque: dict) -> float | None:
+    """Decaimiento lineal con piso, o `None` si la lectura ya vencio.
+
+    Misma forma que `visibilidad`: 1,0 a las 0 h, `piso_frescura` a las
+    `vigencia_horas`, y afuera de eso la observacion no se usa.
+    """
+    vigencia = float(bloque.get("vigencia_horas", 3))
+    if horas is None or vigencia <= 0:
+        return 1.0
+    if float(horas) > vigencia:
+        return None
+    return max(float(bloque.get("piso_frescura", 0.3)), 1.0 - float(horas) / vigencia)
+
+
+def _lectura_observacion(
+    senal: str,
+    fenomeno: str,
+    valor: float,
+    detalle: dict,
+    cfg: dict,
+    *,
+    aporta: bool,
+) -> Aporte:
+    """Un `Aporte` de observacion (v4), aporte o lectura verde segun `aporta`.
+
+    La lectura VERDE conserva `rol = observacion` (ES una observacion: desde ahi
+    mira) pero vale 0 y NO entra a `Amenaza.aportes`, solo a `Amenaza.lecturas`:
+    asi nunca cuenta como rol en `factor_corroboracion` y no corrobora nada. Va
+    a la evidencia con `aporte = 0` y `aporta = false`. Su procedencia se
+    resuelve igual que la de un aporte real (mismo umbral, misma clase): lo que
+    dice es "medi contra este umbral y dio verde".
+    """
+    return Aporte(
+        senal,
+        valor if aporta else 0.0,
+        detalle | {"observada": True, "aporta": aporta},
+        fenomeno=fenomeno,
+        rol=rol_de_senal(senal, cfg, "observacion"),
+    )
+
+
+def aporte_viento_observado(
+    obs: dict | None,
+    ventana_horas: int,
+    cfg: dict,
+    zona: dict | None = None,
+) -> tuple[Aporte | None, Aporte | None]:
+    """Viento SOSTENIDO observado por la estacion del SMN mas cercana (v4).
+
+    Devuelve `(aporte, lectura_verde)`: a lo sumo uno de los dos no es `None`.
+
+    `obs` viene de `_leer_viento_por_tramo`: {estacion, viento_kmh, medido_en,
+    horas_desde_medicion, distancia_km, estado_tiempo}.
+
+    Es el segundo ojo del fenomeno `viento` y entra por el MISMO camino que la
+    visibilidad (lectura propia por cercania, no por la grilla) y por el MISMO
+    umbral que `clima_rafaga`: `clasificar_viento` con la tabla de SOSTENIDO
+    de la region del tramo. Sin region no hay umbral y no se emite nada, igual
+    que la señal de clima. Nunca se suma al pronostico: comparte `fenomeno` y
+    `combinar_aportes` los combina por maximo x corroboracion.
+
+    La lectura que da VERDE no aporta ni corrobora, pero se devuelve aparte
+    para que la amenaza pueda decir "la estacion midio y no lo vio".
+    """
+    if not obs:
+        return None, None
+    v = cfg.get("viento_observado") or {}
+    if ventana_horas > float(v.get("ventana_max_horas", 12)):
+        return None, None
+    zona = zona or {}
+    region = zona.get("region")
+    altitud = zona.get("altitud") or "llanura"
+    if not region:
+        return None, None
+    kmh = obs.get("viento_kmh")
+    if kmh is None:
+        return None, None
+    frescura = _frescura_observacion(obs.get("horas_desde_medicion"), v)
+    if frescura is None:
+        return None, None
+    try:
+        # SOLO sostenido: el archivo del SMN no publica rafaga y la escala de
+        # rafaga es otra (ver el bloque del YAML).
+        nivel = clasificar_viento(region, altitud, sostenido_kmh=float(kmh), rafaga_kmh=None)
+    except SinUmbral as exc:
+        log.debug("viento observado sin umbral (region=%s): %s", region, exc)
+        return None, None
+
+    peso = float(((cfg.get("peso_por_nivel") or {}).get("viento") or {}).get(nivel, 0.0))
+    valor = peso * frescura
+    horas = obs.get("horas_desde_medicion")
+    detalle = {
+        "fenomeno": "viento",
+        "nivel": nivel,
+        "nivel_intensidad": nivel,
+        "viento_kmh": round(float(kmh), 1),
+        "variable": str(v.get("variable", "sostenido_kmh")),
+        "region": region,
+        "altitud": altitud,
+        "zona_smn": zona.get("zona"),
+        "perfil_viento": perfil_viento(region, altitud),
+        "escala_sostenido_kmh": _escala_umbral("viento", region, altitud, variable="sostenido_kmh"),
+        "umbral_aplicado_kmh": _escala_umbral(
+            "viento", region, altitud, variable="sostenido_kmh"
+        ).get(nivel),
+        "base_umbral": _base_umbral("viento", region, altitud),
+        "estacion": obs.get("estacion"),
+        "estado_tiempo": obs.get("estado_tiempo"),
+        "distancia_km": obs.get("distancia_km"),
+        "medido_en": obs.get("medido_en"),
+        "horas_desde_medicion": round(float(horas), 2) if horas is not None else None,
+        "frescura": round(frescura, 4),
+        # Es una observacion: ya esta pasando.
+        "horas_antelacion": 0.0,
+    }
+    if nivel == VERDE or valor <= 0:
+        return None, _lectura_observacion(
+            "viento_observado", "viento", 0.0, detalle, cfg, aporta=False
+        )
+    return _lectura_observacion(
+        "viento_observado", "viento", valor, detalle, cfg, aporta=True
+    ), None
+
+
+def aporte_lluvia_observada(
+    obs: dict | None,
+    ventana_horas: int,
+    cfg: dict,
+    zona: dict | None = None,
+) -> tuple[Aporte | None, Aporte | None]:
+    """Lluvia MEDIDA por el pluviometro mas cercano (v4). `(aporte, lectura_verde)`.
+
+    `obs` viene de `_leer_lluvia_observada_por_tramo`: {estacion, mm_12h,
+    mm_24h, medido_en, horas_desde_medicion, distancia_km, fuente}.
+
+    Se clasifica contra el MISMO umbral oficial de acumulado 12 h / 24 h del
+    SMN de la region del tramo que usa `clima_lluvia`, y gana la ventana que da
+    el nivel mas alto (mismo criterio que la grilla). La medicion es del INA;
+    el umbral, del SMN. Ver el bloque `lluvia_observada`: la señal esta cableada
+    y se activa cuando la capa se cargue en `weather_samples`.
+    """
+    if not obs:
+        return None, None
+    ll = cfg.get("lluvia_observada") or {}
+    if ventana_horas > float(ll.get("ventana_max_horas", 12)):
+        return None, None
+    zona = zona or {}
+    region = zona.get("region")
+    altitud = zona.get("altitud") or "llanura"
+    if not region:
+        return None, None
+    frescura = _frescura_observacion(obs.get("horas_desde_medicion"), ll)
+    if frescura is None:
+        return None, None
+
+    mejor = None
+    for horas in cfg.get("clima", {}).get("ventanas_lluvia_horas") or (12, 24):
+        horas = int(horas)
+        mm = obs.get(f"mm_{horas}h")
+        if mm is None:
+            continue
+        try:
+            crudo = clasificar("lluvia", float(mm), region, altitud, horas=horas)
+        except SinUmbral as exc:
+            log.debug("lluvia observada sin umbral (region=%s): %s", region, exc)
+            continue
+        if mejor is None or _ORDEN_NIVEL[crudo] > _ORDEN_NIVEL[mejor[0]]:
+            mejor = (crudo, horas, float(mm))
+    if mejor is None:
+        return None, None
+    nivel, horas_umbral, mm = mejor
+    peso = float(((cfg.get("peso_por_nivel") or {}).get("lluvia") or {}).get(nivel, 0.0))
+    valor = peso * frescura
+    hd = obs.get("horas_desde_medicion")
+    detalle = {
+        "fenomeno": "lluvia",
+        "nivel": nivel,
+        "nivel_intensidad": nivel,
+        "precipitacion_mm": round(mm, 2),
+        "ventana_umbral_h": horas_umbral,
+        "mm_12h": obs.get("mm_12h"),
+        "mm_24h": obs.get("mm_24h"),
+        "region": region,
+        "altitud": altitud,
+        "zona_smn": zona.get("zona"),
+        "umbral_aplicado_mm": _escala_umbral(
+            "lluvia", region, altitud, horas=horas_umbral
+        ).get(nivel),
+        "escala_mm": _escala_umbral("lluvia", region, altitud, horas=horas_umbral),
+        "base_umbral": _base_umbral("lluvia", region, altitud),
+        "estacion": obs.get("estacion"),
+        "fuente": obs.get("fuente"),
+        "distancia_km": obs.get("distancia_km"),
+        "medido_en": obs.get("medido_en"),
+        "horas_desde_medicion": round(float(hd), 2) if hd is not None else None,
+        "frescura": round(frescura, 4),
+        "horas_antelacion": 0.0,
+    }
+    if nivel == VERDE or valor <= 0:
+        return None, _lectura_observacion(
+            "lluvia_observada", "lluvia", 0.0, detalle, cfg, aporta=False
+        )
+    return _lectura_observacion(
+        "lluvia_observada", "lluvia", valor, detalle, cfg, aporta=True
+    ), None
+
+
+# ---------------------------------------------------------------------------
+# FUEGO: pronostico (indice de peligro) + observacion (foco de calor)
+# ---------------------------------------------------------------------------
+
+
+def aporte_indice_fuego(indice: dict | None, cfg: dict, ahora: datetime) -> Aporte | None:
+    """Indice de peligro de incendio del SNMF sobre el tramo. Rol `pronostico`.
+
+    `indice` viene de `_leer_indice_fuego_por_tramo`: {estacion, region, clase,
+    fwi, umbrales, valido_en, indice_reproducible, ...}.
+
+    **LA CLASE ES DEL ORGANISMO.** El SNMF publica `indice_de_peligro` (1..5) y
+    los cuatro cortes de clase de CADA estacion, distintos en cada una. Aca no
+    se reclasifica nada: se busca el peso de la clase publicada. Lo unico
+    nuestro es cuanto vale cada clase para un camion, y esta topeado bajo a
+    proposito (0,12 en la clase 5): la cadena que va de "peligro extremo" a
+    "ruta cortada" tiene cinco eslabones y no medimos ninguno.
+
+    Se degrada por PLAZO con los mismos escalones del SMN que usa el resto del
+    motor (24 h alta / 48 h media / 72 h baja): el indice publica hoy + 3 dias y
+    el de pasado maniana no merece el mismo credito que el de hoy.
+
+    La antelacion queda en el detalle porque es lo que mira
+    `factor_corroboracion`: un peligro que YA deberia estar transcurriendo y que
+    ningun foco ni ningun incendio reportado acompaña se penaliza, y ahi el
+    silencio de los otros dos roles es informacion real.
+    """
+    if not indice:
+        return None
+    f = (cfg.get("fuego") or {}).get("indice") or {}
+    pesos = {int(k): float(v) for k, v in (f.get("peso_por_clase") or {}).items()}
+    clase = indice.get("clase")
+    if clase is None:
+        return None
+    peso = pesos.get(int(clase), 0.0)
+    if peso <= 0:
+        return None
+
+    antelacion = horas_antelacion(indice.get("valido_en"), ahora)
+    plazo = probabilidad_por_plazo(antelacion)
+    factor = float((f.get("factor_por_plazo") or {}).get(plazo, 1.0))
+    valor = peso * factor
+    if valor <= 0:
+        return None
+    return Aporte(
+        "indice_fuego",
+        max(0.0, min(1.0, valor)),
+        dict(indice)
+        | {
+            "valido_en": (
+                indice["valido_en"].isoformat() if indice.get("valido_en") else None
+            ),
+            "peso_clase": round(peso, 4),
+            "horas_antelacion": round(antelacion, 1),
+            "probabilidad_plazo": plazo,
+            "factor_plazo": factor,
+            # De donde sale la clase, leido del dato y no fijo en el codigo: la
+            # capa publica DOS indices distintos en las mismas columnas de
+            # umbral (`fwi_estacion` clasifica el FWI con cortes propios de
+            # cada estacion; `ffmc_patagonia` clasifica el FFMC y comparte un
+            # unico cuarteto). Las dos escalas se llaman 1..5 y NO significan
+            # lo mismo — la clase 5 patagonica se enciende 3 dias de cada 4 —
+            # asi que `indice_de_peligro` ya viene homologado a la escala
+            # comun y `indice_publicado` conserva lo que dijo el organismo.
+            # Ver migracion 058 y `sources/fwi/FUENTE.md`.
+            "escala": indice.get("escala"),
+            "clase_publicada": indice.get("indice_publicado"),
+        },
+        fenomeno=fenomeno_de_senal("indice_fuego", cfg),
+        rol=rol_de_senal("indice_fuego", cfg, "pronostico"),
+    )
+
+
+def es_antorcha(foco: dict, cfg: dict) -> tuple[bool, str | None]:
+    """¿Es quema de gas en boca de pozo y no un incendio? (veredicto, motivo).
+
+    DOS DISCRIMINADORES, Y SOLO UNO SE PUEDE USAR HOY.
+
+    1. **REINCIDENCIA (el robusto).** Un pixel que reaparece noche tras noche en
+       la misma coordenada con potencia baja es infraestructura, no fuego nuevo.
+       Necesita una semana de historia de `focos_calor`; hoy la tabla tiene dos
+       dias. Esta implementado y **se activa solo** cuando la historia alcance:
+       `_leer_focos_por_tramo` ya cuenta las noches distintas por pixel y los
+       dias de historia disponibles.
+
+    2. **POTENCIA RADIATIVA BAJA + PASADA NOCTURNA (la aproximacion).** Es lo
+       que se aplica mientras tanto y **hay que decir que es una aproximacion**:
+       tira tambien incendios reales chicos que arden de noche. Por eso el
+       llamador ATENUA y no descarta, y por eso el motivo viaja hasta la
+       evidencia.
+
+    Cuando hay historia suficiente manda el discriminador 1 y el 2 no se
+    consulta: si el pixel NO reincide, el FRP bajo deja de ser sospechoso —
+    exactamente el incendio chico que la aproximacion se comia.
+    """
+    a = ((cfg.get("fuego") or {}).get("foco") or {}).get("antorcha") or {}
+    r = a.get("reincidencia") or {}
+    frp = foco.get("frp_mw")
+    frp_max = float(a.get("frp_max_mw", 5.0))
+    potencia_baja = frp is not None and float(frp) <= frp_max
+
+    dias = foco.get("dias_historia")
+    noches = foco.get("noches_pixel")
+    if (
+        dias is not None
+        and noches is not None
+        and float(dias) >= float(r.get("dias_minimos_historia", 7))
+    ):
+        if int(noches) >= int(r.get("noches_minimas", 3)) and potencia_baja:
+            return True, "reincidencia_nocturna"
+        return False, None
+
+    if potencia_baja and (
+        not a.get("exigir_nocturno", True) or foco.get("dia_noche") == "N"
+    ):
+        return True, "potencia_baja_nocturna"
+    return False, None
+
+
+def aporte_foco_calor(foco: dict | None, cfg: dict, ahora: datetime) -> Aporte | None:
+    """Foco de calor satelital cerca del tramo. Rol `observacion`.
+
+    `foco` viene de `_leer_focos_por_tramo`: {medido_en, frp_mw, dia_noche,
+    confirmado, estacion, estado_tiempo, visibilidad_m, noches_pixel, ...}.
+
+    TRES DECISIONES QUE NO SON DE ESTILO:
+
+    * **No emite ningun evento, y la regla del proyecto sigue intacta.** Un foco
+      de calor no se convierte en un hecho reportado: esto es una AMENAZA, que
+      es una conclusion nuestra sobre un tramo, no una afirmacion de que alguien
+      vio algo en la calzada. `focos_viirs.extraer()` sigue devolviendo `[]`.
+
+    * **La confirmacion mira el MECANISMO, no el numero de metros.** El peso
+      salta de `peso_sin_confirmar` a `peso_confirmado` solo si una estacion de
+      superficie declara HUMO o POLVO EN SUSPENSION cerca del foco y cerca en el
+      tiempo. Esta medido por que: los 4 focos que el 2026-08-16 tenian estacion
+      a menos de 50 km quedaban emparejados con Neuquen reportando 300 m de
+      visibilidad con "Parcialmente nublado con niebla". Con el criterio ingenuo
+      de "visibilidad < 5.000 m" esos 4 daban confirmados y el mecanismo era
+      niebla de invierno. En junio y julio ese criterio confirmaria todos los
+      focos del sur del pais, que es cuando MENOS incendios hay.
+
+    * **Las antorchas se atenuan, no se descartan** (ver `es_antorcha`), y la
+      atenuacion NO se aplica si la visibilidad observada confirmo el humo: un
+      observador viendo humo le gana a cualquier heuristica nuestra.
+    """
+    if not foco:
+        return None
+    f = (cfg.get("fuego") or {}).get("foco") or {}
+    vigencia = float(f.get("vigencia_horas", 24))
+    horas = foco.get("horas_desde_medicion")
+    frescura = 1.0
+    if horas is not None and vigencia > 0:
+        if float(horas) > vigencia:
+            return None
+        frescura = max(float(f.get("piso_frescura", 0.3)), 1.0 - float(horas) / vigencia)
+
+    confirmado = bool(foco.get("confirmado"))
+    base = float(f.get("peso_confirmado" if confirmado else "peso_sin_confirmar", 0.0))
+    valor = base * frescura
+
+    antorcha, motivo = (False, None) if confirmado else es_antorcha(foco, cfg)
+    factor_antorcha = 1.0
+    if antorcha:
+        factor_antorcha = float(
+            ((f.get("antorcha") or {}).get("factor", 0.25))
+        )
+        valor *= factor_antorcha
+    if valor <= 0:
+        return None
+
+    detalle = dict(foco) | {
+        "medido_en": foco["medido_en"].isoformat() if foco.get("medido_en") else None,
+        "confirmado_por_mecanismo": confirmado,
+        "peso_base": round(base, 4),
+        "frescura": round(frescura, 4),
+        "antorcha_probable": antorcha,
+        "motivo_antorcha": motivo,
+        "factor_antorcha": factor_antorcha,
+        # El proyecto no puede afirmar que esto este resuelto: el discriminador
+        # robusto necesita historia que todavia no hay.
+        "discriminador_antorcha": (
+            "reincidencia" if motivo == "reincidencia_nocturna" else "aproximacion_frp"
+        ),
+    }
+    return Aporte(
+        "foco_calor",
+        max(0.0, min(1.0, valor)),
+        detalle,
+        fenomeno=fenomeno_de_senal("foco_calor", cfg),
+        # ⚠️ UN FOCO QUE CREEMOS ANTORCHA NO DECLARA ROL, y esto NO es un detalle:
+        # sin esto, un pixel que nosotros mismos atenuamos 4 veces por sospechar
+        # que es quema de gas seguia contando como una OBSERVACION independiente
+        # y multiplicaba por 1,20 el pronostico de peligro sobre el mismo tramo.
+        # Medido en la corrida del 2026-08-16: 31 de las 289 amenazas de fuego
+        # "corroboradas" lo estaban asi, todas en Neuquen y Rio Negro, o sea las
+        # antorchas de Vaca Muerta corroborandose a si mismas.
+        #
+        # Es el mismo criterio que ya usa `prior_crecida`: aporta como piso
+        # dentro del fenomeno (la v3 combina por maximo) pero no como mirada
+        # independiente. La evidencia queda entera, con su motivo, y el dia que
+        # el discriminador por reincidencia diga que el pixel NO es antorcha, el
+        # rol vuelve solo.
+        rol=None if antorcha else rol_de_senal("foco_calor", cfg, "observacion"),
     )
 
 
@@ -1222,6 +2333,139 @@ def aporte_tasa_base(
     )
 
 
+# ---------------------------------------------------------------------------
+# EXPOSICION, VULNERABILIDAD, RIESGO
+# ---------------------------------------------------------------------------
+# Todo lo de este bloque corre DESPUES de que la probabilidad y el estado ya
+# estan decididos, y no puede modificarlos: son funciones que reciben la
+# probabilidad ya calculada y devuelven un numero nuevo. Esa separacion no es
+# estilistica — es la garantia de que `amenazas.probabilidad` sigue queriendo
+# decir P(tramo no transitable) y que la serie historica sigue siendo
+# comparable contra el catalogo `impactos`.
+
+
+def factor_vulnerabilidad(
+    tiene_puente: bool,
+    prior_crecida: dict | None,
+    cfg: dict,
+) -> tuple[float, dict]:
+    """(factor >= 1, detalle) segun lo que sabemos de la fragilidad del tramo.
+
+    Se construye SOLO con datos que ya estan en la base y arranca en la base
+    (1,00), que significa "no sabemos nada malo de este tramo". Un default de
+    1,00 es la unica opcion honesta: cualquier otro numero estaria afirmando
+    algo sobre los 20.000 tramos de los que no tenemos ningun atributo.
+
+    Dos motivos hoy, los dos del YAML:
+
+    * **Puente con limitacion de peso.** Cuello de botella estructural: el
+      camion pesado ya esta restringido ahi en dia normal. NO es doble conteo
+      con la trampa del puente, que baja la probabilidad por una razon
+      EPISTEMICA (no distinguimos agua sobre calzada de agua bajo el tablero);
+      esto sube la vulnerabilidad por una razon de CONSECUENCIA. Ver el YAML.
+    * **Tasa base historica de crecida** (`prior_crecida_estacion`, 30 años del
+      INA). Es la unica tasa base real del observatorio. Solapa con el aporte
+      `prior_crecida` de la probabilidad y eso queda declarado en el YAML: no
+      se disimula, se anota como lo primero a revisar cuando haya calibracion.
+    """
+    v = cfg.get("vulnerabilidad") or {}
+    base = float(v.get("base", 1.0))
+    factor = base
+    motivos: list[dict] = []
+
+    if tiene_puente:
+        inc = float(v.get("puente_limitado", 0.0))
+        if inc > 0:
+            factor += inc
+            motivos.append(
+                {
+                    "motivo": "puente_limitado",
+                    "incremento": round(inc, 4),
+                    "glosa": "el tramo tiene un puente con limitación de peso "
+                             "(`puentes_limitados`): cuello de botella sin alternativa",
+                }
+            )
+
+    p = v.get("prior_crecida") or {}
+    tasa = (prior_crecida or {}).get("tasa_diaria")
+    inc = rampa(
+        tasa,
+        float(p.get("tasa_min", 0.01)),
+        float(p.get("tasa_max", 0.15)),
+        float(p.get("incremento_max", 0.0)),
+    )
+    if inc > 0:
+        factor += inc
+        motivos.append(
+            {
+                "motivo": "prior_crecida",
+                "incremento": round(inc, 4),
+                "tasa_diaria": round(float(tasa), 4),
+                "estacion": (prior_crecida or {}).get("estacion"),
+                "dias": (prior_crecida or {}).get("dias"),
+                "glosa": "tasa base histórica de crecida del punto (INA, 30 años)",
+            }
+        )
+
+    tope = float(v.get("tope", factor))
+    factor = min(factor, tope)
+    return factor, {
+        "base": round(base, 4),
+        "factor": round(factor, 4),
+        "tope": round(tope, 4),
+        "motivos": motivos,
+        "sobre_la_base": factor > base,
+    }
+
+
+def calcular_riesgo(
+    probabilidad: float,
+    exposicion: float | None,
+    vulnerabilidad: float,
+    cfg: dict,
+) -> float | None:
+    """`probabilidad x exposicion x vulnerabilidad`, o `None` sin exposicion.
+
+    **`None` y no 0.** Es la trampa clasica del modelo multiplicativo: con
+    exposicion cero cualquier riesgo da cero, y "no sabemos cuanto transito pasa
+    por aca" no es "no pasa nadie". Un tramo sin TMDA queda sin riesgo, se
+    ordena por probabilidad y la pantalla lo dice; no se hunde al fondo de la
+    lista con un cero que nadie midio.
+    """
+    if exposicion is None:
+        return None
+    tope = float((cfg.get("riesgo") or {}).get("tope", 1.0))
+    valor = float(probabilidad) * float(exposicion) * float(vulnerabilidad)
+    return round(max(0.0, min(tope, valor)), 4)
+
+
+def anotar_riesgo(
+    amenaza: Amenaza,
+    exposicion: float | None,
+    tiene_puente: bool,
+    prior_crecida: dict | None,
+    cfg: dict,
+) -> Amenaza:
+    """Le cuelga a la amenaza exposicion/vulnerabilidad/riesgo. No toca nada mas.
+
+    Se llama DESPUES de construir la amenaza, con la probabilidad y el estado ya
+    fijados. La firma recibe la amenaza ya hecha justamente para que no exista
+    ningun camino por el cual la exposicion pueda influir en el estado.
+    """
+    factor, detalle = factor_vulnerabilidad(tiene_puente, prior_crecida, cfg)
+    amenaza.exposicion = exposicion
+    amenaza.vulnerabilidad = round(factor, 3)
+    amenaza.riesgo = calcular_riesgo(amenaza.probabilidad, exposicion, factor, cfg)
+    amenaza.riesgo_detalle = detalle | {
+        "exposicion": exposicion,
+        "riesgo": amenaza.riesgo,
+        # Que la exposicion sea desconocida es informacion, no un hueco: se dice
+        # en la propia fila para que la UI no tenga que adivinarlo.
+        "exposicion_desconocida": exposicion is None,
+    }
+    return amenaza
+
+
 def estado_por_probabilidad(probabilidad: float, cfg: dict) -> str:
     u = cfg.get("umbrales", {})
     if probabilidad >= float(u.get("critical", 0.85)):
@@ -1233,58 +2477,33 @@ def estado_por_probabilidad(probabilidad: float, cfg: dict) -> str:
     return "INFO"
 
 
-def aplicar_trampa_del_puente(
-    aportes: list[Aporte],
-    tiene_puente: bool,
-    confirmado: bool,
-    cfg: dict,
-) -> list[Aporte]:
-    """Donde la ruta cruza un cauce, lo hidrico no alcanza para inferir el corte.
+def anotar_lecturas_negativas(desglose: dict, lecturas: list[Aporte]) -> dict:
+    """Le cuelga a cada fenomeno del desglose la observacion que dio VERDE (v4).
 
-    Un poligono de inundacion puede cruzar la ruta mientras el puente sigue
-    transitable varios metros mas arriba. Sin elevacion no hay forma de
-    distinguirlo. Entonces: se atenuan las senales hidricas y su aporte conjunto
-    se topea por debajo de WATCH, salvo que haya CONFIRMACION ADICIONAL (un
-    evento de corte reportado por una autoridad sobre ese mismo tramo).
-
-    El topeo reescala proporcionalmente en vez de recortar el mayor: mantiene el
-    orden relativo entre senales y no vuelve arbitraria la evidencia mostrada.
-
-    El tope se mide con `combinar_aportes`, no con `combinar_noisy_or`: desde la
-    v3 lo hidrico puede quedar CORROBORADO (lluvia pronosticada + agua sobre
-    calzada reportada son el mismo fenomeno con dos roles) y el factor > 1
-    empujaria el conjunto por encima del tope si se midiera con la regla vieja.
-    Como el factor no es lineal en los valores, se reescala iterando hasta
-    entrar debajo del tope; converge en dos o tres pasos.
+    Solo si el fenomeno esta en el desglose: una estacion que mide calma no dice
+    nada de una amenaza de fuego. No toca ningun numero; es rastro. Es lo que
+    convierte la penalidad `pronostico_en_curso_sin_respaldo` de "nadie lo vio"
+    en "la estacion X a Y km midio Z y no lo vio".
     """
-    if not tiene_puente or confirmado:
-        return aportes
-    p = cfg.get("puentes", {})
-    hidricas = set(p.get("senales_hidricas") or [])
-    factor = float(p.get("factor_sin_confirmacion", 0.3))
-    tope = float(p.get("tope_sin_confirmacion", 0.39))
-
-    afectados = [a for a in aportes if a.senal in hidricas]
-    if not afectados:
-        return aportes
-    for ap in afectados:
-        ap.valor *= factor
-        ap.detalle["puente_sin_confirmacion"] = True
-
-    if tope > 0:
-        acumulada = 1.0
-        for _ in range(20):
-            combinado, _ = combinar_aportes(afectados, cfg)
-            if combinado <= tope:
-                break
-            escala = tope / combinado
-            acumulada *= escala
-            for ap in afectados:
-                ap.valor *= escala
-        if acumulada < 1.0:
-            for ap in afectados:
-                ap.detalle["escalado_por_tope_puente"] = round(acumulada, 4)
-    return aportes
+    for lectura in lecturas:
+        item = desglose.get(lectura.fenomeno or lectura.senal)
+        if item is None:
+            continue
+        item["observacion_negativa"] = {
+            "senal": lectura.senal,
+            "nivel": lectura.detalle.get("nivel"),
+            "estacion": lectura.detalle.get("estacion"),
+            "distancia_km": lectura.detalle.get("distancia_km"),
+            "medido_en": lectura.detalle.get("medido_en"),
+            "horas_desde_medicion": lectura.detalle.get("horas_desde_medicion"),
+            "magnitud": (
+                lectura.detalle.get("viento_kmh")
+                if lectura.senal == "viento_observado"
+                else lectura.detalle.get("precipitacion_mm")
+            ),
+            "confirma": False,
+        }
+    return desglose
 
 
 def evaluar_tramo(
@@ -1304,8 +2523,25 @@ def evaluar_tramo(
     visibilidad: dict | None = None,
     nivel_umbral: dict | None = None,
     prior_crecida: dict | None = None,
+    indice_fuego: dict | None = None,
+    foco_calor: dict | None = None,
+    exposicion: float | None = None,
+    viento_obs: dict | None = None,
+    lluvia_obs: dict | None = None,
+    antecedente: dict | None = None,
+    humo: dict | None = None,
 ) -> Amenaza | None:
-    """Evalua un tramo para una ventana. `None` si no hay ninguna senal."""
+    """Evalua un tramo para una ventana. `None` si no hay ninguna senal.
+
+    `exposicion` NO participa del calculo: entra por el ultimo parametro de la
+    v3, se usa en `anotar_riesgo` sobre la amenaza YA construida y no toca
+    `probabilidad` ni `estado`. Es la separacion que mantiene verificable la
+    probabilidad.
+
+    v4: `viento_obs` y `lluvia_obs` son el segundo ojo (observacion) de viento y
+    lluvia; `antecedente` y `humo` alimentan MODULADORES, que no aportan por si
+    solos (ver `resolver_moduladores`).
+    """
     ahora = ahora or desde
     hasta = desde + timedelta(hours=ventana_horas)
 
@@ -1336,19 +2572,39 @@ def evaluar_tramo(
         # Sin fenomeno a proposito: el cierre confirmado no es una lectura de un
         # fenomeno sino un hecho de autoridad, y su probabilidad esta forzada.
         # El desglose se arma igual para que la evidencia tenga la misma forma.
-        return Amenaza(
-            tramo_id=tramo_id,
-            ventana_horas=ventana_horas,
-            desde=desde,
-            hasta=hasta,
-            probabilidad=float(cc.get("probabilidad", 1.0)),
-            estado="CRITICAL",
-            forzada_por_cierre=True,
-            aportes=aportes,
-            senales=combinar_aportes(aportes, cfg)[1],
+        #
+        # La procedencia SI se anota, y en este camino es lo mas informativo que
+        # hay: el 1,00 no es un numero calibrado, es una definicion
+        # (`afirmacion_de_autoridad`). Sin esto, el unico estado que el sistema
+        # afirma con certeza seria tambien el unico sin declarar de que esta
+        # hecho.
+        anotar_procedencias(aportes, cfg, zona)
+        composicion = composicion_de_aportes(aportes, cfg)
+        return anotar_riesgo(
+            Amenaza(
+                tramo_id=tramo_id,
+                ventana_horas=ventana_horas,
+                desde=desde,
+                hasta=hasta,
+                probabilidad=float(cc.get("probabilidad", 1.0)),
+                estado="CRITICAL",
+                forzada_por_cierre=True,
+                aportes=aportes,
+                senales=combinar_aportes(aportes, cfg)[1],
+                composicion=composicion["composicion"],
+                procedencia=composicion,
+            ),
+            # Un cierre confirmado tambien tiene riesgo, y es justamente donde
+            # mas importa el orden: 26 tramos CRITICAL con el mismo 1,00 de
+            # probabilidad no son 26 problemas del mismo tamaño.
+            exposicion,
+            tiene_puente,
+            prior_crecida,
+            cfg,
         )
 
     aportes: list[Aporte] = []
+    lecturas: list[Aporte] = []
     for evento in eventos:
         ap = aporte_evento(evento, desde, hasta, cfg, ahora, ruta_tramo)
         if ap is not None and ap.valor > 0:
@@ -1357,6 +2613,20 @@ def evaluar_tramo(
     ap_vis = aporte_visibilidad(visibilidad, ventana_horas, cfg)
     if ap_vis is not None:
         aportes.append(ap_vis)
+    # v4: el segundo ojo de viento y de lluvia. Comparten fenomeno con el
+    # pronostico, asi que `combinar_aportes` los combina por MAXIMO x
+    # corroboracion, nunca por suma. La lectura VERDE no aporta ni corrobora,
+    # pero queda escrita.
+    ap_viento, verde_viento = aporte_viento_observado(viento_obs, ventana_horas, cfg, zona)
+    if ap_viento is not None:
+        aportes.append(ap_viento)
+    if verde_viento is not None:
+        lecturas.append(verde_viento)
+    ap_lluvia, verde_lluvia = aporte_lluvia_observada(lluvia_obs, ventana_horas, cfg, zona)
+    if ap_lluvia is not None:
+        aportes.append(ap_lluvia)
+    if verde_lluvia is not None:
+        lecturas.append(verde_lluvia)
     ap_rio = aporte_rio(subida_rio, ventana_horas, cfg)
     if ap_rio is not None:
         aportes.append(ap_rio)
@@ -1369,11 +2639,24 @@ def evaluar_tramo(
     ap_caudal = aporte_caudal(crecida_caudal, cfg)
     if ap_caudal is not None:
         aportes.append(ap_caudal)
+    # Los dos roles de `fuego` que no son eventos. El tercero (el incendio
+    # reportado por `snmf`) ya entro arriba por `aporte_evento`, y los tres
+    # comparten fenomeno: se combinan por MAXIMO y no por noisy-OR, que es lo
+    # que impide contar el mismo fuego tres veces.
+    ap_indice = aporte_indice_fuego(indice_fuego, cfg, ahora)
+    if ap_indice is not None:
+        aportes.append(ap_indice)
+    ap_foco = aporte_foco_calor(foco_calor, cfg, ahora)
+    if ap_foco is not None:
+        aportes.append(ap_foco)
     ap_base = aporte_tasa_base(tasa_base[0], tasa_base[1], ventana_horas, cfg)
     if ap_base is not None:
         aportes.append(ap_base)
 
+    aportes = [a for a in aportes if a.valor > 0]
     if not aportes:
+        # Sin señal no hay amenaza, y un modulador no puede crearla: el suelo
+        # saturado no corta nada por si solo.
         return None
 
     tipos_conf = set(cfg.get("puentes", {}).get("tipos_confirmacion") or [])
@@ -1382,23 +2665,49 @@ def evaluar_tramo(
         e.get("tipo") in tipos_conf and set(e.get("fuentes") or []) & autoridades
         for e in eventos
     )
-    aportes = aplicar_trampa_del_puente(aportes, tiene_puente, confirmado, cfg)
-    aportes = [a for a in aportes if a.valor > 0]
-    if not aportes:
-        return None
+    # v4: la trampa del puente, la precipitacion antecedente y el humo entran
+    # por la misma puerta. Se resuelven aca (dato -> factor) y actuan adentro de
+    # `combinar_aportes`, por fenomeno, con tope y dejando rastro.
+    moduladores = resolver_moduladores(
+        cfg,
+        tiene_puente=tiene_puente,
+        confirmado=confirmado,
+        antecedente=antecedente,
+        humo=humo,
+    )
 
-    cruda, desglose = combinar_aportes(aportes, cfg)
+    # ANTES de combinar: la procedencia tiene que estar resuelta cuando
+    # `combinar_aportes` arma el desglose que se persiste, porque ese desglose es
+    # el que lee la pantalla. Si se anotara despues, `amenazas.senales` saldria
+    # sin procedencia y la unica forma de verla seria la tabla de evidencia.
+    anotar_procedencias(aportes, cfg, zona)
+    anotar_procedencias(lecturas, cfg, zona)
+    composicion = composicion_de_aportes(aportes, cfg)
+
+    cruda, desglose = combinar_aportes(aportes, cfg, moduladores)
+    anotar_lecturas_negativas(desglose, lecturas)
     probabilidad = min(float(cfg.get("tope_probabilidad", 0.99)), cruda)
-    return Amenaza(
-        tramo_id=tramo_id,
-        ventana_horas=ventana_horas,
-        desde=desde,
-        hasta=hasta,
-        probabilidad=round(probabilidad, 3),
-        estado=estado_por_probabilidad(probabilidad, cfg),
-        forzada_por_cierre=False,
-        aportes=aportes,
-        senales=desglose,
+    # El estado sale de la probabilidad y SOLO de la probabilidad. La exposicion
+    # entra recien en la linea siguiente, sobre la amenaza ya construida.
+    return anotar_riesgo(
+        Amenaza(
+            tramo_id=tramo_id,
+            ventana_horas=ventana_horas,
+            desde=desde,
+            hasta=hasta,
+            probabilidad=round(probabilidad, 3),
+            estado=estado_por_probabilidad(probabilidad, cfg),
+            forzada_por_cierre=False,
+            aportes=aportes,
+            lecturas=lecturas,
+            senales=desglose,
+            composicion=composicion["composicion"],
+            procedencia=composicion,
+        ),
+        exposicion,
+        tiene_puente,
+        prior_crecida,
+        cfg,
     )
 
 
@@ -1739,6 +3048,592 @@ def _leer_visibilidad_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, di
             "distancia_km": round(float(f["metros"]) / 1000.0, 2),
         }
     return salida
+
+
+def _leer_viento_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, dict]:
+    """Estacion del SMN MAS CERCANA a cada tramo con viento sostenido vigente (v4).
+
+    Mismo camino SEPARADO de la grilla que la visibilidad, y por la misma
+    razon: `smn-tiepre` escribe con `celda_id` NULL a proposito (migracion
+    042). Si se le colgara la celda, el `DISTINCT ON (celda_id, medido_en)
+    ORDER BY emitido_en DESC` de `_leer_clima_por_tramo` se quedaria con la
+    fila de la estacion —que no trae precipitacion ni rafaga— y BORRARIA el
+    pronostico de esa hora.
+
+    A diferencia de la visibilidad, NO se filtra por umbral en SQL: se trae la
+    lectura de la estacion mas cercana sea la que sea, porque una lectura
+    VERDE tambien es informacion (es la que hace auditable la penalidad al
+    pronostico sin respaldo). Quien clasifica es `aporte_viento_observado`,
+    con el umbral de la region del TRAMO, que la consulta no conoce.
+
+    Radio propio (`radio_viento_m`, 25 km): ver la justificacion medida en el
+    YAML. Se elige la estacion mas cercana y no la de mayor viento del radio
+    (`criterio_estacion: mas_cercana`).
+    """
+    v = cfg.get("viento_observado") or {}
+    fuente = v.get("fuente", "smn-tiepre")
+    vigencia = float(v.get("vigencia_horas", 3))
+    radio = int(cfg.get("matching", {}).get("radio_viento_m", 25000))
+    cur.execute(
+        """
+        WITH estaciones AS (
+            SELECT DISTINCT ON (estacion)
+                   estacion, viento_kmh, estado_tiempo, medido_en,
+                   ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography AS geom
+              FROM weather_samples
+             WHERE fuente = %(fuente)s
+               AND estacion IS NOT NULL
+               AND viento_kmh IS NOT NULL
+               AND medido_en >= %(ahora)s - make_interval(mins => %(vigencia_min)s)
+               AND medido_en <= %(ahora)s
+             ORDER BY estacion, medido_en DESC, emitido_en DESC
+        )
+        SELECT DISTINCT ON (r.id)
+               r.id AS tramo_id, e.estacion, e.viento_kmh, e.estado_tiempo,
+               e.medido_en, ST_Distance(r.geom, e.geom) AS metros
+          FROM red_vial r
+          JOIN estaciones e ON ST_DWithin(r.geom, e.geom, %(radio)s)
+         WHERE r.geom IS NOT NULL
+         ORDER BY r.id, ST_Distance(r.geom, e.geom)
+        """,
+        {
+            "fuente": fuente,
+            "ahora": ahora,
+            "vigencia_min": int(round(vigencia * 60)),
+            "radio": radio,
+        },
+    )
+    salida: dict[int, dict] = {}
+    for f in cur.fetchall():
+        salida[f["tramo_id"]] = {
+            "estacion": f["estacion"],
+            "viento_kmh": float(f["viento_kmh"]),
+            "estado_tiempo": f["estado_tiempo"],
+            "medido_en": f["medido_en"].isoformat() if f["medido_en"] else None,
+            "horas_desde_medicion": (ahora - f["medido_en"]).total_seconds() / 3600.0,
+            "distancia_km": round(float(f["metros"]) / 1000.0, 2),
+        }
+    return salida
+
+
+def _leer_lluvia_observada_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, dict]:
+    """Pluviometro MAS CERCANO a cada tramo, con sus acumulados de 12 h y 24 h (v4).
+
+    Lee `weather_samples` de las `fuentes` declaradas en `lluvia_observada`
+    (pluviometros en tierra: HOY NINGUNA CARGADA, ver el YAML). `open-meteo` no
+    entra aunque escriba `es_pronostico = false`: es un modelo, y el segundo
+    ojo tiene que ser un instrumento. Camino separado de la grilla por la misma
+    razon que tiepre (`celda_id` NULL).
+
+    Los acumulados son sumas de la lluvia MEDIDA en las ultimas 12 h y 24 h de
+    la estacion —no maximos moviles hacia adelante como la grilla, porque una
+    observacion no tiene futuro—. Se exige que la ultima lectura este dentro de
+    `vigencia_horas`; una serie diaria no sirve para 12 h y no entra.
+    """
+    ll = cfg.get("lluvia_observada") or {}
+    fuentes = [str(f) for f in (ll.get("fuentes") or [])]
+    if not fuentes:
+        return {}
+    vigencia = float(ll.get("vigencia_horas", 3))
+    radio = int(cfg.get("matching", {}).get("radio_lluvia_observada_m", 25000))
+    cur.execute(
+        """
+        WITH muestras AS (
+            SELECT DISTINCT ON (fuente, estacion, medido_en)
+                   fuente, estacion, medido_en, precipitacion_mm, lat, lon
+              FROM weather_samples
+             WHERE fuente = ANY(%(fuentes)s)
+               AND estacion IS NOT NULL
+               AND NOT es_pronostico
+               AND precipitacion_mm IS NOT NULL
+               AND medido_en >  %(ahora)s - interval '24 hours'
+               AND medido_en <= %(ahora)s
+             ORDER BY fuente, estacion, medido_en, emitido_en DESC
+        ),
+        estaciones AS (
+            SELECT fuente, estacion,
+                   max(medido_en) AS medido_en,
+                   sum(precipitacion_mm)
+                       FILTER (WHERE medido_en > %(ahora)s - interval '12 hours') AS mm_12h,
+                   sum(precipitacion_mm) AS mm_24h,
+                   count(*) AS muestras,
+                   ST_SetSRID(ST_MakePoint(min(lon), min(lat)), 4326)::geography AS geom
+              FROM muestras
+             GROUP BY fuente, estacion
+            HAVING max(medido_en) >= %(ahora)s - make_interval(mins => %(vigencia_min)s)
+        )
+        SELECT DISTINCT ON (r.id)
+               r.id AS tramo_id, e.fuente, e.estacion, e.mm_12h, e.mm_24h,
+               e.muestras, e.medido_en, ST_Distance(r.geom, e.geom) AS metros
+          FROM red_vial r
+          JOIN estaciones e ON ST_DWithin(r.geom, e.geom, %(radio)s)
+         WHERE r.geom IS NOT NULL
+         ORDER BY r.id, ST_Distance(r.geom, e.geom)
+        """,
+        {
+            "fuentes": fuentes,
+            "ahora": ahora,
+            "vigencia_min": int(round(vigencia * 60)),
+            "radio": radio,
+        },
+    )
+    salida: dict[int, dict] = {}
+    for f in cur.fetchall():
+        salida[f["tramo_id"]] = {
+            "fuente": f["fuente"],
+            "estacion": f["estacion"],
+            "mm_12h": float(f["mm_12h"]) if f["mm_12h"] is not None else None,
+            "mm_24h": float(f["mm_24h"]) if f["mm_24h"] is not None else None,
+            "muestras": int(f["muestras"]),
+            "medido_en": f["medido_en"].isoformat() if f["medido_en"] else None,
+            "horas_desde_medicion": (ahora - f["medido_en"]).total_seconds() / 3600.0,
+            "distancia_km": round(float(f["metros"]) / 1000.0, 2),
+        }
+    return salida
+
+
+def _leer_humo_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, dict]:
+    """Estacion mas cercana a cada tramo que declara HUMO o POLVO vigente (v4).
+
+    Alimenta el modulador `humo_observado` (ver el YAML). Es la misma consulta
+    que la confirmacion del foco (`_leer_focos_por_tramo`, CTE `mecanismo`)
+    pero medida desde el TRAMO y no desde el fuego. Radio y vigencia propios
+    del bloque del modulador.
+    """
+    h = _moduladores_cfg(cfg).get("humo_observado") or {}
+    if not h:
+        return {}
+    mecanismos = [str(m).lower() for m in (h.get("mecanismos") or [])]
+    if not mecanismos:
+        return {}
+    cur.execute(
+        """
+        WITH estaciones AS (
+            SELECT DISTINCT ON (estacion)
+                   estacion, estado_tiempo, visibilidad_m, medido_en,
+                   ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography AS geom
+              FROM weather_samples
+             WHERE fuente = %(fuente)s
+               AND estacion IS NOT NULL
+               AND estado_tiempo ILIKE ANY(%(patrones)s)
+               AND medido_en >= %(ahora)s - make_interval(mins => %(vigencia_min)s)
+               AND medido_en <= %(ahora)s
+             ORDER BY estacion, medido_en DESC, emitido_en DESC
+        )
+        SELECT DISTINCT ON (r.id)
+               r.id AS tramo_id, e.estacion, e.estado_tiempo, e.visibilidad_m,
+               e.medido_en, ST_Distance(r.geom, e.geom) AS metros
+          FROM red_vial r
+          JOIN estaciones e ON ST_DWithin(r.geom, e.geom, %(radio)s)
+         WHERE r.geom IS NOT NULL
+         ORDER BY r.id, ST_Distance(r.geom, e.geom)
+        """,
+        {
+            "fuente": h.get("fuente", "smn-tiepre"),
+            "patrones": [f"%{m}%" for m in mecanismos],
+            "ahora": ahora,
+            "vigencia_min": int(round(float(h.get("vigencia_horas", 3)) * 60)),
+            "radio": int(h.get("radio_m", 50000)),
+        },
+    )
+    salida: dict[int, dict] = {}
+    for f in cur.fetchall():
+        texto = (f["estado_tiempo"] or "").lower()
+        salida[f["tramo_id"]] = {
+            "estacion": f["estacion"],
+            "estado_tiempo": f["estado_tiempo"],
+            "mecanismo": next((m for m in mecanismos if m in texto), None),
+            "visibilidad_m": (
+                float(f["visibilidad_m"]) if f["visibilidad_m"] is not None else None
+            ),
+            "medido_en": f["medido_en"].isoformat() if f["medido_en"] else None,
+            "horas_desde_medicion": round(
+                (ahora - f["medido_en"]).total_seconds() / 3600.0, 2
+            ),
+            "distancia_km": round(float(f["metros"]) / 1000.0, 2),
+        }
+    return salida
+
+
+def _leer_antecedente_por_tramo(cur, cfg: dict) -> dict[int, dict]:
+    """Condicion antecedente del suelo (CONAE) por tramo, para el modulador (v4).
+
+    Lee la vista `condicion_antecedente_por_tramo` (migracion 064), que ya
+    resuelve tramo -> celda por `tramo_celda_clima`. Si la vista no existe
+    (base sin migrar) o esta vacia (la fuente `conae` todavia no corrio: es el
+    estado al escribir esto) devuelve vacio y el modulador simplemente no
+    aparece, igual que hace el motor con ANA, con GloFAS y con el INA.
+
+    NO filtra por `dias_atraso` aca: se trae la ultima fila y quien decide si es
+    fresca es `modulador_antecedente`, que la deja escrita como `dato_viejo` en
+    vez de hacerla desaparecer.
+    """
+    cur.execute("SELECT to_regclass('public.condicion_antecedente_por_tramo') AS t")
+    if cur.fetchone()["t"] is None:
+        log.info("condicion_antecedente_por_tramo no existe: se omite el modulador")
+        return {}
+    cur.execute(
+        """
+        SELECT tramo_id, api_mm, api_percentil, fecha, dias_atraso,
+               humedad_clase, agua_clase
+          FROM condicion_antecedente_por_tramo
+        """
+    )
+    salida: dict[int, dict] = {}
+    for f in cur.fetchall():
+        salida[f["tramo_id"]] = {
+            "api_mm": float(f["api_mm"]) if f["api_mm"] is not None else None,
+            "api_percentil": (
+                float(f["api_percentil"]) if f["api_percentil"] is not None else None
+            ),
+            "fecha": f["fecha"].isoformat() if f["fecha"] else None,
+            "dias_atraso": int(f["dias_atraso"]) if f["dias_atraso"] is not None else None,
+            "humedad_clase": f["humedad_clase"],
+            "agua_clase": f["agua_clase"],
+        }
+    return salida
+
+
+def _leer_indice_fuego_por_tramo(
+    cur, cfg: dict, desde: datetime, hasta: datetime
+) -> dict[int, dict]:
+    """Peor clase de peligro de incendio que alcanza a cada tramo en la ventana.
+
+    Devuelve `{tramo_id -> {estacion, clase, fwi, valido_en, ...}}`.
+
+    CUATRO COSAS QUE LA CONSULTA IMPONE Y POR QUE:
+
+    * **Una sola emision, la MAS RECIENTE de cada (estacion, dia).** La tabla
+      guarda todas a proposito, para poder medir despues si el pronostico
+      acerto; mezclarlas seria mezclar lo que sabiamos ayer con lo que sabemos
+      hoy. Mismo criterio que `_leer_crecidas_pronosticadas` con GloFAS.
+    * **El dia se cruza contra la ventana por DIA CALENDARIO.** El indice es
+      diario: vale para todo el dia, no para el instante de las 12. Sin esto,
+      una ventana de 6 h que no contuviera el mediodia no veria ningun indice.
+    * **Se filtran en SQL las clases sin peso.** Las clases 1 y 2 valen cero en
+      el YAML y son la mayoria de las filas: traerlas para descartarlas en
+      Python significaria cruzar 20.345 tramos contra 250 estaciones-dia de mas.
+      El corte sale del YAML, no de un numero aca.
+    * **Radio propio (`fuego.indice.radio_m`, 60 km).** Es la mitad de la
+      mediana de distancia entre estaciones vecinas de la red del SNMF (120 km):
+      nunca se afirma peligro mas cerca de otra estacion que de la que lo
+      sostiene. Cubre el 46 % de `red_vial`, y el 54 % restante NO es "tramo sin
+      peligro": es tramo sobre el que la red no permite afirmar nada.
+
+    Si la tabla no existe (base sin migrar) se devuelve vacio y el motor sigue
+    sin la señal, igual que hace con ANA, con GloFAS y con el INA.
+    """
+    cur.execute("SELECT to_regclass('public.indices_peligro_fuego') AS t")
+    if cur.fetchone()["t"] is None:
+        log.info("indices_peligro_fuego no existe: se omite la senal de peligro de incendio")
+        return {}
+
+    f = (cfg.get("fuego") or {}).get("indice") or {}
+    pesos = {int(k): float(v) for k, v in (f.get("peso_por_clase") or {}).items()}
+    con_peso = [c for c, p in pesos.items() if p > 0]
+    if not con_peso:
+        return {}
+
+    cur.execute(
+        """
+        WITH ultima AS (
+            SELECT codigo, fecha, max(calculado_en) AS calculado_en
+              FROM indices_peligro_fuego
+             WHERE fuente = %(fuente)s
+               AND fecha >= (%(desde)s AT TIME ZONE %(tz)s)::date
+               AND fecha <= (%(hasta)s AT TIME ZONE %(tz)s)::date
+             GROUP BY codigo, fecha
+        ),
+        vigente AS (
+            SELECT i.*
+              FROM indices_peligro_fuego i
+              JOIN ultima u
+                ON u.codigo = i.codigo AND u.fecha = i.fecha
+               AND u.calculado_en IS NOT DISTINCT FROM i.calculado_en
+             WHERE i.fuente = %(fuente)s
+               AND i.indice_de_peligro = ANY(%(clases)s)
+        )
+        SELECT r.id AS tramo_id, v.codigo, v.estacion, v.region, v.tipo_estacion,
+               v.fecha, v.valido_en, v.dias_antelacion, v.es_pronostico,
+               v.indice_de_peligro, v.indice_publicado, v.escala,
+               v.funcion, v.indice_reproducible,
+               v.fwi, v.umbral_0, v.umbral_1, v.umbral_2, v.umbral_3,
+               ST_Distance(r.geom, v.geom) AS metros
+          FROM vigente v
+          JOIN red_vial r ON ST_DWithin(r.geom, v.geom, %(radio)s)
+         WHERE r.geom IS NOT NULL
+        """,
+        {
+            "fuente": f.get("fuente", "snmf-indices-kriging"),
+            "desde": desde,
+            "hasta": hasta,
+            "tz": "America/Argentina/Buenos_Aires",
+            "clases": sorted(con_peso),
+            "radio": int(f.get("radio_m", 60000)),
+        },
+    )
+    salida: dict[int, dict] = {}
+    for fila in cur.fetchall():
+        datos = {
+            "estacion": fila["estacion"],
+            "codigo_estacion": fila["codigo"],
+            "region_snmf": fila["region"],
+            "tipo_estacion": fila["tipo_estacion"],
+            "fecha": fila["fecha"].isoformat() if fila["fecha"] else None,
+            "valido_en": fila["valido_en"],
+            "dias_antelacion_publicados": fila["dias_antelacion"],
+            "es_pronostico": bool(fila["es_pronostico"]),
+            "clase": int(fila["indice_de_peligro"]),
+            "funcion": fila["funcion"],
+            # La capa publica DOS indices distintos en las mismas columnas de
+            # umbral, y `funcion` dice cual. `fwi_estacion` clasifica el FWI
+            # con cortes propios de cada estacion; `ffmc_patagonia` clasifica
+            # el FFMC contra un unico cuarteto compartido (y su `umbral_1` ni
+            # siquiera es un corte de FFMC: es viento en km/h).
+            #
+            # Las dos escalas se llaman 1..5 y NO significan lo mismo: la clase
+            # 5 de `fwi_estacion` ocurre el 12,7 % de los dias y la de
+            # `ffmc_patagonia` el 73,6 % — tres dias de cada cuatro, todo el
+            # anio. Cobrarles el mismo peso era el bug. `indice_de_peligro` ya
+            # viene homologado a la escala comun (migracion 058) y
+            # `indice_publicado` conserva lo que dijo el organismo, para que la
+            # evidencia pueda mostrar las dos cosas sin mezclarlas.
+            "escala": fila["escala"],
+            "indice_publicado": fila["indice_publicado"],
+            "indice_reproducible": fila["indice_reproducible"],
+            "fwi": float(fila["fwi"]) if fila["fwi"] is not None else None,
+            "umbrales_clase": [
+                float(fila[f"umbral_{i}"]) if fila[f"umbral_{i}"] is not None else None
+                for i in range(4)
+            ],
+            "distancia_km": round(float(fila["metros"]) / 1000.0, 2),
+        }
+        actual = salida.get(fila["tramo_id"])
+        # Gana la clase mas alta; a igual clase, la que empieza antes (la que ya
+        # esta pasando pesa mas que la de dentro de tres dias); a igual dia, la
+        # estacion mas cerca.
+        if actual is None or (
+            datos["clase"],
+            -(datos["dias_antelacion_publicados"] or 0),
+            -datos["distancia_km"],
+        ) > (
+            actual["clase"],
+            -(actual["dias_antelacion_publicados"] or 0),
+            -actual["distancia_km"],
+        ):
+            salida[fila["tramo_id"]] = datos
+    return salida
+
+
+def _leer_focos_por_tramo(cur, cfg: dict, ahora: datetime) -> tuple[dict[int, dict], dict]:
+    """Focos de calor vigentes cerca de cada tramo, ya confirmados y clasificados.
+
+    Devuelve `({tramo_id -> foco}, metricas)`.
+
+    ---------------------------------------------------------------------
+    LA CONFIRMACION MIRA EL MECANISMO, NO LA VISIBILIDAD
+    ---------------------------------------------------------------------
+    `confirmado` exige que una estacion de superficie (`smn-tiepre`) declare
+    HUMO o POLVO EN SUSPENSION en `estado_tiempo`, cerca del foco y cerca en el
+    tiempo. NO alcanza con que la visibilidad este baja, y esta medido: los
+    unicos 4 focos que el 2026-08-16 tenian estacion a menos de 50 km quedaban
+    emparejados con Neuquen reportando 300 m de visibilidad con "Parcialmente
+    nublado con niebla". Con "visibilidad < 5.000 m ⇒ confirmado" esos 4 daban
+    confirmados y el mecanismo era niebla de invierno; en junio y julio ese
+    criterio confirmaria todos los focos del sur del pais.
+
+    Se cuenta igual cuantos confirmaria el criterio ingenuo
+    (`confirmables_solo_por_visibilidad`), para que el costo de la regla buena
+    —menos confirmaciones— se vea al lado de lo que evita.
+
+    ---------------------------------------------------------------------
+    EL DISCRIMINADOR DE ANTORCHAS QUE TODAVIA NO SE PUEDE USAR
+    ---------------------------------------------------------------------
+    `noches_pixel` cuenta cuantas NOCHES DISTINTAS aparecio un foco en el mismo
+    pixel (coordenada redondeada), y `dias_historia` cuantos dias de serie hay
+    en `focos_calor`. Los dos viajan hasta `es_antorcha`, que usa la
+    reincidencia cuando la historia alcanza y la aproximacion por potencia
+    radiativa mientras no. Hoy la tabla tiene 2 dias de historia contra los 7
+    que pide el YAML: manda la aproximacion, y eso queda dicho en la evidencia
+    de cada foco (`discriminador_antorcha`).
+    """
+    cur.execute("SELECT to_regclass('public.focos_calor') AS t")
+    if cur.fetchone()["t"] is None:
+        log.info("focos_calor no existe: se omite la senal de foco de calor")
+        return {}, {}
+
+    f = (cfg.get("fuego") or {}).get("foco") or {}
+    c = f.get("confirmacion") or {}
+    reinc = (f.get("antorcha") or {}).get("reincidencia") or {}
+    mecanismos = [str(m).lower() for m in (c.get("mecanismos") or [])]
+    patrones = [f"%{m}%" for m in mecanismos] or ["%\x00%"]
+
+    cur.execute(
+        """
+        WITH vigentes AS (
+            SELECT id, geom, medido_en, frp_mw, dia_noche, confianza, satelite,
+                   lat_r, lon_r,
+                   round(lat::numeric, %(dec)s) AS lat_p,
+                   round(lon::numeric, %(dec)s) AS lon_p,
+                   extract(epoch FROM (%(ahora)s - medido_en)) / 3600.0 AS horas
+              FROM focos_calor
+             WHERE fuente = %(serie)s
+               AND medido_en >= %(ahora)s - make_interval(hours => %(vigencia)s)
+               AND medido_en <= %(ahora)s
+        ),
+        -- Estado del tiempo OBSERVADO. Se toma la ultima emision de cada
+        -- (estacion, instante), igual que hace la señal de visibilidad.
+        estacion AS (
+            SELECT DISTINCT ON (estacion, medido_en)
+                   estacion, medido_en, visibilidad_m, estado_tiempo,
+                   ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography AS g
+              FROM weather_samples
+             WHERE fuente = %(tiepre)s
+             ORDER BY estacion, medido_en, emitido_en DESC
+        ),
+        -- CONFIRMACION POR MECANISMO: humo o polvo en suspension.
+        mecanismo AS (
+            SELECT DISTINCT ON (v.id)
+                   v.id, e.estacion, e.estado_tiempo, e.visibilidad_m,
+                   ST_Distance(v.geom, e.g) AS metros
+              FROM vigentes v
+              JOIN estacion e
+                ON ST_DWithin(v.geom, e.g, %(radio_conf)s)
+               AND e.medido_en BETWEEN v.medido_en - make_interval(hours => %(vent)s)
+                                   AND v.medido_en + make_interval(hours => %(vent)s)
+             WHERE e.estado_tiempo ILIKE ANY(%(patrones)s)
+             ORDER BY v.id, ST_Distance(v.geom, e.g)
+        ),
+        -- SOLO PARA LA METRICA: a cuantos focos les confirmaria el criterio
+        -- ingenuo de "visibilidad baja". No entra en ninguna decision.
+        ingenua AS (
+            SELECT DISTINCT v.id
+              FROM vigentes v
+              JOIN estacion e
+                ON ST_DWithin(v.geom, e.g, %(radio_conf)s)
+               AND e.medido_en BETWEEN v.medido_en - make_interval(hours => %(vent)s)
+                                   AND v.medido_en + make_interval(hours => %(vent)s)
+             WHERE e.visibilidad_m IS NOT NULL AND e.visibilidad_m <= %(vis_ingenua)s
+        ),
+        -- Reincidencia por pixel: el discriminador robusto de antorchas. Se
+        -- calcula sobre TODA la historia de la tabla, no sobre la ventana
+        -- vigente: la pregunta es si ese pixel se prende todas las noches.
+        pixel AS (
+            SELECT round(lat::numeric, %(dec)s) AS lat_p,
+                   round(lon::numeric, %(dec)s) AS lon_p,
+                   count(DISTINCT (medido_en AT TIME ZONE %(tz)s)::date)
+                       FILTER (WHERE dia_noche = 'N') AS noches
+              FROM focos_calor
+             WHERE fuente = %(serie)s
+             GROUP BY 1, 2
+        )
+        SELECT r.id AS tramo_id, v.id AS foco_id, v.medido_en, v.horas,
+               v.frp_mw, v.dia_noche, v.confianza, v.satelite,
+               v.lat_r, v.lon_r,
+               (m.id IS NOT NULL)  AS confirmado,
+               (i.id IS NOT NULL)  AS confirmaria_ingenua,
+               m.estacion, m.estado_tiempo, m.visibilidad_m,
+               m.metros AS metros_estacion,
+               coalesce(p.noches, 0) AS noches_pixel,
+               ST_Distance(r.geom, v.geom) AS metros
+          FROM vigentes v
+          JOIN red_vial r  ON ST_DWithin(r.geom, v.geom, %(radio)s)
+          LEFT JOIN mecanismo m ON m.id = v.id
+          LEFT JOIN ingenua   i ON i.id = v.id
+          LEFT JOIN pixel     p ON p.lat_p = v.lat_p AND p.lon_p = v.lon_p
+         WHERE r.geom IS NOT NULL
+        """,
+        {
+            "serie": f.get("fuente", "viirs-firms"),
+            "tiepre": (cfg.get("visibilidad") or {}).get("fuente", "smn-tiepre"),
+            "ahora": ahora,
+            "vigencia": int(f.get("vigencia_horas", 24)),
+            "radio": int(f.get("radio_m", 20000)),
+            "radio_conf": int(c.get("radio_m", 50000)),
+            "vent": int(c.get("ventana_horas", 3)),
+            "vis_ingenua": float(c.get("visibilidad_ingenua_m", 5000)),
+            "patrones": patrones,
+            "dec": int(reinc.get("decimales", 2)),
+            "tz": "America/Argentina/Buenos_Aires",
+        },
+    )
+    filas = cur.fetchall()
+
+    # Dias de historia de la tabla: es lo que decide si el discriminador robusto
+    # de antorchas puede reemplazar a la aproximacion.
+    cur.execute(
+        """
+        SELECT extract(epoch FROM (max(medido_en) - min(medido_en))) / 86400.0 AS dias
+          FROM focos_calor WHERE fuente = %s
+        """,
+        (f.get("fuente", "viirs-firms"),),
+    )
+    fila_dias = cur.fetchone()
+    dias_historia = float(fila_dias["dias"] or 0.0) if fila_dias else 0.0
+
+    salida: dict[int, dict] = {}
+    vistos: set[int] = set()
+    confirmados: set[int] = set()
+    ingenuos: set[int] = set()
+    atenuados: set[int] = set()
+    for fila in filas:
+        foco = {
+            "foco_id": fila["foco_id"],
+            "medido_en": fila["medido_en"],
+            "horas_desde_medicion": round(float(fila["horas"]), 2),
+            "frp_mw": float(fila["frp_mw"]) if fila["frp_mw"] is not None else None,
+            "dia_noche": fila["dia_noche"],
+            "confianza_viirs": fila["confianza"],
+            "satelite": fila["satelite"],
+            "lat": float(fila["lat_r"]),
+            "lon": float(fila["lon_r"]),
+            "confirmado": bool(fila["confirmado"]),
+            "estacion": fila["estacion"],
+            "estado_tiempo": fila["estado_tiempo"],
+            "visibilidad_m": (
+                float(fila["visibilidad_m"]) if fila["visibilidad_m"] is not None else None
+            ),
+            "distancia_estacion_km": (
+                round(float(fila["metros_estacion"]) / 1000.0, 2)
+                if fila["metros_estacion"] is not None
+                else None
+            ),
+            "noches_pixel": int(fila["noches_pixel"]),
+            "dias_historia": round(dias_historia, 2),
+            "distancia_km": round(float(fila["metros"]) / 1000.0, 2),
+        }
+        vistos.add(fila["foco_id"])
+        if foco["confirmado"]:
+            confirmados.add(fila["foco_id"])
+        if fila["confirmaria_ingenua"]:
+            ingenuos.add(fila["foco_id"])
+        antorcha, _ = (False, None) if foco["confirmado"] else es_antorcha(foco, cfg)
+        if antorcha:
+            atenuados.add(fila["foco_id"])
+
+        actual = salida.get(fila["tramo_id"])
+        # Gana el confirmado; entre no confirmados, el de mayor potencia (que es
+        # el menos sospechoso de ser una antorcha) y despues el mas cercano.
+        clave = (foco["confirmado"], foco["frp_mw"] or 0.0, -foco["distancia_km"])
+        if actual is None or clave > (
+            actual["confirmado"], actual["frp_mw"] or 0.0, -actual["distancia_km"]
+        ):
+            salida[fila["tramo_id"]] = foco
+
+    metricas = {
+        "focos_vigentes_cerca_de_ruta": len(vistos),
+        "focos_confirmados_por_mecanismo": len(confirmados),
+        # Lo que se evito: cuantos confirmaria "visibilidad baja" a secas.
+        "focos_confirmables_solo_por_visibilidad": len(ingenuos),
+        "focos_atenuados_por_antorcha": len(atenuados),
+        "dias_historia_focos": round(dias_historia, 2),
+        "discriminador_antorcha": (
+            "reincidencia"
+            if dias_historia >= float(reinc.get("dias_minimos_historia", 7))
+            else "aproximacion_frp"
+        ),
+    }
+    return salida, metricas
 
 
 def _leer_subidas_rio(cur, cfg: dict) -> dict[str, dict]:
@@ -2178,6 +4073,83 @@ def _leer_tasa_base(cur, cfg: dict) -> tuple[dict[int, int], float]:
     return por_tramo, max(0.0, dias)
 
 
+def _leer_exposicion_por_tramo(cur) -> tuple[dict[int, dict], dict]:
+    """`({tramo_id -> {exposicion, tmda, ...}}, metricas)` desde `red_vial`.
+
+    La exposicion es un ATRIBUTO PERMANENTE del tramo, no una señal: se calcula
+    una vez al cargar el TMDA (`sources/red_vial/tmda.py`, migracion 056) y aca
+    solo se lee. Por eso no depende de la ventana ni se recalcula por corrida.
+
+    Si las columnas no existen (base sin migrar) se devuelve vacio y el motor
+    sigue calculando amenazas sin riesgo, exactamente igual que hace con ANA,
+    con GloFAS y con el INA: el enganche es opcional a proposito.
+
+    **Un tramo que no figura aca NO tiene exposicion cero: no tiene exposicion.**
+    El diccionario devuelto solo trae los tramos CON dato, y `calcular_amenazas`
+    le pasa `None` a los demas. Un `0.0` por defecto convertiria en cero el
+    riesgo de toda la red provincial.
+    """
+    cur.execute(
+        """
+        SELECT count(*) AS n FROM information_schema.columns
+         WHERE table_name = 'red_vial' AND column_name = 'exposicion'
+        """
+    )
+    if not cur.fetchone()["n"]:
+        log.info("red_vial.exposicion no existe: se omite el calculo de riesgo")
+        return {}, {"columnas_presentes": False}
+
+    cur.execute(
+        """
+        SELECT id, exposicion, tmda, tmda_anio, tmda_fuente, tmda_estacion,
+               jurisdiccion
+          FROM red_vial
+         WHERE exposicion IS NOT NULL
+        """
+    )
+    salida = {
+        f["id"]: {
+            "exposicion": float(f["exposicion"]),
+            "tmda": int(f["tmda"]) if f["tmda"] is not None else None,
+            "tmda_anio": f["tmda_anio"],
+            "tmda_fuente": f["tmda_fuente"],
+            "tmda_estacion": f["tmda_estacion"],
+        }
+        for f in cur.fetchall()
+    }
+
+    # La cobertura se reporta SIEMPRE, tenga el valor que tenga: si el 82 % de
+    # la red queda sin dato, eso tiene que estar en el resumen de la corrida y
+    # no escondido detras de un ranking que solo muestra a los que si tienen.
+    cur.execute(
+        """
+        SELECT jurisdiccion,
+               count(*)                                    AS tramos,
+               count(*) FILTER (WHERE exposicion IS NOT NULL) AS con_exposicion
+          FROM red_vial
+         GROUP BY jurisdiccion
+        """
+    )
+    por_jurisdiccion = {
+        (f["jurisdiccion"] or "sin_jurisdiccion"): {
+            "tramos": f["tramos"],
+            "con_exposicion": f["con_exposicion"],
+        }
+        for f in cur.fetchall()
+    }
+    total = sum(d["tramos"] for d in por_jurisdiccion.values())
+    con = sum(d["con_exposicion"] for d in por_jurisdiccion.values())
+    metricas = {
+        "columnas_presentes": True,
+        "tramos_red": total,
+        "tramos_con_exposicion": con,
+        "tramos_sin_exposicion": total - con,
+        "cobertura_pct": round(100.0 * con / total, 1) if total else 0.0,
+        "por_jurisdiccion": por_jurisdiccion,
+    }
+    return salida, metricas
+
+
 def _leer_rutas_de_tramos(cur, tramo_ids: list[int]) -> dict[int, str]:
     if not tramo_ids:
         return {}
@@ -2241,27 +4213,83 @@ def validar_reglas(cur, cfg: dict) -> list[str]:
     )
     corridas = {f["clave"]: f["corridas"] for f in cur.fetchall()}
 
-    avisos: list[str] = []
+    # Mismo criterio que las fuentes: se avisa, no se corrige. Una señal sin
+    # procedencia declarada no corta la corrida —el dato igual sale, marcado—
+    # pero no puede pasar en silencio.
+    de_fuentes: list[str] = []
     for origen, clave in claves:
         if clave not in estado:
-            avisos.append(f"{origen}: la fuente '{clave}' no existe en `sources`")
+            de_fuentes.append(f"{origen}: la fuente '{clave}' no existe en `sources`")
         elif not estado[clave]:
-            avisos.append(f"{origen}: la fuente '{clave}' está desactivada")
+            de_fuentes.append(f"{origen}: la fuente '{clave}' está desactivada")
         elif not corridas.get(clave):
-            avisos.append(
+            de_fuentes.append(
                 f"{origen}: la fuente '{clave}' está activa pero nunca corrió "
                 "(0 corridas reales)"
             )
 
+    avisos = de_fuentes
     for aviso in avisos:
         log.warning("reglas_probabilidad.yaml — %s", aviso)
-    if avisos:
+    if de_fuentes:
         log.warning(
             "%d de %d fuentes declaradas en las reglas no aportan nada: la regla "
             "que las usa cubre menos de lo que aparenta",
-            len(avisos), len(claves),
+            len(de_fuentes), len(claves),
         )
     return avisos
+
+
+def _tabla_fenomeno_rol(amenazas: list[Amenaza]) -> dict:
+    """{fenomeno: {rol: {filas, aportan, senales}}} sobre la evidencia de la ventana.
+
+    Es la tabla del diagnostico de la v4, VIVA. `filas` cuenta aportes y
+    lecturas verdes; `aportan` solo los que suman probabilidad. `senales` dice
+    que señales sostienen la celda (o sea, cuantas fuentes distintas la
+    alimentan).
+    """
+    tabla: dict[str, dict[str, dict]] = {}
+    for a in amenazas:
+        for ap in list(a.aportes) + list(a.lecturas):
+            if not ap.fenomeno:
+                continue
+            rol = ap.rol or "sin_rol"
+            celda = tabla.setdefault(ap.fenomeno, {}).setdefault(
+                rol, {"filas": 0, "aportan": 0, "senales": set()}
+            )
+            celda["filas"] += 1
+            if ap.valor > 0:
+                celda["aportan"] += 1
+            celda["senales"].add(ap.senal)
+    return {
+        f: {
+            r: {"filas": c["filas"], "aportan": c["aportan"], "senales": sorted(c["senales"])}
+            for r, c in roles.items()
+        }
+        for f, roles in tabla.items()
+    }
+
+
+def _tabla_moduladores(amenazas: list[Amenaza]) -> dict:
+    """{modulador: {declarados, aplicados, topeados, subieron, bajaron}} de la ventana."""
+    tabla: dict[str, dict[str, int]] = {}
+    for a in amenazas:
+        for item in a.senales.values():
+            for m in item.get("moduladores") or []:
+                fila = tabla.setdefault(
+                    m["modulador"],
+                    {"declarados": 0, "aplicados": 0, "topeados": 0, "subieron": 0, "bajaron": 0},
+                )
+                fila["declarados"] += 1
+                if m.get("aplicado"):
+                    fila["aplicados"] += 1
+                    if float(m.get("factor", 1.0)) > 1.0:
+                        fila["subieron"] += 1
+                    elif float(m.get("factor", 1.0)) < 1.0:
+                        fila["bajaron"] += 1
+                    if item.get("topeado_por_modulacion"):
+                        fila["topeados"] += 1
+    return tabla
 
 
 def calcular_amenazas(
@@ -2281,6 +4309,12 @@ def calcular_amenazas(
         "calculado_en": ahora,
         "ventanas": {},
         "version_reglas": str(cfg.get("version", "0")),
+        # Version del vocabulario de procedencia. Va al lado de `version_reglas`
+        # porque son dos cosas que cambian por separado: se puede recalibrar un
+        # peso sin tocar el vocabulario, y al reves.
+        "version_procedencia": str(
+            (cfg.get("procedencia") or {}).get("version_vocabulario") or "0"
+        ),
         "dry_run": dry_run,
     }
 
@@ -2288,6 +4322,15 @@ def calcular_amenazas(
         # Antes de calcular nada: avisar si las reglas nombran fuentes que no
         # existen, están desactivadas o nunca corrieron (ver `validar_reglas`).
         resumen["avisos_reglas"] = validar_reglas(cur, cfg)
+        # Y si alguna señal que este motor puede emitir no declara de que esta
+        # hecha. Eje aparte del de las fuentes a proposito: `validar_reglas`
+        # contesta "¿existe quien publique esto?" y esto contesta "¿sabemos con
+        # que criterio lo convertimos en un numero?". Se avisa, no se corrige:
+        # el dato igual sale, marcado `no_declarada`, y contamina la composicion
+        # de toda amenaza que lo use para que no pueda pasar en silencio.
+        resumen["avisos_procedencia"] = validar_procedencias(cfg)
+        for aviso in resumen["avisos_procedencia"]:
+            log.warning("reglas_probabilidad.yaml — %s", aviso)
 
         eventos = _leer_eventos_activos(cur)
         indice, metricas = matchear_eventos_tramos(cur, cfg)
@@ -2315,11 +4358,34 @@ def calcular_amenazas(
         # sola vez. Quien decide si aplica a cada ventana es `aporte_visibilidad`.
         visibilidad = _leer_visibilidad_por_tramo(cur, cfg, ahora)
         resumen["tramos_con_visibilidad_baja"] = len(visibilidad)
+        # v4: el segundo ojo. Viento sostenido de las estaciones del SMN y
+        # lluvia de pluviometro (esta ultima vacia hasta que la capa del INA se
+        # cargue). Observaciones: no dependen de la ventana, se leen una vez.
+        viento_obs = _leer_viento_por_tramo(cur, cfg, ahora)
+        lluvia_obs = _leer_lluvia_observada_por_tramo(cur, cfg, ahora)
+        resumen["tramos_con_viento_observado"] = len(viento_obs)
+        resumen["tramos_con_lluvia_observada"] = len(lluvia_obs)
+        # v4: los datos de los MODULADORES. Tampoco dependen de la ventana.
+        antecedentes = _leer_antecedente_por_tramo(cur, cfg)
+        humos = _leer_humo_por_tramo(cur, cfg, ahora)
+        resumen["tramos_con_antecedente"] = len(antecedentes)
+        resumen["tramos_con_humo_observado"] = len(humos)
+        # Focos de calor: tambien es una OBSERVACION y tampoco depende de la
+        # ventana (un pixel caliente no se pronostica). Se lee una sola vez.
+        focos, metricas_focos = _leer_focos_por_tramo(cur, cfg, ahora)
+        resumen["fuego"] = dict(metricas_focos) | {"tramos_con_foco": len(focos)}
+        # EXPOSICION: atributo permanente del tramo, no señal. No depende de la
+        # ventana ni entra en el calculo de la probabilidad.
+        exposiciones, metricas_exp = _leer_exposicion_por_tramo(cur)
+        resumen["exposicion"] = metricas_exp
 
         for ventana in ventanas:
             hasta = ahora + timedelta(hours=ventana)
             clima = _leer_clima_por_tramo(cur, cfg, ahora, hasta)
             crecidas = _leer_crecidas_pronosticadas(cur, cfg, ahora, hasta)
+            # El indice de peligro SI depende de la ventana: publica hoy + 3
+            # dias y la ventana decide cuales de esos dias entran.
+            indices_fuego = _leer_indice_fuego_por_tramo(cur, cfg, ahora, hasta)
 
             # Tramos con clima pero SIN region: no se les puede aplicar ningun
             # umbral y la señal no se emite. No es lo mismo que "no hay riesgo",
@@ -2331,6 +4397,12 @@ def calcular_amenazas(
             candidatos = (
                 set(indice) | set(clima) | set(base_por_tramo) | set(crecidas)
                 | set(niveles_umbral) | set(prior_por_tramo)
+                | set(indices_fuego) | set(focos)
+                # v4: una observacion de viento fuerte o de lluvia intensa
+                # tiene que poder crear la amenaza aunque el modelo no la haya
+                # pronosticado. Los MODULADORES no entran aca a proposito: sin
+                # señal no hay amenaza que modular.
+                | set(viento_obs) | set(lluvia_obs)
             )
             rutas = _leer_rutas_de_tramos(cur, sorted(candidatos))
             if subidas_por_ruta:
@@ -2367,6 +4439,15 @@ def calcular_amenazas(
                     visibilidad=visibilidad.get(tramo_id),
                     nivel_umbral=niveles_umbral.get(tramo_id),
                     prior_crecida=prior_por_tramo.get(tramo_id),
+                    indice_fuego=indices_fuego.get(tramo_id),
+                    foco_calor=focos.get(tramo_id),
+                    # `.get(...)` sin default: un tramo sin TMDA recibe None y
+                    # queda sin riesgo. Cero seria afirmar que no pasa nadie.
+                    exposicion=(exposiciones.get(tramo_id) or {}).get("exposicion"),
+                    viento_obs=viento_obs.get(tramo_id),
+                    lluvia_obs=lluvia_obs.get(tramo_id),
+                    antecedente=antecedentes.get(tramo_id),
+                    humo=humos.get(tramo_id),
                 )
                 if amenaza is not None and _ORDEN_ESTADO[amenaza.estado] >= minimo:
                     amenazas.append(amenaza)
@@ -2392,6 +4473,46 @@ def calcular_amenazas(
                     if (a.senales.get("crecida") or {}).get("corroborada")
                 ),
                 "tramos_clima_sin_umbral": sin_umbral,
+                # FUEGO, por ROL y por separado. Es la primera vez que el
+                # sistema puede contestar "cuantos tramos ve cada uno de los
+                # tres ojos", y hay que poder verlo desagregado: si un rol
+                # cubre 900 tramos y otro 50, la corroboracion que aparezca no
+                # es una propiedad del fenomeno sino de la cobertura.
+                "fuego_pronostico": sum(
+                    1 for a in amenazas if any(ap.senal == "indice_fuego" for ap in a.aportes)
+                ),
+                "fuego_observacion": sum(
+                    1 for a in amenazas if any(ap.senal == "foco_calor" for ap in a.aportes)
+                ),
+                "fuego_reporte": sum(
+                    1
+                    for a in amenazas
+                    if any(ap.fenomeno == "fuego" and ap.rol == "reporte" for ap in a.aportes)
+                ),
+                # Amenazas donde el fuego lo sostiene MAS DE UN ROL. Es el
+                # camino de la v3 que nunca se habia ejecutado con tres roles.
+                "fuego_corroborado": sum(
+                    1 for a in amenazas if (a.senales.get("fuego") or {}).get("corroborada")
+                ),
+                "fuego_tres_roles": sum(
+                    1
+                    for a in amenazas
+                    if len((a.senales.get("fuego") or {}).get("roles") or []) >= 3
+                ),
+                # Amenazas cuyo pronostico de fuego sale de una estacion cuya
+                # clase NO se puede auditar contra sus propios umbrales (las 12
+                # patagonicas de `fun2`). No se descartan —la clase la define el
+                # organismo— pero el numero tiene que ser visible: el 2026-08-16
+                # tres tramos de la RN22 llegan a WATCH sostenidos por NEUQUEN
+                # AERO en clase 5 con un FWI de 5,77 que en cualquier otra
+                # estacion es clase 1.
+                "fuego_indice_no_auditable": sum(
+                    1
+                    for a in amenazas
+                    for ap in a.aportes
+                    if ap.senal == "indice_fuego"
+                    and ap.detalle.get("indice_reproducible") is False
+                ),
                 # Cuantas amenazas de WATCH o peor las sostiene MAS DE UNA
                 # SEÑAL. Se conserva tal cual estaba para poder comparar contra
                 # las corridas de la v2, pero ya NO es la metrica de "alerta
@@ -2426,6 +4547,32 @@ def calcular_amenazas(
                 "corroboradas": sum(
                     1 for a in amenazas if any(g.get("corroborada") for g in a.senales.values())
                 ),
+                # v4: LA TABLA FENOMENO x ROL, la metrica que ordena que fuente
+                # sigue. Filas de evidencia por (fenomeno, rol) en esta ventana,
+                # contando tambien las lecturas verdes (aporte 0) por separado:
+                # "el sensor esta y no vio nada" no es "no hay sensor".
+                "evidencia_por_fenomeno_rol": _tabla_fenomeno_rol(amenazas),
+                # Corroboradas POR FENOMENO: hasta la v4 eran casi todas de fuego.
+                "corroboradas_por_fenomeno": {
+                    f: sum(
+                        1 for a in amenazas if (a.senales.get(f) or {}).get("corroborada")
+                    )
+                    for f in FENOMENOS
+                },
+                # Pronosticos penalizados por falta de respaldo cuya evidencia
+                # incluye una lectura verde: el negativo MEDIDO, no el silencio.
+                "sin_respaldo_con_lectura_negativa": sum(
+                    1
+                    for a in amenazas
+                    if any(
+                        g.get("motivo") == "pronostico_en_curso_sin_respaldo"
+                        and g.get("observacion_negativa")
+                        for g in a.senales.values()
+                    )
+                ),
+                # MODULADORES que actuaron, por nombre, y cuantas veces el tope
+                # los freno.
+                "moduladores": _tabla_moduladores(amenazas),
                 # Pronosticos en curso a los que ningun otro rol respalda: la
                 # penalidad de la v3. Si este numero es alto, lo que el motor
                 # esta diciendo es que casi nada de lo que pronostica se ve
@@ -2437,6 +4584,48 @@ def calcular_amenazas(
                         g.get("motivo") == "pronostico_en_curso_sin_respaldo"
                         for g in a.senales.values()
                     )
+                ),
+                # RIESGO. Se reportan las dos mitades por separado a proposito:
+                # cuantas amenazas se pueden priorizar y cuantas NO. Si un dia
+                # el segundo numero es el 80 %, el ranking por riesgo esta
+                # hablando de una quinta parte de la red y hay que saberlo.
+                # DE QUE ESTAN HECHAS LAS AMENAZAS DE ESTA VENTANA.
+                # Este es EL numero que dice qué tan lejos estamos de poder
+                # afirmar algo: no cuántas alertas hay, sino cuántas se apoyan
+                # en un corte que puso un organismo y cuántas son enteramente
+                # criterio nuestro sin calibrar. Va desagregado y no promediado
+                # porque un promedio de composiciones no significa nada.
+                "composicion": {
+                    c: sum(1 for a in amenazas if a.composicion == c)
+                    for c in COMPOSICIONES
+                },
+                # Cuántas amenazas de WATCH o peor —o sea, las que un
+                # transportista efectivamente ve— no tienen ningún umbral de
+                # organismo detrás.
+                "solo_juicio_propio_watch_o_peor": sum(
+                    1
+                    for a in amenazas
+                    if _ORDEN_ESTADO[a.estado] >= _ORDEN_ESTADO["WATCH"]
+                    and a.composicion == "solo_juicio_propio"
+                ),
+                # Señales que entraron sin declarar de qué están hechas. Tiene
+                # que ser 0; si no lo es, hay una señal nueva sin procedencia y
+                # el número de arriba está contaminado a propósito para que se
+                # vea (ver `validar_procedencias`).
+                "senales_sin_procedencia": sorted(
+                    {
+                        s
+                        for a in amenazas
+                        for s in (a.procedencia or {}).get("senales_sin_declarar") or []
+                    }
+                ),
+                "con_riesgo": sum(1 for a in amenazas if a.riesgo is not None),
+                "sin_exposicion": sum(1 for a in amenazas if a.exposicion is None),
+                "riesgo_maximo": max(
+                    (a.riesgo for a in amenazas if a.riesgo is not None), default=0.0
+                ),
+                "vulnerables_sobre_la_base": sum(
+                    1 for a in amenazas if (a.riesgo_detalle or {}).get("sobre_la_base")
                 ),
                 "escritas": 0,
             }
@@ -2457,7 +4646,13 @@ def _ultimas_amenazas(cur, ventana: int) -> dict[int, dict]:
     cur.execute(
         """
         SELECT DISTINCT ON (tramo_id) tramo_id, estado::text AS estado,
-               probabilidad, calculado_en
+               probabilidad, calculado_en,
+               -- `riesgo` puede no existir todavia (base sin migrar): se lee
+               -- por `to_jsonb` para no romper contra un esquema viejo.
+               (to_jsonb(amenazas.*) ->> 'riesgo') AS riesgo,
+               -- Igual que `riesgo`: por `to_jsonb` para no romper contra un
+               -- esquema anterior a la migracion 061.
+               (to_jsonb(amenazas.*) ->> 'composicion') AS composicion
           FROM amenazas
          WHERE ventana_horas = %s
          ORDER BY tramo_id, calculado_en DESC
@@ -2489,6 +4684,25 @@ def cambio_significativo(
     ret = cfg.get("retencion", {})
     if anterior["estado"] != amenaza.estado:
         return True
+    # Que el tramo PASE a tener riesgo (o lo pierda) es un cambio en lo que
+    # sabemos de el, aunque la probabilidad no se haya movido un decimal: el dia
+    # que entra el TMDA, la fila vigente pasa de "no priorizable" a
+    # "priorizable". Sin esto habria que esperar al latido de 12 h para que el
+    # tablero pudiera ordenar por riesgo.
+    if (anterior.get("riesgo") is None) != (amenaza.riesgo is None):
+        return True
+    # Que cambie DE QUE ESTA HECHO el numero es un cambio en lo que sabemos,
+    # aunque la probabilidad no se mueva un decimal: una amenaza que pasa de
+    # `solo_origen_oficial` a `mixta` afirma otra cosa. Y ademas es lo que hace
+    # que la migracion 061 se pueble sola: la fila vigente tiene `composicion`
+    # NULL, asi que la primera corrida despues de migrar reescribe una vez cada
+    # tramo y despues se asienta. Mismo mecanismo que uso `riesgo`.
+    # Se mira `in` y no `.get()`: la clave AUSENTE significa "quien llamo no
+    # sabe la composicion de la fila anterior" y no se puede concluir nada de
+    # eso; la clave presente en NULL significa "fila anterior a la 061", que si
+    # es una diferencia real y es la que dispara el backfill.
+    if "composicion" in anterior and anterior["composicion"] != amenaza.composicion:
+        return True
     delta = abs(float(anterior["probabilidad"]) - amenaza.probabilidad)
     if delta >= float(ret.get("delta_minimo", 0.05)):
         return True
@@ -2514,8 +4728,11 @@ def _persistir(
             """
             INSERT INTO amenazas (tramo_id, ventana_horas, calculado_en, desde, hasta,
                                   probabilidad, estado, forzada_por_cierre, senales,
-                                  version_reglas)
-            VALUES (%s, %s, %s, %s, %s, %s, %s::estado_amenaza, %s, %s::jsonb, %s)
+                                  version_reglas, composicion, procedencia,
+                                  exposicion, vulnerabilidad, riesgo, riesgo_detalle)
+            VALUES (%s, %s, %s, %s, %s, %s, %s::estado_amenaza, %s, %s::jsonb, %s,
+                    %s, %s::jsonb,
+                    %s, %s, %s, %s::jsonb)
             ON CONFLICT (tramo_id, ventana_horas, calculado_en) DO NOTHING
             RETURNING id
             """,
@@ -2530,25 +4747,45 @@ def _persistir(
                 a.forzada_por_cierre,
                 json.dumps(a.senales, default=str),
                 version,
+                # `version_reglas` dice QUE reglas corrieron; esto dice si esas
+                # reglas estan calibradas y por quien. Son dos preguntas y hasta
+                # hoy solo se respondia la primera.
+                a.composicion,
+                json.dumps(a.procedencia, default=str),
+                # `exposicion` y `riesgo` viajan como NULL cuando no hay TMDA:
+                # es el dato, no un hueco que haya que rellenar con 0.
+                a.exposicion,
+                a.vulnerabilidad,
+                a.riesgo,
+                json.dumps(a.riesgo_detalle, default=str),
             ),
         )
         fila = cur.fetchone()
         if fila is None:
             continue
         amenaza_id = fila["id"]
-        for ap in a.aportes:
+        # v4: las lecturas verdes se persisten con `aporte = 0` DESPUES de los
+        # aportes reales, con la misma forma. Es evidencia de que el sensor
+        # miro y no vio; sin esto la tabla fenomeno x rol no distingue "no hay
+        # sensor" de "el sensor dio verde".
+        for ap in list(a.aportes) + list(a.lecturas):
             cur.execute(
                 """
                 INSERT INTO amenaza_evidencia (amenaza_id, senal, fenomeno, rol,
+                                               calibracion,
                                                event_id, observation_id, aporte,
                                                detalle)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
                 """,
                 (
                     amenaza_id,
                     ap.senal,
                     ap.fenomeno,
                     ap.rol,
+                    # Columna y no solo jsonb: es lo que permite contar la
+                    # composicion de la red en SQL. El CHECK de la 061 la ata al
+                    # vocabulario cerrado, asi que no puede ser texto libre.
+                    (ap.procedencia or {}).get("clase") or NO_DECLARADA,
                     ap.event_id,
                     ap.observation_id,
                     round(ap.valor, 3),
@@ -2557,7 +4794,12 @@ def _persistir(
                     # esto la pantalla no puede explicar por que una amenaza
                     # esta corroborada. Las columnas son para consultar en SQL.
                     json.dumps(
-                        ap.detalle | {"fenomeno": ap.fenomeno, "rol": ap.rol},
+                        ap.detalle
+                        | {
+                            "fenomeno": ap.fenomeno,
+                            "rol": ap.rol,
+                            "procedencia": ap.procedencia or {"clase": NO_DECLARADA},
+                        },
                         default=str,
                     ),
                 ),

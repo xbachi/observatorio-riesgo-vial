@@ -219,11 +219,106 @@ def test_cobertura_red_tiene_una_fila_por_tramo(cursor):
     assert fila["n"] == fila["d"] == tramos
 
 
-def test_tmda_es_un_hueco_declarado_y_no_un_error(cursor):
-    """No hay fuente de TMDA todavía. La columna existe en false a propósito para
-    que el hueco aparezca como 0% en la página en vez de no aparecer."""
-    cursor.execute("SELECT count(*) FILTER (WHERE tiene_tmda) AS n FROM cobertura_red")
-    assert cursor.fetchone()["n"] == 0
+def test_tmda_refleja_el_dato_y_el_hueco_sigue_siendo_visible(cursor):
+    """`tiene_tmda` dejó de ser la constante `false` de la migración 039.
+
+    Hasta la 056 la columna estaba cableada en `false` porque no había fuente.
+    Ahora sale de `red_vial.tmda` (TMDA de la DNV, `sources/red_vial/tmda.py`) y
+    tiene que coincidir exactamente con la columna.
+
+    Lo que NO cambió, y por eso el test lo fija: el hueco sigue existiendo y
+    sigue siendo visible. El mapeo va por `(ruta, km)` y exige `km_oficial`, así
+    que la red provincial —16.727 de los 20.345 tramos— queda sin TMDA por
+    construcción. Un día en que esta vista diga 100 % es un día en que alguien
+    rellenó tránsito donde no lo hay.
+    """
+    cursor.execute(
+        """
+        SELECT count(*) FILTER (WHERE c.tiene_tmda)                        AS vista,
+               (SELECT count(tmda) FROM red_vial)                          AS tabla,
+               count(*)                                                    AS tramos,
+               count(*) FILTER (WHERE c.tiene_tmda AND NOT c.km_oficial)   AS sin_km_oficial
+          FROM cobertura_red c
+        """
+    )
+    fila = cursor.fetchone()
+    assert fila["vista"] == fila["tabla"]
+    # Ningún tramo sin progresiva oficial puede tener TMDA: sin ese filtro un
+    # "RP13 km 4" cae en la RP13 de cada provincia que publica una.
+    assert fila["sin_km_oficial"] == 0
+    assert fila["vista"] < fila["tramos"], "la cobertura de TMDA no puede ser total"
+
+
+def test_lo_que_falta_de_tmda_es_null_y_nunca_cero(cursor):
+    """EL INVARIANTE QUE REEMPLAZA AL VIEJO `count(tiene_tmda) == 0`.
+
+    El test anterior fijaba que la cobertura de TMDA fuera CERO, porque cuando
+    se escribió no había fuente. Eso ya no es lo que hay que garantizar: lo que
+    hay que garantizar es que **lo que falta se vea como falta y no como cero**.
+
+    Es la trampa clásica del modelo multiplicativo. `riesgo = probabilidad ×
+    exposición × vulnerabilidad`: con exposición 0 cualquier riesgo da 0, y
+    "no sabemos cuánto transita por acá" no es "no pasa nadie". Un `0` acá
+    mandaría al fondo de todo ranking a los 16.946 tramos sin aforo publicado
+    —toda la red provincial— afirmando algo que nadie midió.
+
+    Tres cosas, y las tres tienen que valer siempre:
+      * un tramo sin TMDA tiene `exposicion` NULL, nunca 0;
+      * ninguna exposición escrita puede ser 0 (por eso `cume_dist` y no
+        `percent_rank`, que le da exactamente 0 al mínimo);
+      * `amenazas.riesgo` es NULL exactamente cuando `amenazas.exposicion` lo es.
+    """
+    cursor.execute(
+        """
+        SELECT count(*) FILTER (WHERE tmda IS NULL AND exposicion IS NOT NULL) AS sin_tmda_con_exp,
+               count(*) FILTER (WHERE exposicion = 0)                          AS exposicion_cero,
+               count(*) FILTER (WHERE tmda = 0)                                AS tmda_cero
+          FROM red_vial
+        """
+    )
+    fila = cursor.fetchone()
+    assert fila["sin_tmda_con_exp"] == 0, "sin TMDA no puede haber exposición"
+    assert fila["exposicion_cero"] == 0, "exposición 0 es el bug, NULL es el dato"
+    assert fila["tmda_cero"] == 0
+
+    cursor.execute(
+        """
+        SELECT count(*) FILTER (WHERE riesgo IS NULL AND exposicion IS NOT NULL) AS a,
+               count(*) FILTER (WHERE riesgo IS NOT NULL AND exposicion IS NULL) AS b
+          FROM amenazas
+        """
+    )
+    fila = cursor.fetchone()
+    assert fila["a"] == 0 and fila["b"] == 0, "riesgo y exposición van juntos"
+
+
+def test_la_cobertura_de_tmda_es_la_medida_y_si_cambia_hay_que_saberlo(cursor):
+    """Deja fijada la cobertura REAL conseguida, para que moverla avise.
+
+    Carga del 2026-08-16 (SelCE, año 2025): 3.399 de los 20.345 tramos, o sea
+    **16,7 %**. El techo estructural son los 3.618 tramos con `km_oficial`: el
+    aforo se mapea por progresiva y la red provincial no tiene progresiva
+    oficial (migración 024). Los rangos son anchos a propósito —la DNV publica
+    un año nuevo cada tanto y el mapeo puede moverse unas decenas de tramos—,
+    pero un salto que se los coma significa que cambió algo estructural: o entró
+    otra fuente, o alguien aflojó el filtro `km_oficial`, que es exactamente la
+    forma de conseguir cobertura inventando tránsito sobre la ruta equivocada.
+    """
+    cursor.execute(
+        """
+        SELECT count(*)                                   AS tramos,
+               count(tmda)                                AS con_tmda,
+               count(*) FILTER (WHERE km_oficial)         AS km_oficial,
+               count(tmda) FILTER (WHERE jurisdiccion = 'provincial') AS provinciales
+          FROM red_vial
+        """
+    )
+    f = cursor.fetchone()
+    assert f["provinciales"] == 0, "la red provincial no puede tener TMDA por km"
+    assert f["con_tmda"] <= f["km_oficial"], "el techo son los tramos con progresiva"
+    assert 3000 <= f["con_tmda"] <= 3618, f"cobertura fuera de lo medido: {f['con_tmda']}"
+    pct = 100.0 * f["con_tmda"] / f["tramos"]
+    assert 14.0 <= pct <= 18.0, f"cobertura {pct:.1f} % fuera de lo medido (16,7 %)"
 
 
 def test_el_atraso_por_fuente_se_mide_sin_dry_run(cursor):

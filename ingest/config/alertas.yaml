@@ -1,0 +1,213 @@
+# alertas.yaml — cuando el sistema decide MOLESTAR A UNA PERSONA.
+#
+# Lo produce `ingest/core/alertas.py`. Todo lo que decide volumen vive acá y no
+# en el código: el umbral de alerta es la diferencia entre un sistema que se usa
+# y uno que se apaga a los tres días, y esa decisión tiene que poder cambiarse
+# sin tocar Python.
+#
+# ===========================================================================
+# EL PRINCIPIO
+# ===========================================================================
+# La alerta es un CAMBIO DE ESTADO, no un estado. Un tramo que está en WATCH
+# hace seis horas no vuelve a avisar; sólo avisa el que CRUZA. Eso ya estaba
+# resuelto en la base: desde la migración 034 `amenazas` es un registro de
+# cambios (`core/probabilidad.cambio_significativo`), así que el tramo quieto no
+# tiene fila nueva y no puede generar alerta.
+#
+version: 1
+
+# ---------------------------------------------------------------------------
+# QUÉ VENTANAS ALERTAN
+# ---------------------------------------------------------------------------
+# El motor calcula 5 ventanas (6/12/24/72/168 h) sobre la MISMA evidencia. Si
+# alertaran todas, una sola nevada produciría cinco avisos idénticos con
+# horizontes distintos, que es la forma más rápida de que alguien silencie el
+# canal entero.
+#
+# Se alerta sobre UNA sola, y es 24 h por dos razones concretas:
+#   * es el horizonte de decisión de quien despacha: a 6 h el camión ya salió y
+#     a 168 h todavía no se decidió nada;
+#   * es la ventana donde el motor separa mejor. Medido sobre la historia real
+#     (21 corridas, 17 h): a 6 h hubo 51 ascensos a WATCH y a 168 h hubo 694 —
+#     una ventana de una semana está casi siempre "por cruzar algo".
+ventanas: [24]
+
+# ---------------------------------------------------------------------------
+# A PARTIR DE QUÉ ESTADO SE AVISA
+# ---------------------------------------------------------------------------
+# Distribución real de hoy: INFO ~8.000, WATCH ~12, WARNING 0, CRITICAL 26.
+#
+#   * INFO significa literalmente "hay algo cerca, sin impacto previsto"
+#     (migración 030). Alertar desde INFO son miles de avisos por día sobre
+#     tramos que el propio motor dice que no tienen problema. No es un umbral
+#     conservador: es apagar el sistema con más pasos.
+#   * WARNING y CRITICAL no forzado están hoy en CERO. Alertar sólo desde ahí
+#     dejaría el canal mudo salvo por los cierres confirmados, y un canal mudo
+#     no genera ninguna respuesta, o sea ninguna verdad de campo, que es todo el
+#     punto de esto.
+#   * WATCH es el primer estado donde el motor dice "mirá esto". Es el único
+#     umbral que produce un volumen distinto de cero y de miles.
+#
+# WATCH, entonces. Y con la honestidad de que el umbral NO está calibrado: se
+# eligió por volumen y por semántica, no por tasa de acierto, porque la tasa de
+# acierto no existe todavía. Es exactamente el número que las respuestas a estas
+# alertas van a permitir corregir.
+estado_minimo: WATCH
+
+# ---------------------------------------------------------------------------
+# QUÉ WATCH MERECE MOLESTAR A UNA PERSONA (el número medido)
+# ---------------------------------------------------------------------------
+# `estado_minimo: WATCH` a secas emite **103 alertas por día** en régimen
+# permanente (medido sobre las 21 corridas reales de la ventana de 24 h,
+# descontando el arranque). Eso no es un canal de alertas: es un canal que se
+# silencia el martes. Y casi todo ese volumen es UN solo producto: una alerta
+# del SMN por lluvia sobre media provincia pintando decenas de rutas
+# provinciales a la vez.
+#
+# La exigencia: en el estado MÁS BAJO que alerta —donde el motor está menos
+# calibrado y donde vive todo el ruido— hace falta algo más que un pronóstico
+# solo. Alcanza con cualquiera de las dos:
+#
+#   * `forzada_por_cierre`: una autoridad con potestad sobre la calzada reportó
+#     el cierre. No es una estimación nuestra;
+#   * `corroborada`: el fenómeno lo ven MÁS DE UN ROL independiente (un
+#     pronóstico y una observación, o un parte en el terreno). Ya estaba
+#     modelado en `amenaza_evidencia.rol` desde la v3 de las reglas.
+#
+# De `estado_sin_exigencias` para arriba no se pide nada: si el propio motor
+# llegó hasta ahí, pedirle además un segundo testigo sería callarnos lo más
+# grave.
+#
+# EFECTO MEDIDO: 103 alertas/día → **6,4 alertas/día** (3 cierres confirmados y
+# 1 WATCH corroborada por fuego + bloqueo). Los 117 grupos bloqueados no
+# desaparecen: quedan contados en `alertas_corridas.suprimidas.sin_corroborar`
+# y siguen visibles en el dashboard.
+exigencias:
+  watch_requiere_corroboracion: true
+  estado_sin_exigencias: WARNING
+
+# ---------------------------------------------------------------------------
+# QUÉ PASA CUANDO UN TRAMO OSCILA
+# ---------------------------------------------------------------------------
+# Sólo se alerta el ASCENSO. Un descenso (CRITICAL -> WATCH) no despierta a
+# nadie: nadie tiene que hacer nada porque una ruta esté mejor. Se registra en
+# `amenazas` igual y se ve en el dashboard.
+#
+# Con eso solo, un tramo que hace WATCH -> INFO -> WATCH -> INFO cada media hora
+# alertaría cada media hora, porque cada vuelta es un ascenso. Para eso está la
+# ventana de silencio.
+solo_ascensos: true
+
+# ---------------------------------------------------------------------------
+# VENTANA DE SILENCIO — y qué la rompe
+# ---------------------------------------------------------------------------
+# Dentro de `silencio_horas`, un episodio ya avisado (misma ventana, misma ruta,
+# mismos fenómenos) NO vuelve a avisar... salvo que EMPEORE. Un ascenso de
+# estado por encima del que ya se avisó rompe el silencio siempre: que un tramo
+# pase de Atención a Crítico es información nueva aunque hayan pasado diez
+# minutos. Un descenso no rompe nada (ver arriba: no se alertan descensos).
+#
+# 6 h y no 24: el motor corre cada 30 min y el clima cambia dentro del día. Un
+# silencio de 24 h sobre "lluvia en la RN9" haría que la segunda tormenta del
+# día, que es otro problema, no se avise.
+silencio_horas: 6
+
+# La clave del episodio, para el silencio, NO incluye los km: un temporal avanza
+# y el rango se corre solo. Si los km entraran, cada corrida vería un episodio
+# nuevo y el silencio no serviría para nada.
+clave_incluye_km: false
+
+# ---------------------------------------------------------------------------
+# AGRUPAMIENTO — veinte tramos contiguos son UN problema
+# ---------------------------------------------------------------------------
+# Los tramos de `red_vial` son de 10 km. Una nevada sobre 200 km de la RN40 son
+# 20 tramos cruzando a la vez, y eso es UN aviso para una persona.
+#
+# Se agrupan los tramos que cumplen TODO:
+#   * misma ruta,
+#   * mismo estado,
+#   * mismo carácter (cierre confirmado por autoridad vs. inferencia: no se
+#     mezclan, son cosas de distinta naturaleza),
+#   * contiguos en km (con la tolerancia de abajo),
+#   * y que COMPARTAN AL MENOS UN FENÓMENO.
+#
+# Lo último es lo que evita fundir un incendio con una crecida sólo porque
+# pasan por el mismo kilómetro. Se pide intersección y no igualdad de conjuntos
+# porque un temporal que además tira viento en la mitad del tramo sigue siendo
+# el mismo temporal.
+agrupamiento:
+  # Tolerancia de contigüidad. 0,5 km cubre el redondeo de los mojones sin
+  # llegar a unir dos problemas separados por un pueblo.
+  tolerancia_km: 0.5
+  # Tope de extensión de un grupo. Un "aviso" de 900 km no le sirve a nadie:
+  # pasado esto se parte y se emiten dos, que es más honesto que un rango que
+  # no describe ningún lugar.
+  largo_maximo_km: 400
+
+# ---------------------------------------------------------------------------
+# TOPE POR CORRIDA
+# ---------------------------------------------------------------------------
+# El último freno, y existe porque el motor no está calibrado. Un alerta del SMN
+# sobre media provincia puede cruzar 28 rutas a la vez; con el agrupamiento eso
+# son 28 avisos y sigue siendo demasiado. Se emiten los `tope_por_corrida` de
+# mayor gravedad (estado, después riesgo, después probabilidad) y el resto queda
+# contado en `alertas_corridas.suprimidas`.
+#
+# NO se emite un aviso "y otros 40": el resumen sin detalle no permite decidir
+# nada y el número queda igual en la tabla para quien audite el umbral.
+tope_por_corrida: 12
+
+# Corridas más viejas que esto no alertan: se marcan como evaluadas y se saltean.
+# Un aviso sobre un cambio de estado de hace 15 h no es una alerta, es historia,
+# y es lo que evita que el primer arranque del job vacíe toda la cola de golpe.
+frescura_maxima_horas: 3
+
+# Cuántas corridas pendientes procesa una pasada. Con el scheduler cada 30 min
+# alcanza y sobra; el límite es para que una vuelta después de un corte largo no
+# se coma la base entera.
+corridas_max_por_pasada: 8
+
+# ---------------------------------------------------------------------------
+# EL CANAL
+# ---------------------------------------------------------------------------
+# Webhook y nada más: no depende de credenciales de nadie y se prueba contra un
+# servidor local. La URL y el token NO van acá — van en `.env`, porque son
+# secretos y este archivo está en el repo:
+#
+#   ALERTAS_WEBHOOK_URL      destino (https obligatorio)
+#   ALERTAS_WEBHOOK_TOKEN    va SOLO en la cabecera Authorization, nunca en el
+#                            cuerpo ni en la query
+#
+# Si `ALERTAS_WEBHOOK_URL` no está definida, la alerta se registra igual y queda
+# visible en el dashboard con entrega = `sin_canal`. **El registro no depende
+# del canal**: si dependiera, un webhook caído borraría la única fuente de
+# verdad de campo que tenemos.
+webhook:
+  # Allowlist de hostname. Vacía = no se envía a ningún lado (falla cerrado).
+  # Se compara el hostname EXACTO en minúsculas: nada de sufijos, porque
+  # "termina en example.com" lo cumple también "example.com.atacante.net".
+  hosts_permitidos: []
+  timeout_conexion_s: 3.0
+  timeout_lectura_s: 8.0
+  # Un solo intento. Sin reintentos: si el destino está caído, insistir sólo
+  # atrasa la corrida, y la alerta YA está registrada.
+  intentos: 1
+  # Tope del cuerpo. Un webhook no es un canal de transferencia de datos.
+  cuerpo_maximo_bytes: 65536
+  # Claves cuyo valor se reemplaza por "[redactado]" antes de serializar.
+  # Se compara por SUBCADENA en minúsculas sobre el nombre de la clave.
+  claves_secretas: [token, password, secret, authorization, api_key, apikey, clave, cookie]
+  # Escape para probar contra un servidor local sin TLS. Sólo vale para
+  # loopback (127.0.0.1 / ::1 / localhost) y hay que activarlo además con
+  # ALERTAS_WEBHOOK_PERMITIR_HTTP_LOCAL=1 en el entorno. Cualquier otro host
+  # exige https, siempre.
+  permitir_http_loopback: true
+
+# ---------------------------------------------------------------------------
+# LA LÍNEA QUE VA EN TODAS
+# ---------------------------------------------------------------------------
+# No es una fórmula legal: es el resumen honesto del estado del sistema. Los
+# umbrales no están calibrados y el 82,7 % de la red no tiene ninguna fuente que
+# la mire, así que el silencio del sistema no significa que la ruta esté bien.
+# Va en el cuerpo del webhook y va en el dashboard.
+leyenda: "Una ausencia de alerta no autoriza el despacho."

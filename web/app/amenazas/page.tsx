@@ -2,13 +2,20 @@ import Link from "next/link";
 import {
   AvisoAmenazas,
   AvisoHidrico,
+  AvisoRiesgo,
   BadgeEstadoAmenaza,
   ContadoresAmenazas,
   EtiquetasFenomenos,
   NotaMetodologica,
   Probabilidad,
+  Riesgo,
   SelectorVentana,
 } from "@/components/amenazas-ui";
+import {
+  LeyendaAlertas,
+  MarcadorAlertas,
+  TarjetaAlerta,
+} from "@/components/alertas-ui";
 import { EstadoVacio } from "@/components/estado-vacio";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -17,11 +24,20 @@ import {
   contarPorSenal,
   esGrupoHidrico,
   etiquetaGrupo,
+  formatearRiesgo,
+  priorizar,
   resumirPorRuta,
   type GrupoAmenaza,
+  type ListaPriorizada,
   type ResumenRuta,
 } from "@/lib/amenazas";
-import { listarAmenazas, metaAmenazas } from "@/lib/consultas";
+import {
+  coberturaExposicion,
+  listarAlertas,
+  listarAmenazas,
+  metaAmenazas,
+  rendimientoAlertas,
+} from "@/lib/consultas";
 import {
   esVentanaValida,
   formatearFechaHora,
@@ -65,19 +81,30 @@ export default async function PaginaAmenazas({
   const pedida = Number(cruda);
   const ventana = esVentanaValida(pedida) ? pedida : VENTANA_POR_DEFECTO;
 
-  const [filas, meta] = await Promise.all([
+  const [filas, meta, cobertura, alertas, marcador] = await Promise.all([
     listarAmenazas(ventana),
     metaAmenazas(ventana),
+    coberturaExposicion(),
+    listarAlertas(15),
+    rendimientoAlertas(),
   ]);
+  const sinResponder = alertas.filter((a) => !a.respondida).length;
 
   const conteo = contarAmenazas(filas);
   const porSenal = contarPorSenal(filas);
   const hayHidrologia = filas.some((f) => f.senales.some(esGrupoHidrico));
 
-  const cierres = agruparAmenazas(filas.filter((f) => f.forzada_por_cierre));
-  const inferencias = agruparAmenazas(
-    filas.filter((f) => !f.forzada_por_cierre && f.estado !== "INFO"),
+  // Los dos bloques se PRIORIZAN por riesgo, y los que no tienen dato de
+  // tránsito quedan en su propia sublista ordenada por probabilidad. Ver
+  // `priorizar()`: no se los ordena con un riesgo cero inventado.
+  const cierres = priorizar(agruparAmenazas(filas.filter((f) => f.forzada_por_cierre)));
+  const inferencias = priorizar(
+    agruparAmenazas(filas.filter((f) => !f.forzada_por_cierre && f.estado !== "INFO")),
   );
+  const gruposConRiesgo =
+    cierres.priorizados.length + inferencias.priorizados.length;
+  const gruposSinExposicion =
+    cierres.sin_exposicion.length + inferencias.sin_exposicion.length;
   const informativas = resumirPorRuta(
     filas.filter((f) => !f.forzada_por_cierre && f.estado === "INFO"),
   );
@@ -94,6 +121,46 @@ export default async function PaginaAmenazas({
       </div>
 
       <AvisoAmenazas meta={meta} />
+      <LeyendaAlertas />
+
+      {/* ------------------------------------------------------- Alertas
+          Va PRIMERO, antes de cualquier lista, y no es una preferencia de
+          diseño: es lo único de esta pantalla que le pide algo a una persona.
+          El resto se mira; esto se contesta, y de esas respuestas sale la única
+          verdad de campo que el sistema va a tener. */}
+      <Card className="gap-3 border-violet-400 py-4">
+        <CardHeader className="px-4">
+          <CardTitle className="text-sm">
+            Alertas
+            {sinResponder > 0 ? (
+              <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-normal text-violet-900">
+                {sinResponder} sin responder
+              </span>
+            ) : null}
+          </CardTitle>
+          <p className="text-[11px] leading-relaxed text-neutral-600">
+            Una alerta es un <strong>cambio de estado</strong>, no un estado: se
+            emite cuando un tramo <em>cruza</em> hacia arriba, y un tramo que se
+            queda quieto no vuelve a avisar. Responderla acá mismo escribe la
+            fila de verdad de campo en el catálogo de impactos —el número que
+            hasta ahora estaba en cero y que bloquea toda la calibración—.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-3 px-4">
+          <MarcadorAlertas r={marcador} />
+          {alertas.length === 0 ? (
+            <p className="text-xs text-neutral-500">
+              No hay alertas emitidas. Con el umbral de hoy sólo se avisa cuando
+              un tramo cruza a Atención con el fenómeno corroborado por más de un
+              rol, o cuando una autoridad confirma un cierre. Que no haya avisos
+              no significa que las rutas estén bien.
+            </p>
+          ) : (
+            alertas.map((a) => <TarjetaAlerta key={a.id} a={a} />)
+          )}
+        </CardContent>
+      </Card>
+
       <SelectorVentana ventana={ventana} />
 
       {filas.length === 0 ? (
@@ -105,13 +172,22 @@ export default async function PaginaAmenazas({
         <>
           <ContadoresAmenazas conteo={conteo} ventana={ventana} />
 
+          <AvisoRiesgo
+            priorizados={gruposConRiesgo}
+            sinExposicion={gruposSinExposicion}
+            cobertura={cobertura}
+          />
+
           {/* ------------------------------------------- Cierres confirmados */}
           <Card className="gap-3 border-red-300 py-4">
             <CardHeader className="px-4">
               <CardTitle className="text-sm text-red-900">
-                Cierres confirmados por autoridad vial ({cierres.length}{" "}
-                {cierres.length === 1 ? "tramo" : "tramos"} contiguos,{" "}
-                {formatearNumero(conteo.forzadas)} de 10 km)
+                Cierres confirmados por autoridad vial (
+                {cierres.priorizados.length + cierres.sin_exposicion.length}{" "}
+                {cierres.priorizados.length + cierres.sin_exposicion.length === 1
+                  ? "tramo"
+                  : "tramos"}{" "}
+                contiguos, {formatearNumero(conteo.forzadas)} de 10 km)
               </CardTitle>
               <p className="text-[11px] leading-relaxed text-red-900">
                 Esto <strong>no es una estimación</strong>. Una fuente con
@@ -122,14 +198,11 @@ export default async function PaginaAmenazas({
               </p>
             </CardHeader>
             <CardContent className="px-4">
-              {cierres.length === 0 ? (
-                <p className="text-xs text-neutral-500">
-                  Ninguna autoridad reportó tramos cerrados que solapen con esta
-                  ventana.
-                </p>
-              ) : (
-                <TablaGrupos grupos={cierres} ventana={ventana} />
-              )}
+              <SeccionPriorizada
+                lista={cierres}
+                ventana={ventana}
+                vacio="Ninguna autoridad reportó tramos cerrados que solapen con esta ventana."
+              />
             </CardContent>
           </Card>
 
@@ -138,7 +211,9 @@ export default async function PaginaAmenazas({
             <CardHeader className="px-4">
               <CardTitle className="text-sm text-violet-950">
                 Inferencias del modelo por encima de Informativo (
-                {inferencias.length})
+                {inferencias.priorizados.length +
+                  inferencias.sin_exposicion.length}
+                )
               </CardTitle>
               <p className="text-[11px] leading-relaxed text-violet-900">
                 Tramos donde el cálculo superó el umbral de Atención sin que
@@ -148,16 +223,13 @@ export default async function PaginaAmenazas({
               </p>
             </CardHeader>
             <CardContent className="px-4">
-              {inferencias.length === 0 ? (
-                <p className="text-xs text-neutral-500">
-                  Ningún tramo calculado llega al umbral de Atención (
-                  {formatearProbabilidadAmenaza(0.4)}) en esta ventana. Con la
-                  evidencia de hoy el modelo no anticipa nada por su cuenta: lo
-                  único crítico son los cierres ya reportados de arriba.
-                </p>
-              ) : (
-                <TablaGrupos grupos={inferencias} ventana={ventana} />
-              )}
+              <SeccionPriorizada
+                lista={inferencias}
+                ventana={ventana}
+                vacio={`Ningún tramo calculado llega al umbral de Atención (${formatearProbabilidadAmenaza(
+                  0.4,
+                )}) en esta ventana. Con la evidencia de hoy el modelo no anticipa nada por su cuenta: lo único crítico son los cierres ya reportados de arriba.`}
+              />
             </CardContent>
           </Card>
 
@@ -217,6 +289,59 @@ export default async function PaginaAmenazas({
 }
 
 /**
+ * Una sección con sus DOS listas: la que se puede priorizar y la que no.
+ *
+ * Están separadas y no ordenadas juntas porque los criterios son distintos y
+ * mezclarlos exigiría inventar un riesgo para los tramos sin aforo. Los 16.946
+ * tramos sin TMDA no son tramos de riesgo cero: son tramos de riesgo
+ * desconocido, y la diferencia es toda la diferencia.
+ */
+function SeccionPriorizada({
+  lista,
+  ventana,
+  vacio,
+}: {
+  lista: ListaPriorizada;
+  ventana: number;
+  vacio: string;
+}) {
+  if (lista.priorizados.length === 0 && lista.sin_exposicion.length === 0) {
+    return <p className="text-xs text-neutral-500">{vacio}</p>;
+  }
+  return (
+    <div className="space-y-3">
+      {lista.priorizados.length > 0 ? (
+        <div>
+          <p className="mb-1 text-[11px] font-medium text-neutral-700">
+            Ordenado por riesgo ({lista.priorizados.length})
+            <span className="ml-1 font-normal text-neutral-500">
+              — probabilidad × exposición × vulnerabilidad. El mayor riesgo del
+              grupo, no el promedio.
+            </span>
+          </p>
+          <TablaGrupos grupos={lista.priorizados} ventana={ventana} />
+        </div>
+      ) : null}
+
+      {lista.sin_exposicion.length > 0 ? (
+        <div>
+          <p className="mb-1 text-[11px] font-medium text-neutral-700">
+            Sin dato de tránsito, ordenado por probabilidad (
+            {lista.sin_exposicion.length})
+            <span className="ml-1 font-normal text-neutral-500">
+              — no hay estación de conteo de la DNV que cubra estos tramos. No
+              se les inventa un riesgo cero: se los ordena con el otro criterio y
+              se dice cuál es.
+            </span>
+          </p>
+          <TablaGrupos grupos={lista.sin_exposicion} ventana={ventana} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * Tabla de grupos contiguos. Cada fila es "un problema" (RN40 km 2.030–3.230),
  * no un tramo de 10 km, y se despliega para ver los tramos que la componen con
  * su enlace al detalle.
@@ -260,6 +385,22 @@ function TablaGrupos({
               forzada={g.forzada_por_cierre}
               estado={g.estado}
             />
+            {/* Columna PROPIA. Nunca reemplaza a la de arriba: son dos
+                magnitudes distintas y leerlas como una sola es el error que
+                haría imposible verificar la probabilidad contra la realidad. */}
+            <Riesgo
+              valor={g.riesgo_max}
+              exposicion={g.exposicion_max}
+              tmda={g.tmda_max}
+            />
+            {g.tramos_sin_exposicion > 0 && g.riesgo_max !== null ? (
+              <span
+                className="text-[11px] text-neutral-400"
+                title="Parte del grupo no tiene estación de conteo: el riesgo mostrado es el de los tramos que sí la tienen."
+              >
+                {g.tramos_sin_exposicion} de {g.tramos.length} sin aforo
+              </span>
+            ) : null}
             <span
               className="text-[11px] text-neutral-500"
               title={`Inicio de la racha en este estado: ${formatearFechaHora(g.estado_desde)}`}
@@ -308,6 +449,7 @@ function TablaInformativas({ filas }: { filas: ResumenRuta[] }) {
             <th className="py-1 font-medium">Tramo cubierto</th>
             <th className="py-1 text-right font-medium">Tramos</th>
             <th className="py-1 text-right font-medium">Probabilidad máx.</th>
+            <th className="py-1 text-right font-medium">Riesgo máx.</th>
             <th className="py-1 font-medium">Fenómenos</th>
           </tr>
         </thead>
@@ -326,6 +468,15 @@ function TablaInformativas({ filas }: { filas: ResumenRuta[] }) {
               <td className="py-1 text-right tabular-nums">{r.tramos}</td>
               <td className="py-1 text-right tabular-nums">
                 {formatearProbabilidadAmenaza(r.probabilidad_max)}
+              </td>
+              <td className="py-1 text-right tabular-nums">
+                {r.riesgo_max === null ? (
+                  <span title="Ningún tramo de esta ruta tiene estación de conteo de la DNV.">
+                    —
+                  </span>
+                ) : (
+                  formatearRiesgo(r.riesgo_max)
+                )}
               </td>
               <td className="py-1">
                 <EtiquetasFenomenos claves={r.senales} max={3} />

@@ -144,14 +144,17 @@ lluvia:
 # (PreguntasFrecuentes.pdf, pregunta 14). Una rafaga aislada no es alerta.
 viento:
   cordillera:
+    base: no_declarada     # el PDF no dice de donde salen
     nota: "Andes y cordillera del NOA. Umbrales muy altos: en altura el viento fuerte es lo normal."
     sostenido_kmh: {amarillo: 65, naranja: 110, rojo: 150}
     rafaga_kmh:    {amarillo: 110, naranja: 150, rojo: 185}
   llanura:
+    base: no_declarada     # el PDF no dice de donde salen
     nota: "NEA-Litoral y centro-Buenos Aires (el PDF publica la misma tabla dos veces)."
     sostenido_kmh: {amarillo: 55, naranja: 75, rojo: 90}
     rafaga_kmh:    {amarillo: 65, naranja: 90, rojo: 110}
   patagonia:
+    base: no_declarada     # el PDF no dice de donde salen
     nota: "Patagonia extra-andina. Mas alto que la llanura: ahi el viento fuerte es rutina."
     sostenido_kmh: {amarillo: 65, naranja: 90, rojo: 110}
     rafaga_kmh:    {amarillo: 80, naranja: 110, rojo: 140}
@@ -199,24 +202,28 @@ zonda:
 # umbral es el valor minimo que hay que pronosticar para emitir el nivel.
 nieve:
   cordillera:
+    base: no_declarada     # el PDF no dice de donde salen
     nota: "Cordillera de los Andes. Unica region donde el equivalente en agua se mide sobre 12 h."
     mm_equivalente: {amarillo: 30, naranja: 60, rojo: 120}
     mm_equivalente_horas: 12
     cm_24h:     {amarillo: 50, naranja: 100, rojo: 200}
     cm_24h_max: {amarillo: 50, naranja: 100, rojo: 200}
   patagonia_norte:
+    base: no_declarada     # el PDF no dice de donde salen
     nota: "Region patagonica norte. El equivalente en agua se mide sobre 24 h."
     mm_equivalente: {amarillo: 30, naranja: 60, rojo: 120}
     mm_equivalente_horas: 24
     cm_24h:     {amarillo: 20, naranja: 50, rojo: 80}   # el PDF publica 20-30 / 50-60 / 80-90
     cm_24h_max: {amarillo: 30, naranja: 60, rojo: 90}
   patagonia_sur:
+    base: no_declarada     # el PDF no dice de donde salen
     nota: "Region patagonica sur. El equivalente en agua se mide sobre 24 h."
     mm_equivalente: {amarillo: 15, naranja: 50, rojo: 80}
     mm_equivalente_horas: 24
     cm_24h:     {amarillo: 10, naranja: 40, rojo: 70}   # el PDF publica 10-15 / 40-50 / 70-80
     cm_24h_max: {amarillo: 15, naranja: 50, rojo: 80}
   sierras:
+    base: no_declarada     # el PDF no dice de donde salen
     nota: >-
       Sierras y zonas altas fuera de la cordillera y de la Patagonia (Cordoba,
       San Luis, Aconquija, Tandilia, Ventania). Solo altura de nieve, sin
@@ -224,6 +231,7 @@ nieve:
     cm_24h:     {amarillo: 4, naranja: 8, rojo: 20}
     cm_24h_max: {amarillo: 4, naranja: 8, rojo: 20}
   llanura:
+    base: no_declarada     # el PDF no dice de donde salen
     nota: >-
       Llanura pampeana y en general las zonas bajas donde la nieve es poco
       frecuente. Umbrales bajisimos a proposito: 1 cm de nieve en la pampa
@@ -278,6 +286,10 @@ nieve_tablas_sin_asignar:
 advertencias:
   color: violeta
   sin_nivel: true
+  # El SMN no publica NINGUN corte para la advertencia (no tiene escala), asi
+  # que no hay base que declarar. Los 1.000 m que usa el motor son la
+  # definicion de niebla de la OMM, no un umbral del SMN.
+  base: no_declarada
   fenomenos:
     - niebla
     - ceniza_volcanica

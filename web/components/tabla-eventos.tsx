@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/sheet";
 import { Separator } from "@/components/ui/separator";
 import { BarraConfianza } from "@/components/barra-confianza";
+import { HistorialRevisiones } from "@/components/historial-revisiones";
 import {
   clasesEstadoEvento,
   clasesNaturaleza,
@@ -36,11 +37,16 @@ import {
   truncar,
   ubicacionEvento,
 } from "@/lib/formato";
-import type { FilaEvento, ObservacionDetalle } from "@/lib/consultas";
+import type {
+  FilaEvento,
+  FilaRevision,
+  ObservacionDetalle,
+} from "@/lib/consultas";
 
 type RespuestaDetalle = {
   evento: FilaEvento;
   observaciones: ObservacionDetalle[];
+  revisiones: FilaRevision[];
 };
 
 export function TablaEventos({
@@ -306,6 +312,13 @@ export function TablaEventos({
                     </span>
                   </Dato>
                 </dl>
+
+                <div>
+                  <h3 className="mb-2 text-sm font-medium">
+                    Historial de revisiones ({detalle.revisiones?.length ?? 0})
+                  </h3>
+                  <HistorialRevisiones revisiones={detalle.revisiones ?? []} />
+                </div>
 
                 <div>
                   <h3 className="mb-2 text-sm font-medium">

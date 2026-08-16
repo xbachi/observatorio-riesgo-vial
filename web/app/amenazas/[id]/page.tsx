@@ -4,6 +4,8 @@ import {
   AvisoHidrico,
   BadgeEstadoAmenaza,
   BarraProbabilidad,
+  CalibracionGrupo,
+  ComposicionAmenaza,
   Corroboracion,
   EtiquetasFenomenos,
   Probabilidad,
@@ -12,6 +14,9 @@ import {
   esGrupoHidrico,
   etiquetaGrupo,
   etiquetaRol,
+  formatearExposicion,
+  formatearRiesgo,
+  formatearTmda,
   glosaGrupo,
   leerDesglose,
   type GrupoSenal,
@@ -23,6 +28,7 @@ import {
   listarEvidenciaDeAmenaza,
   metaAmenazas,
   obtenerAmenaza,
+  type AmenazaDetalle,
   type FilaEvidencia,
 } from "@/lib/consultas";
 import {
@@ -159,6 +165,9 @@ export default async function PaginaAmenaza({
 
       {hayHidrologia ? <AvisoHidrico /> : null}
 
+      {/* ------------------------------------------------------------ Riesgo */}
+      <BloqueRiesgo amenaza={amenaza} />
+
       {/* ---------------------------------------------------- Ficha del tramo */}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-md border border-neutral-200 bg-white p-3 text-xs md:grid-cols-4">
         <Campo titulo="Tramo de red vial">
@@ -219,6 +228,9 @@ export default async function PaginaAmenaza({
           </p>
         </CardHeader>
         <CardContent className="space-y-3 px-4">
+          {/* De qué está hecho el número, antes del desglose y después del
+              número grande de arriba: es contexto, no advertencia. */}
+          <ComposicionAmenaza desglose={desglose} />
           {grupos.length === 0 ? (
             <p className="text-xs text-neutral-500">
               La amenaza no registró señales. No debería pasar: el motor solo
@@ -362,6 +374,105 @@ export default async function PaginaAmenaza({
  * crudo. La cuenta se muestra porque sin ella la corroboración sería un
  * adjetivo: con ella es una afirmación auditable.
  */
+/**
+ * Riesgo = Amenaza × Exposición × Vulnerabilidad, con las tres partes A LA
+ * VISTA y por separado.
+ *
+ * El bloque existe para que nadie tenga que confiar en el número: se muestran
+ * los tres factores, de dónde sale cada uno y qué motivos levantaron la
+ * vulnerabilidad por encima de su base. Y cuando no hay dato de tránsito lo
+ * dice con todas las letras en vez de mostrar un cero, porque «no medimos
+ * cuánto pasa por acá» y «no pasa nadie» son afirmaciones opuestas.
+ */
+function BloqueRiesgo({ amenaza }: { amenaza: AmenazaDetalle }) {
+  const detalle = amenaza.riesgo_detalle ?? {};
+  const motivos = Array.isArray(detalle.motivos)
+    ? (detalle.motivos as Array<Record<string, unknown>>)
+    : [];
+  const base = typeof detalle.base === "number" ? detalle.base : 1;
+
+  return (
+    <div className="rounded-md border border-neutral-300 bg-white p-3">
+      <p className="text-xs font-medium text-neutral-900">
+        Cuánto importa este tramo
+      </p>
+      <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-600">
+        <strong>Riesgo = probabilidad × exposición × vulnerabilidad</strong>{" "}
+        (doctrina OMM, WMO-No. 1150). El estado de arriba{" "}
+        <strong>no sale de acá</strong>: sale sólo de la probabilidad, que es la
+        única de las tres magnitudes que algún día se va a poder verificar
+        contra lo que efectivamente pasó.
+      </p>
+
+      {amenaza.riesgo === null ? (
+        <p className="mt-2 rounded border border-neutral-200 bg-neutral-50 p-2 text-[11px] leading-relaxed text-neutral-700">
+          <strong>Este tramo no tiene riesgo calculado.</strong> No hay estación
+          de conteo de la DNV que lo cubra, así que no sabemos cuánto transita
+          por acá. <strong>Eso no es cero</strong>: un cero mandaría el tramo al
+          fondo de cualquier ranking afirmando que no pasa nadie, que es
+          justamente lo que no sabemos. El tramo se prioriza por probabilidad y
+          la lista lo dice.
+        </p>
+      ) : (
+        <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-xs md:grid-cols-4">
+          <Campo titulo="Probabilidad">
+            {formatearProbabilidadAmenaza(amenaza.probabilidad)}
+            <span className="block text-[10px] text-neutral-500">
+              P(tramo no transitable)
+            </span>
+          </Campo>
+          <Campo titulo="Exposición">
+            {formatearExposicion(amenaza.exposicion)}
+            <span className="block text-[10px] text-neutral-500">
+              {formatearTmda(amenaza.tmda)}
+              {amenaza.tmda_anio ? ` · TMDA ${amenaza.tmda_anio} (DNV)` : ""}
+            </span>
+          </Campo>
+          <Campo titulo="Vulnerabilidad">
+            {(amenaza.vulnerabilidad ?? base).toFixed(2)}
+            <span className="block text-[10px] text-neutral-500">
+              {motivos.length === 0
+                ? `base ${base.toFixed(2)}: no sabemos nada malo de este tramo`
+                : `base ${base.toFixed(2)} + ${motivos.length} motivo${
+                    motivos.length === 1 ? "" : "s"
+                  }`}
+            </span>
+          </Campo>
+          <Campo titulo="Riesgo">
+            <strong>{formatearRiesgo(amenaza.riesgo)}</strong>
+            <span className="block text-[10px] text-neutral-500">
+              índice de prioridad, no una probabilidad
+            </span>
+          </Campo>
+        </div>
+      )}
+
+      {motivos.length > 0 ? (
+        <ul className="mt-2 space-y-1">
+          {motivos.map((m, i) => (
+            <li key={i} className="text-[11px] text-neutral-700">
+              <span className="rounded bg-neutral-100 px-1 tabular-nums">
+                +{formatearNumero(Number(m.incremento ?? 0), 2)}
+              </span>{" "}
+              <strong>{String(m.motivo ?? "")}</strong> —{" "}
+              {String(m.glosa ?? "")}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <p className="mt-2 text-[10px] leading-relaxed text-neutral-500">
+        La exposición es el percentil de TMDA dentro de la distribución de los
+        tramos que <em>sí</em> tienen aforo publicado, que son casi todos de la
+        red nacional troncal: un percentil 50 quiere decir «la mitad de los
+        tramos nacionales medidos transita menos que este», no «la mitad de la
+        red argentina». Ni la exposición ni la vulnerabilidad están calibradas
+        contra impacto real.
+      </p>
+    </div>
+  );
+}
+
 function BloqueFenomeno({
   clave,
   grupo,
@@ -397,6 +508,10 @@ function BloqueFenomeno({
             nivel {grupo.nivel}
           </span>
         ) : null}
+        {/* El sello va PEGADO al fenómeno y antes del aporte: es una propiedad
+            de la lectura, no del número. Al lado de la probabilidad competiría
+            con ella. */}
+        {grupo ? <CalibracionGrupo grupo={grupo} /> : null}
         {aporte !== null ? (
           <span className="inline-flex items-center gap-1.5">
             <span className="text-xs tabular-nums text-neutral-700">

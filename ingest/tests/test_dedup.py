@@ -546,7 +546,13 @@ def test_evento_vencido_conserva_su_confianza_historica(cursor):
     registro de cuánto le creímos mientras estaba vivo."""
     viejo = _evento_activo_con_fin_futuro(cursor, confianza=0.70, horas_atras=30)
     cursor.execute("UPDATE events SET estado = 'vencido' WHERE id = %s", (viejo,))
-    assert recalcular_confianzas_desactualizadas(cursor) == 0
+    # Se afirma sobre ESTE evento, no sobre el conteo global. El test corre
+    # contra la base real con rollback, asi que el contador incluye los eventos
+    # que ya estaban ahi. Mientras la base tuvo menos de 24 h de historia el
+    # conteo daba 0 y la version anterior de este test pasaba por casualidad;
+    # empezo a fallar el dia que la penalidad por desactualizacion por fin tuvo
+    # a quien morder, o sea el dia que el sistema empezo a funcionar.
+    recalcular_confianzas_desactualizadas(cursor)
     assert _confianza(cursor, viejo) == 0.70
 
 

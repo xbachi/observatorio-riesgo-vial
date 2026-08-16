@@ -25,19 +25,21 @@ Ese join ya es posible por dos cosas que pasaron antes:
   * la grilla de clima (migracion 040 + `tramo_celda_clima`) llevo la cobertura
     meteorologica del 8,5 % al 97,5 % de los tramos.
 
-LO QUE ESTE MODULO **NO** HACE (todavia)
-========================================
-La MITAD NEGATIVA del catalogo —los casos donde se cruzo un umbral y NO paso
-nada— necesita los umbrales oficiales del SMN (migracion 041), que hoy no estan.
-El enganche esta documentado en `registrar_no_impactos`, sin cuerpo.
+LA MITAD NEGATIVA (`registrar_no_impactos`, ya implementada)
+============================================================
+El cuello de botella real no es "no sabemos cuando se corto la ruta", es **"no
+sabemos a que magnitud NO paso nada"**. Un catalogo con solo la mitad positiva
+son anecdotas de eventos extremos y no calibra ningun umbral: para saber que
+80 km/h cortan hacen falta las filas de los 60 que no cortaron. Por eso
+`consecuencia` incluye `sin_impacto` desde el dia uno y `hecho_id` es nullable.
 
-Vale la pena entender por que esa mitad importa, porque condiciona todo el
-diseño de aca: el cuello de botella real no es "no sabemos cuando se corto la
-ruta", es **"no sabemos a que magnitud NO paso nada"**. Un catalogo con solo la
-mitad positiva son anecdotas de eventos extremos y no calibra ningun umbral:
-para saber que 80 km/h cortan hacen falta las filas de los 60 que no cortaron.
-Por eso `consecuencia` incluye `sin_impacto` desde el dia uno y `hecho_id` es
-nullable: esas filas tienen que poder entrar sin tocar el esquema.
+Esa mitad se escribe cuando se cruza un umbral OFICIAL del SMN (migracion 041 +
+`sources/smn/umbrales.py`) y ninguna fuente vial reporto nada. La condicion que
+la hace valida —y la que se agrego para esto— es la OBSERVABILIDAD: hay que
+probar que habia quien mirara. Sin eso, un tramo que nadie vigila produciria una
+fila diciendo "con 80 mm no pasa nada" cuando lo que pasa es que no nos
+enteramos, que es el peor error posible en esta tabla. Ver `tramo_vigilancia`
+(migracion 057) y `config/no_impactos.yaml`.
 
 HONESTIDAD SOBRE EL HORIZONTE
 =============================
@@ -51,11 +53,20 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
 
 from core.probabilidad import reglas_por_defecto
+from sources.smn import umbrales as umbrales_smn
 
 log = logging.getLogger(__name__)
+
+DIR_CONFIG = Path(__file__).resolve().parents[1] / "config"
+RUTA_NO_IMPACTOS = DIR_CONFIG / "no_impactos.yaml"
 
 
 # ---------------------------------------------------------------------------
@@ -650,40 +661,867 @@ def registrar_impactos_de_hechos_cerrados(
     return resumen
 
 
-def registrar_no_impactos(cur, *args, **kwargs):  # pragma: no cover - enganche
-    """LA MITAD NEGATIVA DEL CATALOGO. Enganche listo, sin implementar.
+# ===========================================================================
+# LA MITAD NEGATIVA: "se cruzo el umbral oficial y NO paso nada"
+# ===========================================================================
+#
+# Tres condiciones tienen que darse a la vez para escribir una fila. Las tres
+# son igual de necesarias y la segunda es la que nadie mide:
+#
+#   1. MAGNITUD: sobre el tramo se cruzo un umbral OFICIAL del SMN (no un
+#      percentil nuestro; ver `sources/smn/umbrales.py`).
+#   2. OBSERVABILIDAD: habia al menos una fuente VIAL que cubre ese tramo y que
+#      ademas estaba andando durante la ventana. Sin esto la fila afirma "no
+#      paso nada" cuando lo que pasa es "no habia quien mirara", y un umbral
+#      entrenado con puntos ciegos aprende exactamente al reves.
+#   3. SILENCIO: ninguna de esas fuentes reporto nada sobre el tramo en la
+#      ventana ampliada con las gracias.
+#
+# Todo lo configurable esta en `config/no_impactos.yaml`, con la justificacion
+# de cada numero al lado.
 
-    Que tendria que hacer
-    ---------------------
-    Recorrer las ventanas en que sobre un tramo se CRUZO un umbral oficial del
-    SMN (fenomeno + zona + nivel, migracion 041 / `config/umbrales_smn.yaml`) y
-    NO hubo ningun hecho reportado sobre ese tramo, e insertar:
 
-        consecuencia = 'sin_impacto', hecho_id = NULL,
-        magnitud     = la que se midio, fenomeno = el del umbral
+@lru_cache(maxsize=4)
+def config_no_impactos(ruta: str | None = None) -> dict:
+    archivo = Path(ruta) if ruta else RUTA_NO_IMPACTOS
+    return yaml.safe_load(archivo.read_text(encoding="utf-8")) or {}
 
-    El esquema ya lo admite tal cual: `impactos_unico_sin_hecho
-    (tramo_id, fenomeno, desde)` es la clave de idempotencia de esta mitad.
 
-    Por que NO se implementa ahora
-    ------------------------------
-    Hace falta el umbral OFICIAL, no uno inventado: sin el, "cruzo un umbral"
-    seria un percentil elegido por nosotros y la calibracion resultante estaria
-    midiendo nuestra propia eleccion. Los umbrales del SMN los esta ingiriendo
-    otra pieza (`sources/smn/`, `config/umbrales_smn.yaml`).
+# ---------------------------------------------------------------------------
+# Vigilancia: quien mira cada tramo
+# ---------------------------------------------------------------------------
 
-    Por que importa mas que la mitad positiva
-    -----------------------------------------
-    El cuello de botella real no es "no sabemos cuando se corto la ruta": es
-    **no sabemos a que magnitud NO paso nada**. Con solo la mitad positiva se
-    miden los falsos positivos y nunca los falsos negativos, y cualquier umbral
-    que se derive de ahi va a estar sesgado hacia abajo (todo parece cortar,
-    porque solo se miran los casos en que corto).
+
+def refrescar_vigilancia(cur, cfg_ni: dict | None = None) -> dict:
+    """(Re)calcula `tramo_vigilancia`. Cuasi-estatico: se corre a mano o a diario.
+
+    Dos vias, con valor distinto (ver migracion 057):
+
+      * `declarada`: la fuente barre un area definida por construccion
+        (`sources.corredores` -> traza del corredor). Su SILENCIO es
+        informacion, haya reportado o no. Es la via fuerte.
+      * `demostrada`: la fuente reporto algo a menos de `radio_vigilancia_m`.
+        Prueba alcance pero subestima la cobertura, porque solo aparecen los
+        lugares donde ademas hubo un hecho. El sesgo deja negativos afuera, que
+        es la direccion segura.
+
+    Se recalcula ENTERA (delete + insert) y no incrementalmente: si una fuente
+    se desactiva o sale de la lista de `fuentes_viales`, su cobertura tiene que
+    desaparecer. Una vigilancia vieja es peor que ninguna: haria pasar por
+    observado un tramo que ya nadie mira.
     """
-    raise NotImplementedError(
-        "la mitad negativa del catalogo necesita los umbrales oficiales del SMN "
-        "(migracion 041); ver el docstring"
+    cfg_ni = cfg_ni or config_no_impactos()
+    claves = list(cfg_ni.get("fuentes_viales") or [])
+    radio_obs = int(cfg_ni.get("radio_vigilancia_m", 25000))
+    radio_cor = int(cfg_ni.get("radio_corredor_m", 2000))
+
+    cur.execute("DELETE FROM tramo_vigilancia")
+    cur.execute(
+        """
+        WITH viales AS (
+            SELECT id, clave, corredores FROM sources WHERE clave = ANY(%(claves)s)
+        ),
+        declarada AS (
+            SELECT rv.id AS tramo_id, v.id AS source_id, 'declarada'::text AS via,
+                   0::float8 AS metros,
+                   NULL::timestamptz AS desde, NULL::timestamptz AS hasta,
+                   0 AS observaciones
+              FROM viales v
+              JOIN corredores c ON c.id = ANY(v.corredores) AND c.activo AND c.traza IS NOT NULL
+              JOIN red_vial rv ON rv.geom IS NOT NULL
+                              AND ST_DWithin(rv.geom, c.traza, %(radio_cor)s)
+             GROUP BY rv.id, v.id
+        ),
+        demostrada AS (
+            SELECT rv.id AS tramo_id, v.id AS source_id, 'demostrada'::text AS via,
+                   min(ST_Distance(o.geom, rv.geom)) AS metros,
+                   min(o.creado_en) AS desde, max(o.creado_en) AS hasta,
+                   count(*)::int AS observaciones
+              FROM viales v
+              JOIN observations o ON o.source_id = v.id AND o.geom IS NOT NULL
+              JOIN red_vial rv ON rv.geom IS NOT NULL
+                              AND ST_DWithin(o.geom, rv.geom, %(radio_obs)s)
+             GROUP BY rv.id, v.id
+        ),
+        todo AS (SELECT * FROM declarada UNION ALL SELECT * FROM demostrada)
+        INSERT INTO tramo_vigilancia
+               (tramo_id, source_id, via, metros, desde, hasta, observaciones)
+        SELECT DISTINCT ON (tramo_id, source_id)
+               tramo_id, source_id, via, metros, desde, hasta, observaciones
+          FROM todo
+         -- 'declarada' < 'demostrada' alfabeticamente: si una fuente cubre el
+         -- tramo por las dos vias gana la declarada, que es la que vale.
+         ORDER BY tramo_id, source_id, via
+        """,
+        {"claves": claves, "radio_obs": radio_obs, "radio_cor": radio_cor},
     )
+    escritas = cur.rowcount or 0
+
+    cur.execute(
+        """
+        SELECT count(DISTINCT tramo_id) AS tramos,
+               count(DISTINCT tramo_id) FILTER (WHERE via = 'declarada') AS declarados,
+               count(DISTINCT source_id) AS fuentes
+          FROM tramo_vigilancia
+        """
+    )
+    fila = cur.fetchone() or {}
+    cur.execute("SELECT count(*) AS total FROM red_vial")
+    total = (cur.fetchone() or {}).get("total") or 0
+    return {
+        "pares": escritas,
+        "tramos_observables": fila.get("tramos") or 0,
+        "tramos_declarados": fila.get("declarados") or 0,
+        "fuentes": fila.get("fuentes") or 0,
+        "tramos_totales": total,
+        "fuentes_viales": claves,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Funciones puras: ventanas moviles, niveles y episodios
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Episodio:
+    """Una racha de horas en que un fenomeno estuvo por encima del umbral SMN."""
+
+    fenomeno: str
+    desde: datetime           # primera hora de la racha (hora en punto)
+    hasta: datetime           # fin exclusivo: ultima hora + 1 h
+    nivel: str                # el MAXIMO nivel alcanzado (amarillo|naranja|rojo)
+    magnitud: float           # la magnitud de la hora pico
+    unidad: str
+    ventana_horas: int        # ventana del umbral que produjo el nivel (1|12|24)
+    pico_en: datetime
+    horas: int
+    horas_con_dato: int
+    truncado: bool = False    # se corto por `episodio_maximo_horas`
+
+
+def ventana_movil(
+    serie: dict[datetime, float],
+    horas: int,
+    agregacion: str,
+) -> dict[datetime, tuple[float, int]]:
+    """Agregado movil hacia atras: `{hora -> (valor, horas_con_dato)}`.
+
+    La ventana de la hora H cubre `[H - (horas-1), H]`, o sea la acumulacion
+    que el SMN mide "en 12 h" evaluada al cierre de cada hora.
+
+    Los huecos NO se rellenan ni se interpolan. Para la suma un hueco solo puede
+    SUBESTIMAR el acumulado, o sea dejar de cruzar un umbral que se cruzo: el
+    error va hacia menos negativos, que es la direccion segura. `horas_con_dato`
+    queda en el `detalle` para que la fila se pueda descartar despues si hace
+    falta.
+    """
+    if horas < 1:
+        raise ValueError("la ventana movil necesita al menos una hora")
+    salida: dict[datetime, tuple[float, int]] = {}
+    for hora in serie:
+        valores = [
+            serie[hora - timedelta(hours=k)]
+            for k in range(horas)
+            if (hora - timedelta(hours=k)) in serie
+        ]
+        if not valores:
+            continue
+        valor = sum(valores) if agregacion == "suma" else max(valores)
+        salida[hora] = (float(valor), len(valores))
+    return salida
+
+
+ORDEN_NIVELES = {n: i for i, n in enumerate(umbrales_smn.NIVELES)}
+
+
+def episodios_de_niveles(
+    fenomeno: str,
+    unidad: str,
+    niveles: list[tuple[datetime, str, float, int, int]],
+    hueco_maximo_horas: int = 3,
+    episodio_maximo_horas: int = 24,
+    nivel_minimo: str = "amarillo",
+) -> list[Episodio]:
+    """Agrupa horas por encima del umbral en EPISODIOS. Funcion pura.
+
+    `niveles` es `[(hora, nivel, magnitud, ventana_horas, horas_con_dato)]`, no
+    necesariamente ordenada ni completa.
+
+    Por que por episodio y no por hora: una fila por hora y por tramo daria
+    ~20.000 x 24 filas por dia y ademas mediria la cosa equivocada. El SMN emite
+    un alerta por episodio y la pregunta que calibra un umbral es "cuando paso
+    esta tormenta, ¿corto la ruta?", no "¿corto a las 14 y a las 15?".
+
+    Dos parametros y los dos hacen falta:
+      * `hueco_maximo_horas` une la tormenta que afloja una hora y vuelve. Sin
+        esto un mismo temporal se parte en cinco filas y cada una se compara
+        contra el mismo (unico) corte, inflando artificialmente los negativos.
+      * `episodio_maximo_horas` corta el episodio interminable. Es el mismo
+        motivo que `MAX_HORAS_MEDICION` en la mitad positiva: un episodio sin
+        tope termina midiendo su duracion y no su intensidad.
+    """
+    minimo = ORDEN_NIVELES.get(nivel_minimo, 1)
+    activos = sorted(
+        (h for h in niveles if ORDEN_NIVELES.get(h[1], 0) >= minimo),
+        key=lambda h: h[0],
+    )
+    if not activos:
+        return []
+
+    salida: list[Episodio] = []
+    grupo: list[tuple[datetime, str, float, int, int]] = []
+
+    def cerrar(grupo: list, truncado: bool) -> None:
+        pico = max(grupo, key=lambda h: (ORDEN_NIVELES.get(h[1], 0), h[2]))
+        salida.append(
+            Episodio(
+                fenomeno=fenomeno,
+                desde=grupo[0][0],
+                hasta=grupo[-1][0] + timedelta(hours=1),
+                nivel=pico[1],
+                magnitud=pico[2],
+                unidad=unidad,
+                ventana_horas=pico[3],
+                pico_en=pico[0],
+                horas=len(grupo),
+                horas_con_dato=max(h[4] for h in grupo),
+                truncado=truncado,
+            )
+        )
+
+    for hora in activos:
+        if not grupo:
+            grupo = [hora]
+            continue
+        salto = (hora[0] - grupo[-1][0]).total_seconds() / 3600.0
+        largo = (hora[0] - grupo[0][0]).total_seconds() / 3600.0
+        if salto > hueco_maximo_horas + 1:
+            cerrar(grupo, truncado=False)
+            grupo = [hora]
+        elif largo >= episodio_maximo_horas:
+            cerrar(grupo, truncado=True)
+            grupo = [hora]
+        else:
+            grupo.append(hora)
+    if grupo:
+        cerrar(grupo, truncado=False)
+    return salida
+
+
+def niveles_de_serie(
+    fenomeno: str,
+    serie: dict[datetime, float],
+    region: str | None,
+    altitud: str,
+    zonda: bool,
+    ventanas_horas: list[int],
+    agregacion: str,
+) -> list[tuple[datetime, str, float, int, int]]:
+    """Clasifica cada hora con el umbral OFICIAL del SMN. Devuelve el nivel maximo.
+
+    Para lluvia el SMN publica dos ventanas (12 h y 24 h) con escalas distintas
+    y **no se interpolan entre si**: se evaluan las dos y gana la mas alta,
+    quedando anotado cual fue (`ventana_horas`) porque la magnitud de un rojo de
+    24 h no es comparable con la de un amarillo de 12 h.
+
+    POR QUE NO SE USA LA ESCALA DE ZONDA, aunque la zona tenga `zonda = true`
+    ------------------------------------------------------------------------
+    El criterio IANIGLA arranca en `amarillo: 0` (el PDF define el amarillo como
+    "rafagas < 65 km/h"), asi que aplicado a una serie horaria clasifica CADA
+    hora con cualquier viento como amarillo. La primera corrida con la escala de
+    zonda produjo 166 filas en Cuyo con rafagas triviales.
+
+    No es que la escala este mal: es que presupone que el evento ES un zonda, y
+    eso no se puede saber desde `weather_samples`. El zonda se identifica por la
+    firma foehn —salto de temperatura, caida brusca de humedad y componente
+    oeste— y ninguna de las tres esta en la tabla. Aplicarla igual seria inferir
+    el fenomeno, que es exactamente lo que CLAUDE.md prohibe.
+
+    Asi que se clasifica siempre con la tabla de VIENTO de la region, y
+    `zonda: true` queda en el `detalle` como marca de que ahi puede haber
+    episodios de zonda que este catalogo no distingue. El dia que entre una
+    fuente con humedad y direccion, la escala correcta se aplica sola.
+    """
+    salida: list[tuple[datetime, str, float, int, int]] = []
+    for horas in ventanas_horas:
+        movil = ventana_movil(serie, horas, agregacion)
+        for hora, (valor, con_dato) in movil.items():
+            try:
+                if fenomeno == "lluvia":
+                    nivel = umbrales_smn.clasificar("lluvia", valor, region, altitud, horas=horas)
+                elif fenomeno == "rafaga":
+                    # `zonda` NO se pasa a proposito: ver el docstring.
+                    nivel = umbrales_smn.clasificar_viento(
+                        region, altitud, rafaga_kmh=valor
+                    )
+                elif fenomeno == "nieve":
+                    nivel = umbrales_smn.clasificar_nieve(region, altitud, cm_24h=valor)
+                else:
+                    continue
+            except umbrales_smn.SinUmbral:
+                # Region sin tabla: NO se clasifica y NO se registra nada. Un
+                # tramo sin umbral es un tramo del que no sabemos si 40 mm son
+                # mucho; inventarle un `verde` seria afirmar que no paso nada.
+                continue
+            salida.append((hora, nivel, valor, horas, con_dato))
+
+    # Una hora puede aparecer por 12 h y por 24 h: se queda el nivel mas alto.
+    mejor: dict[datetime, tuple[datetime, str, float, int, int]] = {}
+    for fila in salida:
+        previo = mejor.get(fila[0])
+        if previo is None or (ORDEN_NIVELES.get(fila[1], 0), fila[2]) > (
+            ORDEN_NIVELES.get(previo[1], 0),
+            previo[2],
+        ):
+            mejor[fila[0]] = fila
+    return sorted(mejor.values(), key=lambda f: f[0])
+
+
+def hay_solape(
+    intervalos: list[tuple[datetime, datetime]], desde: datetime, hasta: datetime
+) -> bool:
+    """¿Alguno de los intervalos toca `[desde, hasta)`? Funcion pura."""
+    return any(ini < hasta and fin > desde for ini, fin in intervalos)
+
+
+# ---------------------------------------------------------------------------
+# Lectura del universo observable
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class TramoObservable:
+    tramo_id: int
+    celda_id: int
+    region: str | None
+    altitud: str
+    zonda: bool
+    fuentes: list[int] = field(default_factory=list)
+    ruta: str | None = None
+    zona: str | None = None
+
+
+def _universo_observable(
+    cur, cfg: dict | None = None, tramos: list[int] | None = None
+) -> dict[int, TramoObservable]:
+    """Tramos que tienen a la vez fuente vial, celda de clima y zona del SMN.
+
+    Los tres joins son obligatorios y cada uno recorta por una razon distinta:
+    sin fuente vial no hay negativo posible (punto ciego), sin celda no hay
+    magnitud, y sin zona no hay umbral oficial contra el cual comparar.
+    """
+    radio = _radio_weather_m(cfg)
+    cur.execute(
+        """
+        SELECT DISTINCT ON (v.tramo_id)
+               v.tramo_id, rv.ruta,
+               tc.celda_id, z.nombre AS zona, z.region,
+               coalesce(z.altitud, 'llanura') AS altitud, z.zonda
+          FROM tramo_vigilancia v
+          JOIN red_vial rv        ON rv.id = v.tramo_id
+          JOIN tramo_celda_clima tc ON tc.tramo_id = v.tramo_id AND tc.metros <= %(radio)s
+          JOIN tramo_zona_smn tz  ON tz.tramo_id = v.tramo_id AND tz.principal
+          JOIN zonas_smn z        ON z.id_smn = tz.zona_id
+         WHERE z.region IS NOT NULL
+           AND (%(tramos)s::bigint[] IS NULL OR v.tramo_id = ANY(%(tramos)s))
+         ORDER BY v.tramo_id, tc.metros
+        """,
+        {"radio": radio, "tramos": tramos},
+    )
+    universo: dict[int, TramoObservable] = {
+        f["tramo_id"]: TramoObservable(
+            tramo_id=f["tramo_id"],
+            celda_id=f["celda_id"],
+            region=f["region"],
+            altitud=f["altitud"],
+            zonda=bool(f["zonda"]),
+            ruta=f["ruta"],
+            zona=f["zona"],
+        )
+        for f in cur.fetchall()
+    }
+    if not universo:
+        return universo
+
+    cur.execute(
+        "SELECT tramo_id, source_id FROM tramo_vigilancia WHERE tramo_id = ANY(%(ids)s)",
+        {"ids": list(universo)},
+    )
+    for fila in cur.fetchall():
+        universo[fila["tramo_id"]].fuentes.append(fila["source_id"])
+    return universo
+
+
+def _series_de_celdas(
+    cur, celdas: list[int], desde: datetime, hasta: datetime, columnas: list[str]
+) -> dict[int, dict[str, dict[datetime, float]]]:
+    """Serie horaria OBSERVADA por celda. Una sola consulta para todo el job.
+
+    `NOT es_pronostico` es la diferencia que hace honesta a esta mitad: si para
+    una hora pasada solo existe el pronostico que se emitio antes, usarlo seria
+    registrar como "cruzo el umbral" algo que quiza nunca ocurrio, y despues
+    contarlo como negativo. La mitad positiva puede permitirselo (ya sabe que el
+    hecho ocurrio); esta no.
+    """
+    if not celdas:
+        return {}
+    proyeccion = ", ".join(f"w.{c}" for c in columnas)
+    cur.execute(
+        f"""
+        SELECT DISTINCT ON (w.celda_id, w.medido_en)
+               w.celda_id, w.medido_en, w.fuente, {proyeccion}
+          FROM weather_samples w
+         WHERE w.celda_id = ANY(%(celdas)s)
+           AND w.medido_en >= %(desde)s AND w.medido_en < %(hasta)s
+           AND NOT w.es_pronostico
+         ORDER BY w.celda_id, w.medido_en, w.es_reanalisis, w.emitido_en DESC
+        """,
+        {"celdas": celdas, "desde": desde, "hasta": hasta},
+    )
+    series: dict[int, dict[str, dict[datetime, float]]] = {}
+    for fila in cur.fetchall():
+        # `_fuente` guarda de donde salio CADA hora. No es cosmetica: de ahi se
+        # arma `impactos.magnitud_fuente`, la marca que separa lo medido de lo
+        # reconstruido con reanalisis, y esa marca decide si la fila sirve para
+        # calibrar umbrales o solo para medir anticipacion.
+        por_columna = series.setdefault(
+            fila["celda_id"], {c: {} for c in columnas} | {"_fuente": {}}
+        )
+        hora = fila["medido_en"].replace(minute=0, second=0, microsecond=0)
+        por_columna["_fuente"][hora] = fila["fuente"]
+        for col in columnas:
+            valor = fila[col]
+            if valor is not None:
+                por_columna[col][hora] = float(valor)
+    return series
+
+
+def fuentes_de_episodio(
+    fuentes_por_hora: dict[datetime, str], desde: datetime, hasta: datetime
+) -> str | None:
+    """De donde salio la medicion DEL EPISODIO (no la de toda la corrida).
+
+    Se agrega con '+' y no con la primera que aparezca: un episodio a caballo
+    del borde del reanalisis toma horas de las dos y la fila tiene que decirlo
+    ('era5+open-meteo'). Mismo criterio que `magnitudes_en_ventana`.
+    """
+    usadas = sorted({f for h, f in fuentes_por_hora.items() if desde <= h < hasta and f})
+    return "+".join(usadas) or None
+
+
+def _corridas_por_fuente(
+    cur, fuentes: list[int], desde: datetime, hasta: datetime
+) -> dict[int, list[tuple[datetime, datetime]]]:
+    """Intervalos en que cada fuente vial estuvo ANDANDO. La otra mitad de la
+    observabilidad, y la que decide que el reanalisis no genere negativos.
+
+    Cobertura espacial sin liveness no alcanza: que ruta0 cubra el tramo no dice
+    nada si ruta0 estuvo caida las seis horas del temporal. Y al reves: donde no
+    hay ninguna corrida —todo el pasado anterior a que estas fuentes existieran,
+    que es justo donde llega el reanalisis ERA5— no hay observabilidad y no hay
+    negativo, por mas magnitud que haya. El limite historico de esta mitad del
+    catalogo lo pone `ingestion_runs`, no `weather_samples`.
+
+    `dry_run` afuera: una corrida que no escribio no prueba que se hubiera visto
+    un hecho. `estado = 'error'` afuera por lo mismo.
+    """
+    if not fuentes:
+        return {}
+    cur.execute(
+        """
+        SELECT source_id, iniciada_en, coalesce(terminada_en, iniciada_en) AS terminada_en
+          FROM ingestion_runs
+         WHERE source_id = ANY(%(fuentes)s)
+           AND estado IN ('ok', 'parcial')
+           AND NOT dry_run
+           AND iniciada_en < %(hasta)s
+           AND coalesce(terminada_en, iniciada_en) >= %(desde)s
+        """,
+        {"fuentes": fuentes, "desde": desde, "hasta": hasta},
+    )
+    salida: dict[int, list[tuple[datetime, datetime]]] = {}
+    for fila in cur.fetchall():
+        salida.setdefault(fila["source_id"], []).append(
+            (fila["iniciada_en"], fila["terminada_en"])
+        )
+    return salida
+
+
+def _hechos_viales_por_tramo(
+    cur, fuentes: list[int], desde: datetime, hasta: datetime, cfg: dict | None = None
+) -> tuple[dict[int, list[tuple[datetime, datetime]]], dict[str, list], list]:
+    """Que reporto cada fuente vial, y donde. Tres salidas, las tres necesarias.
+
+    1. `por_tramo`: ventanas de hechos LOCALIZADOS sobre cada tramo. Un episodio
+       que solape una de estas no es un negativo.
+    2. `por_ruta`: hechos de fuente vial que traen `ruta` pero no se pueden
+       ubicar (sin geometria y sin km, que es el caso de `vialidad_nacional`,
+       con 0 de 115 observaciones georreferenciadas). Bloquean TODA su ruta: si
+       DNV dice que hay un corte en la RN9 y no sabemos donde, cualquier
+       "sin_impacto" sobre la RN9 en esa ventana puede ser justo ese corte.
+    3. `por_fuente`: hechos viales sin ubicacion Y sin ruta (tipicamente una
+       nota de `medios`). Bloquean lo que MIRA LA FUENTE QUE LOS REPORTO, o sea
+       sus tramos de `tramo_vigilancia`, y no el pais entero.
+
+       La primera version bloqueaba todo, y con tres notas de `medios` sin ruta
+       la mitad negativa de una semana entera se caia a cero. Bloquear el pais
+       porque un diario menciono un corte en algun lado no es prudencia: es
+       tirar la unica senal que teniamos. Lo proporcionado es bloquear el area
+       que esa fuente cubre — la nota habla de algun lugar de su cobertura — y
+       dejar el numero a la vista en el resumen.
+
+    Se toman los hechos de CUALQUIER estado, incluidos `desmentido` y `dudoso`:
+    para descartar un negativo alcanza con que alguien haya dicho algo. Un
+    "quiza paso" no es un "no paso nada".
+    """
+    if not fuentes:
+        return {}, {}, {}
+    radio = _radio_geom_m(cfg)
+    parametros = {"fuentes": fuentes, "desde": desde, "hasta": hasta, "radio": radio}
+
+    cur.execute(
+        """
+        WITH hechos AS (
+            SELECT e.id, e.ruta, e.km_desde, e.km_hasta, e.geom,
+                   coalesce(e.ocurrido_desde, e.primera_vez_visto)    AS ini,
+                   greatest(coalesce(e.ocurrido_hasta, e.ultima_actualizacion),
+                            e.primera_vez_visto)                       AS fin,
+                   array_agg(DISTINCT o.source_id)                     AS fuentes
+              FROM events e
+              JOIN observations o ON o.event_id = e.id
+             WHERE o.source_id = ANY(%(fuentes)s)
+               AND coalesce(e.ocurrido_desde, e.primera_vez_visto) < %(hasta)s
+               AND greatest(coalesce(e.ocurrido_hasta, e.ultima_actualizacion),
+                            e.primera_vez_visto) >= %(desde)s
+             GROUP BY e.id
+        )
+        SELECT h.id, h.ini, h.fin, h.ruta, h.fuentes,
+               h.geom IS NOT NULL OR h.km_desde IS NOT NULL AS localizable,
+               rv.id AS tramo_id
+          FROM hechos h
+          LEFT JOIN red_vial rv
+            ON (h.geom IS NOT NULL AND rv.geom IS NOT NULL
+                AND ST_DWithin(h.geom, rv.geom, %(radio)s))
+            OR (rv.km_oficial AND h.km_desde IS NOT NULL AND rv.ruta = h.ruta
+                AND coalesce(h.km_hasta, h.km_desde) >= rv.km_desde
+                AND h.km_desde < rv.km_hasta)
+        """,
+        parametros,
+    )
+    por_tramo: dict[int, list[tuple[datetime, datetime]]] = {}
+    por_ruta: dict[str, list[tuple[datetime, datetime]]] = {}
+    por_fuente: dict[int, list[tuple[datetime, datetime]]] = {}
+    for fila in cur.fetchall():
+        ventana = (fila["ini"], fila["fin"])
+        if fila["tramo_id"] is not None:
+            por_tramo.setdefault(fila["tramo_id"], []).append(ventana)
+        elif fila["ruta"]:
+            por_ruta.setdefault(fila["ruta"], []).append(ventana)
+        elif not fila["localizable"]:
+            for sid in fila["fuentes"] or []:
+                por_fuente.setdefault(sid, []).append(ventana)
+    return por_tramo, por_ruta, por_fuente
+
+
+# ---------------------------------------------------------------------------
+# El job de la mitad negativa
+# ---------------------------------------------------------------------------
+
+
+def _upsert_no_impacto(cur, fila: dict) -> str:
+    """Inserta o actualiza una fila negativa. IDEMPOTENTE por
+    `impactos_unico_sin_hecho (tramo_id, fenomeno, desde)`.
+
+    Mismo `WHERE` protector que la mitad positiva: nunca pisa lo que firmo un
+    humano. Y `hecho_id` es NULL por construccion — no es "no se sabe", es "no
+    hubo hecho", que es literalmente lo que la fila afirma.
+    """
+    cur.execute(
+        """
+        INSERT INTO impactos (tramo_id, hecho_id, fenomeno, desde, hasta,
+                              magnitud, magnitud_unidad, magnitud_fuente,
+                              consecuencia, origen, detalle)
+        VALUES (%(tramo_id)s, NULL, %(fenomeno)s, %(desde)s, %(hasta)s,
+                %(magnitud)s, %(unidad)s, %(fuente)s,
+                'sin_impacto'::consecuencia_impacto, 'automatico',
+                %(detalle)s::jsonb)
+        ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL
+        DO UPDATE SET hasta           = EXCLUDED.hasta,
+                      magnitud        = EXCLUDED.magnitud,
+                      magnitud_unidad = EXCLUDED.magnitud_unidad,
+                      magnitud_fuente = EXCLUDED.magnitud_fuente,
+                      detalle         = EXCLUDED.detalle
+                WHERE impactos.origen = 'automatico'
+                  AND impactos.verificado_en IS NULL
+                  AND (impactos.magnitud IS DISTINCT FROM EXCLUDED.magnitud
+                    OR impactos.hasta    IS DISTINCT FROM EXCLUDED.hasta)
+        RETURNING (xmax = 0) AS es_nueva
+        """,
+        fila,
+    )
+    resultado = cur.fetchone()
+    if resultado is None:
+        return "intacta"
+    return "nueva" if resultado["es_nueva"] else "actualizada"
+
+
+def registrar_no_impactos(
+    cur,
+    desde: datetime | None = None,
+    hasta: datetime | None = None,
+    cfg: dict | None = None,
+    cfg_ni: dict | None = None,
+    dry_run: bool = False,
+    ahora: datetime | None = None,
+    tramos: list[int] | None = None,
+) -> dict:
+    """LA MITAD NEGATIVA DEL CATALOGO: "se cruzo el umbral y NO paso nada".
+
+    Una fila por (tramo, fenomeno, episodio) donde:
+      1. se cruzo un umbral OFICIAL del SMN sobre ese tramo (magnitud),
+      2. habia una fuente VIAL cubriendolo Y andando en la ventana
+         (observabilidad), y
+      3. ninguna fuente vial reporto nada ahi en la ventana + gracias (silencio).
+
+    `dry_run=True` recorre todo, cuenta y no escribe: es como hay que estimar el
+    volumen ANTES de llenar la tabla. `tramos` acota el universo a una lista
+    concreta (util para revisar un caso o para los tests); `None` = toda la red.
+
+    Devuelve el resumen con los DOS numeros que importan y que son igual de
+    importantes: cuantas filas negativas se escribieron, y cuantos tramos
+    quedaron afuera por no ser observables. El segundo es el que dice de que
+    tamaño es el punto ciego del observatorio.
+    """
+    cfg_ni = cfg_ni or config_no_impactos()
+    ahora = ahora or datetime.now(timezone.utc)
+    gracia_prev = timedelta(hours=float(cfg_ni.get("gracia_previa_horas", 3)))
+    gracia_post = timedelta(hours=float(cfg_ni.get("gracia_posterior_horas", 6)))
+    espera = timedelta(hours=float(cfg_ni.get("espera_cierre_horas", 6)))
+    tope_filas = int(cfg_ni.get("max_filas_por_corrida", 50000))
+    fenomenos_cfg: dict = cfg_ni.get("fenomenos") or {}
+
+    if hasta is None:
+        hasta = ahora
+    if desde is None:
+        desde = hasta - timedelta(days=7)
+
+    cur.execute(
+        "SELECT count(*) AS total FROM red_vial "
+        " WHERE %(tramos)s::bigint[] IS NULL OR id = ANY(%(tramos)s)",
+        {"tramos": tramos},
+    )
+    tramos_totales = (cur.fetchone() or {}).get("total") or 0
+
+    universo = _universo_observable(cur, cfg, tramos)
+    resumen: dict = {
+        "ventana": [desde.isoformat(), hasta.isoformat()],
+        "tramos_totales": tramos_totales,
+        "tramos_observables": len(universo),
+        "tramos_excluidos_sin_observabilidad": tramos_totales - len(universo),
+        "celdas": 0,
+        "episodios": 0,
+        "candidatos": 0,
+        "filas_nuevas": 0,
+        "filas_actualizadas": 0,
+        "filas_intactas": 0,
+        "por_fenomeno": {},
+        "por_nivel": {},
+        "por_region": {},
+        "descartados_por_hecho": 0,
+        "descartados_por_ruta_bloqueada": 0,
+        "descartados_por_hecho_sin_ubicar": 0,
+        "descartados_sin_fuente_andando": 0,
+        "descartados_episodio_abierto": 0,
+        "tope_alcanzado": False,
+        "dry_run": dry_run,
+    }
+    if not universo:
+        return resumen
+
+    # -- fuentes viales y su liveness
+    claves = list(cfg_ni.get("fuentes_viales") or [])
+    cur.execute("SELECT id, clave FROM sources WHERE clave = ANY(%(c)s)", {"c": claves})
+    ids_viales = [f["id"] for f in cur.fetchall()]
+    corridas = _corridas_por_fuente(cur, ids_viales, desde - gracia_prev, hasta + gracia_post)
+
+    # -- hechos reportados por esas fuentes
+    hechos_tramo, hechos_ruta, hechos_fuente = _hechos_viales_por_tramo(
+        cur, ids_viales, desde - gracia_prev, hasta + gracia_post, cfg
+    )
+
+    # -- series horarias observadas
+    columnas = sorted({d["columna"] for d in fenomenos_cfg.values()})
+    celdas = sorted({t.celda_id for t in universo.values()})
+    # Se pide un margen hacia atras para que la ventana movil de 24 h de la
+    # primera hora del periodo este completa y no arranque subestimada.
+    margen = timedelta(hours=max((max(d["ventanas_horas"]) for d in fenomenos_cfg.values()), default=24))
+    series = _series_de_celdas(cur, celdas, desde - margen, hasta, columnas)
+    resumen["celdas"] = len(series)
+
+    # -- claves de las fuentes viales, para que el `detalle` sea legible dentro
+    # de seis meses sin tener que resolver ids contra `sources`.
+    cur.execute("SELECT id, clave FROM sources WHERE id = ANY(%(ids)s)", {"ids": ids_viales})
+    clave_de_fuente = {f["id"]: f["clave"] for f in cur.fetchall()}
+
+    # -- episodios por "unidad": misma celda + mismo umbral => misma respuesta.
+    # Sin esto se reclasificaria la misma serie una vez por tramo (hasta 20.000
+    # veces la misma cuenta). Con esto, una vez por celda.
+    unidades: dict[tuple, list[TramoObservable]] = {}
+    for tramo in universo.values():
+        unidades.setdefault(
+            (tramo.celda_id, tramo.region, tramo.altitud, tramo.zonda), []
+        ).append(tramo)
+
+    limite_cierre = ahora - espera
+    escritas = 0
+
+    for (celda_id, region, altitud, zonda), tramos in unidades.items():
+        por_columna = series.get(celda_id)
+        if not por_columna:
+            continue
+        for fenomeno, datos in fenomenos_cfg.items():
+            serie = por_columna.get(datos["columna"]) or {}
+            if not serie:
+                continue
+            niveles = niveles_de_serie(
+                fenomeno,
+                serie,
+                region,
+                altitud,
+                zonda,
+                list(datos["ventanas_horas"]),
+                datos["agregacion"],
+            )
+            episodios = episodios_de_niveles(
+                fenomeno,
+                datos["unidad"],
+                [n for n in niveles if n[0] >= desde],
+                hueco_maximo_horas=int(cfg_ni.get("hueco_maximo_horas", 3)),
+                episodio_maximo_horas=int(cfg_ni.get("episodio_maximo_horas", 24)),
+                nivel_minimo=str(cfg_ni.get("nivel_minimo", "amarillo")),
+            )
+            for episodio in episodios:
+                if episodio.hasta + gracia_post > limite_cierre:
+                    # Todavia puede aparecer un corte de este episodio: no es un
+                    # negativo cerrado. Se cuenta y se vuelve a mirar mañana.
+                    resumen["descartados_episodio_abierto"] += len(tramos)
+                    continue
+                resumen["episodios"] += 1
+                ini_control = episodio.desde - gracia_prev
+                fin_control = episodio.hasta + gracia_post
+
+                for tramo in tramos:
+                    resumen["candidatos"] += 1
+
+                    # (2) observabilidad temporal: alguna fuente que cubre este
+                    # tramo tiene que haber corrido dentro de la ventana.
+                    if not any(
+                        hay_solape(corridas.get(sid, []), ini_control, fin_control)
+                        for sid in tramo.fuentes
+                    ):
+                        resumen["descartados_sin_fuente_andando"] += 1
+                        continue
+
+                    # (3) silencio
+                    if hay_solape(hechos_tramo.get(tramo.tramo_id, []), ini_control, fin_control):
+                        resumen["descartados_por_hecho"] += 1
+                        continue
+                    if tramo.ruta and hay_solape(
+                        hechos_ruta.get(tramo.ruta, []), ini_control, fin_control
+                    ):
+                        resumen["descartados_por_ruta_bloqueada"] += 1
+                        continue
+                    # Una fuente que cubre este tramo reporto algo que no supo
+                    # ubicar: puede haber sido justo aca.
+                    if any(
+                        hay_solape(hechos_fuente.get(sid, []), ini_control, fin_control)
+                        for sid in tramo.fuentes
+                    ):
+                        resumen["descartados_por_hecho_sin_ubicar"] += 1
+                        continue
+
+                    if escritas >= tope_filas:
+                        resumen["tope_alcanzado"] = True
+                        break
+
+                    detalle = {
+                        "nivel_smn": episodio.nivel,
+                        "region_smn": region,
+                        "altitud": altitud,
+                        "zona_smn": tramo.zona,
+                        "criterio": "smn",
+                        # Marca informativa, NO se uso para clasificar: en estas
+                        # zonas puede haber zonda y este catalogo no lo
+                        # distingue (falta humedad y direccion de viento).
+                        "zona_con_zonda": zonda,
+                        "ventana_umbral_horas": episodio.ventana_horas,
+                        "agregacion": datos["agregacion"],
+                        "celda_id": celda_id,
+                        "horas_episodio": episodio.horas,
+                        "horas_con_dato": episodio.horas_con_dato,
+                        "pico_en": episodio.pico_en.isoformat(),
+                        "episodio_truncado": episodio.truncado,
+                        "ventana_control": [ini_control.isoformat(), fin_control.isoformat()],
+                        "gracia_previa_horas": gracia_prev.total_seconds() / 3600,
+                        "gracia_posterior_horas": gracia_post.total_seconds() / 3600,
+                        "fuentes_vigilando": [
+                            clave_de_fuente.get(s, s) for s in tramo.fuentes
+                        ],
+                        "observabilidad": "fuente vial cubriendo el tramo y con "
+                                          "corrida ok dentro de la ventana",
+                    }
+                    if dry_run:
+                        estado = "nueva"
+                    else:
+                        estado = _upsert_no_impacto(
+                            cur,
+                            {
+                                "tramo_id": tramo.tramo_id,
+                                "fenomeno": fenomeno,
+                                "desde": episodio.desde,
+                                "hasta": episodio.hasta,
+                                "magnitud": episodio.magnitud,
+                                "unidad": episodio.unidad,
+                                "fuente": fuentes_de_episodio(
+                                    por_columna.get("_fuente") or {},
+                                    episodio.desde,
+                                    episodio.hasta,
+                                ),
+                                "detalle": json.dumps(detalle, default=str),
+                            },
+                        )
+                    escritas += 1
+                    if estado == "nueva":
+                        resumen["filas_nuevas"] += 1
+                    elif estado == "actualizada":
+                        resumen["filas_actualizadas"] += 1
+                    else:
+                        resumen["filas_intactas"] += 1
+                    resumen["por_fenomeno"][fenomeno] = (
+                        resumen["por_fenomeno"].get(fenomeno, 0) + 1
+                    )
+                    resumen["por_nivel"][episodio.nivel] = (
+                        resumen["por_nivel"].get(episodio.nivel, 0) + 1
+                    )
+                    clave_region = region or "sin_region"
+                    resumen["por_region"][clave_region] = (
+                        resumen["por_region"].get(clave_region, 0) + 1
+                    )
+                if resumen["tope_alcanzado"]:
+                    break
+            if resumen["tope_alcanzado"]:
+                break
+        if resumen["tope_alcanzado"]:
+            break
+
+    if resumen["tope_alcanzado"]:
+        log.warning(
+            "se alcanzo el tope de %s filas por corrida: la mitad negativa quedo "
+            "incompleta. Revisar umbrales/ventana antes de subirlo.",
+            tope_filas,
+        )
+    return resumen
 
 
 # ---------------------------------------------------------------------------

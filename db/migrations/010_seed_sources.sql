@@ -125,6 +125,27 @@ VALUES
      'catalogo se sincroniza con `cli.py ina catalogo` y la serie historica con '
      '`cli.py ina cargar`. Sin credencial. Ver ingest/sources/ina/FUENTE.md.'),
 
+    -- MISMO organismo que `ina`, otro endpoint: la capa WFS de GeoServer
+    -- devuelve 360 estaciones en UN GET anonimo. Fuente aparte y no variante de
+    -- `ina` porque son dos contratos con dos costos, y si uno se cae hay que
+    -- poder ver cual en `ingestion_runs`.
+    -- OJO con el reflejo de "360 > 92": en UMBRAL OFICIAL, que es lo unico que
+    -- esta fuente aporta, la capa es un SUBCONJUNTO de la API a5 (89 contra 96).
+    -- Lo que agrega son 275 estaciones SIN umbral, senal relativa como `ana`,
+    -- que triplican la cobertura vial (761 -> 2.978 tramos de red_vial a 15 km).
+    -- Reflejo de 063_ina_wfs.sql: en una base nueva queda sembrada de una y la
+    -- migracion 063 no hace nada.
+    ('ina_wfs',
+     'INA Argentina - Capa WFS de alturas (360 estaciones + serie de 7 dias)',
+     'api', 'oficial',
+     'https://alerta.ina.gob.ar/geoserver/public2/ows',
+     '{}', 180, true,
+     'Escribe en niveles_rio (mediciones, no eventos): no genera observations '
+     'ni events. En vivo pide la capa SIN `timeseries` (189 kB contra 1,5 MB); '
+     'el catalogo y el backfill de 7 dias van por '
+     '`uv run python -m sources.ina.wfs sincronizar`. NO reemplaza a `ina`: se '
+     'une. Sin credencial. Ver ingest/sources/ina/FUENTE.md.'),
+
     -- Sitio PRIVADO (no oficial): categoria `medio`, ver la justificacion en
     -- 049_fuente_ruta0.sql. Unica fuente disponible con estado vial por tramo
     -- Y traza; es el segundo ojo sobre la calzada que al observatorio le falta.
@@ -198,6 +219,49 @@ VALUES
      'en cada boletin, asi que no es la identidad del episodio. '
      'Ver ingest/sources/shn/FUENTE.md.'),
 
+    -- FUEGO, TERCER ROL. `snmf` (arriba) es el `reporte` y `focos_viirs` la
+    -- `observacion`; esto es el `pronostico`, y con el el fenomeno `fuego`
+    -- queda siendo el primero del observatorio con los tres roles de la v3
+    -- cubiertos por fuentes independientes. Reflejo de 052: en una base nueva
+    -- queda sembrada de una y la migracion 052 no hace nada.
+    ('fwi',
+     'SNMF - Indice de peligro de incendio (FWI, capa indices_kriging)',
+     'api', 'oficial',
+     'https://gis.minseg.gob.ar/server/rest/services/Hosted/indices_kriging/FeatureServer/0',
+     '{}', 720, true,
+     'SIN TOKEN: es la unica capa del portal minseg que contesta anonima, y por '
+     'eso no se cae si se cae la credencial institucional. 360 filas exactas '
+     '(90 estaciones x hoy + 3 dias de pronostico). Escribe en '
+     'indices_peligro_fuego: NO genera observations ni events, un indice de '
+     'peligro es una condicion y no un hecho reportado. La clase 1..5 la '
+     'publica el organismo y se usa tal cual; los cortes son POR ESTACION. '
+     'OJO: 12 estaciones patagonicas publican clases que sus propios umbrales '
+     'no reproducen (NEUQUEN AERO, clase 5 con FWI 2,56) y quedan marcadas con '
+     'indice_reproducible = false. NO confundir con la capa indices_estaciones, '
+     'que es el mismo indice con 1.100.091 filas de archivo. '
+     'Ver ingest/sources/fwi/FUENTE.md.'),
+
+    -- ANTICIPACION DE 1 A 3 HORAS. Es el unico producto de ese plazo que
+    -- ingerimos: el resto del clima llega a 24 h (`smn_alertas`) o es medicion.
+    -- La justificacion larga esta en 055_fuente_smn_acp.sql. Reflejo de 055: en
+    -- una base nueva queda sembrada de una y la migracion 055 no hace nada.
+    ('smn_acp',
+     'SMN - Avisos a muy Corto Plazo (nowcasting 1-3 h)',
+     'api', 'oficial',
+     'https://gis.minseg.gob.ar/server/rest/services/Hosted/SMN_aviso_corto_plazo/FeatureServer/0',
+     '{}', 15, true,
+     'Capa autenticada del portal minseg via ClienteSiname (sin token: 499). '
+     'Tres cosas verificadas que hay que saber: (1) hay una capa homonima, '
+     'SMN_Avisos_a_corto_plazo, que es una cascara de Collector sin campos de '
+     'dato: la buena es SMN_aviso_corto_plazo; (2) el SMN NO puede cancelar ni '
+     'actualizar un ACP en vigencia (Nota Tecnica SMN 2022-134), asi que el '
+     'aviso es inmutable y su identidad es su contenido (emision + titulo + '
+     'centroide) y NO la continuidad geometrica entre corridas, que habria '
+     'fusionado avisos distintos; (3) la duracion (1, 2 o 3 h) la elige el '
+     'pronosticador y no se publica: ocurrido_hasta queda NULL y el fin real lo '
+     'da la desaparicion del aviso de la capa. '
+     'Ver ingest/sources/smn_acp/FUENTE.md.'),
+
     -- Inactiva por falta de fuente publica, igual que las dos vialidades
     -- provinciales de mas arriba: la fila existe para que el motivo quede en la
     -- base. orsep.gob.ar responde 503 y el dato de erogacion nunca se publico
@@ -207,5 +271,35 @@ VALUES
      'scraper', 'oficial',
      'https://www.argentina.gob.ar/orsep',
      '{}', 180, false,
-     'APAGADA: no hay dato accesible. Ver ingest/sources/orsep/FUENTE.md.')
+     'APAGADA: no hay dato accesible. Ver ingest/sources/orsep/FUENTE.md.'),
+
+    -- LA CONDICION ANTECEDENTE. El SMN define su criterio de alerta con tres
+    -- parametros y el tercero se llama "factor adverso": una situacion no
+    -- necesariamente meteorologica que aumenta el impacto. El primer ejemplo
+    -- que cita el organismo es SUELO SATURADO, y hasta esta fuente el motor no
+    -- tenia ninguna nocion de eso: 60 mm sobre suelo seco (que se absorben) y
+    -- 60 mm sobre suelo saturado (que corren por arriba) entraban iguales.
+    -- Reflejo de 064: en una base nueva queda sembrada de una y la migracion
+    -- 064 no hace nada.
+    ('conae',
+     'CONAE - Condicion antecedente del suelo (estatus hidrico, geoservicios WMS)',
+     'api', 'oficial',
+     'https://geoservicios2.conae.gov.ar/geoserver/wms',
+     '{}', 1440, true,
+     'MEDICION, no hecho reportado: escribe en condicion_antecedente y NO genera '
+     'observations ni events. Se usa como MODULADOR de las señales de lluvia y '
+     'crecida, nunca como disparador propio: el suelo mojado no corta una ruta. '
+     'Cuatro cosas verificadas: (1) WCS esta DESHABILITADO y WFS no expone '
+     'ningun featureType, asi que NO hay via de datos masiva y el unico acceso '
+     'al valor del pixel es GetFeatureInfo punto a punto; (2) GetMap con '
+     'format=image/geotiff devuelve la imagen YA COLOREADA con el SLD (8 bits, '
+     'paleta RGB), no los valores; (3) el endpoint GLOBAL /geoserver/wms cruza '
+     'workspaces en una sola llamada con query_layers=a,b,c y feature_count>1, '
+     'y eso baja el costo a 1 llamada por celda; (4) los sufijos _1.._7 son una '
+     'ventana movil que ROTA a diario y se desincroniza entre capas (el '
+     '2026-08-16 CNDINAMICO_1 apuntaba a 2025-05-25), asi que la capa se '
+     'resuelve SIEMPRE por GetCapabilities y nunca por sufijo. Cobertura sobre '
+     'las 2.145 celdas de celdas_clima: API diario 100 %, agua en superficie '
+     '100 % (salvo al sur de -50), humedad de suelo SAOCOM 47 % por bbox y '
+     '~28 % efectivo. Ver ingest/sources/conae/FUENTE.md.')
 ON CONFLICT (clave) DO NOTHING;

@@ -27,7 +27,8 @@ from core.probabilidad import (
     mecanismo_visibilidad,
     nivel_por_plazo,
     probabilidad_por_plazo,
-    aplicar_trampa_del_puente,
+    modulador_puente,
+    resolver_moduladores,
     Aporte,
     aporte_caudal,
     aporte_evento,
@@ -133,8 +134,10 @@ def test_umbrales_ordenados(cfg):
 
 
 def test_tope_de_puente_por_debajo_de_watch(cfg):
-    """Sin confirmacion, lo hidrico no puede pasar de INFO. Es la regla, no un numero suelto."""
-    assert cfg["puentes"]["tope_sin_confirmacion"] < cfg["umbrales"]["watch"]
+    """Sin confirmacion, lo hidrico no puede pasar de INFO. Es la regla, no un numero suelto.
+
+    v4: el tope vive en la capa `moduladores` (`puente.tope_conjunto`)."""
+    assert cfg["moduladores"]["puente"]["tope_conjunto"] < cfg["umbrales"]["watch"]
 
 
 def test_todos_los_tipos_de_evento_tienen_peso(cfg):
@@ -691,16 +694,21 @@ def test_la_crecida_corroborada_sube_la_probabilidad(cfg):
 def test_las_dos_senales_nuevas_son_hidricas_para_la_trampa_del_puente(cfg):
     """Un rio en nivel de evacuacion no dice nada de la cota de un puente que lo
     cruza varios metros mas arriba. `rio_umbral` es la señal hidrica mas fuerte
-    del motor y por eso la que mas necesita el freno."""
-    hidricas = set(cfg["puentes"]["senales_hidricas"])
-    assert {"rio_umbral", "prior_crecida"} <= hidricas
+    del motor y por eso la que mas necesita el freno.
+
+    v4: la trampa modula por FENOMENO (`crecida`), no por lista de señales, y
+    las dos señales declaran ese fenomeno."""
+    fenomenos = set(cfg["moduladores"]["puente"]["fenomenos"])
+    assert fenomeno_de_senal("rio_umbral", cfg) in fenomenos
+    assert fenomeno_de_senal("prior_crecida", cfg) in fenomenos
     aportes = [
         aporte_rio_umbral(nivel_ina(sobre_alerta_cm=80.0), cfg),
         aporte_prior_crecida(prior_ina(), 168, cfg),
     ]
-    topeados = aplicar_trampa_del_puente(aportes, tiene_puente=True, confirmado=False, cfg=cfg)
-    combinado, _ = combinar_aportes(topeados, cfg)
-    assert combinado <= cfg["puentes"]["tope_sin_confirmacion"]
+    puente = modulador_puente(tiene_puente=True, confirmado=False, cfg=cfg)
+    combinado, desglose = combinar_aportes(aportes, cfg, [puente])
+    assert combinado <= cfg["moduladores"]["puente"]["tope_conjunto"]
+    assert desglose["crecida"]["moduladores"][0]["modulador"] == "puente"
 
 
 def test_evaluar_tramo_toma_las_dos_senales_del_umbral(cfg):
@@ -1090,16 +1098,28 @@ def test_la_probabilidad_y_el_desglose_no_pueden_divergir(cfg):
 
 
 def test_puente_sin_confirmacion_atenua_lo_hidrico_por_debajo_de_watch(cfg):
-    aportes = [Aporte("clima_lluvia", 0.35, {}), Aporte("rio", 0.35, {})]
-    resultado = aplicar_trampa_del_puente(aportes, tiene_puente=True, confirmado=False, cfg=cfg)
-    assert combinar_noisy_or([a.valor for a in resultado]) <= cfg["puentes"]["tope_sin_confirmacion"]
-    assert all(a.detalle.get("puente_sin_confirmacion") for a in resultado)
+    """v4: la trampa es el modulador `puente`, actua por fenomeno y deja rastro."""
+    aportes = [
+        Aporte("clima_lluvia", 0.35, {}, fenomeno="lluvia", rol="pronostico"),
+        Aporte("rio", 0.35, {}, fenomeno="crecida", rol="observacion"),
+    ]
+    puente = modulador_puente(tiene_puente=True, confirmado=False, cfg=cfg)
+    probabilidad, desglose = combinar_aportes(aportes, cfg, [puente])
+    assert probabilidad <= cfg["moduladores"]["puente"]["tope_conjunto"] + 1e-9
+    for fen in ("lluvia", "crecida"):
+        rastro = desglose[fen]["moduladores"]
+        assert [m["modulador"] for m in rastro] == ["puente"]
+        assert rastro[0]["aplicado"] is True
+        assert rastro[0]["factor"] == cfg["moduladores"]["puente"]["factor"]
+        assert desglose[fen]["aporte"] < desglose[fen]["aporte_sin_modular"]
 
 
 def test_puente_no_toca_las_senales_no_hidricas(cfg):
-    aportes = [Aporte("evento_corte_total", 0.9, {})]
-    resultado = aplicar_trampa_del_puente(aportes, tiene_puente=True, confirmado=False, cfg=cfg)
-    assert resultado[0].valor == 0.9
+    aportes = [Aporte("evento_corte_total", 0.9, {}, fenomeno="bloqueo", rol="reporte")]
+    puente = modulador_puente(tiene_puente=True, confirmado=False, cfg=cfg)
+    probabilidad, desglose = combinar_aportes(aportes, cfg, [puente])
+    assert probabilidad == pytest.approx(0.9)
+    assert "moduladores" not in desglose["bloqueo"]
 
 
 def test_puente_topea_lo_hidrico_aunque_este_corroborado(cfg):
@@ -1115,17 +1135,24 @@ def test_puente_topea_lo_hidrico_aunque_este_corroborado(cfg):
         Aporte("clima_lluvia", 0.55, {}, fenomeno="lluvia", rol="pronostico"),
         Aporte("evento_agua_sobre_calzada", 0.40, {}, fenomeno="lluvia", rol="reporte"),
     ]
-    resultado = aplicar_trampa_del_puente(aportes, tiene_puente=True, confirmado=False, cfg=cfg)
-    probabilidad, desglose = combinar_aportes(resultado, cfg)
+    puente = modulador_puente(tiene_puente=True, confirmado=False, cfg=cfg)
+    probabilidad, desglose = combinar_aportes(aportes, cfg, [puente])
     assert desglose["lluvia"]["corroborada"] is True
-    assert probabilidad <= cfg["puentes"]["tope_sin_confirmacion"] + 1e-9
+    assert probabilidad <= cfg["moduladores"]["puente"]["tope_conjunto"] + 1e-9
     assert probabilidad < cfg["umbrales"]["watch"]
 
 
 def test_puente_con_confirmacion_no_atenua(cfg):
-    aportes = [Aporte("clima_lluvia", 0.35, {})]
-    resultado = aplicar_trampa_del_puente(aportes, tiene_puente=True, confirmado=True, cfg=cfg)
-    assert resultado[0].valor == 0.35
+    """Con confirmacion el modulador existe pero se abstiene, y lo dice."""
+    aportes = [
+        Aporte("clima_lluvia", 0.35, {"horas_antelacion": 24}, fenomeno="lluvia", rol="pronostico")
+    ]
+    puente = modulador_puente(tiene_puente=True, confirmado=True, cfg=cfg)
+    probabilidad, desglose = combinar_aportes(aportes, cfg, [puente])
+    assert probabilidad == pytest.approx(0.35)
+    rastro = desglose["lluvia"]["moduladores"][0]
+    assert rastro["aplicado"] is False
+    assert rastro["motivo"] == "confirmado_por_autoridad"
 
 
 def test_tramo_con_puente_e_inundacion_sin_confirmar_no_llega_a_watch(cfg):
@@ -1222,10 +1249,11 @@ def test_caudal_penaliza_ensamble_disperso(cfg):
 
 
 def test_caudal_es_senal_hidrica_y_la_frena_el_puente(cfg):
-    assert "caudal" in cfg["puentes"]["senales_hidricas"]
-    aportes = [Aporte("caudal", 0.30, {})]
-    resultado = aplicar_trampa_del_puente(aportes, tiene_puente=True, confirmado=False, cfg=cfg)
-    assert resultado[0].valor < 0.30
+    assert fenomeno_de_senal("caudal", cfg) in set(cfg["moduladores"]["puente"]["fenomenos"])
+    aportes = [Aporte("caudal", 0.30, {}, fenomeno="crecida", rol="pronostico")]
+    puente = modulador_puente(tiene_puente=True, confirmado=False, cfg=cfg)
+    probabilidad, _ = combinar_aportes(aportes, cfg, [puente])
+    assert probabilidad < 0.30
 
 
 # ---------------------------------------------------------------------------

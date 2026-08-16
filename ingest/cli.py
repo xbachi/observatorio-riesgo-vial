@@ -141,6 +141,90 @@ def cmd_reprocess(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# eventos: historial de revisiones (migración 053)
+# --------------------------------------------------------------------------
+
+# Campos que se muestran de una revisión. No están todos a propósito: son los
+# que se vigilan para decidir si hubo cambio (ver la migración 053).
+_CAMPOS_REVISION = (
+    "tipo", "severidad", "estado", "naturaleza_ventana", "ruta",
+    "km_desde", "km_hasta", "confianza", "probabilidad_ocurrencia",
+    "cantidad_fuentes", "contradicho", "vigencia_desde", "vigencia_hasta",
+    "ocurrido_desde", "ocurrido_hasta", "publicado_en",
+)
+
+
+def _imprimir_revision(r: dict) -> None:
+    hasta = r["conocido_hasta"].isoformat() if r["conocido_hasta"] else "vigente"
+    print(f"\n-- revisión #{r['id']}  [{r['conocido_desde'].isoformat()} → {hasta}]")
+    print(f"   motivo={r['motivo']}  corrida={r['ingestion_run_id']}  "
+          f"cambió={list(r['campos_cambiados']) or '—'}")
+    print("   " + "  ".join(f"{c}={r[c]}" for c in _CAMPOS_REVISION))
+
+
+def _instante(texto: str) -> datetime:
+    momento = datetime.fromisoformat(texto)
+    return momento if momento.tzinfo else momento.replace(tzinfo=timezone.utc)
+
+
+def cmd_eventos_historial(args) -> int:
+    from core.revisiones import historial
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            filas = historial(cur, args.evento)
+    finally:
+        con.close()
+    if not filas:
+        print(f"el evento {args.evento} no tiene revisiones")
+        return 1
+    print(f"evento {args.evento}: {len(filas)} revisión(es), de la más nueva a la más vieja")
+    for fila in filas:
+        _imprimir_revision(fila)
+    return 0
+
+
+def cmd_eventos_como_se_veia(args) -> int:
+    from core.revisiones import como_se_veia
+
+    instante = _instante(args.en)
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            fila = como_se_veia(cur, args.evento, instante)
+    finally:
+        con.close()
+    if fila is None:
+        print(f"el evento {args.evento} no existía para el sistema en {instante.isoformat()}")
+        return 1
+    print(f"evento {args.evento} tal como se veía en {instante.isoformat()}:")
+    _imprimir_revision(fila)
+    return 0
+
+
+def cmd_eventos_verificar_revisiones(_args) -> int:
+    from core.revisiones import verificar_continuidad
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            problemas = verificar_continuidad(cur)
+            cur.execute("SELECT count(*) AS n FROM event_revisiones")
+            total = cur.fetchone()["n"]
+    finally:
+        con.close()
+    print(f"{total} revisión(es) revisadas")
+    if not problemas:
+        print("sin huecos ni solapes: toda cadena es contigua y termina abierta")
+        return 0
+    for p in problemas:
+        print(f"evento {p['event_id']}: {p['problema']} "
+              f"({p['conocido_desde']} → {p['conocido_hasta']}, sigue {p['siguiente']})")
+    return 1
+
+
+# --------------------------------------------------------------------------
 # stats
 # --------------------------------------------------------------------------
 
@@ -694,6 +778,126 @@ def _imprimir_resumen_impactos(resumen: dict, cur) -> None:
         )
 
 
+# --------------------------------------------------------------------------
+# alertas
+# --------------------------------------------------------------------------
+
+
+def cmd_alertas_evaluar(args) -> int:
+    """Emite las alertas de las corridas de `amenazas` todavía sin evaluar."""
+    from core.alertas import evaluar, texto_de_alerta
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            resumen = evaluar(
+                cur,
+                dry_run=args.dry_run,
+                enviar=not args.sin_webhook,
+            )
+        if not args.dry_run:
+            con.commit()
+    finally:
+        con.close()
+
+    print(
+        f"umbral {resumen['estado_minimo']} · ventanas {resumen['ventanas']} · "
+        f"corridas evaluadas {resumen['corridas_evaluadas']} "
+        f"(salteadas por antigüedad {resumen['corridas_salteadas']})"
+        + (" | DRY-RUN (no escribe)" if resumen["dry_run"] else "")
+    )
+    print(
+        f"candidatos {resumen['candidatos']} → grupos {resumen['grupos']} → "
+        f"emitidas {resumen['emitidas']} | suprimidas: "
+        f"sin corroborar {resumen['suprimidas']['sin_corroborar']}, "
+        f"silencio {resumen['suprimidas']['silencio']}, tope {resumen['suprimidas']['tope']}"
+    )
+    if resumen["por_estado"]:
+        print("por estado: " + " ".join(f"{k}={v}" for k, v in sorted(resumen["por_estado"].items())))
+    if resumen["por_fenomeno"]:
+        print(
+            "por fenómeno: "
+            + " ".join(f"{k}={v}" for k, v in sorted(resumen["por_fenomeno"].items()))
+        )
+    if not resumen["dry_run"]:
+        print("entrega: " + " ".join(f"{k}={v}" for k, v in sorted(resumen["entrega"].items())))
+    for cuerpo in resumen["alertas"]:
+        print("  " + texto_de_alerta(cuerpo))
+    if resumen["emitidas"] == 0:
+        # Cero alertas es un RESULTADO, no un fallo, y hay que decirlo: con el
+        # umbral elegido puede que hoy no haya nada que amerite molestar a nadie.
+        print(
+            "  (ninguna alerta: o no hubo ascensos de estado por encima del umbral, "
+            "o el silencio las cubrió. No significa que las rutas estén bien.)"
+        )
+    return 0
+
+
+def cmd_alertas_listar(args) -> int:
+    from core.alertas import listar, rendimiento
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            filas = listar(cur, limite=args.limite, solo_sin_responder=args.pendientes)
+            r = rendimiento(cur)
+    finally:
+        con.close()
+
+    for f in filas:
+        marca = "·" if not f["respondida"] else ("✓" if f["con_verdad_de_campo"] else "~")
+        print(
+            f"{marca} #{f['id']:<5} {f['emitida_en']:%d/%m %H:%M} {f['ruta']:<8} "
+            f"km {float(f['km_desde']):.0f}–{float(f['km_hasta']):.0f} "
+            f"{f['estado']:<8} ({f['estado_previo'] or 'nuevo'}→{f['estado']}) "
+            f"{f['tramos']}t p={float(f['probabilidad_max']):.2f} "
+            f"[{','.join(f['fenomenos'] or []) or '-'}] entrega={f['entrega']}"
+            + (f" decisión={f['decision']}" if f["decision"] else "")
+            + (f" qué pasó={f['que_paso']}" if f["que_paso"] else "")
+        )
+    # El número que mide si esta pieza sirve. No es cuántas alertas mandamos.
+    print(
+        f"emitidas={r.get('emitidas', 0)} respondidas={r.get('respondidas', 0)} "
+        f"con verdad de campo={r.get('con_verdad_de_campo', 0)} "
+        f"impactos manuales={r.get('impactos_manuales', 0)} | "
+        f"entrega: entregadas={r.get('entregadas', 0)} fallidas={r.get('fallidas', 0)} "
+        f"sin canal={r.get('sin_canal', 0)}"
+    )
+    return 0
+
+
+def cmd_alertas_responder(args) -> int:
+    """El cierre del círculo: la respuesta escribe verdad de campo en `impactos`."""
+    from core.alertas import responder
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            salida = responder(
+                cur,
+                alerta_id=args.alerta,
+                decision=args.decision,
+                respondido_por=args.por,
+                que_paso=args.que_paso,
+                nota=args.nota,
+            )
+            cur.execute(
+                "SELECT count(*) AS n FROM impactos WHERE origen = 'manual'"
+            )
+            manuales = cur.fetchone()["n"]
+        con.commit()
+    finally:
+        con.close()
+
+    print(
+        f"alerta {salida['alerta_id']}: decisión={salida['decision']} "
+        f"qué pasó={salida['que_paso'] or '(todavía no se sabe)'} "
+        f"impacto={salida['impacto_id'] or '—'}"
+    )
+    print(f"impactos con origen='manual': {manuales}")
+    return 0
+
+
 def cmd_impactos_registrar(args) -> int:
     """Deriva el catálogo de impactos desde los hechos ya cerrados."""
     from core.impactos import registrar_impactos_de_hechos_cerrados
@@ -729,6 +933,150 @@ def cmd_impactos_backfill(args) -> int:
         con.commit()
     finally:
         con.close()
+    return 0
+
+
+def cmd_impactos_vigilancia(args) -> int:
+    """Recalcula `tramo_vigilancia`: qué fuentes VIALES cubren cada tramo.
+
+    Es la precondición de la mitad negativa del catálogo. Sin esto,
+    `impactos no-impactos` no escribe nada (y hace bien).
+    """
+    from core.impactos import refrescar_vigilancia
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = refrescar_vigilancia(cur)
+        con.commit()
+    finally:
+        con.close()
+
+    obs, tot = r["tramos_observables"], r["tramos_totales"]
+    pct = (100.0 * obs / tot) if tot else 0.0
+    print(f"vigilancia vial: {r['pares']} pares (tramo, fuente) de {r['fuentes']} fuentes")
+    print(f"tramos observables: {obs}/{tot} ({pct:.1f}%), "
+          f"de los cuales {r['tramos_declarados']} por cobertura declarada")
+    print(f"tramos ciegos: {tot - obs} ({100 - pct:.1f}%) — ahí un 'sin_impacto' "
+          "sería falso y por eso NO se registra")
+    print(f"fuentes viales consideradas: {', '.join(r['fuentes_viales'])}")
+    return 0
+
+
+def cmd_impactos_no_impactos(args) -> int:
+    """LA MITAD NEGATIVA: registra "se cruzó el umbral del SMN y no pasó nada".
+
+    Sólo donde había quién mirara. Con `--dry-run` recorre todo y cuenta sin
+    escribir, que es como hay que estimar el volumen antes de llenar la tabla.
+    """
+    from core.impactos import registrar_no_impactos
+
+    desde = (
+        datetime.combine(args.desde, time.min, tzinfo=timezone.utc)
+        if args.desde else None
+    )
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = registrar_no_impactos(cur, desde=desde, dry_run=args.dry_run)
+        if args.dry_run:
+            con.rollback()
+        else:
+            con.commit()
+    finally:
+        con.close()
+
+    print(f"ventana {r['ventana'][0]} .. {r['ventana'][1]}"
+          + ("  [dry-run: no escribe]" if r["dry_run"] else ""))
+    print(f"tramos observables: {r['tramos_observables']}/{r['tramos_totales']} | "
+          f"EXCLUIDOS por no ser observables: {r['tramos_excluidos_sin_observabilidad']}")
+    print(f"celdas con serie observada: {r['celdas']} | episodios sobre umbral: {r['episodios']} "
+          f"| candidatos (tramo × episodio): {r['candidatos']}")
+    print(f"filas negativas: nuevas={r['filas_nuevas']} actualizadas={r['filas_actualizadas']} "
+          f"sin cambio={r['filas_intactas']}")
+    if r["por_fenomeno"]:
+        print("  por fenómeno: " + " ".join(f"{k}={v}" for k, v in sorted(r["por_fenomeno"].items())))
+    if r["por_nivel"]:
+        print("  por nivel SMN: " + " ".join(f"{k}={v}" for k, v in sorted(r["por_nivel"].items())))
+    if r["por_region"]:
+        print("  por región SMN: " + " ".join(f"{k}={v}" for k, v in sorted(r["por_region"].items())))
+    print("descartes: "
+          f"hecho reportado={r['descartados_por_hecho']} "
+          f"ruta bloqueada={r['descartados_por_ruta_bloqueada']} "
+          f"hecho sin ubicar={r['descartados_por_hecho_sin_ubicar']} "
+          f"sin fuente andando={r['descartados_sin_fuente_andando']} "
+          f"episodio abierto={r['descartados_episodio_abierto']}")
+    if r["tope_alcanzado"]:
+        print("AVISO: se alcanzó el tope de filas por corrida; la mitad negativa quedó incompleta")
+    return 0
+
+
+def cmd_backtest_correr(args) -> int:
+    """Precisión y recall del motor contra el catálogo de impactos.
+
+    Reporta por separado detección, predicción y acierto, y excluye siempre las
+    revisiones `backfill` salvo que se pida la contraprueba con
+    `--incluir-backfill`.
+    """
+    from core.backtest import correr, guardar
+
+    desde = datetime.combine(args.desde, time.min, tzinfo=timezone.utc)
+    hasta = (
+        datetime.combine(args.hasta, time.min, tzinfo=timezone.utc)
+        if args.hasta else None
+    )
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = correr(cur, desde=desde, hasta=hasta,
+                       incluir_backfill=args.incluir_backfill)
+            if not args.no_guardar:
+                r["id_corrida"] = guardar(cur, r)
+        con.commit()
+    finally:
+        con.close()
+
+    if args.json:
+        print(json.dumps(r, indent=2, ensure_ascii=False, default=str))
+        return 0
+
+    print(f"backtest {r['ventana'][0]} .. {r['ventana'][1]} "
+          f"({r['dias_ventana']} d pedidos, {r['dias_historia_amenazas']} d de historia real)")
+    h = r["honestidad"]
+    print(f"honestidad: amenazas WATCH+ {h['amenazas_aviso']}, admisibles {h['amenazas_admisibles']}, "
+          f"descartadas por apoyarse sólo en backfill {h['amenazas_solo_con_backfill']}, "
+          f"con revisión del futuro {h['amenazas_con_revision_del_futuro']}")
+    print(f"  revisiones en base por motivo: {h['revisiones_backfill_en_base']}")
+    v = r["verdad_de_campo"]
+    print(f"verdad de campo: {v['episodios']} episodios ({v['filas_de_impactos']} filas), "
+          f"de los cuales {v['restriccion_o_peor']} de restricción o peor "
+          f"({v['verificados_por_humano']} firmados por un humano) y "
+          f"{v['sin_impacto']} negativos")
+
+    for clave, etiqueta, num, den, tasa in (
+        ("deteccion", "DETECCIÓN  (¿supimos que existía?)", "detectados", "total", "tasa"),
+        ("prediccion", "PREDICCIÓN (¿lo anticipamos en ese tramo?)", "anticipados", "total", "recall"),
+        ("acierto", "ACIERTO    (¿de lo que avisamos, cuánto ocurrió?)", "aciertos", "total", "precision"),
+    ):
+        bloque = r[clave]
+        valor = bloque[tasa]
+        print(f"{etiqueta}: {bloque[num]}/{bloque[den]} = "
+              + (f"{valor:.3f}" if valor is not None else "no calculable (sin denominador)"))
+        for eje in ("por_ventana", "por_fenomeno", "por_tipo_de_hecho", "por_region"):
+            datos = bloque.get(eje) or {}
+            if datos:
+                detalle = " ".join(
+                    f"{k}={d['aciertos']}/{d['total']}" for k, d in datos.items()
+                )
+                print(f"    {eje[4:]}: {detalle}")
+
+    if r["calculable"]:
+        print("resultado CALCULABLE")
+    else:
+        print(f"resultado NO CALCULABLE: {r['motivo_no_calculable']}")
+        print("  (los números de arriba están igual, y están mal: no los uses para decidir nada)")
+    if r.get("id_corrida"):
+        print(f"guardado en backtest_corridas id={r['id_corrida']}")
     return 0
 
 
@@ -1016,6 +1364,43 @@ def construir_parser() -> argparse.ArgumentParser:
     p_ame_cal.add_argument("--dry-run", action="store_true", help="calcular sin escribir en DB")
     p_ame_cal.set_defaults(func=cmd_amenazas_calcular)
 
+    p_ale = sub.add_parser(
+        "alertas", help="avisos por cambio de estado y respuesta del operador"
+    )
+    sub_ale = p_ale.add_subparsers(dest="sub", required=True)
+    p_ale_ev = sub_ale.add_parser(
+        "evaluar", help="emitir alertas de las corridas de amenazas sin evaluar"
+    )
+    p_ale_ev.add_argument("--dry-run", action="store_true", help="no escribe ni envía")
+    p_ale_ev.add_argument(
+        "--sin-webhook", action="store_true",
+        help="registra las alertas pero no intenta entregarlas (el registro no depende del canal)",
+    )
+    p_ale_ev.set_defaults(func=cmd_alertas_evaluar)
+    p_ale_ls = sub_ale.add_parser("listar", help="últimas alertas y su respuesta")
+    p_ale_ls.add_argument("--limite", type=int, default=20)
+    p_ale_ls.add_argument(
+        "--pendientes", action="store_true", help="solo las que nadie respondió"
+    )
+    p_ale_ls.set_defaults(func=cmd_alertas_listar)
+    p_ale_rs = sub_ale.add_parser(
+        "responder", help="qué decidí y qué pasó (escribe impactos con origen=manual)"
+    )
+    p_ale_rs.add_argument("--alerta", type=int, required=True)
+    p_ale_rs.add_argument(
+        "--decision", required=True,
+        choices=["sin_accion", "despacho", "demora", "desvia", "cancela"],
+        help="qué hizo el operador con el aviso",
+    )
+    p_ale_rs.add_argument(
+        "--que-paso", dest="que_paso",
+        choices=["sin_impacto", "precaucion", "restriccion", "corte_parcial", "corte_total"],
+        help="qué pasó REALMENTE en la calzada (opcional: puede saberse después)",
+    )
+    p_ale_rs.add_argument("--por", default="cli", help="quién responde")
+    p_ale_rs.add_argument("--nota")
+    p_ale_rs.set_defaults(func=cmd_alertas_responder)
+
     p_imp = sub.add_parser(
         "impactos", help="catálogo histórico magnitud → consecuencia (verdad de campo)"
     )
@@ -1031,6 +1416,47 @@ def construir_parser() -> argparse.ArgumentParser:
         help="fecha desde la que re-derivar (por fin de la ventana del hecho)",
     )
     p_imp_bf.set_defaults(func=cmd_impactos_backfill)
+    sub_imp.add_parser(
+        "vigilancia",
+        help="recalcular qué fuentes VIALES cubren cada tramo (precondición de la mitad negativa)",
+    ).set_defaults(func=cmd_impactos_vigilancia)
+    p_imp_ni = sub_imp.add_parser(
+        "no-impactos",
+        help="mitad NEGATIVA: se cruzó el umbral oficial del SMN y no pasó nada",
+    )
+    p_imp_ni.add_argument(
+        "--desde", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+        help="desde cuándo buscar episodios (default: los últimos 7 días)",
+    )
+    p_imp_ni.add_argument(
+        "--dry-run", action="store_true",
+        help="recorrer y contar sin escribir: así se estima el volumen antes de llenar la tabla",
+    )
+    p_imp_ni.set_defaults(func=cmd_impactos_no_impactos)
+
+    p_bt = sub.add_parser(
+        "backtest", help="precisión y recall del motor contra el catálogo de impactos"
+    )
+    sub_bt = p_bt.add_subparsers(dest="sub", required=True)
+    p_bt_cor = sub_bt.add_parser("correr", help="correr el backtest sobre una ventana")
+    p_bt_cor.add_argument(
+        "--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD"
+    )
+    p_bt_cor.add_argument(
+        "--hasta", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+        help="default: ahora",
+    )
+    p_bt_cor.add_argument(
+        "--incluir-backfill", action="store_true",
+        help="CONTRAPRUEBA: deja entrar las revisiones `backfill` (el conocimiento de "
+             "hoy proyectado hacia atrás). Sirve para medir cuánto mentiría el backtest, "
+             "no para sacar conclusiones",
+    )
+    p_bt_cor.add_argument("--json", action="store_true", help="salida cruda")
+    p_bt_cor.add_argument(
+        "--no-guardar", action="store_true", help="no persistir en backtest_corridas"
+    )
+    p_bt_cor.set_defaults(func=cmd_backtest_correr)
 
     p_rea = sub.add_parser(
         "reanalisis",
@@ -1109,6 +1535,28 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_ina_car.add_argument("--dry-run", action="store_true")
     p_ina_car.set_defaults(func=cmd_ina_cargar)
+
+    p_evt = sub.add_parser("eventos", help="historial de revisiones de eventos")
+    sub_evt = p_evt.add_subparsers(dest="sub", required=True)
+    p_evt_hist = sub_evt.add_parser(
+        "historial", help="revisiones de un evento con sus ventanas de conocimiento"
+    )
+    p_evt_hist.add_argument("--evento", type=int, required=True)
+    p_evt_hist.set_defaults(func=cmd_eventos_historial)
+    p_evt_asof = sub_evt.add_parser(
+        "como-se-veia", help="qué sabía el sistema de un evento en un instante"
+    )
+    p_evt_asof.add_argument("--evento", type=int, required=True)
+    p_evt_asof.add_argument(
+        "--en", required=True,
+        help="instante ISO 8601 (sin zona se asume UTC), ej. 2026-08-15T08:00:00-03:00",
+    )
+    p_evt_asof.set_defaults(func=cmd_eventos_como_se_veia)
+    p_evt_chk = sub_evt.add_parser(
+        "verificar-revisiones",
+        help="buscar huecos o solapes en las ventanas de conocimiento",
+    )
+    p_evt_chk.set_defaults(func=cmd_eventos_verificar_revisiones)
 
     p_sin = sub.add_parser("siname", help="portal SINAME (acceso autenticado)")
     sub_sin = p_sin.add_subparsers(dest="sub", required=True)

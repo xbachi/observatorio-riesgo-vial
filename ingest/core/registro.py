@@ -9,9 +9,12 @@ from core.runner import FuenteBase
 from sources.ana.fuente import FuenteAna
 from sources.aparcaderos.fuente import FuenteAparcaderos
 from sources.clima.fuente import FuenteClima
+from sources.conae.fuente import FuenteConae
 from sources.dvba.fuente import FuenteDvba
 from sources.fadeeac.fuente import FuenteFadeeac
+from sources.fwi.fuente import FuenteFwi
 from sources.ina.fuente import FuenteIna
+from sources.ina.wfs import FuenteInaWfs
 from sources.inundacion.fuente import FuenteInundacion
 from sources.medios.fuente import FuenteMedios
 from sources.pasos.ar import FuentePasosAr
@@ -22,6 +25,7 @@ from sources.ruta0.fuente import FuenteRuta0
 from sources.rutas_ra.fuente import FuenteRutasRA
 from sources.shn.fuente import FuenteShn
 from sources.smn.fuente import FuenteSmnAlertas
+from sources.smn_acp.fuente import FuenteSmnAcp
 from sources.snmf.focos import FuenteFocosViirs
 from sources.snmf.incendios import FuenteSnmf
 from sources.tiepre.fuente import FuenteTiepre
@@ -37,9 +41,26 @@ FUENTES: dict[str, type[FuenteBase]] = {
     "ana": FuenteAna,
     "aparcaderos": FuenteAparcaderos,
     "clima": FuenteClima,
+    # MEDICION de CONDICION ANTECEDENTE, no hecho reportado: escribe en
+    # `condicion_antecedente` y no genera observations ni events. Es el "factor
+    # adverso" (suelo saturado) del criterio de alerta del SMN y se usa como
+    # MODULADOR de las señales de lluvia y crecida, nunca como disparador.
+    # Muestrea las 2.145 celdas de `celdas_clima` con GetFeatureInfo: los
+    # geoservicios WMS de la CONAE tienen WCS deshabilitado y WFS sin
+    # featureTypes, asi que no hay via de datos masiva. Ver sources/conae/FUENTE.md.
+    "conae": FuenteConae,
     "dvba": FuenteDvba,
     "fadeeac": FuenteFadeeac,
+    # Rol `pronostico` del fenomeno `fuego`: el indice de peligro de incendio
+    # del SNMF. Escribe en `indices_peligro_fuego`, no genera eventos, y es la
+    # unica fuente del portal minseg que contesta SIN TOKEN.
+    "fwi": FuenteFwi,
     "ina": FuenteIna,
+    # Misma casa que `ina`, otro endpoint. En umbral oficial la capa WFS es un
+    # SUBCONJUNTO de la API a5 (89 estaciones contra 96); lo que agrega son 275
+    # estaciones sin umbral que triplican la cobertura vial. Las dos conviven a
+    # proposito: `ina` trae el umbral, `ina_wfs` trae la densidad.
+    "ina_wfs": FuenteInaWfs,
     "inundacion": FuenteInundacion,
     "medios": FuenteMedios,
     "pasos_ar": FuentePasosAr,
@@ -51,6 +72,12 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # evento en vez de dejarlo vencer por silencio (ver sources/shn/FUENTE.md).
     "shn": FuenteShn,
     "smn_alertas": FuenteSmnAlertas,
+    # La UNICA anticipacion de 1 a 3 HORAS del observatorio: los avisos a muy
+    # corto plazo del SMN (nowcasting). El resto del clima llega a 24 h.
+    # Un ACP es INMUTABLE (el SMN no puede cancelarlo ni actualizarlo, Nota
+    # Tecnica SMN 2022-134), asi que su identidad es su contenido y la unica
+    # senal de que termino es que desaparece de la capa.
+    "smn_acp": FuenteSmnAcp,
     # Fuego (ver sources/snmf/FUENTE.md): `snmf` son incendios REPORTADOS y
     # generan eventos; `focos_viirs` son MEDICIONES satelitales y solo escriben
     # en `focos_calor`.

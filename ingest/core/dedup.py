@@ -52,6 +52,7 @@ from core.geo import (
     geom_por_ruta_km,
     normalizar_ruta,
 )
+from core.revisiones import es_reproceso
 
 log = logging.getLogger(__name__)
 
@@ -803,7 +804,49 @@ def eliminar_eventos_huerfanos(cur, event_ids: list[int] | None = None) -> int:
     return cerrados + borrados
 
 
-def _evento_por_clave_estable(cur, clave: str | None) -> dict | None:
+def evidencia_sostiene_el_evento(obs: Any, ahora: datetime, config: dict | None = None) -> bool:
+    """True si ESTA observacion, por si sola, dejaria el evento activo.
+
+    Son las tres reglas de `marcar_vencidos` leidas al reves y aplicadas a una
+    observacion en vez de a un evento: donde alla se mira
+    `events.ultima_actualizacion`, aca se mira `observations.creado_en`, que
+    desde el arreglo de `reprocesar_raw_document` es el momento en que
+    REALMENTE leimos el documento (`raw_documents.capturado_en`) y no el del
+    reproceso.
+
+    Sirve para una sola pregunta, la de `_evento_por_clave_estable`: en un
+    reproceso, ¿esta relectura alcanza para reabrir un evento vencido? El
+    criterio es "si reabrirlo con esta evidencia, ¿`marcar_vencidos` lo volveria
+    a cerrar en la proxima pasada?". Si la respuesta es si, reabrirlo no es una
+    correccion sino un parpadeo: dos revisiones de ruido y un evento que el
+    dashboard muestra vivo hasta la proxima corrida del scheduler.
+    """
+    if obs is None:
+        return False
+    cfg = config if config is not None else config_por_defecto()
+    leida = _leer(obs, "creado_en")
+    if leida is None:
+        return False
+
+    fin = _leer(obs, "vigencia_hasta")
+    if fin is not None and fin < ahora:
+        return False  # regla 1: la fuente dijo cuando termina y ya termino
+
+    horas = float(cfg.get("horas_vencimiento_sin_fin", 6))
+    if fin is None and leida < ahora - timedelta(hours=horas):
+        return False  # regla 2: sin fin declarado y sin reportes hace rato
+
+    horas_abandono = float(cfg.get("horas_abandono_sin_reporte", 48))
+    ocurrido_desde = _leer(obs, "ocurrido_desde")
+    if leida < ahora - timedelta(hours=horas_abandono) and (
+        ocurrido_desde is None or ocurrido_desde <= ahora
+    ):
+        return False  # regla 3: abandonado (con la salvaguarda de ventana futura)
+
+    return True
+
+
+def _evento_por_clave_estable(cur, clave: str | None, obs: Any = None) -> dict | None:
     """Evento que ya tiene esta `clave_estable`, reabriendolo si estaba vencido.
 
     Reabrir es deliberado y es lo que sostiene la identidad. Si el hecho vuelve
@@ -815,6 +858,26 @@ def _evento_por_clave_estable(cur, clave: str | None) -> dict | None:
     hecho es falso, y una observacion nueva no alcanza para revertirlo. El
     evento se reusa igual (la evidencia nueva se le cuelga y queda auditable),
     pero conserva su estado.
+
+    **REPROCESO: reabrir aca resucitaba muertos.** Medido: `cli.py reprocess
+    --raw-document 25` paso los eventos 182, 439 y 441 de `vencido` a `activo`,
+    y quedo registrado en `event_revisiones` (revisiones 469-471, `motivo =
+    'reproceso'`, `campos_cambiados = {estado}`). Nadie volvio a reportar esos
+    cortes: volvimos a parsear un JSON del dia anterior. Un backtest habria
+    contado tres cortes reabiertos que nunca se reabrieron.
+
+    La distincion no puede hacerse mirando el reloj de la corrida — en un
+    reproceso `now()` siempre es "recien" — asi que se mira la EVIDENCIA:
+    `evidencia_sostiene_el_evento` responde si esta observacion, con su
+    `creado_en` real (= `raw_documents.capturado_en`, ver
+    `runner.reprocesar_raw_document`), dejaria el evento activo segun las mismas
+    reglas de `marcar_vencidos`. Si no, el evento se REUSA igual (la observacion
+    se le cuelga, la identidad se mantiene, la evidencia queda auditable) pero
+    **el estado no se toca**.
+
+    Una ingesta normal sigue reabriendo siempre, sin condicion: ahi la llegada
+    del documento SI es la novedad, y ese es el caso para el que se escribio la
+    reapertura.
     """
     if not clave:
         return None
@@ -825,9 +888,21 @@ def _evento_por_clave_estable(cur, clave: str | None) -> dict | None:
     fila = cur.fetchone()
     if fila is None:
         return None
-    if fila["estado"] == "vencido":
-        cur.execute("UPDATE events SET estado = 'activo' WHERE id = %s", (fila["id"],))
-        log.info("evento %s reabierto por clave estable %s", fila["id"], clave)
+    if fila["estado"] != "vencido":
+        return fila
+
+    if es_reproceso(cur) and not evidencia_sostiene_el_evento(
+        obs, datetime.now(timezone.utc)
+    ):
+        log.info(
+            "reproceso: el evento %s (clave %s) sigue vencido; releer un documento "
+            "no es un reporte nuevo",
+            fila["id"], clave,
+        )
+        return fila
+
+    cur.execute("UPDATE events SET estado = 'activo' WHERE id = %s", (fila["id"],))
+    log.info("evento %s reabierto por clave estable %s", fila["id"], clave)
     return fila
 
 
@@ -888,7 +963,7 @@ def consolidar_observacion(cur, obs_id: int) -> int:
 
     clave = clave_estable_de_observacion(obs)
 
-    evento = _evento_por_clave_estable(cur, clave)
+    evento = _evento_por_clave_estable(cur, clave, obs)
     if evento is None:
         evento = buscar_evento_candidato(cur, obs)
         if evento is not None:

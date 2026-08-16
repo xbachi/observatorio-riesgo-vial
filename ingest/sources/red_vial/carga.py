@@ -285,6 +285,132 @@ def descargar_provinciales(cliente=None) -> list[dict]:
 # --------------------------------------------------------------------------
 
 
+RELACION_ANCLAS_DNV = "anclas_ruta_km"
+
+# Un tramo de 10 km de progresiva no puede estar dibujado por una polilinea de
+# 14 km: el camino no se estira. Si sale mas larga es porque alguna ancla quedo
+# mal ubicada y el LINESTRING pega un zig-zag (o se fue a la calzada de al lado).
+# El 1,4 esta medido sobre lo que dibujan las anclas de DNV en los 3.540 tramos
+# nacionales donde alcanzan para armar una linea: el cociente largo/rango tiene
+# p50 = 0,99, p90 = 1,02 y p99 = 1,18 (la cola por encima de 1 es la curva, que
+# hace que la polilinea mida un poco mas que el rango de progresivas). En los
+# tramos que este relleno dibuja el maximo observado es 1,31; el 9,2 que aparece
+# en el resto de la red son cuatro tramos con un ancla claramente fuera de lugar.
+# 1,4 queda arriba de la curva real y abajo del error.
+#
+# Una traza MAS CORTA que el rango, en cambio, es normal y no se toca: pasa
+# cuando las anclas cubren solo parte del tramo (es el mismo comportamiento que
+# ya tenia `mojones_km`), y media traza real vale mas que ninguna.
+FACTOR_MAX_LARGO_TRAMO = 1.4
+
+
+def rellenar_geometrias(
+    relacion: str = RELACION_ANCLAS_DNV,
+    solo_faltantes: bool = True,
+    factor_max: float = FACTOR_MAX_LARGO_TRAMO,
+) -> dict:
+    """Dibuja los tramos NACIONALES que quedaron sin traza, con anclas de DNV.
+
+    Es un UPDATE de `geom`, nunca un borrar-y-recrear: `red_vial.id` esta
+    referenciado por `amenazas` (y por el historico acumulado por tramo), asi
+    que los ids no se pueden regenerar.
+
+    La geometria la arma `core.geo.geom_por_ruta_km` sin ningun cambio: lo unico
+    nuevo es de que relacion lee las anclas (`anclas_ruta_km`, migracion 062).
+    Solo se acepta `LINESTRING`: un POINT no es la traza de un tramo.
+
+    Idempotente: correrlo dos veces deja exactamente la misma geometria.
+    """
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                f"""
+                SELECT id, ruta, km_desde::float8 AS km_desde, km_hasta::float8 AS km_hasta
+                  FROM red_vial
+                 WHERE origen = 'mojones_km' {'AND geom IS NULL' if solo_faltantes else ''}
+                 ORDER BY ruta, km_desde
+                """
+            )
+            tramos = cur.fetchall()
+
+            dibujados = 0
+            descartados_largo = 0
+            sin_anclas = 0
+            solo_punto = 0
+            for tramo in tramos:
+                wkt = geom_por_ruta_km(
+                    cur, tramo["ruta"], tramo["km_desde"], tramo["km_hasta"], relacion=relacion
+                )
+                if wkt is None:
+                    sin_anclas += 1
+                    continue
+                if not wkt.startswith("LINESTRING"):
+                    # `geom_por_ruta_km` cae a POINT cuando en el rango hay una
+                    # sola ancla o ninguna (interpola entre las dos vecinas de
+                    # afuera). Un punto no es la traza de un tramo: se descarta
+                    # y el tramo queda sin geometria, como estaba.
+                    solo_punto += 1
+                    continue
+                cur.execute(
+                    "SELECT ST_Length(ST_GeogFromText('SRID=4326;' || %s)) / 1000.0 AS km",
+                    (wkt,),
+                )
+                largo_km = float(cur.fetchone()["km"] or 0.0)
+                rango = tramo["km_hasta"] - tramo["km_desde"]
+                if largo_km > rango * factor_max:
+                    descartados_largo += 1
+                    continue
+                cur.execute(
+                    """
+                    UPDATE red_vial
+                       SET geom = ST_GeogFromText('SRID=4326;' || %s),
+                           origen_geom = %s
+                     WHERE id = %s
+                    """,
+                    (wkt, relacion, tramo["id"]),
+                )
+                dibujados += 1
+
+            # Dibujar un tramo que estaba en NULL lo hace aparecer en todos los
+            # cruces materializados sobre `red_vial`, que quedan desfasados. La
+            # grilla de clima se recalcula sola (`core.geo.celdas_de_red`
+            # compara tramos con geometria contra tramos mapeados), pero el
+            # cruce tramo -> zona del SMN no: si no se rehace aca, los 448
+            # tramos nuevos se quedan sin umbral regionalizado y el motor los
+            # trata como si no existieran.
+            zonas_remapeadas = None
+            if dibujados:
+                cur.execute("SELECT to_regproc('refrescar_tramo_zona_smn') IS NOT NULL AS existe")
+                if cur.fetchone()["existe"]:
+                    cur.execute("SELECT * FROM refrescar_tramo_zona_smn()")
+                    zonas_remapeadas = dict(cur.fetchone() or {})
+
+            cur.execute(
+                "SELECT count(*) AS total, count(geom) AS con_geom FROM red_vial "
+                " WHERE origen = 'mojones_km'"
+            )
+            resumen = cur.fetchone()
+        con.commit()
+        return {
+            "estado": "ok",
+            "relacion": relacion,
+            "evaluados": len(tramos),
+            "dibujados": dibujados,
+            "sin_anclas": sin_anclas,
+            "solo_punto": solo_punto,
+            "descartados_por_largo": descartados_largo,
+            "zonas_smn_remapeadas": zonas_remapeadas,
+            "nacionales": resumen["total"],
+            "nacionales_con_geom": resumen["con_geom"],
+        }
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
 def cargar_red_vial(
     forzar: bool = False,
     largo_km: float = LARGO_TRAMO_KM,

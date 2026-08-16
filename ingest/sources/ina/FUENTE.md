@@ -317,6 +317,290 @@ por punto va a decir que el río Uruguay está desbordado nueve de cada diez dí
   umbral, pero acá todas tienen umbral, así que es información redundante y
   bienvenida, no un sustituto.
 
+---
+
+# La capa WFS: 360 estaciones en un GET, y por qué **no** reemplaza a `a5`
+
+```bash
+cd ingest
+uv run python -m sources.ina.wfs sincronizar [--dry-run] [--sin-series] [--sin-tramos]
+uv run cli.py run --source ina_wfs [--dry-run]      # en vivo, cada 180 min
+```
+
+```
+GET https://alerta.ina.gob.ar/geoserver/public2/ows
+    ?service=WFS&version=2.0.0&request=GetFeature
+    &typeNames=public2:ultimas_alturas_con_timeseries
+    &outputFormat=application/json
+→ HTTP 200, totalFeatures = 360, SIN TOKEN, 1,5 MB
+```
+
+## Lo primero es lo que NO aporta
+
+El reflejo al ver "360 contra 92" es que la capa nueva es cuatro veces mejor.
+Medido, en la dimensión que hace valiosa a esta fuente —el **umbral oficial**,
+que ninguna otra fuente del país publica— **es al revés: la capa es un
+subconjunto de la API `a5`**.
+
+| | `a5` | WFS |
+|---|---|---|
+| Estaciones | 10.699 series / 8.423 distintas | **360** |
+| Con nivel de alerta | **96** | 89 |
+| Con nivel de evacuación | 88 | 81 |
+| Llamadas | 1 catálogo + 92 detalle | **1** |
+| Serie histórica | 30 años, `--nativa` disponible | **7 días** |
+
+El cruce se hace por `unid` de la capa contra `estaciones_hidro.codigo`
+(verificado: `unid` es el id de ESTACIÓN de `a5`, y `series_id` el id de SERIE;
+la serie 6706 del WFS reporta `unid = 2203` y `a5/obs/puntual/series/6706`
+devuelve `estacion.id = 2203`). Resultado:
+
+* **85** de las 89 con umbral **ya las teníamos**, y el umbral coincide **al
+  centavo en las 85** (0 discrepancias);
+* las **4** que agrega son *exactamente* las cuatro que el filtro de 15 km
+  descartó a propósito por estar en delta e islas: Canal Nuevo, Martín García,
+  Guazucito y Chaná Miní. Entran al catálogo pero **apagadas** (`activa = false`),
+  igual que antes;
+* y la capa **pierde 7** de las nuestras: Rosario del Tala, Bouvier, Federación,
+  Puerto Maní, Paraná-Goya, Paraguay-Pto. Pilcomayo y Paraná-Túnel.
+
+**Ganancia neta de estaciones con umbral oficial cerca de una ruta: cero.**
+Por eso `sincronizar` de la capa **une** y no reemplaza, y por eso el upsert
+está escrito para que **a5 gane siempre** (ver abajo).
+
+## Lo que sí aporta, que es otra cosa
+
+| | |
+|---|---|
+| Estaciones nuevas | **275** (360 − 85 compartidas) |
+| Tramos de `red_vial` a ≤15 km de una estación | **777 → 3.065** (x3,9) |
+| Lecturas por respuesta (con serie) | 33.100, últimos 7 días |
+| Campos que `a5` no da | `tendencia`, `estado`, `condicion`, `percentil`, `valor_precedente` |
+| Geometría de curso de agua | 17 tramos de río (`tramos_rio`) |
+
+Por red de origen (`tabla_origen`), sobre las 367 estaciones del INA que quedan:
+
+| red | total | nuevas | con alerta |
+|---|---|---|---|
+| `sat2` (Sistema de Alerta Temprana, telemétrica) | 254 | 243 | 11 |
+| `alturas_prefe` (escalas de Prefectura Naval) | 77 | 10 | 71 |
+| `ina_delta` | 9 | 9 | 0 |
+| `alturas_bdhi` | 7 | 0 | 7 |
+| sólo `a5` (las 7 que el WFS no publica) | 7 | 0 | 7 |
+| `estaciones_shn` | 5 | 5 | 0 |
+| `alturas_varios` | 4 | 4 | 0 |
+| `estaciones_pvnymm` | 3 | 3 | 0 |
+| `quilmes` | 1 | 1 | 0 |
+| **total** | **367** | **275** | **96** |
+
+**La red de Prefectura no era una red que no teníamos.** El diagnóstico de
+partida decía que las 77 escalas de `alturas_prefe` eran "una red hidrológica
+entera" que faltaba. Ya teníamos **67 de las 77** desde el barrido de `a5`
+(figuran como `red = escalas Prefectura Nacional`). Las nuevas son **10**, y
+sólo **4** traen umbral.
+
+Lo que de verdad es masivo y nuevo es **`sat2`: 243 estaciones telemétricas sin
+umbral**. Son señal RELATIVA, del mismo tipo que `ana` (Brasil): dicen que el
+río subió, no que pasó un umbral. Pero triplican la cobertura vial, que es la
+métrica que estaba realmente floja.
+
+## Dos payloads para la misma capa
+
+`GeoServer` acepta `propertyName`, y eso cambia el costo por un factor de 8:
+
+| modo | tamaño | filas | quién lo usa |
+|---|---|---|---|
+| completo (con `timeseries`) | 1,5 MB | 33.100 | `sincronizar` (backfill de 7 días) |
+| liviano (sin `timeseries`) | **189 kB** | 360 | la fuente en vivo, cada 180 min |
+
+A 8 corridas por día, el modo completo serían más de 4 GB de crudo al año para
+reescribir siete veces la misma semana. `propertyName=the_geom` da **HTTP 400**:
+la columna de geometría de esta vista se llama `geom`, y el texto del error
+lista los nombres válidos, que es la única documentación que hay del esquema.
+
+## Tres trampas de la capa
+
+1. **`0` no es un umbral, es un `NULL`.** `nivel_de_alerta`,
+   `nivel_de_evacuacion` y `nivel_de_aguas_bajas` vienen en 0 cuando la estación
+   no los tiene. Tomarlo literal pone toda la red en "evacuación"
+   (`registro >= 0` siempre) y además rompe el CHECK
+   `estaciones_hidro_niveles_ordenados` (evacuación 0 por debajo de alerta 4,70).
+2. **`timeseries` es un *string* con un JSON adentro**, y los valores dentro del
+   JSON también son strings: `[["2026-08-10T15:28:00.000Z","3.61"], …]`.
+3. **En `tramos_condicion_params` la geometría de la feature es el PUNTO de la
+   estación.** La traza del tramo está en la propiedad `geom_tramo`. Es fácil
+   cargar 25 puntos creyendo que son 25 líneas.
+
+Y una cuarta que ya estaba prevista: **la banda de plausibilidad sigue haciendo
+falta**. `Dique Sotomayor - Embalse` publica 451,03 m, que no es un centinela
+sino una **cota IGN absoluta** puesta en el campo de una altura de regla. Entra
+perfecto en `numeric(10,2)`: lo único que la para es la banda de −50 a +150 m.
+Son 42 lecturas descartadas de 33.100, todas de esa estación.
+
+## `estado` y `tendencia` son dos ejes, y no se mezclan
+
+La capa informa las dos cosas por separado y el proyecto las guarda por
+separado (`estaciones_hidro.estado_fuente` y `.tendencia_fuente`):
+
+* **`tendencia`** (`baja` | `crece` | `permanece`) es la **derivada**: qué está
+  haciendo el río. Hoy: 185 bajando, 94 estables, 81 creciendo.
+* **`estado`** (`normal` | `alerta` | `evacuacion`) es la posición frente al
+  **umbral**. Hoy: 86 normales, 3 en alerta, 271 sin umbral (que **no** es lo
+  mismo que "normal").
+
+Un río puede estar en evacuación y bajando, o normal y creciendo rápido.
+Combinarlos en un campo pierde información que la fuente sí dio.
+
+### La cascada de umbral (`sources/ina/umbral.py` + `estado_por_umbral()` en SQL)
+
+```python
+if registro >= evacuacion:   EVACUACION
+elif registro >= alerta:     ALERTA
+else:                        NORMAL
+```
+
+Los `>=` son inclusivos en las dos ramas: un registro **exactamente igual** al
+nivel de evacuación es EVACUACION, no ALERTA. Un umbral es una cota que se
+alcanza.
+
+Dos errores que el módulo existe para no volver a cometer:
+
+* **la desigualdad invertida** (`registro <= alerta`), que es el error más caro
+  posible porque no rompe nada: no tira excepción, no deja columnas vacías, no
+  aparece en ningún log; devuelve números plausibles y al revés;
+* **`registro >= alerta AND registro <> evacuacion`**, que aparece en
+  documentación de visores. Esa cláusula final sólo sirve como exclusión mutua
+  entre clases de símbolo de un mapa. Hidrológicamente implica que un río
+  exactamente en cota de evacuación no está en alerta. **No se copia**: la
+  exclusión sale sola del `elif`.
+
+Hay dos copias de la regla —Python y SQL— porque las dos mitades del proyecto la
+necesitan, y un test las compara sobre los mismos casos, bordes incluidos.
+
+**El `estado` de la fuente no se recalcula, se guarda al lado.** Verificado sobre
+las 89 con umbral: el `estado` del INA coincide con esta cascada en **las 89**.
+Precisamente por eso se calcula aparte: la única forma de enterarse el día que
+dejen de coincidir es no copiar el campo.
+
+## Duplicadas: unir dos catálogos del mismo organismo tiene un precio
+
+`a5` publica la **misma escala física bajo dos ids de estación distintos**. Y no
+llegó con el WFS: **2356 (`Río Paraná Túnel`) y 5901 (`Paraná - Túnel
+subfluvial`) ya estaban las dos entre nuestras 92**, a 31 m y con el mismo nivel
+de alerta (470 cm). El catálogo viejo ya venía con duplicados y nadie los había
+mirado.
+
+No se borra ninguna: se elige una **canónica** y la otra queda con
+`duplicada_de`. Toda consulta del motor lleva **`duplicada_de IS NULL`**.
+
+**La proximidad sola no alcanza, y es el error que hubo que corregir.** La
+primera versión marcaba por distancia (500 m) y fusionó 17 pares, varios mal:
+
+* **Salto Grande Arriba** (alerta 35,50 m) y **Salto Grande Abajo** (17,30 m):
+  el catálogo les da las **mismas coordenadas** y son los dos lados de la
+  represa;
+* Dique Belén y Dique Sotomayor, cada uno con "Embalse" y "Aguas abajo";
+* Cruz Bajada: embalse, azud aguas abajo y canal, tres escalas en 120 m.
+
+Fusionarlas **apaga un limnímetro real y nadie se entera**. La regla final pide
+distancia **y** una razón positiva para creer que son la misma: que los umbrales
+no se contradigan (con tolerancia de 10 cm o 2 %, porque Itatí figura con 680 y
+684 cm y eso es redondeo) **y** que el umbral coincida o que un nombre contenga
+al otro. Quedan **8**:
+
+```
+1700 Boca Gualeguaychú CARU     -> 84    (0,0 m)
+2131 Paraná - Itatí             -> 17    (56,6 m)
+2203 Gualeguay - Rosario del Tala -> 2   (18,0 m)
+2356 Río Paraná Túnel           -> 5901  (30,8 m)
+5907 Paraná Las Palmas - Zárate -> 40    (395,4 m)
+6354 Paraná - La Paz            -> 26    (194,3 m)
+6458 Paraná - Puerto Libertad   -> 10    (58,0 m)
+6569 Paraná - Goya              -> 2132  (0,0 m)
+```
+
+El sesgo es deliberado y va hacia **no fusionar**: dejar dos filas de la misma
+escala hace que el motor cuente dos veces una evidencia; fusionar dos escalas
+distintas apaga un sensor. El segundo error es peor.
+
+## El detector de umbral sospechoso, sobre toda la red
+
+El de `catalogo.py` sólo mira filas `es_historico`, porque nació con la carga de
+30 años. `wfs.umbrales_sospechosos()` aplica el mismo criterio —*si la mediana
+de la serie ya está por encima del umbral, el umbral no es un umbral*— sobre
+**todas** las filas de `niveles_rio`, con un piso de 20 muestras.
+
+Aplicado a las 96 estaciones con umbral (91 tienen ≥20 muestras): **dispara en
+1**, la misma de siempre:
+
+```
+  cod nombre        alerta   mediana  muestras  % del tiempo en alerta
+   76 Federación    390 cm   3.420 cm    7.236                   94,8
+```
+
+El piso de muestras no es decorativo. Sin él aparecería **RP38**, que tiene
+7 lecturas y las 7 por encima de su umbral de 350 cm — porque **está pasando una
+crecida real ahora mismo**. Con 7 días de muestra "la mediana supera el umbral"
+significa "hay una crecida"; con 20 años significa "el umbral está mal".
+
+## `tramos_rio`: la primera geometría de curso de agua del proyecto
+
+`public2:tramos_condicion_params` → 25 filas sobre **17 tramos distintos** (cada
+tramo aparece una vez por variable: altura y, en 7 casos, caudal), **5.188 km**
+de traza sobre Paraná, Uruguay, Paraguay e Iguazú.
+
+Se cargó porque hasta hoy había puntos de medición y 20.345 tramos de
+`red_vial`, y ninguna forma de preguntar *por dónde cruza esta ruta este río*.
+Un punto a 3 km de una ruta no dice si la ruta cruza el río o corre paralela.
+
+Medido contra `red_vial`: **3 tramos viales intersectan** una traza de río y
+**55 están a menos de 1 km**. Es poco, y la razón está a la vista: 17 tramos
+cubren la red navegable del litoral y nada más. **No es una capa hidrográfica
+nacional.** Sirve como semilla del cruce ruta–río, no como su solución.
+
+## Cómo se une con `a5`, y en qué dirección
+
+El upsert de la capa entra con `COALESCE(estaciones_hidro.x, EXCLUDED.x)`:
+**lo que `a5` ya escribió no se pisa**. La dirección importa por dos razones
+que no dependen de la geometría: `a5` es el catálogo primario del organismo (el
+WFS es una vista derivada), y trae el histórico de 30 años que el WFS no tiene.
+
+Aclaración honesta, porque una versión anterior de este párrafo afirmaba otra
+cosa: se dijo que el WFS "pisaba la geometría" de las 85 estaciones compartidas
+y corría la cobertura vial de 777 a 793 tramos. **Es falso.** Medido después:
+las coordenadas de los dos catálogos son idénticas en las 85 (diferencia máxima
+0,0 m), así que ese efecto no pudo existir y el 793 nunca se midió. Se deja
+constancia en vez de borrarlo, para que nadie vuelva a "verificar" un número
+que no salió de ninguna consulta.
+
+Lo único que el WFS pisa siempre es lo que es estado del momento y no dato de
+catálogo: `tendencia_fuente`, `estado_fuente`, `valor_ultimo_cm`,
+`medido_ultimo_en`, `tabla_origen`, y `dist_ruta_km`/`tramo_id`, que son
+derivados de `red_vial` y se recalculan en cada barrido.
+
+`activa` y `notas` no se pisan nunca. Una estación a más de 15 km de todo tramo
+entra al catálogo pero apagada: unir no es lo mismo que activar.
+
+## Límites de la capa, dichos en voz alta
+
+* **Menos umbrales que `a5`** (89 contra 96) y **menos historia** (7 días contra
+  30 años). En las dos cosas que definen el valor de esta fuente, la capa nueva
+  es peor. Se usa por densidad y por costo, no por calidad.
+* **271 de 360 estaciones no tienen umbral.** Su señal es relativa y hoy el
+  motor no la usa (ver abajo).
+* **`percentil` sólo en 24 de 360, y en apenas 2 de las 275 nuevas.** No es un
+  sustituto del umbral para la red nueva.
+* **`cero_ign` en 58 de 360.** Sin él dos estaciones no son comparables entre sí.
+* **No hay pronóstico** tampoco por acá. Lo observado sigue siendo lo único.
+* **Se descartó `public2:ultimas_alturas`** (526 features, 166 estaciones más,
+  entre ellas 57 de AGP): no trae umbral, ni `rio`, ni `cero_ign`, ni serie. Es
+  estrictamente menos que la capa que sí se carga. Queda anotada por si alguna
+  vez interesa la cobertura pura.
+* **`public2:estaciones_redes`** (1.950 estaciones de todas las redes, incluido
+  INTA, pluviómetros y presas) es metadatos sin valores ni umbrales: no entra
+  por esta fuente. Es el candidato natural si algún día se quiere el catálogo
+  completo de estaciones del INA, hidrológicas o no.
+
 ## Qué falta para que el motor use el umbral
 
 Fuera del alcance de esta fuente (`core/probabilidad.py` y

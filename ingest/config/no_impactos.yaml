@@ -1,0 +1,130 @@
+# Mitad NEGATIVA del catalogo de impactos: "se cruzo el umbral y NO paso nada".
+#
+# Lo que se toca aca decide si esas filas valen o son basura, asi que cada valor
+# viene con su justificacion. Lo lee `core/impactos.py`.
+
+version: 1
+
+# ---------------------------------------------------------------------------
+# QUIEN MIRA LA CALZADA
+# ---------------------------------------------------------------------------
+# La lista mas importante del archivo. Una fila `sin_impacto` afirma que nadie
+# reporto nada TENIENDO QUIEN MIRAR; si esta lista se contamina con fuentes que
+# miran el clima, la afirmacion se vuelve falsa y encima circular: el alerta del
+# SMN se emite justo cuando se cruza el umbral, asi que todo cruce quedaria
+# "observado" por la propia medicion que lo define.
+#
+# Criterio de admision: la fuente reporta HECHOS DE CALZADA (corte, obra,
+# restriccion, accidente, paso fronterizo). Nada de meteorologia, hidrologia ni
+# focos de calor.
+fuentes_viales:
+  - ruta0                  # scraper nacional de estado de rutas
+  - rutas_ra               # API nacional de estado de rutas
+  - vialidad_nacional      # DNV
+  - vialidad_cordoba       # Vialidad Provincial de Cordoba
+  - vialidad_santa_fe
+  - vialidad_buenos_aires
+  - dvba
+  - tomtom                 # incidentes de transito sobre bboxes declaradas
+  - medios                 # RSS: reporta hechos de ruta, no pronosticos
+  - fadeeac                # gremial: restricciones al transporte
+  - pasos_ar               # pasos fronterizos (miran un punto, no un corredor)
+  - pasos_cl
+  - pasos_gna
+
+# ---------------------------------------------------------------------------
+# COBERTURA ESPACIAL
+# ---------------------------------------------------------------------------
+# Radio de la via DEMOSTRADA: si una fuente reporto un hecho a menos de esto de
+# un tramo, se acepta que llega hasta ahi. 25 km y no los 2 km del matching
+# evento->tramo a proposito: son dos preguntas distintas. El matching pregunta
+# "este hecho es SOBRE este tramo" y tiene que ser estricto; la vigilancia
+# pregunta "esta fuente MIRA esta zona", y una fuente que reporto un vuelco a
+# 20 km sobre la misma traza claramente estaba barriendo el area.
+radio_vigilancia_m: 25000
+
+# Radio de la via DECLARADA: distancia a la traza del corredor que la fuente
+# declara barrer (`sources.corredores`). 2 km = el mismo radio con el que el
+# motor considera que un tramo pertenece a la traza.
+radio_corredor_m: 2000
+
+# ---------------------------------------------------------------------------
+# VENTANA DE GRACIA
+# ---------------------------------------------------------------------------
+# Un umbral cruzado a las 14:00 y un corte reportado a las 19:00 son el mismo
+# episodio. Para declarar un negativo hay que mirar una ventana MAS ANCHA que la
+# del episodio meteorologico, en las dos direcciones:
+#
+#   * hacia adelante 6 h, porque el hecho se reporta despues de ocurrir y
+#     nuestras fuentes viales corren cada 30-180 min. Es ademas el mismo numero
+#     con el que CLAUDE.md da por vencido un evento sin fin ("sin fin y >6 h sin
+#     reporte"), asi que las dos mitades del sistema usan la misma constante.
+#   * hacia atras 3 h, porque la calzada se corta con lo que se acumulo ANTES de
+#     que el acumulado cruce el umbral: un corte a las 13:00 con el umbral
+#     cruzado a las 15:00 sigue siendo el mismo episodio.
+#
+# La ventana ancha solo se usa para DESCARTAR negativos, nunca para afirmarlos.
+# Errar por ancho deja negativos afuera; errar por angosto los inventa.
+gracia_previa_horas: 3
+gracia_posterior_horas: 6
+
+# ---------------------------------------------------------------------------
+# EPISODIOS (control de volumen)
+# ---------------------------------------------------------------------------
+# Una fila por HORA y por tramo daria ~20.000 x 24 filas por dia. Una fila por
+# EPISODIO da tres ordenes de magnitud menos y ademas es la unidad correcta: el
+# SMN emite un alerta por episodio, no por hora, y la pregunta que calibra es
+# "cuando paso esta tormenta, ¿corto la ruta?".
+#
+# Un episodio es una racha de horas con nivel >= `nivel_minimo`, uniendo huecos
+# de hasta `hueco_maximo_horas` y cortando a `episodio_maximo_horas` (mismo
+# motivo que MAX_HORAS_MEDICION: un episodio sin tope mide duracion, no
+# intensidad).
+nivel_minimo: amarillo
+hueco_maximo_horas: 3
+episodio_maximo_horas: 24
+
+# Un episodio solo entra al catalogo cuando ya termino Y ya paso su gracia
+# posterior: si todavia puede aparecer un corte, el negativo no esta cerrado.
+# Mismo criterio que la mitad positiva, que solo cataloga eventos `vencido`.
+espera_cierre_horas: 6
+
+# Tope duro por corrida. Si se toca, el job avisa y no escribe de mas: con
+# ~20.000 tramos un cambio de umbral mal puesto puede llenar la tabla.
+max_filas_por_corrida: 50000
+
+# ---------------------------------------------------------------------------
+# FENOMENOS
+# ---------------------------------------------------------------------------
+# Solo los que tienen umbral OFICIAL del SMN. `visibilidad` y `temperatura_min`
+# quedan afuera a proposito: el SMN no publica umbral para ellos (la niebla es
+# una "advertencia" sin escala) y un umbral inventado por nosotros haria que la
+# calibracion mida nuestra propia eleccion, que es exactamente lo que la mitad
+# negativa venia a evitar.
+#
+# `columna` es la de `weather_samples`; `agregacion` es como se acumula sobre la
+# ventana del umbral. Los nombres de fenomeno son LOS MISMOS de la mitad
+# positiva (core/impactos.FENOMENOS) para que las dos mitades caigan sobre el
+# mismo eje y el scatter magnitud->consecuencia se pueda armar de una consulta.
+fenomenos:
+  lluvia:
+    columna: precipitacion_mm
+    unidad: mm
+    # El SMN publica dos ventanas y NO se interpolan entre si (Umbrales.pdf).
+    # Se evaluan las dos y gana el nivel mas alto.
+    ventanas_horas: [12, 24]
+    agregacion: suma
+  rafaga:
+    columna: rafaga_kmh
+    unidad: km/h
+    # El viento es instantaneo: el umbral se cruza en la hora, no acumulado.
+    ventanas_horas: [1]
+    agregacion: maximo
+  nieve:
+    columna: nieve_cm
+    unidad: cm
+    # `cm_24h` del SMN es nieve ACUMULADA en 24 h; `nieve_cm` de Open-Meteo es
+    # la caida en la hora. Por eso suma y no maximo, al reves que en la mitad
+    # positiva, donde el maximo horario mide intensidad de pico.
+    ventanas_horas: [24]
+    agregacion: suma

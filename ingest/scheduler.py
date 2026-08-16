@@ -185,6 +185,39 @@ def job_amenazas() -> None:
         con.close()
 
 
+def job_alertas() -> None:
+    """Emite las alertas de las corridas de amenazas que todavia no se miraron.
+
+    Va DESPUES de `job_amenazas` y no adentro: el productor de alertas lee un
+    cursor propio (`alertas_corridas`) y se banca perfectamente que el motor
+    haya corrido tres veces sin que este job pasara. Separarlos ademas evita que
+    un webhook lento atrase el calculo de la probabilidad, que es lo caro.
+
+    Nunca propaga: una falla del canal no puede tirar el scheduler, y la alerta
+    ya quedo registrada antes de intentar entregarla.
+    """
+    from core.alertas import evaluar
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            resumen = evaluar(cur)
+        con.commit()
+        log.info(
+            "alertas: emitidas=%s candidatos=%s grupos=%s suprimidas=%s entrega=%s",
+            resumen["emitidas"],
+            resumen["candidatos"],
+            resumen["grupos"],
+            resumen["suprimidas"],
+            resumen["entrega"],
+        )
+    except Exception:
+        con.rollback()
+        log.exception("Falló la emisión de alertas")
+    finally:
+        con.close()
+
+
 def job_impactos() -> None:
     """Cataloga que consecuencia tuvo cada hecho de calzada que se cerro.
 
@@ -195,7 +228,11 @@ def job_impactos() -> None:
     catalogo no hay calibracion posible de ningun umbral, solo anecdotas de
     eventos extremos (WMO-No. 1150).
     """
-    from core.impactos import registrar_impactos_de_hechos_cerrados
+    from core.impactos import (
+        refrescar_vigilancia,
+        registrar_impactos_de_hechos_cerrados,
+        registrar_no_impactos,
+    )
 
     con = obtener_conexion()
     try:
@@ -203,6 +240,26 @@ def job_impactos() -> None:
             resumen = registrar_impactos_de_hechos_cerrados(cur)
         con.commit()
         log.info("impactos: %s", resumen)
+
+        # La mitad NEGATIVA: se cruzo el umbral oficial y no paso nada. Es la
+        # que la OMM identifica como el cuello de botella de la calibracion —
+        # sin ella solo se miden falsos positivos— y no cuesta ninguna ingesta
+        # extra: los datos ya estan en la base.
+        #
+        # La vigilancia va PRIMERO y en su propia transaccion: define que
+        # tramos son observables, y sin eso un tramo que nadie mira se
+        # registraria como "no paso nada" cuando en realidad nadie estaba
+        # mirando. Su cobertura demostrada crece con cada reporte nuevo, asi
+        # que se refresca seguido y no una vez.
+        with con.cursor() as cur:
+            vigilancia = refrescar_vigilancia(cur)
+        con.commit()
+        log.info("vigilancia: %s", vigilancia)
+
+        with con.cursor() as cur:
+            negativos = registrar_no_impactos(cur)
+        con.commit()
+        log.info("no-impactos: %s", negativos)
     except Exception:
         con.rollback()
         log.exception("Falló el registro de impactos")
@@ -284,6 +341,20 @@ def main() -> None:
             minutes=30, timezone=TZ, start_date=datetime.now(TZ) + timedelta(minutes=3)
         ),
         id="impactos",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=gracia_misfire(30),
+    )
+    scheduler.add_job(
+        job_alertas,
+        # 8 min despues de `marcar_vencidos`, o sea 3 min despues de que arranque
+        # `amenazas`: alcanza para que la corrida del motor ya haya escrito sus
+        # cambios de estado. Si no llego, no se pierde nada — el cursor de
+        # `alertas_corridas` la toma en la vuelta siguiente.
+        trigger=IntervalTrigger(
+            minutes=30, timezone=TZ, start_date=datetime.now(TZ) + timedelta(minutes=8)
+        ),
+        id="alertas",
         max_instances=1,
         coalesce=True,
         misfire_grace_time=gracia_misfire(30),
