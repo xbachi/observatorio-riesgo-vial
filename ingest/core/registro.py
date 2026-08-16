@@ -10,6 +10,7 @@ from sources.ana.fuente import FuenteAna
 from sources.aparcaderos.fuente import FuenteAparcaderos
 from sources.clima.fuente import FuenteClima
 from sources.conae.fuente import FuenteConae
+from sources.dnv_obras.fuente import FuenteDnvObras
 from sources.dvba.fuente import FuenteDvba
 from sources.fadeeac.fuente import FuenteFadeeac
 from sources.fwi.fuente import FuenteFwi
@@ -49,6 +50,12 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # geoservicios WMS de la CONAE tienen WCS deshabilitado y WFS sin
     # featureTypes, asi que no hay via de datos masiva. Ver sources/conae/FUENTE.md.
     "conae": FuenteConae,
+    # Obras en ejecucion de la DNV (WFS publico del SIG Vial): el primer
+    # `bloqueo` que se conoce de antemano y no cuando ya corta. La capa NO trae
+    # fechas (van en NULL) y afirma que la obra esta en curso: `observada`.
+    # Emite un documento de latido por corrida para que un snapshot identico
+    # no deje vencer las obras por silencio. Ver sources/dnv_obras/FUENTE.md.
+    "dnv_obras": FuenteDnvObras,
     "dvba": FuenteDvba,
     "fadeeac": FuenteFadeeac,
     # Rol `pronostico` del fenomeno `fuego`: el indice de peligro de incendio
