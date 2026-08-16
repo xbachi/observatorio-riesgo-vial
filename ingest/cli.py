@@ -6,12 +6,13 @@ import argparse
 import json
 import logging
 import sys
-from datetime import date
+from datetime import date, datetime, time, timezone
 
 from core.db import aplicar_migraciones, obtener_conexion
 from core.geo import cargar_corredores
 from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
 from core.runner import ejecutar_fuente, reprocesar_raw_document
+from sources.ina.catalogo import RADIO_RUTA_KM as RADIO_RUTA_KM_INA
 
 log = logging.getLogger("cli")
 
@@ -156,6 +157,35 @@ def _tabla(titulo: str, filas: list[dict]) -> None:
         print(" | ".join(str(fila[c]).ljust(18)[:18] for c in columnas))
 
 
+# -----------------------------------------------------------------------------
+# EL FILTRO DE ESTADO — la línea que habilita la identidad estable de eventos.
+#
+# `stats` agrupaba por día, tipo y corredor **sin filtrar `estado` y sin exigir
+# que el evento estuviera sostenido por alguna observación**. Con eso, las
+# cáscaras que dejaba `reprocess` se contaban como eventos y rompían toda tasa
+# base (eran 970 sobre 1.144). La "solución" fue borrar esos eventos, y con
+# ellos su identidad: ~37.000 ids quemados y 28.385 filas de `amenaza_evidencia`
+# sin enlace. Se estaba pagando con el activo más caro del proyecto para no
+# arreglar un `WHERE`. Este es el `WHERE`.
+#
+# Qué se excluye y por qué:
+#   * `desmentido`: un humano dictaminó que el hecho es falso. Contarlo como
+#     evento ocurrido es exactamente el falso positivo que la revisión existe
+#     para sacar.
+#   * eventos sin NINGUNA observación: no son hechos reportados sino residuo
+#     técnico. Es la misma definición que usa `eliminar_eventos_huerfanos`, pero
+#     acá alcanza con no contarlos: ya no hace falta borrarlos.
+# `vencido` SÍ cuenta: un corte que terminó ayer pasó de verdad y sacarlo de
+# "eventos por día" convertiría la métrica en "eventos que siguen abiertos".
+EVENTOS_REALES = """
+    SELECT e.*
+      FROM events e
+     WHERE e.primera_vez_visto >= %(desde)s
+       AND e.estado <> 'desmentido'
+       AND EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
+"""
+
+
 def cmd_stats(args) -> int:
     desde = args.desde or date.today().replace(day=1).isoformat()
     con = obtener_conexion()
@@ -163,23 +193,38 @@ def cmd_stats(args) -> int:
         with con.cursor() as cur:
             cur.execute(
                 """
-                SELECT date_trunc('day', primera_vez_visto)::date AS dia,
-                       tipo::text AS tipo, count(*) AS eventos
+                SELECT count(*) AS eventos_en_periodo,
+                       count(*) FILTER (WHERE estado = 'desmentido') AS desmentidos,
+                       count(*) FILTER (
+                           WHERE NOT EXISTS (
+                               SELECT 1 FROM observations o WHERE o.event_id = events.id)
+                       ) AS sin_observaciones
                   FROM events WHERE primera_vez_visto >= %s
-                 GROUP BY 1, 2 ORDER BY 1 DESC, 3 DESC
                 """,
                 (desde,),
+            )
+            _tabla("eventos excluidos del conteo (ver EVENTOS_REALES)", cur.fetchall())
+
+            cur.execute(
+                f"""
+                WITH eventos AS ({EVENTOS_REALES})
+                SELECT date_trunc('day', primera_vez_visto)::date AS dia,
+                       tipo::text AS tipo, count(*) AS eventos
+                  FROM eventos
+                 GROUP BY 1, 2 ORDER BY 1 DESC, 3 DESC
+                """,
+                {"desde": desde},
             )
             _tabla("eventos por día y tipo", cur.fetchall())
 
             cur.execute(
-                """
+                f"""
+                WITH eventos AS ({EVENTOS_REALES})
                 SELECT corredor, count(*) AS eventos FROM (
-                    SELECT unnest(corredores) AS corredor FROM events
-                     WHERE primera_vez_visto >= %s
+                    SELECT unnest(corredores) AS corredor FROM eventos
                 ) t GROUP BY 1 ORDER BY 2 DESC
                 """,
-                (desde,),
+                {"desde": desde},
             )
             _tabla("eventos por corredor", cur.fetchall())
 
@@ -212,15 +257,15 @@ def cmd_stats(args) -> int:
             # (`ocurrido_desde > primera_vez_visto`); `con_ventana_futura`
             # es el universo evaluado, para poder leer el porcentaje.
             cur.execute(
-                """
-                WITH candidatos AS (
+                f"""
+                WITH eventos AS ({EVENTOS_REALES}),
+                candidatos AS (
                     SELECT e.id,
                            e.primera_vez_visto,
                            min(o.ocurrido_desde) AS ocurrido_desde
-                      FROM events e
+                      FROM eventos e
                       JOIN observations o ON o.event_id = e.id
-                     WHERE e.primera_vez_visto >= %s
-                       AND o.ocurrido_desde IS NOT NULL
+                     WHERE o.ocurrido_desde IS NOT NULL
                        AND o.naturaleza_ventana IN ('anunciada', 'pronosticada')
                      GROUP BY e.id, e.primera_vez_visto
                 )
@@ -235,7 +280,7 @@ def cmd_stats(args) -> int:
                        )::numeric, 2) AS horas_ventaja_prom
                   FROM candidatos
                 """,
-                (desde,),
+                {"desde": desde},
             )
             _tabla("eventos anticipados (ocurrido_desde − primera_vez_visto)", cur.fetchall())
 
@@ -246,19 +291,111 @@ def cmd_stats(args) -> int:
             # gastaron LLM porque la plata se gasto de verdad, y ocultarla seria
             # mentir sobre el gasto. Por eso la columna aparte: si una fila
             # muestra 0 corridas con costo > 0, todo ese gasto fue en seco.
+            # UNA CORRIDA `parcial` ES UNA FALLA.
+            #
+            # Antes esto agrupaba por `estado` y listo, así que una corrida que
+            # perdió documentos aparecía como una fila más al lado de las `ok` y
+            # nadie la miraba. Es peor que un error franco: el error se ve, la
+            # corrida parcial se disfraza de sana. Es además el modo de falla que
+            # haría que `tiepre` (SMN) pierda días enteros sin aviso, y ese
+            # archivo se borra al día siguiente: lo que no se ingiere hoy no se
+            # recupera nunca.
+            #
+            # `error_mensaje IS NOT NULL` cuenta también aunque el estado diga
+            # `ok`: el runner guarda el mensaje del último documento que falló, y
+            # hubo corridas que terminaron con mensaje y estado sano.
             cur.execute(
                 """
-                SELECT s.clave, r.estado::text AS estado,
+                SELECT s.clave,
                        count(*) FILTER (WHERE NOT r.dry_run) AS corridas,
+                       count(*) FILTER (
+                           WHERE NOT r.dry_run
+                             AND (r.estado IN ('parcial', 'error')
+                                  OR r.error_mensaje IS NOT NULL)
+                       ) AS fallidas,
+                       count(*) FILTER (WHERE NOT r.dry_run AND r.estado = 'parcial') AS parciales,
                        count(*) FILTER (WHERE r.dry_run) AS corridas_dry_run,
                        round(sum(r.costo_llm_usd), 6) AS costo_llm_usd
                   FROM ingestion_runs r JOIN sources s ON s.id = r.source_id
                  WHERE r.iniciada_en >= %s
-                 GROUP BY 1, 2 ORDER BY 1, 2
+                 GROUP BY 1 ORDER BY 3 DESC, 1
                 """,
                 (desde,),
             )
-            _tabla("corridas por fuente y estado", cur.fetchall())
+            _tabla("salud de corridas por fuente (parcial cuenta como falla)", cur.fetchall())
+    finally:
+        con.close()
+    return 0
+
+
+# --------------------------------------------------------------------------
+# cobertura
+# --------------------------------------------------------------------------
+
+
+def cmd_cobertura(args) -> int:
+    """Qué parte de la red y de las fuentes está efectivamente cubierta.
+
+    La otra mitad del observatorio. "Ver qué devuelve cada fuente" ya se
+    contesta con `stats` y `sources list`; esto contesta **sobre qué no sabemos
+    nada**, que hasta ahora no existía como número. Un tramo sin geometría, sin
+    mojones y sin ningún punto de clima cerca es un tramo sobre el que el motor
+    de probabilidad no puede decir nada, y se veía igual que un tramo tranquilo.
+
+    Lee las vistas `cobertura_red` y `cobertura_fuentes` (migración 039), las
+    mismas que consume `/cobertura` en el dashboard: los dos números tienen que
+    coincidir siempre.
+    """
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """
+                SELECT count(*) AS tramos,
+                       count(*) FILTER (WHERE tiene_geom)     AS con_geom,
+                       count(*) FILTER (WHERE tiene_mojones)  AS con_mojones,
+                       count(*) FILTER (WHERE tiene_clima)    AS con_clima,
+                       count(*) FILTER (WHERE tiene_tmda)     AS con_tmda,
+                       count(*) FILTER (WHERE tuvo_senal)     AS con_senal,
+                       count(*) FILTER (WHERE capas_presentes = 0) AS sin_ninguna_capa
+                  FROM cobertura_red
+                """
+            )
+            _tabla("cobertura de la red (tramos)", cur.fetchall())
+
+            cur.execute(
+                """
+                SELECT ruta,
+                       count(*) AS tramos,
+                       count(*) FILTER (WHERE tiene_geom)    AS con_geom,
+                       count(*) FILTER (WHERE tiene_mojones) AS con_mojones,
+                       count(*) FILTER (WHERE tiene_clima)   AS con_clima,
+                       count(*) FILTER (WHERE tuvo_senal)    AS con_senal
+                  FROM cobertura_red
+                 GROUP BY 1
+                 ORDER BY count(*) FILTER (WHERE capas_presentes = 0) DESC, 2 DESC
+                 LIMIT %s
+                """,
+                (args.limite,),
+            )
+            _tabla(f"peores {args.limite} rutas (más tramos sin ninguna capa)", cur.fetchall())
+
+            cur.execute(
+                """
+                SELECT clave, activa, frecuencia_minutos AS frec_min,
+                       atraso_min, atraso_ciclos, corridas, corridas_fallidas,
+                       observaciones,
+                       CASE WHEN observaciones = 0 THEN NULL
+                            ELSE round(100.0 * observaciones_con_geom / observaciones, 1)
+                       END AS pct_con_geom,
+                       CASE WHEN observaciones = 0 THEN NULL
+                            ELSE round(100.0 * observaciones_en_tramo / observaciones, 1)
+                       END AS pct_en_tramo
+                  FROM cobertura_fuentes
+                 ORDER BY atraso_ciclos DESC NULLS FIRST, clave
+                """
+            )
+            _tabla("cobertura por fuente (atraso_ciclos = atraso / frecuencia)", cur.fetchall())
     finally:
         con.close()
     return 0
@@ -497,6 +634,279 @@ def cmd_amenazas_calcular(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------
+# impactos
+# --------------------------------------------------------------------------
+
+
+def _imprimir_resumen_impactos(resumen: dict, cur) -> None:
+    from core.impactos import dias_de_catalogo, resumen_catalogo
+
+    print(
+        f"hechos: {resumen['hechos_catalogados']}/{resumen['hechos_considerados']} "
+        f"catalogados | descartes: sin consecuencia derivable "
+        f"{resumen['descartados_sin_consecuencia']}, sin tramo "
+        f"{resumen['descartados_sin_tramo']}"
+    )
+    print(
+        f"filas: nuevas={resumen['filas_nuevas']} "
+        f"actualizadas={resumen['filas_actualizadas']} "
+        f"sin cambio={resumen['filas_intactas']} "
+        f"obsoletas borradas={resumen['filas_obsoletas_borradas']}"
+    )
+    if resumen["por_fenomeno"]:
+        detalle = " ".join(f"{k}={v}" for k, v in sorted(resumen["por_fenomeno"].items()))
+        print(f"por fenómeno: {detalle}")
+    if resumen["por_consecuencia"]:
+        detalle = " ".join(f"{k}={v}" for k, v in sorted(resumen["por_consecuencia"].items()))
+        print(f"por consecuencia: {detalle}")
+    if resumen["tramos_sin_medicion"]:
+        print(
+            f"tramos sin ninguna medición en su ventana: {resumen['tramos_sin_medicion']} "
+            "(se catalogan como `sin_medicion`: hueco contable, no fenómeno)"
+        )
+    for tipo in resumen["tipos_sin_mapear"]:
+        print(f"AVISO: tipo_evento '{tipo}' sin mapeo de consecuencia; sus hechos quedaron afuera")
+
+    filas = resumen_catalogo(cur)
+    total = sum(f["filas"] for f in filas)
+    verificadas = sum(f["verificadas"] for f in filas)
+    dias = dias_de_catalogo(cur)
+    print(f"catálogo: {total} filas, {verificadas} verificadas por un humano, {dias:.2f} días")
+    # El número que define si esto ya sirve para algo. Se imprime siempre y no
+    # sólo cuando es malo: un catálogo corto que no avisa que es corto invita a
+    # calibrar umbrales con ruido.
+    if dias < 42:
+        print(
+            f"  todavía NO alcanza para calibrar nada: {dias:.1f} días de historia. "
+            "Hacen falta ~6 semanas de catálogo antes de que un umbral derivado "
+            "de acá diga algo que no sea ruido."
+        )
+    for f in filas:
+        rango = (
+            f"{f['magnitud_min']}–{f['magnitud_max']}"
+            if f["magnitud_min"] is not None
+            else "sin magnitud"
+        )
+        print(
+            f"  {f['fenomeno']:<16} {f['consecuencia']:<14} filas={f['filas']:<4} "
+            f"con_magnitud={f['con_magnitud']:<4} verificadas={f['verificadas']:<4} {rango}"
+        )
+
+
+def cmd_impactos_registrar(args) -> int:
+    """Deriva el catálogo de impactos desde los hechos ya cerrados."""
+    from core.impactos import registrar_impactos_de_hechos_cerrados
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            resumen = registrar_impactos_de_hechos_cerrados(cur, solo_nuevos=True)
+            _imprimir_resumen_impactos(resumen, cur)
+        con.commit()
+    finally:
+        con.close()
+    return 0
+
+
+def cmd_impactos_backfill(args) -> int:
+    """Re-deriva el catálogo desde una fecha, incluidos los hechos ya catalogados.
+
+    Distinto de `registrar`: éste NO saltea los hechos que ya tienen filas. Es
+    lo que hay que correr cuando llegan mediciones tarde (el hecho se cerró
+    antes que la corrida de clima que cubre su ventana) o cuando cambia el mapeo
+    de consecuencias. Nunca pisa una fila que un humano firmó.
+    """
+    from core.impactos import registrar_impactos_de_hechos_cerrados
+
+    desde = datetime.combine(args.desde, time.min, tzinfo=timezone.utc)
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            resumen = registrar_impactos_de_hechos_cerrados(cur, desde=desde, solo_nuevos=False)
+            print(f"backfill desde {args.desde.isoformat()}")
+            _imprimir_resumen_impactos(resumen, cur)
+        con.commit()
+    finally:
+        con.close()
+    return 0
+
+
+def cmd_reanalisis_cargar(args) -> int:
+    """Reconstruye el clima del pasado (ERA5) sobre las celdas de la grilla.
+
+    Es un backfill manual y no una fuente periódica: el pasado no cambia. Ver
+    `ingest/sources/reanalisis/FUENTE.md` y la migración 045 para por qué estas
+    filas quedan marcadas (`es_reanalisis`) y con `emitido_en` corrido cinco
+    días — sirven para calibrar umbrales, no para medir anticipación.
+    """
+    from core.probabilidad import reglas_por_defecto
+    from sources.reanalisis.carga import cargar, presupuestar
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            resultado = cargar(
+                cur,
+                desde=args.desde,
+                hasta=args.hasta,
+                limite_celdas=args.celdas,
+                todas=args.todas,
+                dry_run=args.dry_run,
+                permitir_solape=args.permitir_solape,
+                cfg=reglas_por_defecto(),
+            )
+        if args.dry_run:
+            con.rollback()
+        else:
+            con.commit()
+    finally:
+        con.close()
+
+    p = resultado.presupuesto
+    print(f"\nreanálisis {args.desde.isoformat()} .. {args.hasta.isoformat()}"
+          f"{'  [dry-run]' if args.dry_run else ''}")
+    p.imprimir("  presupuesto: ")
+    if not resultado.celdas:
+        print("  sin celdas objetivo: no hay hechos cerrados en esa ventana con tramo "
+              "y celda de clima cerca (probá --todas o corré `impactos registrar` antes)")
+        return 0
+    print(f"  lotes ok={resultado.lotes_ok} fallados={resultado.lotes_fallados}")
+    print(f"  filas {'que se escribirían' if args.dry_run else 'escritas'}: "
+          f"{resultado.filas_escritas:,}"
+          + (f" (nuevas {resultado.filas_nuevas:,})" if not args.dry_run else ""))
+    if resultado.muestra:
+        print("  celda            medido_en                  lluvia_mm  ráfaga  viento  nieve  temp")
+        for fila in resultado.muestra:
+            print("  " + " ".join(str(c)[:16].ljust(16) for c in
+                                  (fila[0], fila[3].isoformat(), *fila[5:])))
+    if args.dry_run and p.lotes > 1:
+        print(f"  (dry-run: se bajó 1 lote de {p.lotes}; el resto no se pidió)")
+
+    # El presupuesto de la grilla ENTERA se imprime siempre: es el número que
+    # decide si esto escala o no, y no tenerlo a la vista es cómo alguien pide
+    # 2.145 celdas por un año sin querer.
+    total = presupuestar(2145, args.desde, args.hasta)
+    total.imprimir("  si fueran las 2.145 celdas: ")
+    return 0
+
+
+def cmd_ina_catalogo(args) -> int:
+    """Barrido único del catálogo del INA -> `estaciones_hidro`.
+
+    Se queda sólo con las estaciones que tienen NIVEL DE ALERTA OFICIAL y están
+    a menos de `--radio-km` de un tramo de `red_vial`. Ver
+    `ingest/sources/ina/FUENTE.md` para por qué esos dos filtros y por qué 15 km.
+    """
+    from sources.ina.catalogo import RADIO_RUTA_KM, sincronizar
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            res = sincronizar(cur, radio_km=args.radio_km, dry_run=args.dry_run)
+        if args.dry_run:
+            con.rollback()
+        else:
+            con.commit()
+    finally:
+        con.close()
+
+    print(f"\ncatálogo INA{'  [dry-run]' if args.dry_run else ''}")
+    print(f"  series de altura en el catálogo: {res.series_catalogo:,}")
+    print(f"  estaciones con nivel de alerta oficial: {res.estaciones_con_umbral}")
+    print(f"  ... y a menos de {args.radio_km:g} km de un tramo de red_vial: {res.cerca_de_ruta}")
+    if not args.dry_run:
+        print(f"  escritas en estaciones_hidro: {res.escritas} (nuevas {res.nuevas}) "
+              f"+ {res.ana_escritas} de ANA desde el YAML")
+
+    descartadas = res.estaciones_con_umbral - res.cerca_de_ruta
+    if descartadas:
+        print(f"  descartadas por lejanía: {descartadas}")
+
+    # El único error de esta fuente que NO se ve mirando el dato: umbral y serie
+    # referidos a ceros distintos. Ver `umbrales_sospechosos` en catalogo.py.
+    if res.sospechosas:
+        print("  UMBRAL SOSPECHOSO (la mediana histórica ya supera el nivel de alerta:")
+        print("  el umbral no corresponde al cero que hoy publica la estación):")
+        for f in res.sospechosas:
+            print(f"    {f['codigo']:>6}  {str(f['nombre'])[:26]:<28} "
+                  f"alerta {f['nivel_alerta_cm']} cm / mediana {f['mediana_cm']} cm "
+                  f"-> {f['pct_en_alerta']}% de los días")
+
+    por_red: dict[str, int] = {}
+    por_prov: dict[str, int] = {}
+    for e in res.estaciones:
+        por_red[e.red or "?"] = por_red.get(e.red or "?", 0) + 1
+        por_prov[e.provincia or "?"] = por_prov.get(e.provincia or "?", 0) + 1
+    if por_red:
+        print("  por red:")
+        for k, v in sorted(por_red.items(), key=lambda kv: -kv[1]):
+            print(f"    {v:>4}  {k}")
+    if por_prov:
+        print("  por provincia:")
+        for k, v in sorted(por_prov.items(), key=lambda kv: -kv[1]):
+            print(f"    {v:>4}  {k}")
+    return 0
+
+
+def cmd_ina_cargar(args) -> int:
+    """Carga histórica de nivel de río del INA (backfill manual).
+
+    No la corre el scheduler: el pasado no cambia. Las filas quedan marcadas
+    `carga = 'historico'` con `emitido_en` en la hora de la carga, así que no
+    pueden colarse en un backtest de anticipación. Ver la migración 047 y
+    `ingest/sources/ina/FUENTE.md`.
+    """
+    from sources.ina.carga import SolapeConVivo, cargar
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            try:
+                res = cargar(
+                    cur,
+                    desde=args.desde,
+                    hasta=args.hasta,
+                    limite=args.estaciones,
+                    solo=args.solo,
+                    nativa=args.nativa,
+                    dry_run=args.dry_run,
+                    permitir_solape=args.permitir_solape,
+                    # Commit por estación: la carga completa son ~25 min y no
+                    # tiene sentido que un timeout en la ultima tire todo.
+                    con=None if args.dry_run else con,
+                )
+            except (SolapeConVivo, ValueError) as exc:
+                print(f"\ncarga histórica INA: {exc}")
+                return 2
+        if args.dry_run:
+            con.rollback()
+        else:
+            con.commit()
+    finally:
+        con.close()
+
+    print(f"\nINA histórico {args.desde.isoformat()} .. {args.hasta.isoformat()}"
+          f"{'  [dry-run]' if args.dry_run else ''}"
+          f"{'  [resolución nativa]' if args.nativa else '  [pico diario]'}")
+    res.presupuesto.imprimir("  presupuesto: ")
+    if not res.estaciones:
+        print("  sin estaciones objetivo: correr primero `uv run cli.py ina catalogo`")
+        return 0
+    if args.dry_run:
+        print("  (dry-run: no se pidió nada a la API)")
+        return 0
+    print(f"  estaciones ok={res.estaciones_ok} con error={res.estaciones_con_error}")
+    print(f"  observaciones leídas: {res.observaciones_leidas:,}")
+    print(f"  filas escritas: {res.filas_escritas:,} (nuevas {res.filas_nuevas:,})")
+    if res.detalle:
+        peores = sorted(res.detalle, key=lambda d: -d["escritas"])[:5]
+        print("  estación                       leídas    filas")
+        for d in peores:
+            print(f"  {str(d['nombre'])[:28]:<30} {d['leidas']:>7,} {d['escritas']:>8,}")
+    return 0
+
+
 def cmd_sources_activar(args) -> int:
     return _cambiar_activa(args.clave, True)
 
@@ -536,6 +946,13 @@ def construir_parser() -> argparse.ArgumentParser:
     p_stats = sub.add_parser("stats", help="métricas")
     p_stats.add_argument("--desde", help="YYYY-MM-DD")
     p_stats.set_defaults(func=cmd_stats)
+
+    p_cob = sub.add_parser("cobertura", help="qué datos faltan (red y fuentes)")
+    p_cob.add_argument(
+        "--limite", type=int, default=15,
+        help="cuántas rutas listar en el detalle (default 15)",
+    )
+    p_cob.set_defaults(func=cmd_cobertura)
 
     p_src = sub.add_parser("sources", help="fuentes")
     sub_src = p_src.add_subparsers(dest="sub", required=True)
@@ -598,6 +1015,100 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_ame_cal.add_argument("--dry-run", action="store_true", help="calcular sin escribir en DB")
     p_ame_cal.set_defaults(func=cmd_amenazas_calcular)
+
+    p_imp = sub.add_parser(
+        "impactos", help="catálogo histórico magnitud → consecuencia (verdad de campo)"
+    )
+    sub_imp = p_imp.add_subparsers(dest="sub", required=True)
+    sub_imp.add_parser(
+        "registrar", help="derivar impactos de los hechos cerrados que aún no están"
+    ).set_defaults(func=cmd_impactos_registrar)
+    p_imp_bf = sub_imp.add_parser(
+        "backfill", help="re-derivar desde una fecha, incluidos los ya catalogados"
+    )
+    p_imp_bf.add_argument(
+        "--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD",
+        help="fecha desde la que re-derivar (por fin de la ventana del hecho)",
+    )
+    p_imp_bf.set_defaults(func=cmd_impactos_backfill)
+
+    p_rea = sub.add_parser(
+        "reanalisis",
+        help="reconstrucción histórica del clima (ERA5) para calibrar umbrales",
+    )
+    sub_rea = p_rea.add_subparsers(dest="sub", required=True)
+    p_rea_car = sub_rea.add_parser(
+        "cargar", help="bajar la serie horaria pasada sobre las celdas de la grilla"
+    )
+    p_rea_car.add_argument(
+        "--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD"
+    )
+    p_rea_car.add_argument(
+        "--hasta", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD"
+    )
+    p_rea_car.add_argument(
+        "--celdas", type=int, default=None, metavar="N",
+        help="tope de celdas (las que cubren más hechos cerrados primero)",
+    )
+    p_rea_car.add_argument(
+        "--todas", action="store_true",
+        help="la grilla entera (2.145 celdas) en vez de sólo las que tuvieron hechos; "
+             "es lo que hace falta para la mitad NEGATIVA del catálogo y cuesta ~26x",
+    )
+    p_rea_car.add_argument(
+        "--permitir-solape", action="store_true",
+        help="dejar que la ventana pise horas que ya medimos en vivo (por defecto se "
+             "rechaza: donde hay observación propia, ésa es la buena)",
+    )
+    p_rea_car.add_argument("--dry-run", action="store_true")
+    p_rea_car.set_defaults(func=cmd_reanalisis_cargar)
+
+    p_ina = sub.add_parser(
+        "ina",
+        help="INA: catálogo de estaciones con umbral oficial y carga histórica",
+    )
+    sub_ina = p_ina.add_subparsers(dest="sub", required=True)
+    p_ina_cat = sub_ina.add_parser(
+        "catalogo",
+        help="barrer el catálogo del INA y sincronizar estaciones_hidro",
+    )
+    p_ina_cat.add_argument(
+        "--radio-km", type=float, default=RADIO_RUTA_KM_INA, metavar="KM",
+        help="distancia máxima a un tramo de red_vial para quedarse con la estación "
+             f"(default {RADIO_RUTA_KM_INA:g}, la misma tolerancia que el dedup)",
+    )
+    p_ina_cat.add_argument("--dry-run", action="store_true")
+    p_ina_cat.set_defaults(func=cmd_ina_catalogo)
+
+    p_ina_car = sub_ina.add_parser(
+        "cargar", help="bajar la serie histórica de nivel de las estaciones con umbral"
+    )
+    p_ina_car.add_argument(
+        "--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD"
+    )
+    p_ina_car.add_argument(
+        "--hasta", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD"
+    )
+    p_ina_car.add_argument(
+        "--estaciones", type=int, default=None, metavar="N",
+        help="tope de estaciones (las más cerca de una ruta primero)",
+    )
+    p_ina_car.add_argument(
+        "--solo", nargs="+", default=None, metavar="CODIGO",
+        help="cargar sólo estas estaciones (código del catálogo del INA)",
+    )
+    p_ina_car.add_argument(
+        "--nativa", action="store_true",
+        help="guardar TODAS las lecturas en vez de un pico diario por estación; "
+             "cuesta ~2,2x el disco y sólo aporta la forma intradiaria de la onda",
+    )
+    p_ina_car.add_argument(
+        "--permitir-solape", action="store_true",
+        help="dejar que la ventana pise lo que ya medimos en vivo (por defecto se "
+             "rechaza: donde hay observación propia, ésa es la buena)",
+    )
+    p_ina_car.add_argument("--dry-run", action="store_true")
+    p_ina_car.set_defaults(func=cmd_ina_cargar)
 
     p_sin = sub.add_parser("siname", help="portal SINAME (acceso autenticado)")
     sub_sin = p_sin.add_subparsers(dest="sub", required=True)

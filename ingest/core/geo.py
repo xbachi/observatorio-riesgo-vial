@@ -6,6 +6,7 @@ interpolaciones con una aproximacion metrica local (factor cos(lat)).
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import re
@@ -15,6 +16,8 @@ from functools import lru_cache
 from pathlib import Path
 
 import yaml
+
+log = logging.getLogger(__name__)
 
 RADIO_TIERRA_KM = 6371.0088
 
@@ -509,3 +512,131 @@ def partir_linea_por_km(
     if len(actual) >= 2 and acumulado > 0:
         tramos.append((km_desde, km_desde + acumulado, actual))
     return tramos
+
+
+# --------------------------------------------------------------------------
+# Grilla de clima (tablas `celdas_clima` / `tramo_celda_clima`, migracion 040)
+# --------------------------------------------------------------------------
+
+# Paso de la grilla de muestreo del clima, en GRADOS. Es la decision de diseño
+# de `celdas_clima` y la mas cara de cambiar: los centros de celda son la
+# posicion (`lat_r`, `lon_r`) que identifica cada serie de `weather_samples`, y
+# moverlos parte el historico en dos mitades que no se pueden empalmar. La
+# justificacion completa esta en db/migrations/040_grilla_clima.sql. Resumen:
+# 0,35 grados es el paso mas grueso cuya media diagonal (26,6 km en el extremo
+# norte de la red) todavia entra en el `radio_weather_m` de 30 km del motor, y
+# da 2.145 celdas sobre la red = 6.435 llamadas/dia a Open-Meteo con 3 corridas
+# diarias (64 % del tope gratuito).
+#
+# Configurable por entorno solo para poder MEDIR otros pasos en una base de
+# prueba. ⚠️ NO cambiarlo sobre la base real sin migrar: `refrescar_grilla_clima`
+# aborta si la grilla ya tiene otro paso.
+PASO_GRILLA_CLIMA = float(os.getenv("CLIMA_PASO_GRADOS") or 0.35)
+
+# Decimales a los que se redondea `lat/paso` antes del floor, para que un punto
+# justo sobre el borde de la grilla no se vaya a la celda de al lado por error
+# de punto flotante. 9 decimales de grado son ~0,1 mm.
+DECIMALES_CELDA = 9
+
+
+def celda_de_punto(lat: float, lon: float, paso: float = PASO_GRILLA_CLIMA) -> tuple[int, int]:
+    """Indices `(i, j)` de la celda que contiene el punto.
+
+    La grilla esta anclada al origen (0, 0) del sistema de coordenadas, no a
+    los datos: `i = floor(lat/paso)`, `j = floor(lon/paso)`. Por eso la celda de
+    un punto es la misma corrida tras corrida y aunque cambie la red cargada.
+    Rango semiabierto: un punto justo sobre el borde pertenece a la celda de
+    arriba/derecha. Logica pura (no toca la base) para poder testearla.
+
+    El cociente se redondea a `DECIMALES_CELDA` antes del floor porque en punto
+    flotante un borde exacto no cae donde deberia: `-58.45 / 0.35` da
+    `-167.00000000000003` y sin el redondeo ese punto quedaria en la celda -168.
+    La misma correccion esta en `refrescar_grilla_clima()` (migracion 040), asi
+    que Python y la base coinciden celda por celda. El error que se descarta es
+    de micrones sobre el terreno.
+    """
+    if paso <= 0:
+        raise ValueError("paso tiene que ser positivo")
+    return (
+        math.floor(round(lat / paso, DECIMALES_CELDA)),
+        math.floor(round(lon / paso, DECIMALES_CELDA)),
+    )
+
+
+def centro_de_celda(i: int, j: int, paso: float = PASO_GRILLA_CLIMA) -> tuple[float, float]:
+    """Centro `(lat, lon)` de la celda `(i, j)`, redondeado a 4 decimales.
+
+    Es el punto que se le pide a Open-Meteo y el que forma la clave
+    (`lat_r`, `lon_r`) de `weather_samples`, que es `numeric(7,4)`: se redondea
+    aca para que el valor pedido y el valor guardado sean el mismo numero.
+    """
+    if paso <= 0:
+        raise ValueError("paso tiene que ser positivo")
+    return (round((i + 0.5) * paso, 4), round((j + 0.5) * paso, 4))
+
+
+def media_diagonal_celda_km(lat: float, paso: float = PASO_GRILLA_CLIMA) -> float:
+    """Peor distancia posible entre un punto de la celda de `lat` y su centro, en km.
+
+    Es la cota que decide si el paso sirve: tiene que ser MENOR que el
+    `radio_weather_m` del motor (30 km), o habra tramos sin clima por
+    geometria, no por falta de datos.
+
+    El ancho se mide sobre el borde de la celda mas cercano al ecuador, que es
+    donde el grado de longitud es mas largo: ahi esta la esquina mas lejana al
+    centro.
+    """
+    if paso <= 0:
+        raise ValueError("paso tiene que ser positivo")
+    i = math.floor(round(lat / paso, DECIMALES_CELDA))
+    lat_mas_ancha = min(abs(i * paso), abs((i + 1) * paso))
+    km_por_grado = math.pi * RADIO_TIERRA_KM / 180.0
+    alto = paso * km_por_grado / 2.0
+    ancho = paso * km_por_grado * math.cos(math.radians(lat_mas_ancha)) / 2.0
+    return math.hypot(alto, ancho)
+
+
+def refrescar_grilla_clima(cur, paso: float = PASO_GRILLA_CLIMA) -> dict:
+    """Reconstruye `celdas_clima` y `tramo_celda_clima` (ver migracion 040)."""
+    cur.execute("SELECT * FROM refrescar_grilla_clima(%s)", (paso,))
+    fila = cur.fetchone() or {}
+    return {
+        "celdas_nuevas": int(fila.get("celdas_nuevas") or 0),
+        "celdas_vigentes": int(fila.get("celdas_vigentes") or 0),
+        "tramos_mapeados": int(fila.get("tramos_mapeados") or 0),
+    }
+
+
+def celdas_de_red(cur, paso: float = PASO_GRILLA_CLIMA) -> list[dict]:
+    """Celdas vigentes de la grilla, ordenadas de norte a sur.
+
+    Si la grilla esta vacia o quedo desfasada de `red_vial` (tipico despues de
+    `red-vial cargar`) se reconstruye antes de devolverla: el desfase se detecta
+    comparando cuantos tramos con geometria hay contra cuantos estan mapeados.
+    El orden es estable (por `i`, `j`) para que el reparto en lotes tambien lo
+    sea y un lote siempre pida el mismo conjunto de puntos.
+    """
+    cur.execute(
+        """
+        SELECT (SELECT count(*) FROM red_vial WHERE geom IS NOT NULL) AS tramos,
+               (SELECT count(*) FROM tramo_celda_clima)               AS mapeados
+        """
+    )
+    estado = cur.fetchone()
+    if int(estado["mapeados"]) != int(estado["tramos"]):
+        log.info(
+            "grilla de clima desfasada (%s tramos con geometria, %s mapeados): se recalcula",
+            estado["tramos"], estado["mapeados"],
+        )
+        refrescar_grilla_clima(cur, paso)
+
+    cur.execute(
+        """
+        SELECT id, i, j, lat, lon, tramos_cercanos
+          FROM celdas_clima
+         WHERE vigente AND paso = %s
+         ORDER BY i DESC, j
+        """,
+        (paso,),
+    )
+    return [dict(f) for f in cur.fetchall()]

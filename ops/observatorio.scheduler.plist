@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  observatorio.scheduler — supervisión del scheduler de ingesta con launchd.
+
+  POR QUÉ LAUNCHD Y NO CRON
+  =========================
+  `scheduler.py` es un proceso LARGO: arranca, programa jobs y se queda vivo. Lo
+  que hace falta es un supervisor que lo mantenga corriendo, y cron no supervisa
+  procesos: dispara comandos a una hora y se olvida. Con cron habría que
+  inventar un `@reboot` más un chequeo periódico "¿está vivo? si no, arrancalo",
+  o sea reescribir a mano lo que launchd ya hace bien.
+
+  launchd es nativo de macOS: no agrega ninguna dependencia al proyecto.
+    * `KeepAlive` → si el proceso muere por lo que sea, lo relanza.
+    * `RunAtLoad` → arranca al iniciar sesión, sin intervención.
+    * `ThrottleInterval` → espera entre relanzamientos, para que un proceso que
+      revienta al arrancar no entre en loop cerrado quemando CPU.
+
+  Esto NO es opcional. Hoy el scheduler corre en primer plano: si se cierra la
+  terminal, muere y nadie se entera. Y viene `tiepre` (SMN), cuyo archivo se
+  borra al día siguiente y no tiene backfill posible: cada día que el scheduler
+  no corra se pierde para siempre.
+
+  El complemento del lado de los datos es la tabla `heartbeats` (migración 037):
+  launchd garantiza que el proceso EXISTE, el latido garantiza que además está
+  HACIENDO algo. Un proceso vivo y trabado no lo detecta launchd.
+
+  INSTALACIÓN
+  ===========
+    mkdir -p ~/Library/LaunchAgents ~/Library/Logs/observatorio
+    cp ops/observatorio.scheduler.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/observatorio.scheduler.plist
+    launchctl kickstart -p gui/$(id -u)/observatorio.scheduler
+
+  VERIFICACIÓN
+  ============
+    launchctl print gui/$(id -u)/observatorio.scheduler | grep -E 'state|pid'
+    psql -p 5433 -d observatorio -c \
+      "select componente, latido_en, now() - latido_en as atraso, pid from heartbeats"
+    tail -f ~/Library/Logs/observatorio/scheduler.log
+
+  BAJA
+  ====
+    launchctl bootout gui/$(id -u)/observatorio.scheduler
+
+  OJO CON LAS RUTAS: launchd no lee tu shell, así que no hay PATH heredado ni
+  `~` expandido. Todo va absoluto y el `PATH` se declara acá abajo (necesita el
+  homebrew de `uv` y el `libpq` de psql). Si el repo o el usuario cambian de
+  lugar, hay que editar este archivo.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>observatorio.scheduler</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/uv</string>
+        <string>run</string>
+        <string>scheduler.py</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/sebpelella/logisticaapp/ingest</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/opt/libpq/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <!-- Sin esto Python bufferea stdout y el log queda vacío durante horas,
+             que es justo cuando lo necesitás para ver por qué no corre nada. -->
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- 60 s entre relanzamientos. Si el scheduler no puede ni conectar a
+         Postgres, revienta al arrancar; sin esto launchd lo relanzaría en bucle
+         cerrado. Con 60 s el bucle es visible en el log y no cuesta nada. -->
+    <key>ThrottleInterval</key>
+    <integer>60</integer>
+
+    <!-- Se le da tiempo a `scheduler.shutdown(wait=True)` a cerrar la corrida en
+         curso antes de que launchd mande SIGKILL. Una ingesta puede estar a
+         mitad de un PDF grande. -->
+    <key>ExitTimeOut</key>
+    <integer>60</integer>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+
+    <key>StandardOutPath</key>
+    <string>/Users/sebpelella/Library/Logs/observatorio/scheduler.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/sebpelella/Library/Logs/observatorio/scheduler.log</string>
+</dict>
+</plist>

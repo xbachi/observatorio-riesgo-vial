@@ -1,6 +1,15 @@
-"""Fuente clima: series horarias de Open-Meteo sobre los puntos de muestreo.
+"""Fuente clima: series horarias de Open-Meteo sobre la grilla de la red.
 
 Ver FUENTE.md para el contrato de la API, la licencia y el limite de uso.
+
+Que se muestrea (cambio de la migracion 040): la GRILLA `celdas_clima`, no la
+traza de `corredores.yaml`. El muestreo viejo daba 53 puntos, todos dentro de
+los 3 corredores originales, y dejaba al 91,5 % de `red_vial` sin ningun punto
+de clima a menos de 30 km: las señales `clima_lluvia` y `clima_rafaga` del
+motor no podian aportar nunca. La grilla son 2.145 celdas de 0,35 grados
+ancladas al origen, restringidas a las celdas por las que pasa la red; se
+muestrea el centro de cada una. La justificacion del paso esta en
+db/migrations/040_grilla_clima.sql y en `core/geo.PASO_GRILLA_CLIMA`.
 
 Decision de diseño (documentada tambien en FUENTE.md): el clima NO es un
 evento ni una observacion, es una serie temporal. Por eso `extraer` devuelve
@@ -21,12 +30,14 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
 import httpx
 
-from core.geo import cargar_corredores, puntos_de_muestreo
+from core.db import obtener_conexion
+from core.geo import PASO_GRILLA_CLIMA, celdas_de_red
 from core.modelos import Observacion
 from core.runner import DocumentoCrudo, FuenteBase
 
@@ -34,13 +45,60 @@ log = logging.getLogger(__name__)
 
 URL_BASE = "https://api.open-meteo.com/v1/forecast"
 
-TIMEOUT_S = 30.0
+TIMEOUT_S = 90.0
 REINTENTOS = 1
 
-CADA_KM = 50.0
 TZ_ART = "America/Argentina/Buenos_Aires"
-HORAS_PASADAS = 3
-HORAS_FUTURAS = 6
+
+# Frecuencia de la fuente, en minutos. La autoritativa es `sources.frecuencia_minutos`
+# (migracion 040); esta copia existe para que un test pueda verificar que la
+# ventana de descarga la cubre.
+FRECUENCIA_MIN = 480
+
+# Ventana de cada corrida. `HORAS_PASADAS` tiene que cubrir el hueco entre
+# corridas (480 min = 8 h, fila `sources`) o la serie horaria OBSERVADA queda
+# con agujeros y el acumulado de lluvia del motor subestima. 9 = 8 + 1 h de
+# margen.
+#
+# `HORAS_FUTURAS` = 48 existe para la ventana de 24 h del motor, que es la
+# operativamente importante y hasta ahora se evaluaba a ciegas. El minimo
+# ESTRICTO para cubrirla es 32 h: justo antes de la corrida siguiente, "las
+# proximas 24 h" son [T+8, T+32] contadas desde la ultima corrida. 48 deja
+# margen y cubre ademas los primeros dos tercios de la ventana de 72 h.
+#
+# Ninguno de los dos cuesta cuota: Open-Meteo recien cobra doble a partir de dos
+# SEMANAS de datos por punto (ver FUENTE.md). Lo que cuestan es FILAS, y el
+# pronostico es la parte cara (48 h x 3 corridas = cada hora pronosticada por 6
+# corridas distintas). Es un costo acotado y recuperable porque el pronostico se
+# purga a 180 dias; la observacion, que no se borra nunca, no depende de este
+# numero. Ver "Retencion" en FUENTE.md antes de tocarlo.
+HORAS_PASADAS = 9
+HORAS_FUTURAS = 48
+
+# Puntos por llamada. Verificado contra la API: 200 coordenadas dan una URL de
+# 4,6 kB y responden en ~18 s. Cada coordenada cuenta como una llamada para la
+# cuota, asi que lotear NO cambia el consumo diario (2.145 unidades por corrida
+# en cualquier reparto); lotear es lo que evita la URL de 38 kB que armaria un
+# unico pedido con las 2.145 celdas, y lo que permite espaciar el gasto.
+LOTE_PUNTOS = 200
+
+# Tope de unidades por minuto del plan gratuito y margen con el que lo usamos.
+# Open-Meteo lo aplica en serio: el primer intento de esta grilla mandaba los
+# lotes tan rapido como respondia la API (2-6 s cada uno) y al tercero devolvio
+# `429 Minutely API request limit exceeded` -- exactamente en la unidad 600.
+#
+# Por eso el ritmo NO se controla con una pausa fija (la pausa que alcanza
+# cuando la API tarda 18 s sobra por completo cuando tarda 2), sino con un piso
+# de duracion por lote: cada lote de N puntos no puede empezar antes de
+# `N * SEGUNDOS_POR_PUNTO` desde el anterior. Con 200 puntos y el 85 % del tope
+# son 23,5 s por lote y la corrida entera tarda ~4,5 min.
+TOPE_POR_MINUTO = 600
+MARGEN_RITMO = 0.85
+SEGUNDOS_POR_PUNTO = 60.0 / (TOPE_POR_MINUTO * MARGEN_RITMO)
+
+# Espera tras un 429 antes de reintentar. El tope es por minuto, asi que
+# esperar el minuto entero es lo unico que lo despeja.
+ESPERA_429_S = 62.0
 
 # Orden importante: es el mismo que se pide en `hourly` y el que se mapea a
 # las columnas de weather_samples.
@@ -63,21 +121,28 @@ COLUMNAS = {
     "temperature_2m": "temperatura_c",
 }
 
-# La clave es la posicion real (lat_r/lon_r, generadas por redondeo) + la hora
-# medida + la hora de EMISION, no `punto_idx`: ver las migraciones 015 y 025.
+# La clave es la FUENTE + la posicion real (lat_r/lon_r, generadas por
+# redondeo) + la hora medida + la hora de EMISION, no `punto_idx`: ver las
+# migraciones 015, 025 y 042.
+#
+# `fuente` entro en la clave con la migracion 042, cuando `smn-tiepre` (121
+# estaciones de superficie) empezo a escribir en la misma tabla: dos fuentes que
+# midieran el mismo punto se pisaban en silencio, y una es un modelo global y la
+# otra es observacion en tierra. Postgres NO infiere el indice unico con un
+# prefijo de columnas, asi que el ON CONFLICT tiene que nombrarlas todas.
 # `emitido_en` esta en la clave para que la prediccion no se pise con la
 # observacion cuando la hora finalmente ocurre (ver `HORAS_PASADAS` /
 # `HORAS_FUTURAS`). Por eso el UPDATE no toca `lat`/`lon` (moverlas moveria la
-# clave) ni el metadato `corredor`/`punto_idx`, que conserva el del primer
-# corredor que muestreo el punto: cuando dos corredores comparten un punto es
-# la misma medicion.
+# clave) ni los metadatos de posicion (`corredor`/`punto_idx`/`celda_id`): para
+# una posicion dada son siempre los mismos, y en las filas viejas conservan el
+# corredor que muestreo ese punto.
 SQL_UPSERT = """
 INSERT INTO weather_samples (
-    corredor, punto_idx, lat, lon, medido_en, emitido_en,
+    corredor, punto_idx, celda_id, lat, lon, medido_en, emitido_en,
     precipitacion_mm, rafaga_kmh, viento_kmh, visibilidad_m, nieve_cm,
     temperatura_c, fuente, capturado_en
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', now())
-ON CONFLICT (lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', now())
+ON CONFLICT (fuente, lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     precipitacion_mm = EXCLUDED.precipitacion_mm,
     rafaga_kmh = EXCLUDED.rafaga_kmh,
     viento_kmh = EXCLUDED.viento_kmh,
@@ -87,6 +152,11 @@ ON CONFLICT (lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     capturado_en = now()
 RETURNING (xmax = 0) AS insertada
 """
+
+# Posiciones dentro de la tupla que arma `filas()`, en el orden del INSERT de
+# arriba: (corredor, punto_idx, celda_id, lat, lon, medido_en, emitido_en, *valores).
+# Con nombre para que agregar una columna no obligue a cazar indices magicos.
+I_CELDA, I_MEDIDO, I_EMITIDO = 2, 5, 6
 
 
 class ErrorClima(RuntimeError):
@@ -115,6 +185,15 @@ def pedir_pronostico(puntos: list[tuple[float, float]]) -> tuple[str, str]:
         try:
             with httpx.Client(timeout=TIMEOUT_S) as cliente:
                 respuesta = cliente.get(URL_BASE, params=parametros)
+            if respuesta.status_code == 429:
+                # No es un error de la consulta: es el tope por minuto. Se
+                # espera el minuto y se reintenta, no se pierde el lote.
+                ultimo_error = ErrorClima("Open-Meteo respondio 429 (tope por minuto)")
+                log.warning(
+                    "Open-Meteo 429 (intento %d): se espera %.0f s", intento + 1, ESPERA_429_S
+                )
+                time.sleep(ESPERA_429_S)
+                continue
             if 400 <= respuesta.status_code < 500:
                 raise ErrorClima(
                     f"Open-Meteo respondio {respuesta.status_code}: "
@@ -167,41 +246,73 @@ def emision_del_documento(metadatos: dict | None, tiempos: list, offset_s: int) 
 
 
 class FuenteClima(FuenteBase):
-    """Un `DocumentoCrudo` por corredor; sin observaciones, solo `weather_samples`."""
+    """Un `DocumentoCrudo` por LOTE de celdas; sin observaciones, solo `weather_samples`."""
 
     clave = "clima"
-    itera_corredores = True  # pide los puntos de muestreo de la traza de cada corredor
+    # La grilla es nacional y no depende del corredor: iterar corredores
+    # repetiria la misma descarga una vez por corredor.
+    itera_corredores = False
 
     # ---------------------------------------------------------------- descarga
 
-    def _corredores(self, corredor: str | None):
-        corredores = [c for c in cargar_corredores() if c.activo]
-        if corredor:
-            elegidos = [c for c in corredores if c.id == corredor]
-            if not elegidos:
-                raise ValueError(f"corredor desconocido o inactivo: {corredor}")
-            return elegidos
-        return corredores
+    def _celdas(self) -> list[dict]:
+        """Celdas vigentes de `celdas_clima` (la reconstruye si hace falta).
+
+        Abre su propia conexion, como `red_vial/carga.py` o `tomtom/contador.py`:
+        `descargar` corre antes de que el runner abra la transaccion del
+        documento, asi que no hay cursor disponible todavia.
+        """
+        con = obtener_conexion()
+        try:
+            with con.cursor() as cur:
+                celdas = celdas_de_red(cur, PASO_GRILLA_CLIMA)
+            con.commit()
+        finally:
+            con.close()
+        return celdas
 
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
-        for c in self._corredores(corredor):
-            puntos = puntos_de_muestreo(c.traza, cada_km=CADA_KM)
-            if not puntos:
-                log.warning("corredor %s no tiene traza en corredores.yaml", c.id)
-                continue
+        if corredor:
+            log.info("clima: la grilla es nacional, se ignora --corredor %s", corredor)
+
+        celdas = self._celdas()
+        if not celdas:
+            log.warning("celdas_clima esta vacia: no hay red_vial cargada")
+            return
+
+        # Una sola emision para TODA la corrida: los lotes tardan minutos y si
+        # cada uno calculara la suya, una corrida que cruza la hora en punto
+        # partiria la misma serie en dos emisiones distintas.
+        emitido_en = hora_de_emision().isoformat()
+        lotes = [celdas[i:i + LOTE_PUNTOS] for i in range(0, len(celdas), LOTE_PUNTOS)]
+        log.info(
+            "clima -> %d celdas en %d lotes de hasta %d puntos",
+            len(celdas), len(lotes), LOTE_PUNTOS,
+        )
+
+        listo_en = 0.0  # instante (monotonico) a partir del cual se puede pedir
+        for numero, lote in enumerate(lotes, start=1):
+            espera = listo_en - time.monotonic()
+            if espera > 0:
+                time.sleep(espera)
+            listo_en = time.monotonic() + len(lote) * SEGUNDOS_POR_PUNTO
+            puntos = [(float(c["lat"]), float(c["lon"])) for c in lote]
             crudo, url = pedir_pronostico(puntos)
-            log.info("clima %s -> %d puntos en una llamada", c.id, len(puntos))
             yield DocumentoCrudo(
                 url=url,
                 contenido_texto=crudo,
                 content_type="application/json",
                 metadatos={
-                    "corredor": c.id,
+                    "lote": numero,
+                    "lotes": len(lotes),
+                    # `celdas` y `puntos` van en el mismo orden que la respuesta:
+                    # es lo que hace reproducible a `filas()` al reprocesar.
+                    "celdas": [int(c["id"]) for c in lote],
                     "puntos": [[round(lat, 5), round(lon, 5)] for lat, lon in puntos],
                     # Instante de emision de esta corrida: queda en el crudo
                     # para que reprocesar el documento reescriba las MISMAS
                     # filas y no invente una corrida nueva.
-                    "emitido_en": hora_de_emision().isoformat(),
+                    "emitido_en": emitido_en,
                 },
             )
 
@@ -222,15 +333,23 @@ class FuenteClima(FuenteBase):
     # ----------------------------------------------------------- persistencia
 
     def filas(self, doc: DocumentoCrudo) -> list[tuple]:
-        """Aplana el JSON crudo a filas listas para el upsert."""
+        """Aplana el JSON crudo a filas listas para el upsert.
+
+        Soporta las dos generaciones de metadatos: los documentos anteriores a
+        la migracion 040 traen `corredor` + `punto_idx` y ninguna celda, los
+        nuevos traen `celdas`. `raw_documents` no se modifica nunca, asi que
+        reprocesar un documento viejo tiene que seguir funcionando.
+        """
         if not doc.contenido_texto:
             return []
         datos = json.loads(doc.contenido_texto)
         if isinstance(datos, dict):  # Open-Meteo devuelve objeto si hay 1 solo punto
             datos = [datos]
 
-        corredor = (doc.metadatos or {}).get("corredor")
-        puntos = (doc.metadatos or {}).get("puntos") or []
+        meta = doc.metadatos or {}
+        corredor = meta.get("corredor")
+        puntos = meta.get("puntos") or []
+        celdas = meta.get("celdas") or []
 
         filas: list[tuple] = []
         for idx, bloque in enumerate(datos):
@@ -246,6 +365,11 @@ class FuenteClima(FuenteBase):
                 lat, lon = float(bloque.get("latitude")), float(bloque.get("longitude"))
 
             emitido_en = emision_del_documento(doc.metadatos, tiempos, offset_s)
+            # Con grilla no hay corredor ni un `punto_idx` con significado
+            # estable (el indice dentro del lote cambia si cambia el lote): la
+            # posicion la da la celda.
+            celda_id = int(celdas[idx]) if idx < len(celdas) else None
+            punto_idx = None if celda_id is not None else idx
 
             series = {v: (horario.get(v) or []) for v in VARIABLES}
             for i, texto in enumerate(tiempos):
@@ -253,7 +377,10 @@ class FuenteClima(FuenteBase):
                     (series[v][i] if i < len(series[v]) else None) for v in VARIABLES
                 ]
                 filas.append(
-                    (corredor, idx, lat, lon, _momento(texto, offset_s), emitido_en, *valores)
+                    (
+                        corredor, punto_idx, celda_id, lat, lon,
+                        _momento(texto, offset_s), emitido_en, *valores,
+                    )
                 )
         return filas
 
@@ -272,21 +399,26 @@ class FuenteClima(FuenteBase):
             if cur.fetchone()["insertada"]:
                 insertadas += 1
         log.info(
-            "clima %s -> %d filas de muestra (%d nuevas)",
-            (doc.metadatos or {}).get("corredor"), len(filas), insertadas,
+            "clima lote %s -> %d filas de muestra (%d nuevas)",
+            (doc.metadatos or {}).get("lote", (doc.metadatos or {}).get("corredor")),
+            len(filas), insertadas,
         )
         return {"encontrados": len(filas), "nuevos": insertadas}
 
     @staticmethod
     def _imprimir_dry_run(doc: DocumentoCrudo, filas: list[tuple]) -> None:
         meta = doc.metadatos or {}
-        corredor = meta.get("corredor")
+        origen = (
+            f"lote={meta.get('lote')}/{meta.get('lotes')}"
+            if meta.get("lote")
+            else f"corredor={meta.get('corredor')}"
+        )
         puntos = len(meta.get("puntos") or [])
-        momentos = sorted({f[4] for f in filas})
-        emisiones = sorted({f[5] for f in filas})
-        pronosticadas = sum(1 for f in filas if f[4] >= f[5])
+        momentos = sorted({f[I_MEDIDO] for f in filas})
+        emisiones = sorted({f[I_EMITIDO] for f in filas})
+        pronosticadas = sum(1 for f in filas if f[I_MEDIDO] >= f[I_EMITIDO])
         print(
-            f"\n[dry-run] weather_samples corredor={corredor} puntos={puntos} "
+            f"\n[dry-run] weather_samples {origen} puntos={puntos} "
             f"horas={len(momentos)} filas={len(filas)} "
             f"(pronostico={pronosticadas} observacion={len(filas) - pronosticadas})"
         )
@@ -294,12 +426,13 @@ class FuenteClima(FuenteBase):
             print(f"  rango medido_en: {momentos[0].isoformat()} .. {momentos[-1].isoformat()}")
         if emisiones:
             print(f"  emitido_en: {emisiones[0].isoformat()}")
-        cabecera = ("punto", "lat", "lon", "medido_en", "pronostico", *COLUMNAS.values())
+        cabecera = ("celda", "lat", "lon", "medido_en", "pronostico", *COLUMNAS.values())
         print("  " + " ".join(str(c)[:16].ljust(16) for c in cabecera))
         for fila in filas[:5]:
-            celdas = [
-                fila[1], fila[2], fila[3], fila[4].isoformat(), fila[4] >= fila[5], *fila[6:]
+            columnas = [
+                fila[I_CELDA], fila[3], fila[4], fila[I_MEDIDO].isoformat(),
+                fila[I_MEDIDO] >= fila[I_EMITIDO], *fila[I_EMITIDO + 1:],
             ]
-            print("  " + " ".join(str(c)[:16].ljust(16) for c in celdas))
+            print("  " + " ".join(str(c)[:16].ljust(16) for c in columnas))
         if len(filas) > 5:
             print(f"  ... {len(filas) - 5} filas mas (no se escriben en dry-run)")

@@ -1,0 +1,447 @@
+# Mapeo de las 168 zonas meteorologicas del SMN a las regiones de umbrales.
+#
+# ===========================================================================
+# QUE ES ESTO Y POR QUE ES UN YAML EDITABLE Y NO CODIGO
+# ===========================================================================
+# `umbrales_smn.yaml` dice cuanta lluvia es amarillo EN CADA REGION. Este
+# archivo dice en que region cae cada zona del SMN. Juntos convierten un
+# tramo de `red_vial` en un umbral concreto:
+#
+#     tramo --(tramo_zona_smn, migracion 041)--> zona --(este archivo)--> region
+#            --(umbrales_smn.yaml)--> "40 mm en 12 h es amarillo aca"
+#
+# Es un YAML y no una tabla derivada porque NO se puede derivar: el SMN publica
+# las regiones de umbrales como mapas dibujados dentro de un PDF (imagenes, no
+# geometria), y publica las zonas como poligonos sin ningun campo que diga a
+# que region pertenecen. El cruce lo tiene que hacer una persona. Que sea
+# editable es la unica forma honesta de tenerlo.
+#
+# ===========================================================================
+# ⚠️ QUE TAN FIRME ES CADA ASIGNACION
+# ===========================================================================
+# Tres calidades de evidencia distintas, y conviene no confundirlas:
+#
+#  1. FUERTE - el propio SMN lo dice en el texto de sus alertas. Las zonas a
+#     las que les manda "La zona cordillerana sera afectada por..." son
+#     cordillera por declaracion suya, no por nuestra lectura de un mapa:
+#     ANTOFAGASTA DE LA SIERRA, CHILECITO, HUMAHUACA, JACHAL, LA QUIACA,
+#     SAN ANTONIO DE LOS COBRES, SUSQUES y las CORDILLERA *.
+#     Lo mismo con las nevadas: a MALARGUE, SAN CARLOS, SAN RAFAEL y USPALLATA
+#     les manda el texto de 30-60 cm, que es el andino, no el de llanura.
+#  2. FUERTE - el nombre de la zona lo dice ("CORDILLERA MENDOZA SUR").
+#  3. MEDIA - reconstruccion geografica: provincia + latitud + climatologia.
+#     Es la mayoria de las zonas de llanura, donde el umbral vecino difiere
+#     poco (40/80/200 contra 50/90/225) y equivocarse cuesta barato.
+#
+# Las asignaciones que si son dudosas y en las que un error cuesta caro estan
+# listadas al final, en `dudosas`, con el motivo. No estan escondidas en el
+# medio de una lista de 30 nombres.
+#
+# ===========================================================================
+# DOS EJES, NO UNO
+# ===========================================================================
+# `region`  -> las 8 regiones de LLUVIA del SMN. Es el eje principal.
+# `altitud` -> cordillera | sierra | llanura. Es el segundo eje: el SMN aplica
+#              tablas de NIEVE y de VIENTO distintas segun altitud DENTRO de
+#              una misma region de lluvia. Sin este eje, "CORDILLERA MENDOZA
+#              SUR" y "MENDOZA" -- misma provincia, mismo mapa de lluvia --
+#              compartirian el umbral de nieve, que es absurdo: uno acumula
+#              metros de nieve todos los inviernos y el otro no ve una en diez
+#              años.
+#
+# Zonas sin entrada en `altitud` = `llanura` (el default).
+
+version: 1
+relevado_en: "2026-08-16"
+capa: "Hosted/Alertas_SMN/FeatureServer/0 (168 zonas, id estable)"
+
+# ---------------------------------------------------------------------------
+# EJE 1: region de umbrales de lluvia
+# ---------------------------------------------------------------------------
+regiones:
+
+  # NOA de llanura + Chaco + Formosa + Santiago del Estero. Monzon de verano:
+  # llueve mucho y concentrado.
+  nea:
+    - AÑATUYA
+    - FORMOSA
+    - INGENIERO JUAREZ
+    - IRUYA
+    - JUAN JOSE CASTELLI
+    - LAS LOMITAS
+    - METAN
+    - MONTE QUEMADO
+    - QUIMILI
+    - RESISTENCIA
+    - RIO HONDO
+    - RIVADAVIA
+    - ROQUE SAENZ PEÑA
+    - SALTA
+    - SAN MIGUEL DE TUCUMAN
+    - SAN SALVADOR DE JUJUY
+    - SANTIAGO DEL ESTERO
+    - TACO POZO
+    - TARTAGAL
+
+  # Misiones, Corrientes, Entre Rios y el Parana santafesino. Es la region con
+  # los umbrales mas altos del pais (50/90/225) porque es la que mas llueve.
+  litoral_misiones:
+    - BERNARDO DE IRIGOYEN
+    - CERES
+    - CONCORDIA
+    - CORRIENTES
+    - GOYA
+    - GUALEGUAYCHU
+    - IGUAZU
+    - ITUZAINGO
+    - MERCEDES
+    - MONTE CASEROS
+    - OBERA
+    - PARANA
+    - PASO DE LOS LIBRES
+    - POSADAS
+    - RECONQUISTA
+    - SANTA FE
+    - SUNCHALES
+    - VICTORIA
+
+  # Buenos Aires norte y centro (hasta ~36S), sur de Santa Fe y Cordoba.
+  centro_buenos_aires:
+    - ALTA GRACIA
+    - CABA
+    - CAÑUELAS
+    - CONURBANO NORTE
+    - CONURBANO OESTE
+    - CONURBANO SUDOESTE
+    - CONURBANO SUR
+    - CORDOBA
+    - CRUZ DEL EJE
+    - GRAL VILLEGAS
+    - JESUS MARIA
+    - JUNIN
+    - LA CUMBRECITA
+    - LA PLATA
+    - LABOULAYE
+    - LAS FLORES
+    - LUJAN
+    - MARCOS JUAREZ
+    - MINA CLAVERO
+    - NUEVE DE JULIO
+    - PEHUAJO
+    - PUNTA INDIO
+    - RIO CUARTO
+    - RIO PRIMERO
+    - ROSARIO
+    - SAN FRANCISCO
+    - SAN NICOLAS DE LOS ARROYOS
+    - VENADO TUERTO
+    - VILLA CARLOS PAZ
+    - VILLA DOLORES
+    - VILLA MARIA DEL RIO SECO
+    - ZARATE
+
+  # Buenos Aires al sur de ~36S y toda La Pampa.
+  pampeana_sur:
+    - 25 DE MAYO
+    - AZUL
+    - BAHIA BLANCA
+    - BERNASCONI
+    - DOLORES
+    - GRAL PICO
+    - LIHUEL CALEL
+    - MAIPU
+    - MAR DEL PLATA
+    - NECOCHEA
+    - OLAVARRIA
+    - PIGÜE
+    - SANTA ROSA
+    - SANTA TERESITA
+    - SIERRA VENTANA
+    - TANDIL
+    - TRENQUE LAUQUEN
+    - TRES ARROYOS
+    - VICTORICA
+    - VILLA GESELL
+
+  # Mendoza, San Juan, San Luis, La Rioja y el oeste de Catamarca, de llanura
+  # y precordillera. Region seca: umbral bajo (30/60/125).
+  cuyo:
+    - BUENA ESPERANZA
+    - CALINGASTA
+    - CAUCETE
+    - CHAMICAL
+    - CHEPES
+    - CHILECITO
+    - ISCHIGUALASTO
+    - JACHAL
+    - LA RIOJA
+    - MALARGUE
+    - MENDOZA
+    - MERLO
+    - QUINES
+    - SAN CARLOS
+    - SAN FERNANDO DEL VALLE DE CATAMARCA
+    - SAN JUAN
+    - SAN LUIS
+    - SAN MARTIN
+    - SAN RAFAEL
+    - SANTA ROSA DE CONLARA
+    - SANTA MARIA
+    - SIERRAS SAN LUIS
+    - TINOGASTA
+    - USPALLATA
+    - VILLA REYNOLDS
+
+  # Franja andina y puna al norte de Neuquen. En Patagonia la cordillera NO va
+  # aca: manda la region patagonica (ver la nota de `nieve_perfil_por_zona` en
+  # umbrales_smn.yaml).
+  cordillera:
+    - ANTOFAGASTA DE LA SIERRA
+    - CACHI
+    - CORDILLERA CATAMARCA
+    - CORDILLERA JUJUY
+    - CORDILLERA LA RIOJA
+    - CORDILLERA MENDOZA CENTRO
+    - CORDILLERA MENDOZA NORTE
+    - CORDILLERA MENDOZA SUR
+    - CORDILLERA SALTA
+    - CORDILLERA SAN JUAN NORTE
+    - CORDILLERA SAN JUAN SUR
+    - CUMBRES CALCHAQUIES
+    - HUMAHUACA
+    - LA QUIACA
+    - SAN ANTONIO DE LOS COBRES
+    - SUSQUES
+
+  # Neuquen, Rio Negro y Chubut, cordillera incluida.
+  # UMBRAL CALIBRADO CONTRA IMPACTO (Anaya y otros, 2020).
+  patagonia_norte:
+    - ALTO RIO SENGUER
+    - CARMEN DE PATAGONES
+    - CHOELE CHOEL
+    - CHOS MALAL
+    - CIPOLETTI
+    - CORDILLERA CHUBUT CENTRO
+    - CORDILLERA CHUBUT NORTE
+    - CORDILLERA CHUBUT SUR
+    - CORDILLERA NEUQUEN CENTRO
+    - CORDILLERA NEUQUEN NORTE
+    - CORDILLERA NEUQUEN SUR
+    - CORDILLERA RIO NEGRO
+    - COMODORO RIVADAVIA
+    - ESQUEL
+    - MAQUINCHAO
+    - NEUQUEN
+    - PASO DE INDIOS
+    - PUERTO MADRYN
+    - RAWSON
+    - SAN ANTONIO OESTE
+    - SARMIENTO
+    - TRELEW
+    - VALCHETA
+    - VIEDMA
+    - ZAPALA
+
+  # Santa Cruz, Tierra del Fuego e islas del Atlantico Sur.
+  # UMBRAL CALIBRADO CONTRA IMPACTO (Anaya y otros, 2020). Los mas bajos del pais.
+  patagonia_sur:
+    - COMANDANTE LUIS PIEDRABUENA
+    - CORDILLERA SANTA CRUZ NORTE
+    - CORDILLERA SANTA CRUZ SUR
+    - GOBERNADOR GREGORES
+    - ISLAS MALVINAS
+    - PICO TRUNCADO
+    - PUERTO DESEADO
+    - PUERTO SAN JULIAN
+    - PUERTO SANTA CRUZ
+    - RIO GALLEGOS
+    - RIO GRANDE
+    - TOLHUIN
+    - USHUAIA
+
+# ---------------------------------------------------------------------------
+# EJE 2: altitud. Lo que no esta listado aca es `llanura`.
+# ---------------------------------------------------------------------------
+altitud:
+  # Zonas a las que el SMN aplica tablas de alta montaña. Las de evidencia
+  # FUERTE llevan el motivo al lado.
+  cordillera:
+    - ANTOFAGASTA DE LA SIERRA        # el SMN le manda "La zona cordillerana..."
+    - CACHI                           # Valles Calchaquies, 2.300-4.000 m
+    - CHILECITO                       # el SMN le manda "La zona cordillerana..."
+    - CORDILLERA CATAMARCA
+    - CORDILLERA CHUBUT CENTRO
+    - CORDILLERA CHUBUT NORTE
+    - CORDILLERA CHUBUT SUR
+    - CORDILLERA JUJUY
+    - CORDILLERA LA RIOJA
+    - CORDILLERA MENDOZA CENTRO
+    - CORDILLERA MENDOZA NORTE
+    - CORDILLERA MENDOZA SUR
+    - CORDILLERA NEUQUEN CENTRO
+    - CORDILLERA NEUQUEN NORTE
+    - CORDILLERA NEUQUEN SUR
+    - CORDILLERA RIO NEGRO
+    - CORDILLERA SALTA
+    - CORDILLERA SAN JUAN NORTE
+    - CORDILLERA SAN JUAN SUR
+    - CORDILLERA SANTA CRUZ NORTE
+    - CORDILLERA SANTA CRUZ SUR
+    - CUMBRES CALCHAQUIES             # 4.000+ m, Aconquija
+    - HUMAHUACA                       # el SMN le manda "La zona cordillerana..."
+    - JACHAL                          # el SMN le manda "La zona cordillerana..."
+    - LA QUIACA                       # el SMN le manda "La zona cordillerana..."
+    - MALARGUE                        # el SMN le manda el texto de nevadas de 30-60 cm
+    - SAN ANTONIO DE LOS COBRES       # el SMN le manda "La zona cordillerana..."
+    - SAN CARLOS                      # el SMN le manda el texto de nevadas de 30-60 cm
+    - SAN RAFAEL                      # el SMN le manda el texto de nevadas de 30-60 cm
+    - SUSQUES                         # el SMN le manda "La zona cordillerana..."
+    - TINOGASTA                       # oeste de Catamarca, contra la cordillera
+    - USPALLATA                       # el SMN le manda el texto de nevadas de 30-60 cm
+
+  # Sierras y zonas altas fuera de la cordillera: Cordoba, San Luis, Aconquija,
+  # Tandilia, Ventania (las que el PDF nombra en la nota de nevadas, pag. 9).
+  sierras:
+    - CALINGASTA                      # precordillera de San Juan
+    - ISCHIGUALASTO                   # precordillera / Valle Fertil
+    - LA CUMBRECITA                   # Sierras Grandes de Cordoba
+    - MERLO                           # Sierra de Comechingones
+    - MINA CLAVERO                    # Traslasierra
+    - SANTA MARIA                     # Valles Calchaquies de Catamarca
+    - SIERRA VENTANA                  # Ventania
+    - SIERRAS SAN LUIS
+    - TANDIL                          # Tandilia
+
+# ---------------------------------------------------------------------------
+# Zonas donde el SMN emite alerta de viento Zonda
+# ---------------------------------------------------------------------------
+# "Los eventos zonda se indicaran en las areas de cordillera, precordillera,
+# puna y eventualmente en los llanos, desde los 38S (norte de Neuquen) hasta el
+# limite con Bolivia. Las provincias comprendidas son las de la region de Cuyo
+# y del Noroeste Argentino (NOA)." (PreguntasFrecuentes.pdf, pregunta 14)
+#
+# Las seis primeras son evidencia FUERTE: recibieron un alerta de Zonda real en
+# la capa. El resto sale del criterio del PDF (Cuyo + NOA, al norte de 38S).
+zonda:
+  - CACHI                             # alerta real
+  - CHILECITO                         # alerta real
+  - CUMBRES CALCHAQUIES               # alerta real
+  - JACHAL                            # alerta real
+  - SANTA MARIA                       # alerta real
+  - TINOGASTA                         # alerta real
+  - ANTOFAGASTA DE LA SIERRA
+  - CALINGASTA
+  - CAUCETE
+  - CHAMICAL
+  - CHEPES
+  - CORDILLERA CATAMARCA
+  - CORDILLERA JUJUY
+  - CORDILLERA LA RIOJA
+  - CORDILLERA MENDOZA CENTRO
+  - CORDILLERA MENDOZA NORTE
+  - CORDILLERA MENDOZA SUR
+  - CORDILLERA SALTA
+  - CORDILLERA SAN JUAN NORTE
+  - CORDILLERA SAN JUAN SUR
+  - HUMAHUACA
+  - ISCHIGUALASTO
+  - LA QUIACA
+  - LA RIOJA
+  - MALARGUE
+  - MENDOZA
+  - SAN ANTONIO DE LOS COBRES
+  - SAN CARLOS
+  - SAN FERNANDO DEL VALLE DE CATAMARCA
+  - SAN JUAN
+  - SAN MARTIN
+  - SAN RAFAEL
+  - SUSQUES
+  - USPALLATA
+
+# ---------------------------------------------------------------------------
+# Asignaciones dudosas, listadas a proposito
+# ---------------------------------------------------------------------------
+# Los mapas de region del SMN son imagenes dentro del PDF: no se pueden leer
+# programaticamente y los bordes hay que reconstruirlos. Donde la
+# reconstruccion es discutible Y el error cambia el umbral de verdad, va aca.
+# No se resuelve inventando: se anota para que se pueda cerrar mirando el mapa.
+dudosas:
+  - zona: CARMEN DE PATAGONES
+    asignada: patagonia_norte
+    alternativa: pampeana_sur
+    motivo: >-
+      Es partido de Buenos Aires pero esta al sur del rio Negro. Se asigno por
+      geografia, no por jurisdiccion. Cambia el umbral de amarillo de 40 mm a
+      15 mm en 12 h: es la diferencia mas grande de toda la tabla.
+  - zona: CERES
+    asignada: litoral_misiones
+    alternativa: nea
+    motivo: >-
+      Noroeste de Santa Fe. Es provincia del Litoral pero climatologicamente
+      esta mas cerca del Chaco seco. Mueve el amarillo de 50 a 40 mm.
+  - zona: SUNCHALES
+    asignada: litoral_misiones
+    alternativa: centro_buenos_aires
+    motivo: "Santa Fe central, justo sobre el borde entre las dos regiones. Mueve el amarillo de 50 a 40 mm."
+  - zona: RESISTENCIA
+    asignada: nea
+    alternativa: litoral_misiones
+    motivo: "Chaco, pero sobre el Parana y frente a Corrientes. Mueve el amarillo de 40 a 50 mm."
+  - zona: DOLORES
+    asignada: pampeana_sur
+    alternativa: centro_buenos_aires
+    motivo: "Centroide en -36,07: cae por un pelo del lado sur del corte de 36S. Mueve el naranja de 80 a 70 mm."
+  - zona: TINOGASTA
+    asignada: "cuyo / altitud cordillera"
+    alternativa: "cordillera"
+    motivo: >-
+      Oeste de Catamarca. La zona incluye tanto el bolson de Fiambala como la
+      cordillera de San Buenaventura. El unico alerta que recibio en la muestra
+      fue de Zonda, que no distingue altitud: no sirve para cerrarlo.
+  - zona: SAN RAFAEL
+    asignada: "cuyo / altitud cordillera"
+    alternativa: "cuyo / altitud llanura"
+    motivo: >-
+      La zona es enorme (4,3 grados cuadrados) y va del oasis de San Rafael a
+      los 700 m hasta el filo andino. Se la puso en cordillera porque el SMN le
+      manda el texto de nevadas de 30-60 cm, que es el andino; para la lluvia
+      eso no cambia nada (sigue en `cuyo`).
+  - zona: ESQUEL
+    asignada: "patagonia_norte / altitud llanura"
+    alternativa: "altitud cordillera"
+    motivo: >-
+      Esta contra la cordillera, pero el SMN ya tiene zonas CORDILLERA CHUBUT
+      NORTE/CENTRO aparte, asi que ESQUEL es lo extra-andino. Para nieve no
+      cambia nada (en Patagonia manda la region), si para viento.
+
+# ---------------------------------------------------------------------------
+# LIMITE CONOCIDO DEL MODELO: una zona, una altitud
+# ---------------------------------------------------------------------------
+# Este archivo le asigna UNA altitud a cada zona. El SMN no: cuando una zona
+# contiene cordillera y llanura, clasifica cada sub-area por separado y se
+# queda con el nivel mas alto. Ejemplo real, medido:
+#
+#   "MALARGUE - Alerta Nevadas NARANJA: En la zona cordillerana, se esperan
+#    valores de nieve acumulada entre 30 y 60 centimetros [...]. Mientras que
+#    en el resto del area de alerta, se esperan valores de nieve acumulada
+#    entre 5 y 10 centimetros."
+#
+# Los 60 cm cordilleranos son AMARILLO (el naranja andino esta en 100 cm). El
+# naranja lo dispara la parte BAJA de la zona, donde 10 cm de nieve ya son
+# naranja. Con `altitud: cordillera` vemos solo la mitad de arriba y devolvemos
+# amarillo.
+#
+# Pasa en MALARGUE, SAN CARLOS y SAN RAFAEL, que son las tres zonas grandes del
+# sur mendocino, y es la unica discordancia que queda contra los niveles reales
+# del SMN (3 de 136 alertas; ver `ingest/tests/test_umbrales_smn.py`). No se
+# tapa subiendo un umbral: se arregla el dia que el modelo acepte mas de una
+# altitud por zona, o partiendo el tramo por cota. Queda anotado.
+
+# ---------------------------------------------------------------------------
+# Cobertura
+# ---------------------------------------------------------------------------
+# Las 168 zonas de la capa tienen que estar asignadas a exactamente una region.
+# `ingest/tests/test_zonas_smn.py` lo verifica contra la lista real de nombres:
+# si el SMN agrega, saca o renombra una zona, el test falla y hay que venir a
+# tocar este archivo. No hay region por defecto a proposito: una zona sin
+# region es un tramo sin umbral, y eso tiene que doler, no pasar desapercibido.

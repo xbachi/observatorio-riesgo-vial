@@ -1,0 +1,382 @@
+# Umbrales meteorologicos OFICIALES del Servicio Meteorologico Nacional.
+#
+# ===========================================================================
+# DE DONDE SALEN (y por que importa que salgan de ahi)
+# ===========================================================================
+# Transcritos literalmente de:
+#   * "SAT | Modulo UMBRALES PARA LOS ALERTAS", 2da edicion, julio 2024.
+#     https://ws2.smn.gob.ar/sites/default/files/Umbrales.pdf   (10 pag.)
+#   * "SAT | Modulo PREGUNTAS FRECUENTES Y DEFINICIONES", 2da ed., julio 2024.
+#     https://ws2.smn.gob.ar/sites/default/files/PreguntasFrecuentes.pdf
+#   (el host www.smn.gob.ar devuelve 403 a clientes no-navegador; el mirror
+#    `ws2` sirve los mismos PDFs.)
+#
+# Trabajos de origen que citan los propios PDFs:
+#   * Anaya, D., D'Amen, D., Chasco, J., Saucedo, M., 2020: "Generacion de
+#     umbrales meteorologicos para la emision de alertas en el SMN:
+#     lineamientos para avanzar en el pronostico por impacto". NT SMN 2020-69.
+#   * Saucedo, M. y otros, 2021: "Definicion de umbrales meteorologicos para el
+#     nuevo sistema de alertas del SMN". NT SMN 2021-109.
+#   * Norte, F., 1988: "Caracteristicas del Viento Zonda en la region de Cuyo".
+#     Tesis doctoral, UBA. (base del criterio IANIGLA de Zonda)
+#
+# Antes de esto los umbrales del motor estaban puestos a ojo (15 mm de lluvia,
+# 60 km/h de rafaga, iguales para todo el pais) y `reglas_probabilidad.yaml` lo
+# admitia. Codificar los del SMN convierte alertas inventadas en alertas
+# compatibles con el criterio oficial argentino.
+#
+# ===========================================================================
+# ⚠️ HONESTIDAD SOBRE QUE SIGNIFICA CADA UMBRAL (leer antes de usarlos)
+# ===========================================================================
+# Los umbrales de lluvia del SMN NO tienen todos el mismo estatus epistemico.
+# Umbrales.pdf, pag. 5, textual:
+#
+#   "Los umbrales considerados para la Patagonia se obtuvieron de un estudio
+#    que comparaba eventos pasados con datos de impacto (Anaya y otros, 2020).
+#    [...] Para el resto del pais se consideran umbrales basados en la
+#    climatologia."
+#
+# O sea:
+#   * `patagonia_norte` y `patagonia_sur`  -> CALIBRADOS CONTRA IMPACTO REAL.
+#   * las otras seis regiones              -> PERCENTIL CLIMATOLOGICO. Dicen
+#     "esto es raro aca", no "esto rompe cosas aca".
+#
+# Consecuencia practica y no menor: un "naranja" en el NEA y un "naranja" en
+# Chubut NO son la misma afirmacion. El primero dice que llovio mas que casi
+# nunca; el segundo dice que hubo consecuencias. No se pueden promediar ni
+# comparar como si fueran la misma escala. El campo `base` de cada region lo
+# deja explicito, fila por fila, para que nadie lo lea de costado.
+#
+# ===========================================================================
+# COMO SE USAN
+# ===========================================================================
+# La funcion pura esta en `ingest/sources/smn/umbrales.py`:
+#     clasificar(fenomeno, magnitud, region, altitud=..., variable=..., horas=)
+#         -> "verde" | "amarillo" | "naranja" | "rojo" | "violeta"
+# El mapeo zona del SMN -> region + altitud esta en `zonas_smn.yaml`, y el
+# mapeo tramo -> zona lo materializa `db/migrations/041_zonas_smn.sql`.
+#
+# Convencion de comparacion: el umbral es el VALOR MINIMO que hay que
+# pronosticar para emitir ese nivel (Umbrales.pdf, pag. 3), asi que la
+# comparacion es `magnitud >= umbral` para todos los fenomenos, incluidos los
+# que el PDF escribe como "> 5 cm". La unica excepcion es el Zonda amarillo,
+# que el PDF define como "< 65 km/h" y por eso vale 0.
+
+version_fuente: "Umbrales SAT-SMN, 2da edicion, julio 2024"
+relevado_en: "2026-08-16"
+
+niveles: [verde, amarillo, naranja, rojo]
+# El violeta NO es un nivel de alerta: es la ADVERTENCIA, que no tiene escala
+# de colores (PreguntasFrecuentes.pdf, pregunta 7). Va aparte, en `advertencias`.
+
+
+# ===========================================================================
+# LLUVIAS Y TORMENTAS  (Umbrales.pdf, pag. 4-5)
+# ===========================================================================
+# Amarillo y naranja se definen sobre el acumulado de 12 h; rojo sobre 24 h.
+# En la Patagonia el SMN publica AMBAS ventanas para los tres niveles, porque
+# ahi los umbrales salieron del estudio de impacto y no de la climatologia.
+#
+# Nota del PDF que el motor no puede aplicar todavia: "para los niveles
+# amarillo y naranja [...] tambien se tendran en consideracion eventos de
+# lluvias intensas que ocurran en periodos mas cortos". Es decir, la intensidad
+# horaria puede disparar el alerta aunque no se llegue al acumulado de 12 h.
+# No esta codificado: el SMN no publica ese umbral horario.
+lluvia:
+  nea:
+    base: climatologia
+    nota: "Formosa, Chaco, Santiago del Estero y el NOA de llanura."
+    12h: {amarillo: 40, naranja: 80, rojo: null}
+    24h: {amarillo: null, naranja: null, rojo: 200}
+  litoral_misiones:
+    base: climatologia
+    nota: "Misiones, Corrientes, Entre Rios y Santa Fe sobre el Parana. Es la region mas lluviosa del pais y la de umbrales mas altos."
+    12h: {amarillo: 50, naranja: 90, rojo: null}
+    24h: {amarillo: null, naranja: null, rojo: 225}
+  centro_buenos_aires:
+    base: climatologia
+    nota: "Buenos Aires norte y centro, sur de Santa Fe, Cordoba."
+    12h: {amarillo: 40, naranja: 80, rojo: null}
+    24h: {amarillo: null, naranja: null, rojo: 200}
+  pampeana_sur:
+    base: climatologia
+    nota: "Buenos Aires al sur de ~36S y La Pampa."
+    12h: {amarillo: 40, naranja: 70, rojo: null}
+    24h: {amarillo: null, naranja: null, rojo: 175}
+  cuyo:
+    base: climatologia
+    nota: "Mendoza, San Juan, San Luis, La Rioja y Catamarca de llanura y precordillera."
+    12h: {amarillo: 30, naranja: 60, rojo: null}
+    24h: {amarillo: null, naranja: null, rojo: 125}
+  cordillera:
+    base: climatologia
+    nota: "Franja andina y puna al norte de Neuquen."
+    12h: {amarillo: 30, naranja: 50, rojo: null}
+    24h: {amarillo: null, naranja: null, rojo: 100}
+  patagonia_norte:
+    base: impacto            # Anaya y otros, 2020
+    nota: "Neuquen, Rio Negro y Chubut. Umbral calibrado contra impacto real, no contra climatologia."
+    12h: {amarillo: 15, naranja: 30, rojo: 60}
+    24h: {amarillo: 30, naranja: 60, rojo: 90}
+  patagonia_sur:
+    base: impacto            # Anaya y otros, 2020
+    nota: "Santa Cruz, Tierra del Fuego e islas del Atlantico Sur. Los umbrales mas bajos del pais."
+    12h: {amarillo: 10, naranja: 40, rojo: 60}
+    24h: {amarillo: 15, naranja: 50, rojo: 80}
+
+
+# ===========================================================================
+# VIENTO  (Umbrales.pdf, pag. 6-7)
+# ===========================================================================
+# El PDF trae 7 tablas de viento pero solo 4 valores distintos: la de
+# cordillera aparece dos veces (Andes y cordillera del NOA) y la de llanura
+# tambien dos veces (NEA-Litoral y centro-Buenos Aires). Por eso aca se
+# codifican PERFILES, no regiones: el mapeo region+altitud -> perfil esta en
+# `viento_perfil_por_zona`, mas abajo.
+#
+# El alerta se emite por viento sostenido O por rafaga, lo que primero cruce su
+# umbral ("un alerta por viento se emite ante un pronostico de vientos
+# sostenidos o de rafagas superiores al umbral correspondiente para la region",
+# pag. 7). El clasificador toma el MAXIMO de los dos niveles.
+#
+# Condicion adicional que el motor no puede evaluar: el SMN pide "la
+# persistencia de al menos dos horas consecutivas" de viento intenso
+# (PreguntasFrecuentes.pdf, pregunta 14). Una rafaga aislada no es alerta.
+viento:
+  cordillera:
+    nota: "Andes y cordillera del NOA. Umbrales muy altos: en altura el viento fuerte es lo normal."
+    sostenido_kmh: {amarillo: 65, naranja: 110, rojo: 150}
+    rafaga_kmh:    {amarillo: 110, naranja: 150, rojo: 185}
+  llanura:
+    nota: "NEA-Litoral y centro-Buenos Aires (el PDF publica la misma tabla dos veces)."
+    sostenido_kmh: {amarillo: 55, naranja: 75, rojo: 90}
+    rafaga_kmh:    {amarillo: 65, naranja: 90, rojo: 110}
+  patagonia:
+    nota: "Patagonia extra-andina. Mas alto que la llanura: ahi el viento fuerte es rutina."
+    sostenido_kmh: {amarillo: 65, naranja: 90, rojo: 110}
+    rafaga_kmh:    {amarillo: 80, naranja: 110, rojo: 140}
+
+# Que perfil de viento usa cada zona. Prioridad de arriba hacia abajo.
+viento_perfil_por_zona:
+  - {si_altitud: cordillera, perfil: cordillera}
+  - {si_region: patagonia_norte, perfil: patagonia}
+  - {si_region: patagonia_sur, perfil: patagonia}
+  - {perfil: llanura}          # default
+
+# --- Viento Zonda -----------------------------------------------------------
+# Criterio del IANIGLA (categorias Z1..Z4) adoptado por el SAT, definido SOLO
+# por rafaga (Umbrales.pdf, pag. 7):
+#     Z1 -> amarillo (rafagas de hasta 65 km/h)
+#     Z2 -> naranja  (rafagas entre 65 y 90 km/h)
+#     Z3 y Z4 -> rojo (rafagas superiores a 90 km/h)
+# No hay umbral de viento sostenido: la tabla del PDF deja esa columna con la
+# palabra "Zonda" y pone el numero en la columna de rafagas.
+#
+# Donde aplica: "areas de cordillera, precordillera, puna y eventualmente en
+# los llanos, desde los 38S (norte de Neuquen) hasta el limite con Bolivia.
+# Las provincias comprendidas son las de Cuyo y del NOA"
+# (PreguntasFrecuentes.pdf, pregunta 14). Las zonas marcadas en
+# `zonas_smn.yaml` con `zonda: true` son exactamente esas.
+zonda:
+  nota: "Criterio IANIGLA (Norte, 1988). Solo por rafaga. Amarillo = 0 porque el PDF lo define como '< 65 km/h'."
+  rafaga_kmh: {amarillo: 0, naranja: 65, rojo: 90}
+
+
+# ===========================================================================
+# NEVADAS  (Umbrales.pdf, pag. 8-9)
+# ===========================================================================
+# DOBLE UMBRAL donde el SMN lo publica: la altura de nieve acumulada en el
+# suelo (cm) O el equivalente en agua (mm) si se derritiera toda esa nieve.
+# Cualquiera de los dos que se cruce dispara el nivel; el clasificador toma el
+# maximo de los dos niveles.
+#
+# ⚠️ La ventana del equivalente en agua NO es la misma en todas las regiones y
+# es un error facil de cometer: en cordillera son 12 h, en Patagonia son 24 h.
+# Esta escrito asi en el PDF, tabla por tabla.
+#
+# Donde hay rango publicado ("20-30 cm / 24 h") se guardan las dos puntas. El
+# clasificador usa `cm_24h`, la punta BAJA, que es la lectura conservadora: el
+# umbral es el valor minimo que hay que pronosticar para emitir el nivel.
+nieve:
+  cordillera:
+    nota: "Cordillera de los Andes. Unica region donde el equivalente en agua se mide sobre 12 h."
+    mm_equivalente: {amarillo: 30, naranja: 60, rojo: 120}
+    mm_equivalente_horas: 12
+    cm_24h:     {amarillo: 50, naranja: 100, rojo: 200}
+    cm_24h_max: {amarillo: 50, naranja: 100, rojo: 200}
+  patagonia_norte:
+    nota: "Region patagonica norte. El equivalente en agua se mide sobre 24 h."
+    mm_equivalente: {amarillo: 30, naranja: 60, rojo: 120}
+    mm_equivalente_horas: 24
+    cm_24h:     {amarillo: 20, naranja: 50, rojo: 80}   # el PDF publica 20-30 / 50-60 / 80-90
+    cm_24h_max: {amarillo: 30, naranja: 60, rojo: 90}
+  patagonia_sur:
+    nota: "Region patagonica sur. El equivalente en agua se mide sobre 24 h."
+    mm_equivalente: {amarillo: 15, naranja: 50, rojo: 80}
+    mm_equivalente_horas: 24
+    cm_24h:     {amarillo: 10, naranja: 40, rojo: 70}   # el PDF publica 10-15 / 40-50 / 70-80
+    cm_24h_max: {amarillo: 15, naranja: 50, rojo: 80}
+  sierras:
+    nota: >-
+      Sierras y zonas altas fuera de la cordillera y de la Patagonia (Cordoba,
+      San Luis, Aconquija, Tandilia, Ventania). Solo altura de nieve, sin
+      equivalente en agua.
+    cm_24h:     {amarillo: 4, naranja: 8, rojo: 20}
+    cm_24h_max: {amarillo: 4, naranja: 8, rojo: 20}
+  llanura:
+    nota: >-
+      Llanura pampeana y en general las zonas bajas donde la nieve es poco
+      frecuente. Umbrales bajisimos a proposito: 1 cm de nieve en la pampa
+      paraliza una ruta que nunca vio una maquina quitanieves.
+    cm_24h:     {amarillo: 1, naranja: 5, rojo: 10}
+    cm_24h_max: {amarillo: 1, naranja: 5, rojo: 10}
+
+# Regla del PDF (pag. 9) para donde no hay tabla propia: "en zonas bajas donde
+# el fenomeno es menos frecuente o raro, se considera a su ocurrencia con
+# acumulacion como una situacion de alerta cuyo nivel, a priori, es amarillo".
+# El perfil `llanura` ya la implementa con amarillo = 1 cm.
+nieve_ocurrencia_es_amarillo: true
+
+# Que perfil de nieve usa cada zona. Prioridad de arriba hacia abajo: en la
+# Patagonia manda la REGION aunque la zona sea cordillerana (el PDF trata a
+# "la region patagonica" como un bloque). Verificado contra las alertas reales
+# del SMN: "CORDILLERA NEUQUEN NORTE" y "CORDILLERA SANTA CRUZ SUR" recibieron
+# el texto de 10-30 cm, que es el patagonico, no el andino de 50 cm.
+nieve_perfil_por_zona:
+  - {si_region: patagonia_norte, perfil: patagonia_norte}
+  - {si_region: patagonia_sur, perfil: patagonia_sur}
+  - {si_altitud: cordillera, perfil: cordillera}
+  - {si_altitud: sierra, perfil: sierras}
+  - {perfil: llanura}          # default
+
+# --- Lo que NO pude asignar -------------------------------------------------
+# El PDF trae SIETE tablas de nevadas, no cinco. Tres son de solo-centimetros y
+# el documento las ubica sobre un mapa que es una IMAGEN: el texto extraible no
+# dice cual corresponde a que sierra. Las tres estan aca, verbatim, con su
+# posicion en la pagina, para que quien tenga el PDF a la vista pueda cerrarlo.
+# El perfil `sierras` de arriba usa la del medio (> 4 / > 8 / > 20 cm), que es
+# la unica de las tres que aparece citada en el material de referencia interno.
+# NO se invento una asignacion para las otras dos.
+nieve_tablas_sin_asignar:
+  - {posicion_pdf: "pag. 8, arriba a la derecha", cm_24h: {amarillo: 5, naranja: 12, rojo: 20}}
+  - {posicion_pdf: "pag. 8, centro a la izquierda", cm_24h: {amarillo: 4, naranja: 8, rojo: 20}, usada_como: sierras}
+  - {posicion_pdf: "pag. 8, centro a la derecha", cm_24h: {amarillo: 4, naranja: 10, rojo: 20}}
+
+
+# ===========================================================================
+# ADVERTENCIAS (violeta, sin nivel)  -- PreguntasFrecuentes.pdf, preg. 7 y 16
+# ===========================================================================
+# "Las advertencias se muestran graficadas sobre un mapa en color violeta que
+# solo indica la zona que puede ser afectada [...]. Las advertencias no tienen
+# niveles de colores como los alertas."
+#
+# Los cuatro fenomenos que el SMN advierte son TODOS reduccion de visibilidad.
+# Para una operacion de transporte eso no es un detalle: son cuatro de las
+# cinco causas mas comunes de siniestro por baja visibilidad en ruta, y el SMN
+# les da categoria propia justamente porque no encajan en una escala de
+# intensidad. No hay umbral que codificar: hay advertencia o no hay.
+advertencias:
+  color: violeta
+  sin_nivel: true
+  fenomenos:
+    - niebla
+    - ceniza_volcanica
+    - polvo_en_suspension
+    - humo
+
+
+# ===========================================================================
+# MATRIZ DE DECISION probabilidad x intensidad  (preg. 5)
+# ===========================================================================
+# NO esta cableada todavia: la va a usar otra etapa. Se documenta aca porque es
+# el criterio con el que el SMN pasa de "cuanto va a llover" a "que color le
+# pongo", y es lo que hace que nuestros niveles sean comparables con los suyos.
+#
+# El SMN combina TRES parametros (preg. 5):
+#   1. Intensidad del fenomeno   -> los umbrales de arriba.
+#   2. Probabilidad de ocurrencia -> la incertidumbre del pronostico. "Cuanto
+#      mas lejano sea el plazo del pronostico, mayor sera la incertidumbre".
+#   3. Factor adverso            -> ver abajo.
+matriz_decision:
+  # Plazo de emision -> probabilidad. Los alertas se emiten 24, 48 o 72 h antes
+  # del evento (preg. 1).
+  probabilidad_por_plazo:
+    24h: alta
+    48h: media
+    72h: baja
+  # probabilidad -> intensidad -> nivel
+  niveles:
+    alta:  {leve: verde, moderado: amarillo, alto: naranja, extremo: rojo}
+    media: {leve: verde, moderado: amarillo, alto: naranja, extremo: naranja}
+    baja:  {leve: verde, moderado: verde,    alto: amarillo, extremo: amarillo}
+
+# --- FACTOR ADVERSO ---------------------------------------------------------
+# El tercer parametro del SMN, y el mas interesante para nosotros. Textual
+# (preg. 5): "situacion no necesariamente meteorologica que puede aumentar el
+# impacto del fenomeno meteorologico (saturacion de suelo, movilizacion de
+# poblacion, sequia, entre otros)".
+#
+# Es, literalmente, la puerta de entrada del pronostico BASADO EN IMPACTO al
+# criterio oficial argentino: el SMN ya reconoce que el mismo milimetraje no
+# significa lo mismo segun el estado del terreno. Para un observatorio de
+# riesgo VIAL los factores adversos propios son de la misma naturaleza y ya los
+# tenemos o los podemos tener: suelo saturado por lluvias previas (serie de
+# `weather_samples`), obra en curso sobre el tramo, desvio activo que concentra
+# transito, corte reciente en el mismo corredor, feriado largo.
+#
+# Queda ANOTADO, no implementado. El SMN no publica como pondera el factor
+# adverso, asi que cablearlo hoy seria inventar un numero y presentarlo como
+# criterio oficial -- exactamente lo que este archivo viene a corregir.
+factor_adverso:
+  definicion_smn: "Situacion no necesariamente meteorologica que puede aumentar el impacto del fenomeno."
+  ejemplos_smn: [saturacion_de_suelo, movilizacion_de_poblacion, sequia]
+  candidatos_viales: [suelo_saturado, obra_en_curso, desvio_activo, corte_reciente_en_el_corredor, feriado_largo]
+  implementado: false
+
+
+# ===========================================================================
+# DISTRIBUCION ESPERADA DE NIVELES  (PreguntasFrecuentes.pdf, pregunta 4)
+# ===========================================================================
+# El SMN declara publicamente como se tienen que repartir sus alertas. Es una
+# afirmacion verificable, y por eso es el mejor test que tiene esta tabla: si
+# nuestra codificacion clasifica las alertas reales del SMN con una
+# distribucion muy distinta, la tabla esta mal cargada.
+# Ver `ingest/tests/test_umbrales_smn.py`.
+distribucion_declarada:
+  amarillo: "> 90 % de los alertas emitidos"
+  naranja:  "< 10 %"
+  rojo:     "~1 % o menos"
+
+
+# ===========================================================================
+# PASOS FRONTERIZOS: a que altura se emite el alerta de viento en cordillera
+# ===========================================================================
+# Umbrales.pdf, pag. 7, textual: "En la cordillera de Los Andes, los alertas
+# por vientos son emitidos para los niveles donde se encuentran la mayoria de
+# los pasos internacionales. Se considera el viento a 3000 metros sobre el
+# nivel del mar para la provincia de Mendoza y a 4400 metros sobre el nivel del
+# mar entre la provincia de San Juan y Jujuy."
+#
+# Por que es accionable: el alerta cordillerano de viento del SMN NO habla del
+# viento en el valle, habla del viento EN EL PASO. Un "viento amarillo" sobre
+# CORDILLERA MENDOZA NORTE es una afirmacion sobre los 3.000 m, que es
+# justamente la altura del Cristo Redentor. Para un corte de paso eso es la
+# senal correcta, no una aproximacion.
+#
+# ⚠️ Los pasos se listan por su id canonico de `pasos_fronterizos.yaml`. La
+# ASIGNACION de cada paso a su franja de altura la hace este archivo por
+# provincia (que es lo que dice el PDF); `pasos_fronterizos.yaml` no publica ni
+# la altura ni la provincia de cada paso, asi que no hay de donde derivarla.
+pasos_altura_alerta_viento:
+  3000:
+    provincias: [mendoza]
+    pasos: [cristo_redentor, pehuenche, vergara, valle_hermoso, portillo_piuquenes]
+  4400:
+    provincias: [san_juan, la_rioja, catamarca, salta, jujuy]
+    pasos: [agua_negra, pircas_negras, san_francisco, sico, laguna_sico, socompa, jama, jama_norte, jama_sur]
+  # Al sur de Mendoza el PDF no fija una altura: los pasos patagonicos
+  # (pino_hachado, cardenal_antonio_samore, hua_hum, futaleufu, ...) estan muy
+  # por debajo de esas cotas y les corresponde el perfil de viento
+  # `patagonia`, no el `cordillera`.
+  no_aplica:
+    nota: "Pasos patagonicos: el PDF no define cota y el perfil de viento es `patagonia`."

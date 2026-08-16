@@ -1,0 +1,48 @@
+# Focos de calor VIIRS (fuente `focos_viirs`) e incendios del SNMF (fuente `snmf`).
+#
+# Ver ingest/sources/snmf/FUENTE.md y db/migrations/050_snmf_incendios_y_focos.sql.
+
+focos:
+  # Bbox de Argentina para recortar la consulta al servicio. Es GRUESO a
+  # proposito: toma pedazos de Brasil, Paraguay, Bolivia, Chile y Uruguay. El
+  # recorte fino al pais NO lo hace este bbox sino `radio_red_vial_m`, porque
+  # `red_vial` son rutas argentinas: un foco en Mato Grosso no tiene ninguna
+  # traza a menos de 20 km y se cae solo.
+  bbox:
+    lon_min: -73.6
+    lat_min: -55.1
+    lon_max: -53.6
+    lat_max: -21.5
+
+  # Se guarda el foco si tiene un tramo de `red_vial` a esta distancia o menos.
+  # 20 km y no 5: lo que corta la ruta no es el fuego sino el HUMO, y una pluma
+  # viaja decenas de kilometros. Medido el 2026-08-16 sobre 804 focos de 24 h
+  # dentro del bbox: 75 quedan a <=5 km, 139 a <=20 km, 203 a <=50 km.
+  # Subirlo cuesta disco de forma casi lineal.
+  radio_red_vial_m: 20000
+
+  # Primera corrida (tabla vacia): cuanto se trae hacia atras.
+  ventana_inicial_horas: 24
+
+  # Tope de recuperacion cuando el scheduler estuvo caido. El servicio publica
+  # una ventana movil de ~7 dias; pedir mas no devuelve nada.
+  ventana_maxima_horas: 168
+
+  # Solape hacia atras sobre el ultimo `medido_en` ya guardado. VIIRS publica
+  # por granulo y muchos focos comparten el mismo instante de adquisicion: con
+  # un `>` estricto se perderian los que llegan tarde al mismo granulo. El
+  # solape los recupera y la constraint UNIQUE los deduplica.
+  solape_horas: 3
+
+  # Tope duro de paginas por corrida (2.000 focos por pagina). Freno para que
+  # un servicio que siempre conteste "hay mas" no nos haga martillarlo.
+  max_paginas: 10
+
+incendios:
+  # Ventana de incendios que se pide al portal, en dias sobre `fhinicio`.
+  # 15 dias: la duracion mediana de un incendio del SNMF es de 72 h (medido
+  # sobre los 149 de los ultimos 90 dias) y la latencia de publicacion mediana
+  # de 19 h, asi que 15 dias cubre de sobra lo que puede seguir prendido, sin
+  # arrastrar el archivo historico (la capa tiene 9.169 incendios, la mayoria
+  # de una carga retrospectiva 1974-2022).
+  ventana_dias: 15

@@ -195,6 +195,42 @@ class FuenteSmnAlertas(FuenteBase):
             self._cliente.cerrar()
             self._cliente = None
 
+    # ----------------------------------------------------------- persistencia
+
+    def persistir_extra(self, cur, doc: DocumentoCrudo) -> None:
+        """Guarda los 168 poligonos de zona como GEOGRAFIA, no como eventos.
+
+        El mismo documento que trae los niveles de alerta trae la geometria de
+        las zonas, que es lo que le falta al motor para saber que umbral
+        regionalizado le corresponde a cada tramo de `red_vial`. Va por este
+        hook y no por `extraer` porque un poligono de zona no es un hecho
+        reportado: no vence, no se contradice y no se deduplica. Es el mismo
+        camino por el que `clima` escribe `weather_samples`. Ver
+        `sources/smn/zonas.py` y `db/migrations/041_zonas_smn.sql`.
+
+        Devuelve `None` a proposito: si devolviera un dict, el runner pisaria
+        con el los contadores de `ingestion_runs`, y lo que esa fuente cuenta
+        son ALERTAS, no zonas.
+        """
+        if not doc.contenido_texto:
+            return None
+        from .zonas import persistir_zonas
+
+        resumen = persistir_zonas(cur, json.loads(doc.contenido_texto))
+        if cur is None:
+            print(
+                f"\n[dry-run] zonas_smn: {resumen['zonas']} zonas "
+                f"({resumen['sin_region']} sin region asignada); no se escribe nada"
+            )
+            return None
+        log.info(
+            "zonas_smn: %d zonas persistidas (%d nuevas, %d redibujadas, "
+            "%d sin region)",
+            resumen["zonas"], resumen["nuevas"], resumen["redibujadas"],
+            resumen["sin_region"],
+        )
+        return None
+
     # -------------------------------------------------------------- extraccion
 
     def extraer(self, doc: DocumentoCrudo) -> list[Observacion]:

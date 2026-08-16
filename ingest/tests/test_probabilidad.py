@@ -12,7 +12,21 @@ import pytest
 
 from core.probabilidad import (
     ESTADOS,
+    FENOMENOS,
+    ROLES,
     Amenaza,
+    _codigos_usables,
+    aporte_prior_crecida,
+    aporte_rio_umbral,
+    combinar_aportes,
+    factor_corroboracion,
+    fenomeno_de_senal,
+    fenomeno_de_tipo_evento,
+    rol_de_senal,
+    aporte_visibilidad,
+    mecanismo_visibilidad,
+    nivel_por_plazo,
+    probabilidad_por_plazo,
     aplicar_trampa_del_puente,
     Aporte,
     aporte_caudal,
@@ -34,6 +48,32 @@ from core.probabilidad import (
 )
 
 AHORA = datetime(2026, 8, 15, 12, 0, tzinfo=timezone.utc)
+
+# Zonas de referencia. Se usan las dos puntas de la escala del SMN a proposito:
+# el NEA tiene los umbrales de lluvia mas altos y por CLIMATOLOGIA; la Patagonia
+# sur los mas bajos y por IMPACTO medido. Que el mismo milimetraje de un nivel
+# distinto en cada una es justamente lo que hay que testear.
+ZONA_NEA = {"zona": "CHACO", "region": "nea", "altitud": "llanura", "zonda": False}
+ZONA_PATAGONIA = {
+    "zona": "SANTA CRUZ NORTE", "region": "patagonia_sur",
+    "altitud": "llanura", "zonda": False,
+}
+ZONA_SIN_REGION = {"zona": "ALGO", "region": None, "altitud": "llanura", "zonda": False}
+
+
+def clima(**kwargs) -> dict:
+    """Lectura de grilla con la forma que devuelve `_leer_clima_por_tramo`."""
+    base = {
+        "punto": "-27.4500,-58.9800",
+        "distancia_km": 3.2,
+        "muestras": 12,
+        "mm_12h": 0.0, "mm_12h_pico": AHORA,
+        "mm_24h": 0.0, "mm_24h_pico": AHORA,
+        "rafaga_kmh": 0.0, "viento_kmh": 0.0, "rafaga_pico": AHORA,
+        "nieve_cm_24h": 0.0, "nieve_pico": AHORA,
+        "nieve_mm_eq_12h": 0.0, "nieve_mm_eq_24h": 0.0,
+    }
+    return base | kwargs
 
 
 @pytest.fixture()
@@ -79,8 +119,10 @@ def test_config_tiene_las_claves(cfg):
         "alertas_smn",
         "clima",
         "rio",
+        "rio_umbral",
         "tasa_base",
         "puentes",
+        "correlacion",
     ):
         assert clave in cfg, f"falta {clave} en reglas_probabilidad.yaml"
 
@@ -205,13 +247,48 @@ def test_probabilidad_ocurrencia_multiplica_y_null_no_aplica(cfg):
     assert "probabilidad_ocurrencia" not in sin.detalle
 
 
-def test_alerta_smn_no_usa_el_peso_del_tipo(cfg):
-    """Una alerta pronosticada sobre un area grande no pesa como un hecho en la calzada."""
-    alerta = evento(tipo="viento_fuerte", severidad="media", fuentes=["smn_alertas"])
+def test_alerta_smn_pesa_por_el_nivel_oficial_no_por_una_tabla_paralela(cfg):
+    """La severidad de una alerta del SMN ES su nivel: se decodifica, no se re-pondera.
+
+    Antes habia un `alertas_smn.peso_por_severidad` en paralelo a los pesos de
+    clima: el mismo criterio dos veces con numeros distintos. Ahora las dos
+    entradas meteorologicas leen `peso_por_nivel`.
+    """
+    alerta = evento(
+        tipo="viento_fuerte", severidad="media", fuentes=["smn_alertas"],
+        naturaleza_ventana="observada",
+    )
     ap = aporte_evento(alerta, AHORA, AHORA + timedelta(hours=6), cfg, AHORA)
     assert ap.senal == "alerta_smn"
-    esperado = cfg["alertas_smn"]["peso_por_severidad"]["media"] * 0.70
+    assert ap.detalle["nivel_smn"] == "amarillo"
+    assert ap.detalle["fenomeno"] == "viento"
+    esperado = cfg["peso_por_nivel"]["viento"]["amarillo"] * 0.70
     assert ap.valor == pytest.approx(esperado)
+
+
+def test_no_quedo_ninguna_tabla_de_peso_paralela(cfg):
+    assert "peso_por_severidad" not in cfg["alertas_smn"]
+    for fenomeno in ("lluvia", "rafaga", "nieve"):
+        assert fenomeno not in cfg["clima"], "los umbrales de clima los pone el SMN"
+
+
+def test_pronostico_cercano_vale_mas_que_uno_lejano(cfg):
+    """`factor_naturaleza.pronosticada` dejo de ser un 0,70 plano."""
+    cerca = evento(
+        naturaleza_ventana="pronosticada", ocurrido_desde=AHORA + timedelta(hours=3),
+    )
+    lejos = evento(
+        naturaleza_ventana="pronosticada", ocurrido_desde=AHORA + timedelta(hours=60),
+    )
+    ventana = AHORA + timedelta(hours=168)
+    a = aporte_evento(cerca, AHORA, ventana, cfg, AHORA)
+    b = aporte_evento(lejos, AHORA, ventana, cfg, AHORA)
+    assert a.detalle["probabilidad_plazo"] == "alta"
+    assert b.detalle["probabilidad_plazo"] == "baja"
+    assert b.valor < a.valor
+    # El 0,70 viejo sobrevive como el escalon `media`: el cambio no es una
+    # recalibracion encubierta.
+    assert cfg["eventos"]["factor_naturaleza"]["pronosticada"]["media"] == 0.70
 
 
 # ---------------------------------------------------------------------------
@@ -220,20 +297,420 @@ def test_alerta_smn_no_usa_el_peso_del_tipo(cfg):
 
 
 def test_clima_por_debajo_del_umbral_no_aporta(cfg):
-    assert aportes_clima({"precipitacion_mm": 2.0, "rafaga_kmh": 10.0}, cfg) == []
+    flojo = clima(mm_12h=2.0, mm_24h=2.0, rafaga_kmh=10.0)
+    assert aportes_clima(flojo, cfg, ZONA_NEA, AHORA) == []
 
 
 def test_clima_aporta_lluvia_y_rafaga(cfg):
-    aportes = aportes_clima({"precipitacion_mm": 100.0, "rafaga_kmh": 200.0}, cfg)
+    fuerte = clima(mm_12h=100.0, mm_24h=100.0, rafaga_kmh=200.0)
+    aportes = aportes_clima(fuerte, cfg, ZONA_NEA, AHORA)
     senales = {a.senal: a.valor for a in aportes}
-    assert senales["clima_lluvia"] == cfg["clima"]["lluvia"]["peso_max"]
-    assert senales["clima_rafaga"] == cfg["clima"]["rafaga"]["peso_max"]
+    # 100 mm en 12 h en el NEA: naranja (umbral 80). 200 km/h de rafaga en
+    # llanura: rojo (umbral 110).
+    assert senales["clima_lluvia"] == cfg["peso_por_nivel"]["lluvia"]["naranja"]
+    assert senales["clima_rafaga"] == cfg["peso_por_nivel"]["viento"]["rojo"]
+
+
+def test_clima_sin_region_no_emite_senal(cfg):
+    """Un tramo sin region no es un tramo sin riesgo: es un tramo sin umbral.
+
+    `clasificar` levanta `SinUmbral` en vez de devolver verde justamente para
+    que nadie lo lea como "no pasa nada". Aca eso se traduce en NO afirmar.
+    """
+    diluvio = clima(mm_12h=500.0, mm_24h=500.0)
+    assert aportes_clima(diluvio, cfg, ZONA_SIN_REGION, AHORA) == []
+    assert aportes_clima(diluvio, cfg, None, AHORA) == []
+
+
+def test_el_mismo_milimetraje_da_niveles_distintos_segun_la_region(cfg):
+    """40 mm en 12 h: amarillo en el NEA (umbral 40), naranja en Patagonia sur (40)."""
+    lluvia = clima(mm_12h=40.0, mm_24h=40.0)
+    nea = aportes_clima(lluvia, cfg, ZONA_NEA, AHORA)[0]
+    pat = aportes_clima(lluvia, cfg, ZONA_PATAGONIA, AHORA)[0]
+    assert nea.detalle["nivel"] == "amarillo"
+    assert pat.detalle["nivel"] == "naranja"
+    assert pat.valor > nea.valor
+
+
+def test_la_evidencia_dice_si_el_umbral_es_climatologia_o_impacto(cfg):
+    """Un naranja del NEA y uno de Chubut NO son la misma afirmacion.
+
+    Fuera de la Patagonia los umbrales de lluvia son percentil climatologico
+    ("llovio mas que casi nunca"); en la Patagonia salieron de un estudio de
+    impacto ("hubo consecuencias"). Si el motor borra la diferencia al
+    convertirlos en un numero, la honestidad del YAML no sirvio de nada.
+    """
+    lluvia = clima(mm_12h=90.0, mm_24h=90.0)
+    nea = aportes_clima(lluvia, cfg, ZONA_NEA, AHORA)[0]
+    pat = aportes_clima(lluvia, cfg, ZONA_PATAGONIA, AHORA)[0]
+    assert nea.detalle["base_umbral"] == "climatologia"
+    assert pat.detalle["base_umbral"] == "impacto"
+    # Viento y nieve: el PDF no declara de donde salen sus umbrales y no se
+    # supone.
+    viento = aportes_clima(clima(rafaga_kmh=200.0), cfg, ZONA_NEA, AHORA)[0]
+    assert viento.detalle["base_umbral"] == "no_declarada"
+
+
+def test_lluvia_usa_la_ventana_de_umbral_que_da_el_nivel_mas_alto(cfg):
+    """12 h y 24 h son dos umbrales distintos del SMN, no uno reescalado.
+
+    En el NEA el rojo solo existe sobre 24 h (200 mm) y el naranja solo sobre
+    12 h (80 mm): con 210 mm en 24 h pero 60 en 12 h tiene que salir rojo.
+    """
+    ap = aportes_clima(clima(mm_12h=60.0, mm_24h=210.0), cfg, ZONA_NEA, AHORA)[0]
+    assert ap.detalle["nivel"] == "rojo"
+    assert ap.detalle["ventana_umbral_h"] == 24
+    assert ap.detalle["umbral_aplicado_mm"] == 200
+
+
+def test_nieve_acumulada_en_llanura_dispara_con_muy_poco(cfg):
+    """1 cm en la pampa paraliza una ruta que nunca vio una quitanieves."""
+    ap = aportes_clima(clima(nieve_cm_24h=6.0), cfg, ZONA_NEA, AHORA)[0]
+    assert ap.senal == "clima_nieve"
+    assert ap.detalle["nivel"] == "naranja"   # llanura: 1 / 5 / 10 cm
+    assert ap.detalle["variable"] == "cm_24h"
+
+
+# ---------------------------------------------------------------------------
+# Plazo: la matriz probabilidad x intensidad del SMN
+# ---------------------------------------------------------------------------
+
+
+def test_probabilidad_por_plazo_usa_los_escalones_del_smn():
+    assert probabilidad_por_plazo(0) == "alta"
+    assert probabilidad_por_plazo(24) == "alta"
+    assert probabilidad_por_plazo(25) == "media"
+    assert probabilidad_por_plazo(48) == "media"
+    assert probabilidad_por_plazo(60) == "baja"
+    # Mas alla del ultimo escalon el SMN ya no emite; nosotros devolvemos el
+    # escalon mas bajo publicado, que es la lectura conservadora.
+    assert probabilidad_por_plazo(500) == "baja"
+    # Sin fecha no se penaliza la ausencia de dato.
+    assert probabilidad_por_plazo(None) == "alta"
+
+
+def test_nivel_se_degrada_con_la_antelacion():
+    assert nivel_por_plazo("rojo", 3) == "rojo"
+    assert nivel_por_plazo("rojo", 40) == "naranja"
+    assert nivel_por_plazo("rojo", 70) == "amarillo"
+    assert nivel_por_plazo("amarillo", 70) == "verde"
+    # El violeta no tiene escala: ni sube ni baja.
+    assert nivel_por_plazo("violeta", 70) == "violeta"
+
+
+def test_clima_lejano_pesa_menos_que_el_mismo_clima_cercano(cfg):
+    cerca = clima(mm_12h=90.0, mm_24h=90.0)
+    lejos = clima(
+        mm_12h=90.0, mm_24h=90.0,
+        mm_12h_pico=AHORA + timedelta(hours=60),
+        mm_24h_pico=AHORA + timedelta(hours=60),
+    )
+    a = aportes_clima(cerca, cfg, ZONA_NEA, AHORA)[0]
+    b = aportes_clima(lejos, cfg, ZONA_NEA, AHORA)[0]
+    assert a.detalle["nivel"] == "naranja"
+    assert b.detalle["nivel"] == "amarillo"
+    assert b.valor < a.valor
+
+
+# ---------------------------------------------------------------------------
+# Visibilidad observada (smn-tiepre)
+# ---------------------------------------------------------------------------
+
+
+def vis(**kwargs) -> dict:
+    base = {
+        "estacion": "Azul",
+        "visibilidad_m": 300.0,
+        "estado_tiempo": "Cielo invisible con niebla",
+        "medido_en": AHORA.isoformat(),
+        "horas_desde_medicion": 0.5,
+        "distancia_km": 4.1,
+    }
+    return base | kwargs
+
+
+def test_visibilidad_es_violeta_sin_escala(cfg):
+    ap = aporte_visibilidad(vis(), 6, cfg)
+    assert ap.senal == "clima_visibilidad"
+    assert ap.detalle["nivel"] == "violeta"
+    assert ap.detalle["mecanismo_smn"] == "niebla"
+    assert ap.detalle["es_advertencia_smn"] is True
+    # No hay naranja de visibilidad: 300 m y 900 m dan el MISMO peso, solo
+    # cambia la frescura. El SMN advierte, no gradua.
+    peor = aporte_visibilidad(vis(visibilidad_m=100.0), 6, cfg)
+    apenas = aporte_visibilidad(vis(visibilidad_m=900.0), 6, cfg)
+    assert peor.valor == apenas.valor
+
+
+def test_visibilidad_por_encima_del_umbral_no_aporta(cfg):
+    assert aporte_visibilidad(vis(visibilidad_m=1500.0), 6, cfg) is None
+    assert aporte_visibilidad(None, 6, cfg) is None
+
+
+def test_visibilidad_no_se_extrapola_a_ventanas_largas(cfg):
+    """Es una observacion, no un pronostico: no dice nada de dentro de 4 dias."""
+    assert aporte_visibilidad(vis(), 12, cfg) is not None
+    assert aporte_visibilidad(vis(), 24, cfg) is None
+    assert aporte_visibilidad(vis(), 168, cfg) is None
+
+
+def test_visibilidad_vieja_decae_y_despues_caduca(cfg):
+    fresca = aporte_visibilidad(vis(horas_desde_medicion=0.2), 6, cfg)
+    vieja = aporte_visibilidad(vis(horas_desde_medicion=4.0), 6, cfg)
+    assert vieja.valor < fresca.valor
+    assert aporte_visibilidad(vis(horas_desde_medicion=9.0), 6, cfg) is None
+
+
+def test_mecanismo_no_filtra_pero_se_informa(cfg):
+    """300 m son 300 m los cause lo que los cause; la evidencia dice que fue."""
+    ap = aporte_visibilidad(vis(estado_tiempo="Cubierto con lluvia"), 6, cfg)
+    assert ap is not None
+    assert ap.detalle["mecanismo_smn"] is None
+    assert ap.detalle["es_advertencia_smn"] is False
+    assert mecanismo_visibilidad("Nublado con humo", cfg) == "humo"
+    assert mecanismo_visibilidad("Algo nublado con polvo en suspensión", cfg) == (
+        "polvo_en_suspension"
+    )
+    assert mecanismo_visibilidad(None, cfg) is None
 
 
 def test_rio_no_aplica_si_la_onda_no_llega_en_la_ventana(cfg):
     subida = {"subida_cm": 500, "propagacion_dias_min": 3}
     assert aporte_rio(subida, 24, cfg) is None
     assert aporte_rio(subida | {"propagacion_dias_min": 0}, 24, cfg) is not None
+
+
+# ---------------------------------------------------------------------------
+# NIVEL DE RIO CONTRA SU UMBRAL OFICIAL (INA) Y PRIOR HISTORICO POR PUNTO
+# ---------------------------------------------------------------------------
+
+
+def nivel_ina(**kwargs) -> dict:
+    """Lectura con la forma que devuelve `_leer_niveles_sobre_umbral`.
+
+    Colón (código 80, río Uruguay): alerta 710 cm y evacuación 790 cm, los dos
+    del catálogo del INA. La rampa de esa estación mide 80 cm.
+    """
+    base = {
+        "estacion": "Colón",
+        "codigo_estacion": "80",
+        "rio": "URUGUAY",
+        "nivel_cm": 750.0,
+        "nivel_alerta_cm": 710.0,
+        "nivel_evacuacion_cm": 790.0,
+        "sobre_alerta_cm": 40.0,
+        "sobre_evacuacion_cm": -40.0,
+        "rango_cm": 80.0,
+        "medido_en": AHORA.isoformat(),
+        "horas_desde_medicion": 3.0,
+        "dist_ruta_km": 3.17,
+    }
+    return base | kwargs
+
+
+def prior_ina(**kwargs) -> dict:
+    """Prior con la forma que devuelve `_leer_prior_crecida`."""
+    base = {
+        "codigo_estacion": "80",
+        "estacion": "Colón",
+        "rio": "URUGUAY",
+        "nivel_alerta_cm": 710.0,
+        "rango_cm": 80.0,
+        "dias": 11110,
+        "dias_alerta": 436,
+        "tasa_diaria": 436 / 11110,
+        "mediana_cm": 238.0,
+        "umbral_sospechoso": False,
+        "motivo_sospecha": None,
+        "dist_ruta_km": 3.17,
+    }
+    return base | kwargs
+
+
+def test_el_umbral_oficial_pesa_mas_que_las_senales_relativas(cfg):
+    """Es la justificacion del bloque: `rio` y `caudal` se comparan contra si
+    mismos porque no hay umbral; esta se compara contra uno OFICIAL."""
+    assert cfg["rio_umbral"]["peso_max"] > cfg["rio"]["peso_max"]
+    assert cfg["rio_umbral"]["peso_max"] > cfg["caudal"]["peso_max"]
+    # Sola alcanza WATCH pero no WARNING: el salto lo tiene que dar la
+    # corroboracion, no la magnitud.
+    assert cfg["umbrales"]["watch"] <= cfg["rio_umbral"]["peso_max"] < cfg["umbrales"]["warning"]
+
+
+def test_la_rampa_va_de_alerta_a_evacuacion_y_no_tiene_numeros_nuestros(cfg):
+    peso = cfg["rio_umbral"]["peso_max"]
+    # Justo EN el nivel de alerta la rampa arranca: aporte cero, no None-por-error.
+    assert aporte_rio_umbral(nivel_ina(sobre_alerta_cm=0.0), cfg) is None
+    # A mitad de camino entre alerta y evacuacion, la mitad del peso.
+    assert aporte_rio_umbral(nivel_ina(sobre_alerta_cm=40.0), cfg).valor == pytest.approx(
+        peso / 2
+    )
+    # En evacuacion, el techo. Y por encima SATURA: un pico implausible de la
+    # serie (hay 8 en 26.511 estacion-dia) no puede inflar la señal.
+    assert aporte_rio_umbral(nivel_ina(sobre_alerta_cm=80.0), cfg).valor == pytest.approx(peso)
+    assert aporte_rio_umbral(nivel_ina(sobre_alerta_cm=11120.0), cfg).valor == pytest.approx(peso)
+
+
+def test_la_rampa_es_monotona_sin_huecos_ni_solapes(cfg):
+    """No se copia la clasificacion de los visores oficiales.
+
+    La capa de alturas de Prefectura usa `evacuacion <= registro` y
+    `registro >= alerta AND registro <> evacuacion`: eso tiene un hueco exacto en
+    `registro = evacuacion` y solapa dos categorias por encima (su propia
+    documentacion lo admite). Sirve para elegir un color de renderer, no como
+    funcion de riesgo.
+    """
+    anterior = -1.0
+    for cm in range(0, 200, 5):
+        ap = aporte_rio_umbral(nivel_ina(sobre_alerta_cm=float(cm)), cfg)
+        valor = 0.0 if ap is None else ap.valor
+        assert valor >= anterior, f"la rampa baja en {cm} cm sobre alerta"
+        anterior = valor
+
+
+def test_cada_estacion_tiene_su_propia_rampa(cfg):
+    """El mismo exceso de centimetros NO vale lo mismo en dos estaciones.
+
+    Colón tiene 80 cm entre alerta y evacuacion; Bompland tiene 290. Que 40 cm
+    sobre el umbral pesen distinto en las dos es toda la novedad de la señal.
+    """
+    colon = aporte_rio_umbral(nivel_ina(sobre_alerta_cm=40.0, rango_cm=80.0), cfg)
+    bompland = aporte_rio_umbral(nivel_ina(sobre_alerta_cm=40.0, rango_cm=290.0), cfg)
+    assert colon.valor > bompland.valor
+
+
+def test_sin_nivel_de_evacuacion_se_usa_la_mediana_y_queda_marcado(cfg):
+    """8 de las 92 estaciones no publican evacuacion. Se usa la mediana de las
+    otras 84 y la evidencia lo dice, para que no se lea como umbral oficial."""
+    ap = aporte_rio_umbral(nivel_ina(rango_cm=None, nivel_evacuacion_cm=None), cfg)
+    assert ap.detalle["rango_por_defecto"] is True
+    assert ap.detalle["rango_cm_aplicado"] == cfg["rio_umbral"]["rango_cm_defecto"]
+    ap_normal = aporte_rio_umbral(nivel_ina(), cfg)
+    assert ap_normal.detalle["rango_por_defecto"] is False
+
+
+def test_el_umbral_no_espera_a_que_llegue_ninguna_onda(cfg):
+    """El desbloqueo: `rio` (ANA, Brasil) casi nunca dispara porque la onda tarda
+    dias y las ventanas son de horas. El INA mide EN EL PUNTO."""
+    for ventana in cfg["ventanas_horas"]:
+        assert aporte_rio_umbral(nivel_ina(), cfg) is not None, ventana
+    # La señal relativa, con la misma ventana corta, no aplica.
+    assert aporte_rio(
+        {"subida_cm": 500, "propagacion_dias_min": 2}, min(cfg["ventanas_horas"]), cfg
+    ) is None
+
+
+def test_el_umbral_es_una_observacion_del_fenomeno_crecida(cfg):
+    ap = aporte_rio_umbral(nivel_ina(), cfg)
+    assert ap.fenomeno == "crecida"
+    assert ap.rol == "observacion"
+
+
+def test_la_estacion_con_umbral_sospechoso_no_se_usa_para_nada(cfg):
+    """Federacion: alerta 3,90 m contra una serie de mediana 34,20 m, porque la
+    estacion quedo dentro del embalse de Salto Grande. Sin este filtro el prior
+    diria que el rio Uruguay esta desbordado 9 de cada 10 dias (94,8 %)."""
+    prior = {
+        "80": prior_ina(),
+        "76": prior_ina(codigo_estacion="76", estacion="Federación",
+                        umbral_sospechoso=True, motivo_sospecha="mediana_sobre_umbral",
+                        tasa_diaria=0.9479),
+    }
+    assert _codigos_usables(prior, cfg) == ["80"]
+    # Y rompe las DOS señales, no solo el prior: si la mediana ya supera el
+    # umbral, la lectura de hoy tambien lo va a superar casi siempre.
+    apagado = cargar_reglas()
+    apagado["rio_umbral"]["prior"]["excluir_umbral_sospechoso"] = False
+    assert _codigos_usables(prior, apagado) == ["76", "80"]
+
+
+def test_el_prior_sale_de_la_serie_historica_y_escala_con_la_ventana(cfg):
+    """`dias_alerta / dias` sobre 30 años del INA. Es la unica tasa base del
+    sistema que no esta cortocircuitada por falta de historia."""
+    corto = aporte_prior_crecida(prior_ina(), 24, cfg)
+    largo = aporte_prior_crecida(prior_ina(), 168, cfg)
+    assert largo.valor > corto.valor
+    assert corto.valor == pytest.approx(
+        (436 / 11110) * cfg["rio_umbral"]["prior"]["peso_max"]
+    )
+    assert largo.detalle["probabilidad_ventana"] <= 1.0
+
+
+def test_el_prior_no_se_calcula_con_una_serie_corta(cfg):
+    minimos = cfg["rio_umbral"]["prior"]["dias_minimos"]
+    assert aporte_prior_crecida(prior_ina(dias=minimos - 1), 24, cfg) is None
+    assert aporte_prior_crecida(prior_ina(dias_alerta=0, tasa_diaria=0.0), 24, cfg) is None
+
+
+def test_el_prior_no_declara_rol_y_por_eso_no_corrobora_a_nadie(cfg):
+    """Una climatologia no es una mirada independiente sobre el hecho de HOY. Si
+    declarara `observacion`, corroboraria falsamente al pronostico de GloFAS
+    sobre el mismo tramo sin que nadie haya mirado el rio."""
+    ap = aporte_prior_crecida(prior_ina(), 24, cfg)
+    assert ap.fenomeno == "crecida"
+    assert ap.rol is None
+    caudal = aporte_caudal({"razon": 2.5, "dispersion": 0.2}, cfg)
+    _, desglose = combinar_aportes([ap, caudal], cfg)
+    assert desglose["crecida"]["corroborada"] is False
+
+
+def test_el_prior_es_un_piso_de_la_crecida_y_nunca_un_sumando(cfg):
+    """Dentro de un fenomeno la v3 combina por MAXIMO: si hoy el rio esta sobre
+    el umbral, la lectura de hoy manda y el prior desaparece de la cuenta."""
+    vivo = aporte_rio_umbral(nivel_ina(sobre_alerta_cm=80.0), cfg)
+    prior = aporte_prior_crecida(prior_ina(), 168, cfg)
+    solo_vivo, _ = combinar_aportes([vivo], cfg)
+    con_prior, desglose = combinar_aportes([vivo, prior], cfg)
+    assert con_prior == pytest.approx(solo_vivo)
+    assert desglose["crecida"]["base"] == pytest.approx(vivo.valor)
+
+
+def test_la_crecida_corroborada_sube_la_probabilidad(cfg):
+    """EL caso que la v3 declara que quiere premiar y que nunca se habia podido
+    ejecutar: el nivel medido en el punto (INA, observacion) y el caudal
+    pronosticado (GloFAS, pronostico) son el MISMO fenomeno visto desde dos
+    roles independientes. Medido sobre el tramo 450 (RN135, Colón).
+    """
+    vivo = aporte_rio_umbral(nivel_ina(sobre_alerta_cm=80.0), cfg)
+    caudal = aporte_caudal({"razon": 2.249, "dispersion": 0.2124}, cfg)
+    solo, _ = combinar_aportes([vivo], cfg)
+    juntos, desglose = combinar_aportes([vivo, caudal], cfg)
+    grupo = desglose["crecida"]
+    assert grupo["roles"] == ["observacion", "pronostico"]
+    assert grupo["corroborada"] is True
+    assert grupo["motivo"] == "corroborada_por_rol_independiente"
+    assert grupo["factor_corroboracion"] == cfg["correlacion"]["corroboracion"][
+        "factor_por_rol_extra"
+    ]
+    # Lo que importa: la corroboracion SUBE, y cruza de WATCH a WARNING.
+    assert juntos > solo
+    assert estado_por_probabilidad(solo, cfg) == "WATCH"
+    assert estado_por_probabilidad(juntos, cfg) == "WARNING"
+
+
+def test_las_dos_senales_nuevas_son_hidricas_para_la_trampa_del_puente(cfg):
+    """Un rio en nivel de evacuacion no dice nada de la cota de un puente que lo
+    cruza varios metros mas arriba. `rio_umbral` es la señal hidrica mas fuerte
+    del motor y por eso la que mas necesita el freno."""
+    hidricas = set(cfg["puentes"]["senales_hidricas"])
+    assert {"rio_umbral", "prior_crecida"} <= hidricas
+    aportes = [
+        aporte_rio_umbral(nivel_ina(sobre_alerta_cm=80.0), cfg),
+        aporte_prior_crecida(prior_ina(), 168, cfg),
+    ]
+    topeados = aplicar_trampa_del_puente(aportes, tiene_puente=True, confirmado=False, cfg=cfg)
+    combinado, _ = combinar_aportes(topeados, cfg)
+    assert combinado <= cfg["puentes"]["tope_sin_confirmacion"]
+
+
+def test_evaluar_tramo_toma_las_dos_senales_del_umbral(cfg):
+    amenaza = evaluar_tramo(
+        tramo_id=450, eventos=[], clima=None, subida_rio=None, tasa_base=(0, 0.0),
+        tiene_puente=False, ventana_horas=24, desde=AHORA, cfg=cfg, ruta_tramo="RN135",
+        nivel_umbral=nivel_ina(sobre_alerta_cm=80.0), prior_crecida=prior_ina(),
+    )
+    assert {a.senal for a in amenaza.aportes} == {"rio_umbral", "prior_crecida"}
+    assert amenaza.estado == "WATCH"
 
 
 def test_tasa_base_sin_historia_suficiente_es_none(cfg):
@@ -313,7 +790,7 @@ def test_evaluar_tramo_cierre_confirmado_saltea_el_modelo(cfg):
     amenaza = evaluar_tramo(
         tramo_id=1,
         eventos=[evento()],
-        clima={"precipitacion_mm": 0.0},
+        clima=clima(),
         subida_rio=None,
         tasa_base=(0, 0.0),
         tiene_puente=False,
@@ -346,9 +823,9 @@ def test_tramo_sin_ninguna_senal_no_genera_amenaza(cfg):
 def test_tramo_acumula_senales_y_no_pasa_del_tope(cfg):
     eventos = [evento(id=i, tipo="corte_total", fuentes=["medios"]) for i in range(1, 8)]
     amenaza = evaluar_tramo(
-        tramo_id=1, eventos=eventos, clima={"precipitacion_mm": 200.0},
+        tramo_id=1, eventos=eventos, clima=clima(mm_12h=200.0, mm_24h=200.0),
         subida_rio=None, tasa_base=(0, 0.0), tiene_puente=False,
-        ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9",
+        ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9", zona=ZONA_NEA,
     )
     assert amenaza.forzada_por_cierre is False
     assert amenaza.probabilidad <= cfg["tope_probabilidad"]
@@ -359,12 +836,252 @@ def test_senales_desglosadas_en_el_jsonb(cfg):
     amenaza = evaluar_tramo(
         tramo_id=1,
         eventos=[evento(tipo="nieve_hielo", fuentes=["medios"])],
-        clima={"precipitacion_mm": 100.0}, subida_rio=None, tasa_base=(0, 0.0),
+        clima=clima(mm_12h=100.0, mm_24h=100.0), subida_rio=None, tasa_base=(0, 0.0),
         tiene_puente=False, ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9",
+        zona=ZONA_NEA,
     )
     senales = amenaza.senales
-    assert set(senales) == {"evento_nieve_hielo", "clima_lluvia"}
+    # Desde la v3 el jsonb se indexa por FENOMENO, no por señal: `clima_lluvia`
+    # es `lluvia` y el evento `nieve_hielo` es `nieve`. Las señales que lo
+    # componen quedan adentro, en `senales`.
+    assert set(senales) == {"nieve", "lluvia"}
+    assert senales["nieve"]["senales"] == ["evento_nieve_hielo"]
+    assert senales["lluvia"]["senales"] == ["clima_lluvia"]
     assert all("aporte" in v for v in senales.values())
+
+
+# ---------------------------------------------------------------------------
+# Correlacion: fenomeno, rol y corroboracion (v3)
+# ---------------------------------------------------------------------------
+
+
+def ap(senal, valor, fenomeno=None, rol=None, **detalle):
+    return Aporte(senal, valor, dict(detalle), fenomeno=fenomeno, rol=rol)
+
+
+def test_el_mapeo_del_yaml_solo_usa_fenomenos_y_roles_conocidos(cfg):
+    corr = cfg["correlacion"]
+    for tabla in ("fenomeno_por_senal", "fenomeno_por_tipo_evento"):
+        for senal, fen in corr[tabla].items():
+            assert fen in FENOMENOS, f"{tabla}.{senal} declara un fenomeno inexistente: {fen}"
+    for senal, rol in corr["rol_por_senal"].items():
+        assert rol in ROLES, f"rol_por_senal.{senal} declara un rol inexistente: {rol}"
+    assert set(corr["corroboracion"]["fenomenos_corroborables"]) <= set(FENOMENOS)
+
+
+def test_todas_las_senales_meteorologicas_declaran_fenomeno_y_rol(cfg):
+    """Si una señal de clima no declara los dos ejes, vuelve a contarse doble."""
+    for senal in ("clima_lluvia", "clima_rafaga", "clima_nieve", "clima_visibilidad"):
+        assert fenomeno_de_senal(senal, cfg) is not None, senal
+        assert rol_de_senal(senal, cfg) is not None, senal
+    assert rol_de_senal("alerta_smn", cfg) == "pronostico"
+
+
+def test_visibilidad_es_observacion_y_no_pronostico(cfg):
+    """Es el unico rol `observacion` meteorologico: el que puede corroborar."""
+    assert rol_de_senal("clima_visibilidad", cfg) == "observacion"
+    aporte = aporte_visibilidad(
+        {"visibilidad_m": 300.0, "estacion": "AZUL", "estado_tiempo": "Niebla",
+         "horas_desde_medicion": 0.5, "distancia_km": 4.0, "medido_en": None},
+        ventana_horas=6, cfg=cfg,
+    )
+    assert aporte.fenomeno == "visibilidad"
+    assert aporte.rol == "observacion"
+
+
+def test_rio_y_caudal_son_el_mismo_fenomeno_con_roles_distintos(cfg):
+    """El caso donde la corroboracion deberia brillar: medicion + pronostico."""
+    assert fenomeno_de_senal("rio", cfg) == fenomeno_de_senal("caudal", cfg) == "crecida"
+    assert rol_de_senal("rio", cfg) == "observacion"
+    assert rol_de_senal("caudal", cfg) == "pronostico"
+
+
+def test_el_evento_reportado_es_del_mismo_fenomeno_que_el_clima(cfg):
+    """Sin esto, un parte de vialidad no podria corroborar un pronostico."""
+    assert fenomeno_de_tipo_evento("nieve_hielo", cfg) == fenomeno_de_senal("clima_nieve", cfg)
+    assert fenomeno_de_tipo_evento("agua_sobre_calzada", cfg) == fenomeno_de_senal(
+        "clima_lluvia", cfg
+    )
+    assert fenomeno_de_tipo_evento("viento_fuerte", cfg) == fenomeno_de_senal("clima_rafaga", cfg)
+    # `otro` no describe ningun fenomeno y no debe inventarse uno.
+    assert fenomeno_de_tipo_evento("otro", cfg) is None
+
+
+def test_calingasta_las_dos_lecturas_del_smn_no_se_suman(cfg):
+    """El caso que motivo la v3, con los numeros medidos sobre el tramo 13165.
+
+    `clima_nieve` naranja (nuestra clasificacion de Open-Meteo contra el umbral
+    del SMN) y `alerta_smn` amarilla (la alerta del SMN por ese mismo evento de
+    nieve) daban 0,607 con noisy-OR. Son la misma cosa mirada dos veces.
+    """
+    aportes = [
+        ap("clima_nieve", 0.550, "nieve", "pronostico", horas_antelacion=5.0),
+        ap("alerta_smn", 0.126, "nieve", "pronostico", horas_antelacion=0.0),
+    ]
+    assert round(combinar_noisy_or([a.valor for a in aportes]), 3) == 0.607
+    probabilidad, desglose = combinar_aportes(aportes, cfg)
+    assert round(probabilidad, 3) == 0.550
+    assert set(desglose) == {"nieve"}
+    assert desglose["nieve"]["senales"] == ["alerta_smn", "clima_nieve"]
+    assert desglose["nieve"]["corroborada"] is False
+
+
+def test_varias_alertas_del_smn_del_mismo_fenomeno_no_se_acumulan(cfg):
+    """Medido: el tramo 647 recibe CUATRO alertas de nieve del SMN.
+
+    Dos zonas que lo solapan (SAN CARLOS y SAN RAFAEL) por dos dias del mismo
+    episodio. Con noisy-OR eso daba 0,472 y lo dejaba en WATCH; es una sola
+    nevada informada cuatro veces.
+    """
+    aportes = [
+        ap("alerta_smn", 0.1207, "nieve", "pronostico", horas_antelacion=0.0),
+        ap("alerta_smn", 0.1207, "nieve", "pronostico", horas_antelacion=0.0),
+        ap("alerta_smn", 0.1733, "nieve", "pronostico", horas_antelacion=23.0),
+        ap("alerta_smn", 0.1733, "nieve", "pronostico", horas_antelacion=23.0),
+    ]
+    assert combinar_noisy_or([a.valor for a in aportes]) > cfg["umbrales"]["watch"]
+    probabilidad, _ = combinar_aportes(aportes, cfg)
+    assert round(probabilidad, 4) == 0.1733
+    assert probabilidad < cfg["umbrales"]["watch"]
+
+
+def test_fenomenos_distintos_siguen_combinando_con_noisy_or(cfg):
+    """Ahi la independencia se defiende y la acumulacion tiene sentido."""
+    aportes = [
+        ap("clima_nieve", 0.30, "nieve", "pronostico", horas_antelacion=10.0),
+        ap("evento_corte_total", 0.40, "bloqueo", "reporte"),
+    ]
+    probabilidad, desglose = combinar_aportes(aportes, cfg)
+    assert set(desglose) == {"nieve", "bloqueo"}
+    assert round(probabilidad, 4) == round(combinar_noisy_or([0.30, 0.40]), 4)
+
+
+def test_corroboracion_sube_cuando_otro_rol_confirma(cfg):
+    """Un pronostico que una observacion confirma vale MAS que el pronostico solo."""
+    solo = [ap("clima_lluvia", 0.30, "lluvia", "pronostico", horas_antelacion=10.0)]
+    con_respaldo = solo + [ap("evento_agua_sobre_calzada", 0.20, "lluvia", "reporte")]
+
+    p_solo, _ = combinar_aportes(solo, cfg)
+    p_con, desglose = combinar_aportes(con_respaldo, cfg)
+
+    assert p_con > p_solo
+    assert desglose["lluvia"]["corroborada"] is True
+    assert desglose["lluvia"]["roles"] == ["pronostico", "reporte"]
+    assert desglose["lluvia"]["factor_corroboracion"] > 1
+    # Y sigue siendo MENOS que sumarlas como independientes: corroborar no es
+    # acumular.
+    assert p_con < combinar_noisy_or([0.30, 0.20])
+
+
+def test_pronostico_en_curso_sin_respaldo_baja(cfg):
+    """El silencio de los demas canales es informacion cuando el fenomeno ya arranco."""
+    aportes = [ap("clima_nieve", 0.55, "nieve", "pronostico", horas_antelacion=0.0)]
+    probabilidad, desglose = combinar_aportes(aportes, cfg)
+    assert probabilidad < 0.55
+    assert desglose["nieve"]["motivo"] == "pronostico_en_curso_sin_respaldo"
+    assert desglose["nieve"]["factor_corroboracion"] < 1
+
+
+def test_pronostico_que_todavia_no_empezo_no_se_penaliza(cfg):
+    """Nadie puede confirmar lo que todavia no paso: no hay silencio que leer."""
+    aportes = [ap("clima_nieve", 0.55, "nieve", "pronostico", horas_antelacion=30.0)]
+    probabilidad, desglose = combinar_aportes(aportes, cfg)
+    assert round(probabilidad, 4) == 0.55
+    assert desglose["nieve"]["motivo"] == "pronostico_todavia_no_empezado"
+
+
+def test_la_penalidad_mira_el_aporte_dominante_no_el_mas_temprano(cfg):
+    """Caso del tramo 647: la naranja de mañana no se castiga por la amarilla de hoy."""
+    aportes = [
+        ap("alerta_smn", 0.12, "nieve", "pronostico", horas_antelacion=0.0),
+        ap("alerta_smn", 0.17, "nieve", "pronostico", horas_antelacion=23.0),
+    ]
+    _, desglose = combinar_aportes(aportes, cfg)
+    assert desglose["nieve"]["motivo"] == "pronostico_todavia_no_empezado"
+    assert desglose["nieve"]["factor_corroboracion"] == 1.0
+
+
+def test_un_reporte_solo_nunca_se_penaliza(cfg):
+    """La penalidad es para pronosticos sin respaldo, no para hechos reportados."""
+    aportes = [ap("evento_corte_total", 0.60, "bloqueo", "reporte")]
+    probabilidad, desglose = combinar_aportes(aportes, cfg)
+    assert round(probabilidad, 4) == 0.60
+    assert desglose["bloqueo"]["motivo"] == "rol_unico"
+
+
+def test_el_factor_de_corroboracion_tiene_tope(cfg):
+    """Tres roles no valen el cubo: la acumulacion tiene rendimientos decrecientes."""
+    tope = cfg["correlacion"]["corroboracion"]["factor_max"]
+    por_extra = cfg["correlacion"]["corroboracion"]["factor_por_rol_extra"]
+    factor, _, _ = factor_corroboracion(
+        "lluvia", ["observacion", "pronostico", "reporte"], [ap("x", 0.5, "lluvia", "reporte")], cfg
+    )
+    assert factor == min(por_extra**2, tope) == tope
+    assert tope < por_extra**2
+
+
+def test_los_aportes_sin_fenomeno_se_combinan_como_antes(cfg):
+    """Tasa base y cierre confirmado no describen un fenomeno: no hay correlacion."""
+    aportes = [ap("tasa_base", 0.10), ap("evento_otro", 0.05, rol="reporte")]
+    probabilidad, desglose = combinar_aportes(aportes, cfg)
+    assert set(desglose) == {"tasa_base", "evento_otro"}
+    assert round(probabilidad, 6) == round(combinar_noisy_or([0.10, 0.05]), 6)
+    assert desglose["tasa_base"]["motivo"] == "sin_fenomeno"
+    assert desglose["tasa_base"]["corroborable"] is False
+
+
+def test_dos_aportes_sin_fenomeno_de_la_misma_senal_siguen_acumulando(cfg):
+    """Sin fenomeno declarado no se colapsan: seria suponer una correlacion."""
+    aportes = [ap("evento_otro", 0.05, rol="reporte"), ap("evento_otro", 0.05, rol="reporte")]
+    probabilidad, desglose = combinar_aportes(aportes, cfg)
+    assert set(desglose) == {"evento_otro"}
+    assert probabilidad > 0.05
+    assert desglose["evento_otro"]["combinacion"] == "noisy_or"
+
+
+def test_el_desglose_explica_la_cuenta(cfg):
+    """La evidencia tiene que decir por que, no solo cuanto."""
+    aportes = [
+        ap("clima_lluvia", 0.30, "lluvia", "pronostico", horas_antelacion=0.0, nivel="naranja"),
+        ap("evento_agua_sobre_calzada", 0.20, "lluvia", "reporte"),
+    ]
+    _, desglose = combinar_aportes(aportes, cfg)
+    grupo = desglose["lluvia"]
+    for clave in ("fenomeno", "roles", "senales", "base", "aporte", "corroborada",
+                  "corroborable", "factor_corroboracion", "motivo", "combinacion",
+                  "veces", "detalles"):
+        assert clave in grupo, f"al desglose le falta {clave}"
+    assert grupo["nivel"] == "naranja"
+    assert grupo["veces"] == 2
+    assert all("rol" in d and "senal" in d for d in grupo["detalles"])
+
+
+def test_evaluar_tramo_marca_fenomeno_y_rol_en_cada_aporte(cfg):
+    amenaza = evaluar_tramo(
+        tramo_id=1,
+        eventos=[evento(tipo="nieve_hielo", fuentes=["medios"])],
+        clima=clima(mm_12h=100.0, mm_24h=100.0), subida_rio=None, tasa_base=(0, 0.0),
+        tiene_puente=False, ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9",
+        zona=ZONA_NEA,
+    )
+    por_senal = {a.senal: a for a in amenaza.aportes}
+    assert por_senal["evento_nieve_hielo"].fenomeno == "nieve"
+    assert por_senal["evento_nieve_hielo"].rol == "reporte"
+    assert por_senal["clima_lluvia"].fenomeno == "lluvia"
+    assert por_senal["clima_lluvia"].rol == "pronostico"
+
+
+def test_la_probabilidad_y_el_desglose_no_pueden_divergir(cfg):
+    """El jsonb es el rastro de la cuenta, no un resumen calculado aparte."""
+    amenaza = evaluar_tramo(
+        tramo_id=1,
+        eventos=[evento(tipo="nieve_hielo", fuentes=["medios"])],
+        clima=clima(mm_12h=100.0, mm_24h=100.0), subida_rio=None, tasa_base=(0, 0.0),
+        tiene_puente=False, ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9",
+        zona=ZONA_NEA,
+    )
+    esperada = combinar_noisy_or([g["aporte"] for g in amenaza.senales.values()])
+    assert abs(esperada - amenaza.probabilidad) < 0.002
 
 
 # ---------------------------------------------------------------------------
@@ -385,6 +1102,26 @@ def test_puente_no_toca_las_senales_no_hidricas(cfg):
     assert resultado[0].valor == 0.9
 
 
+def test_puente_topea_lo_hidrico_aunque_este_corroborado(cfg):
+    """La corroboracion sube el aporte; el tope del puente sigue mandando.
+
+    Lluvia pronosticada + agua sobre calzada reportada son el mismo fenomeno con
+    dos roles, o sea CORROBORADO y con factor > 1. Sin medir el tope con la
+    regla nueva, ese factor lo empujaba por encima del umbral de Atencion justo
+    donde la ruta cruza el agua, que es lo que la regla del puente existe para
+    impedir.
+    """
+    aportes = [
+        Aporte("clima_lluvia", 0.55, {}, fenomeno="lluvia", rol="pronostico"),
+        Aporte("evento_agua_sobre_calzada", 0.40, {}, fenomeno="lluvia", rol="reporte"),
+    ]
+    resultado = aplicar_trampa_del_puente(aportes, tiene_puente=True, confirmado=False, cfg=cfg)
+    probabilidad, desglose = combinar_aportes(resultado, cfg)
+    assert desglose["lluvia"]["corroborada"] is True
+    assert probabilidad <= cfg["puentes"]["tope_sin_confirmacion"] + 1e-9
+    assert probabilidad < cfg["umbrales"]["watch"]
+
+
 def test_puente_con_confirmacion_no_atenua(cfg):
     aportes = [Aporte("clima_lluvia", 0.35, {})]
     resultado = aplicar_trampa_del_puente(aportes, tiene_puente=True, confirmado=True, cfg=cfg)
@@ -396,8 +1133,9 @@ def test_tramo_con_puente_e_inundacion_sin_confirmar_no_llega_a_watch(cfg):
     amenaza = evaluar_tramo(
         tramo_id=1,
         eventos=[evento(tipo="agua_sobre_calzada", fuentes=["medios"], confianza=0.4)],
-        clima={"precipitacion_mm": 200.0}, subida_rio=None, tasa_base=(0, 0.0),
+        clima=clima(mm_12h=200.0, mm_24h=200.0), subida_rio=None, tasa_base=(0, 0.0),
         tiene_puente=True, ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9",
+        zona=ZONA_NEA,
     )
     assert amenaza.estado == "INFO"
     assert amenaza.probabilidad < cfg["umbrales"]["watch"]
@@ -408,14 +1146,16 @@ def test_tramo_con_puente_pero_corte_confirmado_por_autoridad(cfg):
     amenaza = evaluar_tramo(
         tramo_id=1,
         eventos=[evento(tipo="agua_sobre_calzada", fuentes=["vialidad_nacional"])],
-        clima={"precipitacion_mm": 200.0}, subida_rio=None, tasa_base=(0, 0.0),
+        clima=clima(mm_12h=200.0, mm_24h=200.0), subida_rio=None, tasa_base=(0, 0.0),
         tiene_puente=True, ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9",
+        zona=ZONA_NEA,
     )
     sin_puente = evaluar_tramo(
         tramo_id=1,
         eventos=[evento(tipo="agua_sobre_calzada", fuentes=["vialidad_nacional"])],
-        clima={"precipitacion_mm": 200.0}, subida_rio=None, tasa_base=(0, 0.0),
+        clima=clima(mm_12h=200.0, mm_24h=200.0), subida_rio=None, tasa_base=(0, 0.0),
         tiene_puente=False, ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9",
+        zona=ZONA_NEA,
     )
     assert amenaza.probabilidad == sin_puente.probabilidad
 

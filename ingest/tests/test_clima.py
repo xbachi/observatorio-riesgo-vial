@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from core.runner import DocumentoCrudo
 from sources.clima.fuente import (
+    FRECUENCIA_MIN,
     HORAS_FUTURAS,
     HORAS_PASADAS,
     SQL_UPSERT,
@@ -69,14 +70,14 @@ def test_hora_de_emision_trunca_a_la_hora():
 def test_todas_las_filas_del_documento_comparten_la_emision():
     """`emitido_en` identifica la corrida: no puede variar fila a fila."""
     filas = FuenteClima().filas(_documento("2026-08-15T18:00"))
-    assert len({f[5] for f in filas}) == 1
+    assert len({f[6] for f in filas}) == 1
 
 
 def test_la_serie_separa_observacion_de_pronostico():
     filas = FuenteClima().filas(_documento("2026-08-15T18:00"))
     # `es_pronostico` lo deriva la base como `medido_en >= emitido_en`.
-    pronostico = [f for f in filas if f[4] >= f[5]]
-    observacion = [f for f in filas if f[4] < f[5]]
+    pronostico = [f for f in filas if f[5] >= f[6]]
+    observacion = [f for f in filas if f[5] < f[6]]
     assert len(observacion) == HORAS_PASADAS
     assert len(pronostico) == HORAS_FUTURAS
 
@@ -86,8 +87,8 @@ def test_emision_se_deduce_de_la_serie_si_el_documento_es_viejo():
     doc = _documento("2026-08-15T18:00", con_metadato=False)
     filas = FuenteClima().filas(doc)
     esperada = datetime(2026, 8, 15, 18, 0, tzinfo=timezone(timedelta(hours=-3)))
-    assert filas[0][5] == esperada
-    assert len([f for f in filas if f[4] < f[5]]) == HORAS_PASADAS
+    assert filas[0][6] == esperada
+    assert len([f for f in filas if f[5] < f[6]]) == HORAS_PASADAS
 
 
 def test_emision_del_documento_prefiere_el_metadato():
@@ -107,10 +108,10 @@ def test_prediccion_y_observacion_conviven_en_la_base(cursor):
     fijos = (0.0, 0.0, 10000.0, 0.0, 20.0)
 
     # la corrida de las 15:00 la pronostica...
-    cursor.execute(SQL_UPSERT, ("c1", 0, lat, lon, hora, hora - timedelta(hours=3), 7.0, *fijos))
+    cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, hora, hora - timedelta(hours=3), 7.0, *fijos))
     assert cursor.fetchone()["insertada"] is True
     # ...y la de las 19:00 la observa
-    cursor.execute(SQL_UPSERT, ("c1", 0, lat, lon, hora, hora + timedelta(hours=1), 2.0, *fijos))
+    cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, hora, hora + timedelta(hours=1), 2.0, *fijos))
     assert cursor.fetchone()["insertada"] is True
 
     cursor.execute(
@@ -134,9 +135,9 @@ def test_la_misma_corrida_actualiza_en_vez_de_duplicar(cursor):
     lat, lon = -12.3456, -45.6789
     fijos = (0.0, 0.0, 10000.0, 0.0, 20.0)
 
-    cursor.execute(SQL_UPSERT, ("c1", 0, lat, lon, hora, emision, 1.0, *fijos))
+    cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, hora, emision, 1.0, *fijos))
     assert cursor.fetchone()["insertada"] is True
-    cursor.execute(SQL_UPSERT, ("c1", 0, lat, lon, hora, emision, 9.0, *fijos))
+    cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, hora, emision, 9.0, *fijos))
     assert cursor.fetchone()["insertada"] is False
 
     cursor.execute(
@@ -154,8 +155,8 @@ def test_la_purga_no_toca_observaciones(cursor):
     lat, lon = -12.3457, -45.6790
     fijos = (0.0, 0.0, 10000.0, 0.0, 20.0)
     # pronostico viejo (medido >= emitido) y observacion vieja (medido < emitido)
-    cursor.execute(SQL_UPSERT, ("c1", 0, lat, lon, vieja + timedelta(hours=1), vieja, 1.0, *fijos))
-    cursor.execute(SQL_UPSERT, ("c1", 0, lat, lon, vieja - timedelta(hours=1), vieja, 1.0, *fijos))
+    cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, vieja + timedelta(hours=1), vieja, 1.0, *fijos))
+    cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, vieja - timedelta(hours=1), vieja, 1.0, *fijos))
 
     cursor.execute("SELECT purgar_pronosticos_weather(180) AS borradas")
     assert cursor.fetchone()["borradas"] >= 1
@@ -165,3 +166,28 @@ def test_la_purga_no_toca_observaciones(cursor):
         (lat,),
     )
     assert [f["es_pronostico"] for f in cursor.fetchall()] == [False]
+
+
+# --------------------------------------------------------------------------
+# Grilla (migracion 040)
+# --------------------------------------------------------------------------
+
+
+def test_el_documento_de_grilla_escribe_la_celda_y_no_el_corredor():
+    doc = _documento("2026-08-15T18:00")
+    doc.metadatos = dict(doc.metadatos, celdas=[4321])
+    del doc.metadatos["corredor"]
+    fila = FuenteClima().filas(doc)[0]
+    assert (fila[0], fila[1], fila[2]) == (None, None, 4321)
+
+
+def test_un_documento_viejo_se_sigue_reprocesando_por_corredor():
+    """`raw_documents` no se modifica nunca: los crudos previos a la 040 siguen."""
+    fila = FuenteClima().filas(_documento("2026-08-15T18:00"))[0]
+    assert (fila[0], fila[1], fila[2]) == ("c1", 0, None)
+
+
+def test_la_ventana_cubre_el_hueco_entre_corridas():
+    """Si `HORAS_PASADAS` no cubre la frecuencia, la serie observada tiene huecos
+    y el acumulado de lluvia del motor subestima."""
+    assert HORAS_PASADAS * 60 >= FRECUENCIA_MIN

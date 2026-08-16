@@ -1,5 +1,12 @@
 # Estaciones hidrologicas aguas arriba del tramo argentino.
 #
+# ⚠️ ESTE ARCHIVO YA NO ES LA FUENTE DE VERDAD: lo es la tabla `estaciones_hidro`
+# (migración 047), donde conviven estas 8 estaciones de ANA con las 92 del INA
+# que salen de un catálogo remoto. Acá queda la SEMILLA y el OVERRIDE editable a
+# mano —lo que ningún catálogo publica: `propagacion_dias_*`, `rutas_afectadas`
+# y las notas de por qué una estación está apagada—; `cli.py ina catalogo`
+# sincroniza las dos mitades y el upsert no pisa `activa` ni `notas`.
+#
 # Fuente de verdad editable de la fuente `ana` (ver ingest/sources/ana/FUENTE.md).
 # Las mediciones van a la tabla `niveles_rio`; NO son eventos ni observaciones.
 #

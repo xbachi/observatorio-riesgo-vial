@@ -1,0 +1,61 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+
+
+
+
+<cap:alert xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+
+<cap:identifier>urn:oid:SHN1899.12.30.00.00.00</cap:identifier>
+<cap:sender>pronomarea@hidro.gov.ar</cap:sender>
+<cap:sent>1899-12-30T00:00:00-03:00</cap:sent>
+<cap:status>Actual</cap:status>
+<cap:msgType>Cancel</cap:msgType>
+<cap:scope>Public</cap:scope>
+
+<cap:info>
+
+<cap:category>Geo</cap:category>
+<cap:event>-</cap:event>
+<cap:urgency>Expected</cap:urgency>
+<cap:severity>Minor</cap:severity>
+<cap:certainty>Possible</cap:certainty>
+<cap:senderName>SERVICIO DE HIDROGRAFIA NAVAL - REPUBLICA ARGENTINA</cap:senderName>
+<cap:headline>Avisos / Alertas para la Costa Atlántica Bonaerense</cap:headline>
+<cap:description> 
+
+
+
+
+
+
+ NO HAY NINGUN AVISO / ALERTA o CESE VIGENTE 
+
+
+
+
+</cap:description>
+
+<cap:web>http://www.hidro.gob.ar/cap/CapCosta_xml.asp</cap:web>
+
+<cap:area>
+
+<cap:areaDesc>Franja Costera de la Costa Atlántica Bonaerense desde la ciudad de Mar del Plata hasta San Clemente del Tuyú.</cap:areaDesc>
+
+<cap:polygon>-38.188108,-57.662349 -38.075495,-57.314942 -36.935463,-56.462682 -36.323573,-56.511619 -36.171748,-56.787457 -36.117768,-57.313251 -36.237043,-57.185486 -36.364006,-56.982668 -36.349008,-56.743964 -36.770923,-56.701877 -36.873957,-56.703231 -37.080924,-56.870475 -37.480376,-57.160289 -37.727437,-57.420236 -37.845887,-57.517302 -37.963796,-57.544016 -38.001117,-57.545011 -38.021245,-57.535035
+-38.044939,-57.545467 -38.094239,-57.547581 -38.112388,-57.590729 -38.136113,-57.611537 -38.188098,-57.662346 -38.188108,-57.662349</cap:polygon>
+
+
+
+</cap:area>
+</cap:info>
+
+
+
+
+
+</cap:alert>
+
+
+
+
+

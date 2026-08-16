@@ -1,0 +1,42 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+<!--
+  ATENCION: ESTE ARCHIVO ES SINTETICO. NO ES UN BOLETIN REAL DEL SHN.
+
+  Al 2026-08-16 no conseguimos ningun boletin de CESE de verdad: no habia
+  ninguno vigente en los dos endpoints, y de las ~15 capturas que el Wayback
+  Machine tiene de /cap/ ninguna es un cese (son dos AVISO y el resto es el
+  centinela vacio o un 503 del archivo).
+
+  Se arma copiando la forma del AVISO real de 2022 y cambiando SOLO lo que el
+  ciclo de vida obliga a cambiar (identifier, sent, msgType, event, headline).
+  Sirve para probar EL MECANISMO DE CIERRE, no para afirmar como es el
+  vocabulario de un cese del SHN. Ver FUENTE.md, seccion "Lo que no pudimos
+  verificar".
+-->
+<cap:alert xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+<cap:identifier>urn:oid:SHN2022.07.12.09.00.00</cap:identifier>
+<cap:sender>pronomarea@hidro.gov.ar</cap:sender>
+<cap:sent>2022-07-12T09:00:00-03:00</cap:sent>
+<cap:status>Actual</cap:status>
+<cap:msgType>CESE</cap:msgType>
+<cap:scope>Public</cap:scope>
+<cap:info>
+<cap:category>Geo</cap:category>
+<cap:event>CESE AVISO CRECIDA</cap:event>
+<cap:urgency>Past</cap:urgency>
+<cap:severity>Unknown</cap:severity>
+<cap:certainty>Observed</cap:certainty>
+<cap:senderName>SERVICIO DE HIDROGRAFIA NAVAL - REPUBLICA ARGENTINA</cap:senderName>
+<cap:headline>CESE DEL AVISO CRECIDA NUMERO 2 PARA RIO DE LA PLATA, CABA,  ZONA COSTERA NORTE Y SUR DEL CONURBANO BONAERENSE</cap:headline>
+<cap:description>
+<![CDATA[12 DE JULIO DE 2022, 09:00 HS Hs.]]>
+<![CDATA[EL CENTRO DE PREVENCION DE CRECIDAS DEL SERVICIO DE HIDROGRAFIA NAVAL INFORMA EL CESE DEL AVISO DE CRECIDA PARA EL RIO DE LA PLATA INTERIOR.]]>
+</cap:description>
+<cap:web>http://www.hidro.gob.ar/cap/CapRP_xml.asp</cap:web>
+<cap:area>
+<cap:areaDesc>Franja Costera Sur del Río de la Plata, desde la ciudad de La Plata hasta San Fernando, incluyendo la isla Martín García y la zona del Delta.</cap:areaDesc>
+<cap:polygon>-34.944969,-57.697502 -34.794866,-57.551506 -34.555396,-57.945716 -34.152098,-58.249073 -34.081667,-58.397450 -34.025550,-58.723715 -34.059843,-59.059270 -34.154847,-58.977035 -34.192557,-58.902397 -34.292083,-58.792543 -34.393797,-58.657263 -34.469981,-58.514842 -34.537375,-58.462290 -34.594257,-58.373447 -34.656853,-58.335596 -34.715052,-58.233604 -34.755697,-58.172953 -34.795260,-58.020083 -34.867499,-57.895814
+-34.945107,-57.697519 -34.944969,-57.697502</cap:polygon>
+</cap:area>
+</cap:info>
+</cap:alert>

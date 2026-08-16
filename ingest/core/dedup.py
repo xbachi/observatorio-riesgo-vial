@@ -28,14 +28,22 @@ Decisiones documentadas:
     lo da `frontera_cerrada` y Chile `frontera_demora` => dos eventos). Por eso
     la deteccion mira tambien los eventos hermanos que describen el mismo hecho.
   - **Eventos huerfanos**: ver `eliminar_eventos_huerfanos`.
+  - **Identidad estable**: ver `clave_estable_de_observacion`. La dedup de
+    arriba compara CAMPOS y por eso depende de que las observaciones existan;
+    `events.clave_estable` guarda la identidad en el evento mismo, asi que
+    sobrevive a que `reprocess` borre todas sus observaciones. Es un camino
+    adicional, no un reemplazo: si la clave no acierta, se usa la dedup de
+    siempre.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from core.confianza import calcular_confianza, config_por_defecto, son_tipos_incompatibles
 from core.geo import (
@@ -52,6 +60,16 @@ CATEGORIA_OFICIAL = "oficial"
 # Tipos que describen un LUGAR (un paso fronterizo) y no un tramo de ruta: se
 # deduplican por `localidad` normalizada. Ver el docstring del modulo.
 TIPOS_POR_LOCALIDAD = frozenset({"frontera_cerrada", "frontera_demora"})
+
+# TZ de negocio: el "dia" de la clave estable es el dia argentino, no UTC. Un
+# corte anunciado para las 22:00 ART del lunes es del lunes para cualquiera que
+# lea el dashboard, aunque en UTC ya sea martes.
+TZ_NEGOCIO = ZoneInfo("America/Argentina/Buenos_Aires")
+
+# Ancho del tramo que entra en la clave estable de un hecho de ruta, en km.
+# Grueso a proposito: ver el comentario de `clave_estable_de_observacion` y la
+# migracion 038.
+ANCHO_TRAMO_CLAVE_KM = 10
 
 
 def _leer(obj: Any, campo: str, defecto=None):
@@ -104,6 +122,84 @@ def se_dedupe_por_localidad(obj: Any) -> bool:
     """True si el tipo del objeto describe un lugar y no un tramo de ruta."""
     tipo = _leer(obj, "tipo")
     return tipo is not None and str(tipo) in TIPOS_POR_LOCALIDAD
+
+
+def _dia_del_hecho(obj: Any) -> str:
+    """Dia (ART) en que ocurre el hecho, para la clave estable.
+
+    Orden deliberado: `ocurrido_desde` (cuando pasa), `vigencia_desde` (desde
+    cuando rige) y `publicado_en` (cuando lo dijo la fuente). Los tres son
+    propiedades del hecho o del parte, no de nuestra captura.
+
+    **Nunca** se usa `creado_en` ni `primera_vez_visto`: son de nuestro reloj y
+    meterlos aca daria un evento nuevo por corrida, que es exactamente el bug
+    que esta clave existe para no repetir.
+    """
+    momento = (
+        _leer(obj, "ocurrido_desde")
+        or _leer(obj, "vigencia_desde")
+        or _leer(obj, "publicado_en")
+    )
+    if momento is None:
+        return "sin-fecha"
+    if momento.tzinfo is None:
+        momento = momento.replace(tzinfo=timezone.utc)
+    return momento.astimezone(TZ_NEGOCIO).date().isoformat()
+
+
+def clave_estable_de_observacion(obs: Any, fuente: str | None = None) -> str | None:
+    """Identidad del hecho que describe `obs`, o `None` si no hay llave honesta.
+
+    Es la contraparte en Python del backfill de `db/migrations/038`: las dos
+    tienen que producir EXACTAMENTE las mismas cadenas o el backfill no sirve de
+    nada. Cualquier cambio de formato va en las dos, o en ninguna.
+
+    Tres formatos, en orden de fuerza:
+
+    1. ``<fuente>:<id_externo>`` — la fuente publica su propio identificador.
+       Es la llave mas fuerte y hoy cubre las 281 filas vivas. Ojo con el matiz
+       que hace que esto valga la pena: `_evento_por_id_externo` ya buscaba por
+       `id_externo`, pero lo hacia haciendo JOIN contra `observations`, y
+       `reprocesar_raw_document` BORRA las observaciones antes de reconsolidar.
+       O sea que la llave se destruia justo antes de necesitarla. Guardada en
+       `events.clave_estable` sobrevive al borrado.
+    2. ``<tipo>:<localidad>`` — pasos fronterizos. Un paso es un LUGAR; ninguna
+       de las tres fuentes publica ruta ni progresiva (ver el docstring del
+       modulo).
+    3. ``<tipo>:<ruta>:<decena_km>:<dia_ART>`` — hechos de ruta.
+
+    `None` cuando no hay nada de eso (sin id propio, sin localidad de paso y sin
+    ruta+km). Es deliberado: inventar una llave a partir de campos que cambian
+    seria peor que no tener llave. Esos eventos siguen dependiendo de la dedup
+    geometrica de siempre, que no cambio.
+
+    Sobre el `decena_km`: la tolerancia de dedup es +/-15 km, asi que dos
+    reportes del mismo corte a km 99 y km 101 dan claves distintas. No es una
+    regresion. `consolidar_observacion` consulta la clave PRIMERO y, si no
+    acierta, cae en `buscar_evento_candidato`, que sigue siendo la red de
+    seguridad. La clave nunca fusiona menos que antes: solo agrega un enganche
+    exacto que sobrevive al reproceso.
+    """
+    fuente = fuente or _leer(obs, "src_clave") or _leer(obs, "fuente")
+    id_externo = _leer(obs, "id_externo")
+    if fuente and id_externo:
+        return f"{fuente}:{id_externo}"
+
+    tipo = _leer(obs, "tipo")
+    if tipo is None:
+        return None
+    tipo = str(tipo)
+
+    if tipo in TIPOS_POR_LOCALIDAD:
+        localidad = _normalizar_texto(_leer(obs, "localidad"))
+        return f"{tipo}:{localidad}" if localidad else None
+
+    ruta = normalizar_ruta(_leer(obs, "ruta"))
+    km_desde = _leer(obs, "km_desde")
+    if not ruta or km_desde is None:
+        return None
+    tramo = int(math.floor(float(km_desde) / ANCHO_TRAMO_CLAVE_KM) * ANCHO_TRAMO_CLAVE_KM)
+    return f"{tipo}:{ruta}:{tramo}:{_dia_del_hecho(obs)}"
 
 
 def son_mismo_evento(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
@@ -640,48 +736,146 @@ def recalcular_confianzas_desactualizadas(cur, ahora: datetime | None = None) ->
 
 
 def eliminar_eventos_huerfanos(cur, event_ids: list[int] | None = None) -> int:
-    """Borra los eventos que quedaron sin ninguna observacion.
+    """Resuelve los eventos que quedaron sin ninguna observacion.
 
-    Excepcion **deliberada** a "un evento nunca se borra, cambia de estado"
-    (CLAUDE.md). Esa regla protege hechos reportados: si una fuente afirmo algo,
-    queremos poder auditarlo aunque despues se desmienta. Un evento sin
-    observaciones no es un hecho reportado sino residuo tecnico de
-    `cli.py reprocess`, que borra las observaciones de un crudo y deja el
-    cascaron: nadie lo sostiene, no hay nada que auditar (la evidencia sigue
-    intacta en `raw_documents`, que si es inmutable) y en cambio ensucia toda
-    tasa base calculada sobre `events` — `cli.py stats` agrupa por dia, tipo y
-    corredor sin filtrar `estado`, asi que cerrarlos como `vencido` no alcanzaba:
-    se seguian contando. Antes de este cambio eran 970 de 1.144.
+    Un evento huerfano es residuo tecnico de `cli.py reprocess`, que borra las
+    observaciones de un crudo y deja el cascaron. Se resuelve de DOS formas
+    distintas segun si alguien mas lo esta mirando:
+
+    * **Se cierra (`vencido`) si tiene `amenaza_evidencia` apuntandolo.** Esa
+      fila de evidencia dice "en el momento T inferimos esto a partir de este
+      evento": borrar el evento pone su `event_id` en NULL (migracion 035) y la
+      inferencia deja de ser auditable. Es exactamente lo que ya paso —
+      **28.385 de 30.536 filas de `amenaza_evidencia` perdieron el enlace** — y
+      es el activo mas caro del proyecto: sin ese enlace no hay calibracion, ni
+      backtest, ni forma de decir "el 12 de agosto le dimos 0,8 a esto y no
+      paso". Cerrarlo como vencido dice la verdad (ya nadie lo sostiene) sin
+      romper la cadena.
+    * **Se borra si no lo mira nadie.** Ahi si es basura pura: la evidencia de
+      fondo sigue intacta en `raw_documents`, que es inmutable.
+
+    Se INVIERTE la decision anterior, que borraba siempre. El motivo original
+    del borrado indiscriminado esta escrito en el codigo viejo: se borraban
+    porque "`cli.py stats` agrupa por dia, tipo y corredor sin filtrar
+    `estado`". Es decir, se estaba pagando con la identidad de los eventos para
+    no arreglar un `WHERE`. El `WHERE` se arreglo (ver `cmd_stats`), asi que
+    cerrar como `vencido` ahora si alcanza y los cascarones no vuelven a
+    contaminar ninguna tasa base.
+
+    Devuelve cuantos eventos se resolvieron (cerrados + borrados).
 
     Con `event_ids` se limita a esos eventos (uso normal: los tocados por un
     reproceso, en la misma transaccion). Sin argumento barre toda la tabla.
     """
     if event_ids is not None and not event_ids:
         return 0
-    if event_ids is None:
-        cur.execute(
-            """
-            DELETE FROM events e
-             WHERE NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
-            """
+
+    filtro_ids = "AND e.id = ANY(%(ids)s)" if event_ids is not None else ""
+    parametros = {"ids": list(event_ids)} if event_ids is not None else {}
+
+    cur.execute(
+        f"""
+        UPDATE events e
+           SET estado = 'vencido'
+         WHERE e.estado <> 'vencido'
+           {filtro_ids}
+           AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
+           AND EXISTS (SELECT 1 FROM amenaza_evidencia ae WHERE ae.event_id = e.id)
+        """,
+        parametros,
+    )
+    cerrados = cur.rowcount or 0
+
+    cur.execute(
+        f"""
+        DELETE FROM events e
+         WHERE true
+           {filtro_ids}
+           AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
+           AND NOT EXISTS (SELECT 1 FROM amenaza_evidencia ae WHERE ae.event_id = e.id)
+        """,
+        parametros,
+    )
+    borrados = cur.rowcount or 0
+
+    if cerrados:
+        log.info("%d evento(s) huerfano(s) cerrados por tener evidencia colgada", cerrados)
+    return cerrados + borrados
+
+
+def _evento_por_clave_estable(cur, clave: str | None) -> dict | None:
+    """Evento que ya tiene esta `clave_estable`, reabriendolo si estaba vencido.
+
+    Reabrir es deliberado y es lo que sostiene la identidad. Si el hecho vuelve
+    a reportarse con la misma llave, es EL MISMO hecho: crear un gemelo seria
+    volver justo al problema que la clave resuelve. Y no se puede "crear un
+    gemelo con la misma clave" de todos modos, porque la columna es UNIQUE.
+
+    `desmentido` NO se reabre: ahi hubo un veredicto humano diciendo que el
+    hecho es falso, y una observacion nueva no alcanza para revertirlo. El
+    evento se reusa igual (la evidencia nueva se le cuelga y queda auditable),
+    pero conserva su estado.
+    """
+    if not clave:
+        return None
+    cur.execute(
+        "SELECT id, estado::text AS estado FROM events WHERE clave_estable = %s",
+        (clave,),
+    )
+    fila = cur.fetchone()
+    if fila is None:
+        return None
+    if fila["estado"] == "vencido":
+        cur.execute("UPDATE events SET estado = 'activo' WHERE id = %s", (fila["id"],))
+        log.info("evento %s reabierto por clave estable %s", fila["id"], clave)
+    return fila
+
+
+def _adoptar_clave_estable(cur, event_id: int, clave: str | None) -> None:
+    """Le pone la clave a un evento que la dedup geometrica encontro sin ella.
+
+    Pasa con los eventos creados antes de la migracion 038 y con los que se
+    crearon a partir de una observacion sin llave (por ejemplo sin km) y despues
+    recibieron una que si la tiene. Solo escribe si el evento no tenia clave:
+    una clave asignada no se reescribe nunca, o dejaria de ser estable.
+
+    El savepoint es por la carrera real: dos fuentes pueden consolidar en
+    paralelo (el scheduler corre los jobs en hilos distintos) y la otra puede
+    haber tomado esta clave entre el SELECT y el UPDATE. Si eso pasa, perder la
+    adopcion es inocuo — el evento sigue funcionando por dedup geometrica —
+    mientras que dejar reventar la transaccion tira la corrida entera.
+    """
+    if not clave:
+        return
+    try:
+        with cur.connection.transaction():
+            cur.execute(
+                "UPDATE events SET clave_estable = %s WHERE id = %s AND clave_estable IS NULL",
+                (clave, event_id),
+            )
+    except Exception:
+        log.warning(
+            "no se pudo adoptar la clave estable %s en el evento %s (la tomo otro)",
+            clave, event_id,
         )
-    else:
-        cur.execute(
-            """
-            DELETE FROM events e
-             WHERE e.id = ANY(%s)
-               AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
-            """,
-            (list(event_ids),),
-        )
-    return cur.rowcount or 0
 
 
 def consolidar_observacion(cur, obs_id: int) -> int:
-    """Enlaza la observacion a un evento (o lo crea) y recalcula el evento."""
+    """Enlaza la observacion a un evento (o lo crea) y recalcula el evento.
+
+    Orden de busqueda, de mas fuerte a mas debil:
+
+    1. `clave_estable` — identidad guardada EN el evento. Va primera porque es
+       la unica que sobrevive a que se borren todas las observaciones del
+       evento, que es exactamente lo que hace `reprocesar_raw_document`.
+    2. `buscar_evento_candidato` — la dedup de siempre (id_externo por JOIN,
+       localidad de paso, ruta + km + vigencia). Sigue intacta: la clave suma un
+       camino, no reemplaza ninguno.
+    3. crear el evento, con su clave.
+    """
     cur.execute(
         """
-        SELECT o.*, s.categoria_confianza
+        SELECT o.*, s.categoria_confianza, s.clave AS src_clave
           FROM observations o
           JOIN sources s ON s.id = o.source_id
          WHERE o.id = %s
@@ -692,15 +886,27 @@ def consolidar_observacion(cur, obs_id: int) -> int:
     if obs is None:
         raise ValueError(f"No existe la observación {obs_id}")
 
-    evento = buscar_evento_candidato(cur, obs)
+    clave = clave_estable_de_observacion(obs)
+
+    evento = _evento_por_clave_estable(cur, clave)
     if evento is None:
+        evento = buscar_evento_candidato(cur, obs)
+        if evento is not None:
+            _adoptar_clave_estable(cur, evento["id"], clave)
+
+    if evento is None:
+        # `ON CONFLICT` y no un SELECT previo: es el unico upsert atomico. Si
+        # otra corrida en paralelo creo el evento con esta clave un instante
+        # antes, esto se engancha a ese en vez de reventar por UNIQUE.
         cur.execute(
             """
-            INSERT INTO events (tipo, ruta, primera_vez_visto, ultima_actualizacion)
-            VALUES (%s::tipo_evento, %s, now(), now())
+            INSERT INTO events (tipo, ruta, clave_estable, primera_vez_visto, ultima_actualizacion)
+            VALUES (%s::tipo_evento, %s, %s, now(), now())
+            ON CONFLICT (clave_estable) DO UPDATE
+                SET ultima_actualizacion = now()
             RETURNING id
             """,
-            (obs["tipo"], normalizar_ruta(obs.get("ruta"))),
+            (obs["tipo"], normalizar_ruta(obs.get("ruta")), clave),
         )
         event_id = cur.fetchone()["id"]
     else:
@@ -969,8 +1175,6 @@ def marcar_vencidos(cur, ahora: datetime | None = None) -> int:
         log.info("confianza recalculada por desactualizacion en %d evento(s)", recalculados)
 
     # Eventos que quedaron sin ninguna observacion (p.ej. tras `reprocess`): se
-    # borran, no se cierran. Cerrarlos como `vencido` no alcanzaba porque los
-    # conteos de `stats` no filtran estado y seguian contaminando la tasa base.
-    # El porque de la excepcion a "un evento nunca se borra" esta en
-    # `eliminar_eventos_huerfanos`.
+    # cierran si alguna `amenaza_evidencia` los apunta y se borran solo si no
+    # los mira nadie. Ver `eliminar_eventos_huerfanos`.
     return vencidos + eliminar_eventos_huerfanos(cur)

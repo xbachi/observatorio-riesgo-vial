@@ -1,0 +1,122 @@
+# Contrato de la fuente `ruta0` (ver ingest/sources/ruta0/FUENTE.md).
+#
+# ruta0.com no publica API ni contrato: la pagina arma el mapa con bloques
+# `capas[<id>]={...}` en el HTML y con endpoints AJAX internos. Todo lo que
+# aca se declara es lo que se relevo del sitio el 2026-08-16 y lo que el
+# monitor de esquema (`sources/ruta0/contrato.py`) exige encontrar. Si el sitio
+# cambia, la corrida FALLA: no degrada en silencio.
+
+# --------------------------------------------------------------------------
+# Campos que tiene que traer cada bloque `capas[...]`. Si falta uno solo en un
+# solo tramo, la corrida falla: el color ES el tipo de evento, asi que una capa
+# incompleta no es "un dato menos", es un evento mal tipado.
+# --------------------------------------------------------------------------
+campos_capa:
+  - dLat
+  - dLon
+  - hLat
+  - hLon
+  - desde
+  - hasta
+  - ruta
+  - color
+  - estadoSrc
+  - fechaRel
+  - url
+
+# --------------------------------------------------------------------------
+# Color de la polilinea -> (tipo de evento, severidad).
+#
+# El color es el UNICO campo que dice que le pasa al tramo: `estadoSrc` dice de
+# donde salio el dato, no que dice. Por eso el mapa vive aca, versionado, y por
+# eso un color desconocido rompe la corrida en vez de caer en `otro`.
+#
+# `#dc2626` y `#ea580c` estan verificados contra la propia pagina: el listado
+# /estado-de-rutas/cortes/ ("cortes parciales y totales en este momento") trae
+# exactamente los tramos de esos dos colores, y el panel de alertas rotula los
+# `#dc2626` como "CORTE TOTAL". Por descarte `#ea580c` es el corte parcial.
+# `#d97706` es "Con precaucion" segun la leyenda del mapa: no dice QUE pasa, so
+# va como `otro`/`baja`, igual que "Transitable con precaucion" en `rutas_ra`.
+# `#16a34a` es "Transitable": no es un hecho reportable, no genera observacion.
+colores:
+  "#dc2626": {tipo: corte_total, severidad: alta}
+  "#ea580c": {tipo: corte_parcial, severidad: media}
+  "#d97706": {tipo: otro, severidad: baja}
+  "#16a34a": {tipo: null, severidad: null}   # transitable: no genera observacion
+  "#94a3b8": {tipo: null, severidad: null}   # sin datos recientes
+
+# Leyenda que el sitio declara al pie del mapa. El monitor la lee del HTML y la
+# compara con esto: si ruta0 le cambia el significado a un color, la corrida
+# falla ANTES de tipar un solo evento. Es la defensa mas importante de la
+# fuente, porque es la unica que detecta un cambio de SEMANTICA (no de forma).
+# `#ea580c` no figura en la leyenda del sitio: no se puede verificar, y por eso
+# su lectura queda documentada arriba como inferida por descarte.
+leyenda_declarada:
+  "#16a34a": "Transitable"
+  "#d97706": "Con precaución"
+  "#dc2626": "Difícil / cortado"
+  "#94a3b8": "Sin datos recientes"
+
+# --------------------------------------------------------------------------
+# Procedencia declarada por el propio sitio (`estadoSrc`). No la inventamos:
+# ruta0 dice de donde salio cada tramo. Es lo que permite saber que parte de la
+# fuente es evidencia NUEVA (la comunidad) y que parte es una republicacion de
+# algo que ya ingerimos por nuestra cuenta (Vialidad Nacional).
+# Valores nuevos no rompen la corrida pero quedan contados en la nota del run.
+# --------------------------------------------------------------------------
+procedencias:
+  "Reporte de viajero": comunidad
+  "Vialidad: Habilitada": republica_dnv
+  "Vialidad: Corte total": republica_dnv
+
+# --------------------------------------------------------------------------
+# Volumen minimo esperado. Relevado 2026-08-16: 326 tramos con estado, de los
+# cuales 111 con novedad. Si el sitio devuelve mucho menos que esto es que
+# cambio la pagina o que nos estan sirviendo una version recortada: falla.
+# El piso es deliberadamente bajo (no queremos falsos positivos por un dia
+# tranquilo) pero distinto de cero (queremos ver el "0 tramos" silencioso).
+# --------------------------------------------------------------------------
+minimos:
+  capas: 50            # tramos con estado en el HTML
+  geometria_pct: 50    # % de los tramos pedidos que near_geo tiene que devolver
+  pasos: 10            # entradas del endpoint ajax=pasos
+
+# --------------------------------------------------------------------------
+# Slug de provincia en la URL del tramo -> nombre canonico.
+#
+# Es un DECODE, no una inferencia: ruta0 publica la provincia en la URL del
+# tramo y aca solo se la escribe como la escribe el resto del observatorio.
+# La grafia importa: el dedup compara `provincia` en minusculas pero CON
+# tildes (core/dedup._normalizar_texto no las saca), y `ruta0` no trae km, asi
+# que la provincia es la unica llave que puede fusionarlo con un evento de
+# `vialidad_nacional`. "rio-negro" -> "Rio Negro" no fusionaria nunca.
+#
+# Un slug que no este en esta tabla deja `provincia` en null (los tramos
+# chilenos que publica ruta0 traen el numero de ruta en esa posicion). Nunca se
+# inventa una provincia.
+provincias:
+  buenos-aires: Buenos Aires
+  capital-federal: Ciudad Autónoma de Buenos Aires
+  catamarca: Catamarca
+  chaco: Chaco
+  chubut: Chubut
+  cordoba: Córdoba
+  corrientes: Corrientes
+  entre-rios: Entre Ríos
+  formosa: Formosa
+  jujuy: Jujuy
+  la-pampa: La Pampa
+  la-rioja: La Rioja
+  mendoza: Mendoza
+  misiones: Misiones
+  neuquen: Neuquén
+  rio-negro: Río Negro
+  salta: Salta
+  san-juan: San Juan
+  san-luis: San Luis
+  santa-cruz: Santa Cruz
+  santa-fe: Santa Fe
+  sgo-del-estero: Santiago del Estero
+  santiago-del-estero: Santiago del Estero
+  tierra-del-fuego: Tierra del Fuego
+  tucuman: Tucumán

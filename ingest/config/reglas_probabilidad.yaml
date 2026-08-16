@@ -10,8 +10,46 @@
 #
 # Todo umbral o peso vive aca. Si aparece un numero magico en probabilidad.py,
 # es un bug.
+#
+# ---------------------------------------------------------------------------
+# QUE CAMBIO EN LA v2 (y por que este archivo ya no define umbrales de clima)
+# ---------------------------------------------------------------------------
+# Hasta la v1 el bloque `clima:` traia umbrales propios (15 mm de lluvia, 60
+# km/h de rafaga, 2 cm de nieve) que el propio archivo admitia como puestos a
+# ojo, iguales para todo el pais. Ya no estan: **la magnitud la decide el SMN**.
+# Los umbrales oficiales viven en `config/umbrales_smn.yaml` (transcritos del
+# PDF del SAT-SMN) y los aplica la funcion pura
+# `sources/smn/umbrales.clasificar()`, que devuelve un nivel
+# amarillo|naranja|rojo (o violeta para las advertencias).
+#
+# Lo unico que queda aca es la traduccion que SI es nuestra y que el SMN no
+# hace: **nivel del SMN -> P(tramo no transitable)**. Ver `peso_por_nivel`.
+#
+# Consecuencia que hay que tener presente: los umbrales del SMN **fuera de la
+# Patagonia son percentil climatologico**, no calibrados contra impacto. Un
+# naranja del NEA dice "llovio mas que casi nunca"; uno de Chubut dice "hubo
+# consecuencias". El motor lo arrastra hasta la evidencia en el campo
+# `base_umbral` de cada aporte de clima: NO se promedian ni se comparan como si
+# fueran la misma escala.
 
-version: "1"
+# ---------------------------------------------------------------------------
+# QUE CAMBIO EN LA v3 (correlacion entre senales)
+# ---------------------------------------------------------------------------
+# Hasta la v2 TODOS los aportes se combinaban con noisy-OR, que supone
+# independencia. No la hay: `clima_nieve` (nuestra clasificacion de Open-Meteo
+# contra los umbrales del SMN) y `alerta_smn` (la alerta que el SMN emitio por
+# ESE MISMO fenomeno en ESA MISMA zona) son la misma cosa mirada dos veces.
+# Medido: tramo 13165 (RP431, CALINGASTA) daba 0,607 = 0,550 ⊕ 0,126 cuando sin
+# doble conteo la evidencia sostiene 0,550.
+#
+# La v3 le pone dos ejes a cada aporte —`fenomeno` y `rol`— y cambia la
+# combinacion:
+#   * DENTRO de un fenomeno se toma el MAXIMO (no noisy-OR: es la misma cosa
+#     medida dos veces) y se le aplica un FACTOR DE CORROBORACION.
+#   * ENTRE fenomenos distintos se sigue usando noisy-OR, que es donde la
+#     independencia se puede defender.
+# Ver el bloque `correlacion` mas abajo.
+version: "3"
 
 # Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
 # y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.
@@ -48,6 +86,26 @@ matching:
   # puntos de Open-Meteo estan muestreados sobre la traza de los corredores y a
   # esa distancia la precipitacion sigue siendo representativa en llanura.
   radio_weather_m: 30000
+  # Radio para colgarle a un tramo una ESTACION de superficie con visibilidad
+  # observada (`smn-tiepre`). Deliberadamente MUCHO mas chico que
+  # `radio_weather_m`, y no es una preferencia estetica:
+  #
+  #   * La visibilidad es un fenomeno local. Un banco de niebla de radiacion se
+  #     arma en una depresion del terreno y no tiene 30 km; la lluvia
+  #     estratiforme si.
+  #   * Medido sobre las 121 estaciones de la red (una sola hora, 274 pares a
+  #     menos de 200 km): la diferencia media de visibilidad entre dos
+  #     estaciones a **menos de 25 km ya es de 2.926 m**, con correlacion
+  #     -0,115. O sea que ni siquiera a 25 km el campo esta correlacionado. La
+  #     red no permite medir la longitud de decorrelacion de la niebla (la
+  #     mediana de distancia al vecino mas cercano es de **96 km**), asi que
+  #     cualquier radio es una extrapolacion y hay que elegir el chico.
+  #   * Efecto medido con la niebla real de hoy (6 estaciones bajo 1.000 m):
+  #     10 km alcanza 37 tramos, 25 km alcanza 97, 50 km alcanza 214.
+  #
+  # 25 km: cubre el tramo que efectivamente pasa por la estacion y su entorno
+  # inmediato sin afirmar niebla sobre 200 km de ruta.
+  radio_visibilidad_m: 25000
 
 # ---------------------------------------------------------------------------
 # UMBRALES DE ESTADO
@@ -135,11 +193,25 @@ eventos:
 
   # Que tan comprometida esta la ventana temporal del evento (migracion 022).
   # Una ventana observada es un hecho; una pronosticada puede no cumplirse.
+  #
+  # `pronosticada` YA NO ES UN NUMERO PLANO. Un pronostico para dentro de 3 h y
+  # uno para dentro de 3 dias no merecen el mismo credito, y el 0,70 unico
+  # trataba igual a los dos. Ahora depende de la ANTELACION, con los mismos
+  # escalones que usa el SMN para emitir: 24 h probabilidad alta, 48 h media,
+  # 72 h baja (`matriz_decision.probabilidad_por_plazo` de umbrales_smn.yaml,
+  # PreguntasFrecuentes.pdf preg. 1 y 5). Los escalones NO se repiten aca: se
+  # leen del archivo oficial. Lo que se define aca es cuanto vale cada escalon.
+  #
+  # El 0,70 viejo sobrevive como el escalon `media`, que es donde caia la
+  # mayoria: asi el cambio no es una recalibracion encubierta.
   factor_naturaleza:
     observada: 1.00
     anunciada: 0.90
     desconocida: 0.80
-    pronosticada: 0.70
+    pronosticada:
+      alta: 0.90     # el fenomeno empieza dentro de 24 h
+      media: 0.70    # dentro de 48 h
+      baja: 0.50     # dentro de 72 h o mas (el SMN ya no emite mas alla)
 
   # Si el evento tiene `probabilidad_ocurrencia` (migracion 029) se multiplica.
   # NULL = la fuente no informa: no se aplica factor (NULL no es 0 ni 1).
@@ -159,43 +231,324 @@ eventos:
   # escalon mas blando: alla descarta el bloqueo duro, aca solo pesa menos.
   factor_ruta_incompatible: 0.25
 
+# ===========================================================================
+# NIVEL OFICIAL DEL SMN -> P(TRAMO NO TRANSITABLE)
+# ===========================================================================
+# **Esta es la unica tabla del motor que traduce meteorologia a riesgo vial, y
+# la usan LAS DOS entradas meteorologicas: la alerta emitida por el SMN y
+# nuestra propia clasificacion de `weather_samples` contra los umbrales del
+# SMN.** Antes habia dos tablas paralelas (`alertas_smn.peso_por_severidad` y
+# `clima.*.peso_max`) que decian lo mismo con numeros distintos; cuando
+# divergieran nadie iba a saber cual mandaba. Se retiro la de severidad.
+#
+# El eje que SI es real y por eso se conserva es el FENOMENO: el nivel dice
+# cuan intenso es el evento meteorologico, el fenomeno dice por que mecanismo
+# le impide pasar a un camion. Un naranja de nevada en cordillera (100 cm en
+# 24 h) cierra el paso; un naranja de lluvia en el NEA (80 mm en 12 h) casi
+# nunca corta una ruta pavimentada. Nivel e impacto vial son ejes ortogonales,
+# no el mismo criterio dos veces.
+#
+# ⚠️ POR QUE ESTOS PESOS SON MAS ALTOS QUE LOS DE LA v1. Los umbrales viejos
+# eran bajos e inventados (15 mm, 60 km/h) y por eso tenian pesos bajos. Los
+# oficiales son mucho mas exigentes: el amarillo de lluvia del NEA son 40 mm en
+# 12 h y el rojo son 200 mm en 24 h. Dejar los pesos viejos sobre umbrales
+# nuevos habria bajado la sensibilidad dos veces seguidas sin decirlo.
+#
+# SIGUEN SIN CALIBRAR contra verdad de campo, como todo el resto del archivo.
+#
+# ✅ EL DOBLE CONTEO QUE ESTA TABLA PRODUCIA YA NO SE ACUMULA (v3). Las dos
+# entradas meteorologicas hablan del MISMO fenomeno: `alerta_smn` (lo que el SMN
+# emitio para la zona) y `clima_nieve`/`clima_lluvia`/`clima_rafaga` (nuestra
+# clasificacion de Open-Meteo contra los umbrales del SMN). Hasta la v2
+# `combinar_noisy_or` las trataba como independientes: el tramo 13165 (RP431,
+# CALINGASTA) salia 0,607 = 0,550 (nieve naranja) ⊕ 0,126 (alerta amarilla) por
+# el mismo evento de nieve. Desde la v3 comparten el fenomeno `nieve`, se
+# combinan por MAXIMO y el resultado depende de si algun rol independiente las
+# corrobora (ver `correlacion`). Los pesos de abajo no cambiaron: lo que cambio
+# es como se suman entre si.
+peso_por_nivel:
+  lluvia:      {amarillo: 0.10, naranja: 0.30, rojo: 0.55}
+  viento:      {amarillo: 0.08, naranja: 0.25, rojo: 0.50}
+  nieve:       {amarillo: 0.20, naranja: 0.55, rojo: 0.80}
+  # La advertencia del SMN no tiene escala de colores (PreguntasFrecuentes.pdf,
+  # preg. 7): hay advertencia o no la hay. Un solo peso, sin naranja inventado.
+  visibilidad: {violeta: 0.25}
+  # Alertas del SMN cuyo fenomeno no es ninguno de los de arriba: hoy son las
+  # de temperaturas extremas, que llegan como tipo `otro`. Calor o frio extremo
+  # complican la operacion pero no cortan la calzada.
+  otro:        {amarillo: 0.05, naranja: 0.12, rojo: 0.25}
+
+# ===========================================================================
+# CORRELACION ENTRE SEÑALES: FENOMENO Y ROL
+# ===========================================================================
+# **El problema.** `combinar_noisy_or` supone que los aportes son
+# independientes. Nunca lo fueron del todo, pero con las dos entradas
+# meteorologicas es directamente falso: `clima_nieve` es nuestra clasificacion
+# del pronostico de Open-Meteo contra los umbrales del SMN y `alerta_smn` es la
+# alerta que el SMN publico por ese mismo fenomeno en esa misma zona. Son dos
+# niveles del SMN del mismo hecho. Sumarlas como evidencia independiente infla
+# la probabilidad, y eso no es un detalle de precision: es lo que hace que una
+# alerta sea creible o no. Dos miradas independientes sobre el mismo fenomeno
+# valen mas que una; la misma mirada contada dos veces vale MENOS que una,
+# porque miente.
+#
+# **La correccion.** Cada aporte declara dos cosas:
+#
+#   `fenomeno` — de que habla: lluvia | viento | nieve | visibilidad | crecida |
+#                bloqueo | conflicto. Los aportes que no describen un fenomeno
+#                (tasa base historica, cierre confirmado, alertas de temperatura
+#                extrema que llegan como `otro`) no declaran ninguno y siguen
+#                combinandose como antes: sin fenomeno no hay correlacion que
+#                argumentar y suponerla seria inventar.
+#
+#   `rol`      — desde donde lo mira: `pronostico` (alguien dice que VA a
+#                pasar), `observacion` (un instrumento lo esta MIDIENDO) o
+#                `reporte` (alguien en el terreno dice que ESTA pasando).
+#
+# Y la combinacion pasa a tener dos niveles:
+#   * DENTRO de un fenomeno: MAXIMO x factor de corroboracion. No noisy-OR,
+#     porque es la misma cosa medida dos veces.
+#   * ENTRE fenomenos: noisy-OR, que es donde la independencia se defiende
+#     (que nieve y que haya un corte reportado por otra causa si son cosas
+#     razonablemente separadas).
+#
+# Consecuencia que hay que tener presente: DENTRO de un fenomeno tambien se
+# colapsan por maximo dos hechos REPORTADOS distintos del mismo tipo sobre el
+# mismo tramo (dos cortes en los mismos 10 km). Es deliberado: para "el tramo no
+# es transitable", el segundo corte no lo hace mas intransitable, y la
+# alternativa —noisy-OR— llevaba dos partes flojos a un numero alto sin que
+# ninguna fuente lo sostuviera. La evidencia de los dos se conserva entera en
+# `amenaza_evidencia`.
+correlacion:
+  # Fenomeno de cada señal que siempre habla del mismo. Las señales que no
+  # figuran (tasa_base, cierre_confirmado) no declaran fenomeno a proposito.
+  fenomeno_por_senal:
+    clima_lluvia: lluvia
+    clima_rafaga: viento
+    clima_nieve: nieve
+    clima_visibilidad: visibilidad
+    rio: crecida
+    rio_umbral: crecida
+    prior_crecida: crecida
+    caudal: crecida
+  # Rol de cada señal.
+  #
+  # `clima_visibilidad` es hoy el UNICO rol `observacion` meteorologico del
+  # sistema: sale de las estaciones de superficie del SMN, no de un modelo (ver
+  # el bloque `visibilidad`). Es exactamente el rol capaz de corroborar un
+  # pronostico, y por eso vale mas de lo que su peso sugiere.
+  #
+  # `crecida` es el fenomeno con mas miradas independientes del sistema:
+  # `rio_umbral` (INA, nivel medido EN EL PUNTO contra el umbral oficial),
+  # `rio` (ANA, subida medida aguas arriba en Brasil) y `caudal` (GloFAS,
+  # pronostico). Las dos primeras son `observacion` y la tercera `pronostico`:
+  # ahi la corroboracion por rol independiente puede SUBIR la probabilidad, que
+  # es el unico camino de la v3 que nunca se habia ejecutado con datos reales.
+  # Cuando entre el pronostico hidrologico del propio INA seran cuatro señales
+  # y dos roles bien poblados.
+  #
+  # `prior_crecida` es la climatologia del punto y **NO declara rol a
+  # proposito**: no es una mirada independiente sobre el hecho de hoy, es la
+  # frecuencia con la que este punto se inunda. Si declarara `observacion`
+  # corroboraria falsamente al pronostico de GloFAS sobre el mismo tramo sin
+  # que nadie haya mirado el rio. Sin rol, dentro del fenomeno `crecida` queda
+  # como PISO (la v3 combina por maximo) y nunca como sumando.
+  #
+  # `clima_lluvia`/`clima_rafaga`/`clima_nieve` son `pronostico`, salvo que
+  # TODAS las muestras de la ventana sean observacion (`es_pronostico = false`,
+  # migracion 025); en ese caso el motor los marca `observacion` solo. Con las
+  # ventanas que se evaluan (siempre hacia adelante) eso practicamente no pasa.
+  rol_por_senal:
+    clima_lluvia: pronostico
+    clima_rafaga: pronostico
+    clima_nieve: pronostico
+    clima_visibilidad: observacion
+    alerta_smn: pronostico
+    rio: observacion
+    rio_umbral: observacion
+    caudal: pronostico
+  # Fenomeno de un evento reportado, por tipo. Su rol es siempre `reporte`: son
+  # hechos que alguien en el terreno afirma. `otro` no figura a proposito.
+  fenomeno_por_tipo_evento:
+    agua_sobre_calzada: lluvia
+    viento_fuerte: viento
+    nieve_hielo: nieve
+    visibilidad_reducida: visibilidad
+    corte_total: bloqueo
+    corte_parcial: bloqueo
+    frontera_cerrada: bloqueo
+    frontera_demora: bloqueo
+    restriccion_vehicular: bloqueo
+    accidente: bloqueo
+    obra: bloqueo
+    manifestacion_en_curso: conflicto
+    conflicto_anunciado: conflicto
+
+  # -------------------------------------------------------------------------
+  # ⚠️ LOS FACTORES DE ABAJO NO ESTAN CALIBRADOS. No hay verdad de campo contra
+  # la cual ajustarlos, igual que el resto del archivo. Son la magnitud del
+  # gesto ("mover el fenomeno un quinto para arriba o para abajo"), elegida por
+  # simetria con la convencion de `confianza.yaml` (+0,15 por fuente
+  # independiente extra, −0,2 por desactualizacion, −0,3 por contradiccion).
+  # Aca son MULTIPLICATIVOS y no aditivos porque modulan una probabilidad, no
+  # un puntaje: sumarle 0,15 a un 0,95 se sale de la escala.
+  # -------------------------------------------------------------------------
+  corroboracion:
+    # Por cada ROL independiente extra que confirma el mismo fenomeno. Dos
+    # miradas distintas (un pronostico y una observacion; un pronostico y un
+    # parte de una vialidad) valen mas que una sola repetida.
+    factor_por_rol_extra: 1.20
+    # Tope: con los tres roles el factor seria 1,44 y eso ya es afirmar mas de
+    # lo que la evidencia sostiene. Mismo criterio que el tope 0,95 de
+    # `confianza.yaml`: la acumulacion tiene rendimientos decrecientes.
+    factor_max: 1.40
+    # Un pronostico SOLO, sin ningun rol independiente que lo respalde, cuando
+    # el fenomeno YA TENDRIA QUE ESTAR PASANDO. Ese es el caso en que el silencio
+    # de los otros canales es informacion: si el SMN dice que esta nevando desde
+    # hace horas y ninguna vialidad ni estacion lo reporta, el pronostico
+    # todavia puede tener razon, pero merece menos credito que hace tres horas.
+    factor_pronostico_sin_respaldo: 0.80
+    # "Ya empezo a transcurrir" = la antelacion del aporte DOMINANTE (el que dio
+    # el maximo, o sea el que sostiene el numero) es <= esto. Con 0 significa
+    # literalmente "la lectura que sostiene la amenaza dice que el fenomeno ya
+    # arranco". No se penaliza un pronostico para mañana: ahi el silencio de los
+    # otros canales no es informacion, es que todavia no paso nada.
+    #
+    # Se mira el dominante y no el mas temprano del grupo, y es un caso medido:
+    # el tramo 647 recibe cuatro alertas de nieve del SMN —la amarilla de hoy y
+    # la naranja de mañana, de dos zonas que lo solapan—. Con el criterio del
+    # mas temprano, la naranja de mañana quedaba castigada porque la amarilla
+    # de hoy no tiene confirmacion: se penalizaba una lectura por el silencio
+    # sobre OTRA.
+    antelacion_max_horas: 0
+    # Fenomenos para los que EXISTE hoy un canal capaz de corroborar. Solo a
+    # estos se les aplica la penalidad: castigar un pronostico por la falta de
+    # un sensor que no tenemos seria penalizar la ausencia de dato, que es
+    # justo lo que este motor evita en todos lados.
+    #
+    # Que canal podria corroborar cada uno, hoy:
+    #   lluvia      -> evento `agua_sobre_calzada` reportado por una vialidad
+    #   viento      -> evento `viento_fuerte` reportado
+    #   nieve       -> evento `nieve_hielo` reportado
+    #   visibilidad -> `clima_visibilidad` (estacion de superficie) y el evento
+    #                  `visibilidad_reducida`
+    #   crecida     -> `rio_umbral` (nivel del INA medido en el punto, contra el
+  #                  umbral oficial) y `rio` (medicion de ANA aguas arriba),
+  #                  los dos `observacion`, contra el pronostico de `caudal`
+    # `bloqueo` y `conflicto` no figuran porque no tienen rol `pronostico`: son
+    # siempre reportes y no hay nada que respaldar.
+    fenomenos_corroborables: [lluvia, viento, nieve, visibilidad, crecida]
+
 # ---------------------------------------------------------------------------
 # ALERTAS SMN
 # ---------------------------------------------------------------------------
 # Entran como eventos (poligono por zona), pero su peso NO sale de
 # `peso_por_tipo`: una alerta es un pronostico de fenomeno sobre un area grande,
-# no un hecho sobre la calzada. Pesan bastante menos que el mismo tipo reportado
-# por una vialidad. El nivel del SMN (amarillo/naranja/rojo) llega mapeado a
-# `severidad`.
+# no un hecho sobre la calzada.
 alertas_smn:
   fuente: smn_alertas
-  peso_por_severidad:
-    baja: 0.05
-    media: 0.12
-    alta: 0.30
-    critica: 0.50
-  peso_por_defecto: 0.10
+  # `severidad` NO es un segundo criterio: es el nivel del SMN codificado por
+  # `sources/smn/fuente.COLORES` al entrar. Esto lo DECODIFICA para volver al
+  # nivel y buscar el peso en `peso_por_nivel`. Si esta tabla se desincroniza
+  # de `COLORES`, el aporte usa `peso_por_defecto` y queda visible en la
+  # evidencia (`nivel: null`).
+  severidad_a_nivel:
+    media: amarillo
+    alta: naranja
+    critica: rojo
+  # Que columna de `peso_por_nivel` corresponde a cada tipo de evento del SMN.
+  # Los tipos que no estan aca caen en `otro`.
+  tipo_a_fenomeno:
+    viento_fuerte: viento
+    agua_sobre_calzada: lluvia
+    nieve_hielo: nieve
+    visibilidad_reducida: visibilidad
+  # Solo para alertas sin nivel legible (severidad `baja`, que el SMN no emite).
+  peso_por_defecto: 0.05
 
 # ---------------------------------------------------------------------------
-# CLIMA (weather_samples, pronostico dentro de la ventana)
+# CLIMA (weather_samples) CONTRA LOS UMBRALES OFICIALES DEL SMN
 # ---------------------------------------------------------------------------
-# Rampa lineal: por debajo de `min` no aporta nada, en `max` aporta `peso_max`.
-# Los umbrales son de sentido comun operativo, no de un estudio: 15 mm en 6 h ya
-# molesta en ruta de tierra y banquina, 60 mm anega. Rafagas: 60 km/h obliga a
-# bajar velocidad, 110 km/h vuelca acoplados vacios.
+# Ya no hay umbrales aca: los pone `config/umbrales_smn.yaml` por region y el
+# peso lo pone `peso_por_nivel`. Lo que queda es COMO SE MIDE la magnitud.
+#
+# ⚠️ LA BOMBA DE LOS ACUMULADOS (desactivada en la v2). Hasta la v1 la señal de
+# lluvia sumaba la precipitacion sobre TODA la ventana de la amenaza, que llega
+# a 168 h, y la comparaba contra un umbral que el SMN define sobre 12 h. Con
+# umbrales inventados de 15 mm casi no se notaba; con los oficiales habria
+# pintado el pais entero. Medido sobre los datos reales del 16/08/2026, ventana
+# de 72 h:
+#     total de la ventana contra el umbral de 12 h -> 258 amarillos + 88 naranjas
+#     maximo movil de 12 h/24 h (lo que hace la v2) ->  50 amarillos +  0 naranjas
+# Siete veces mas alertas, y 88 naranjas que no existen.
+#
+# La correccion: **la ventana de la amenaza dice CUANDO puede pasar; el
+# acumulado del umbral dice CON QUE INTENSIDAD.** Son dos cosas distintas. El
+# motor calcula maximos moviles de 12 h y de 24 h y se queda con el peor
+# acumulado cuyo FIN cae dentro de la ventana de la amenaza.
 clima:
-  lluvia:
-    mm_min: 15.0
-    mm_max: 60.0
-    peso_max: 0.35
-  rafaga:
-    kmh_min: 60.0
-    kmh_max: 110.0
-    peso_max: 0.25
-  nieve:
-    cm_min: 2.0
-    cm_max: 15.0
-    peso_max: 0.45
+  # Cuanto se lee HACIA ATRAS de `desde` para que el primer acumulado movil de
+  # la ventana este completo. Tiene que ser >= la mayor ventana de acumulacion
+  # que use algun umbral del SMN (24 h: lluvia de 24 h, nieve en cm y
+  # equivalente en agua patagonico). Si se sube un umbral a 48 h, esto sube.
+  retro_horas: 24
+  # Ventanas de acumulacion que publica el SMN para lluvia. NO se interpola ni
+  # se reescala entre ellas (`clasificar` lo rechaza explicitamente).
+  ventanas_lluvia_horas: [12, 24]
+
+# ---------------------------------------------------------------------------
+# VISIBILIDAD OBSERVADA (`smn-tiepre`, 121 estaciones de superficie)
+# ---------------------------------------------------------------------------
+# **Por que hay una señal aparte y no se usa la visibilidad del modelo.**
+# `weather_samples` tiene `visibilidad_m` de Open-Meteo desde siempre y ninguna
+# señal la leia. Bien: esta medido que no sirve. De 20 estaciones con
+# visibilidad OBSERVADA bajo 5 km, el modelo no la vio en 18 (90 %),
+# sobreestimando unas 30 veces — Azul reporto 300 m con "Cielo invisible con
+# niebla" mientras el modelo daba 19.500 m. Es el fenomeno que mas mata en ruta
+# y el modelo lo declara despejado. Por eso esta señal lee SOLO la observacion.
+#
+# **Por que tiene su propio camino de lectura.** `smn-tiepre` escribe con
+# `celda_id` en NULL a proposito (migracion 042): si se le colgara la celda de
+# grilla mas cercana, el `DISTINCT ON (celda_id, medido_en) ORDER BY emitido_en
+# DESC` del clima se quedaria con la fila de la estacion —que no trae
+# precipitacion ni rafaga— y BORRARIA la lluvia pronosticada de ese tramo. La
+# señal se lee por cercania estacion->tramo, sin tocar la grilla.
+#
+# **Semantica: violeta, sin escala.** El SMN trata la reduccion de visibilidad
+# como ADVERTENCIA (niebla, ceniza volcanica, polvo en suspension, humo), que
+# no tiene niveles de color. Un solo umbral y un solo peso: no se inventa un
+# naranja.
+visibilidad:
+  fuente: smn-tiepre
+  # 1.000 m es la definicion meteorologica de NIEBLA (OMM; por encima de eso y
+  # hasta ~5 km es neblina). No es un numero nuestro y es justamente el primero
+  # de los cuatro fenomenos que el SMN advierte. Con la observacion de hoy lo
+  # cruzan 6 de 121 estaciones.
+  umbral_m: 1000
+  # Cuanto vale una observacion vieja. Una estacion reporta cada 1-3 h y la
+  # niebla persiste horas, pero no toda la noche: decaimiento lineal de 1,0 a
+  # las 0 h hasta `piso_frescura` a las `vigencia_horas`, y afuera de eso la
+  # observacion no se usa. Misma forma que `eventos.vida_media_horas`.
+  vigencia_horas: 6
+  piso_frescura: 0.30
+  # **La señal NO se extrapola a ventanas largas.** Es una OBSERVACION, no un
+  # pronostico: un banco de niebla visto hace una hora no dice nada de la ruta
+  # dentro de 4 dias, y el unico pronostico de visibilidad que tenemos es el
+  # del modelo, que ya sabemos que no la ve. Mas alla de esto la señal no
+  # aplica, igual que `rio` no aplica si la onda no llega en la ventana.
+  ventana_max_horas: 12
+  # Mecanismo declarado por el observador (`weather_samples.estado_tiempo`),
+  # solo para la EVIDENCIA: dice si lo que baja la visibilidad es uno de los
+  # cuatro fenomenos que el SMN advierte o es otra cosa (lluvia, llovizna). No
+  # filtra: 300 m de visibilidad son 300 m de visibilidad los cause lo que los
+  # cause, y descartarlos por el mecanismo perderia un dato medido. Lo que si
+  # hace es que la amenaza no se presente como una advertencia del SMN cuando
+  # no lo es.
+  mecanismos_smn:
+    niebla: [niebla, neblina]
+    ceniza_volcanica: [ceniza]
+    polvo_en_suspension: [polvo]
+    humo: [humo]
 
 # ---------------------------------------------------------------------------
 # NIVEL DE RIO AGUAS ARRIBA (niveles_rio + config/estaciones_hidro.yaml)
@@ -214,6 +567,183 @@ rio:
   subida_cm_min: 50.0
   subida_cm_max: 300.0
   peso_max: 0.35
+
+# ---------------------------------------------------------------------------
+# NIVEL DE RIO CONTRA SU UMBRAL OFICIAL (niveles_rio + tabla estaciones_hidro)
+# ---------------------------------------------------------------------------
+# **Esta es la unica senal absoluta de crecida que tiene el sistema, y es la
+# unica que puede afirmar algo sin compararse contra si misma.**
+#
+# El bloque `rio` de arriba y el bloque `caudal` de abajo dicen los dos, en voz
+# alta, por que son RELATIVOS: el cero de cada regla limnimetrica es local y
+# arbitrario, ANA no publica umbral y GloFAS tampoco, asi que "700 cm" o
+# "3.000 m3/s" no significan nada por si solos y un umbral absoluto habria sido
+# un numero inventado. Eso sigue siendo cierto para esas dos fuentes.
+#
+# El INA (migracion 047, `sources/ina/FUENTE.md`) publica, JUNTO AL DATO, el
+# umbral contra el cual medirlo: `nivel_alerta` y `nivel_evacuacion` oficiales
+# de 92 estaciones argentinas, cada una referida a SU propio cero. El numero ya
+# no lo ponemos nosotros: lo pone el organismo que define la emergencia hidrica.
+# Por eso esta senal mide `nivel_cm - nivel_alerta_cm` y no una tendencia.
+#
+# ⚠️ LO QUE SIGUE SIN CALIBRAR, igual que todo este archivo: cuanto vale un
+# centimetro por encima del umbral EN TERMINOS DE TRANSITABILIDAD. El umbral es
+# oficial; la traduccion a P(tramo no transitable) es nuestra y no esta
+# verificada contra un solo corte de campo. Que el rio llegue al nivel de
+# evacuacion en la estacion NO es que el agua este sobre la calzada: la ruta
+# puede estar terraplenada varios metros por encima de la ribera. Eso es lo que
+# acota el `peso_max` y lo que sostiene la trampa del puente.
+#
+# LA COMPUERTA DE PROPAGACION NO SE APLICA ACA, y es la diferencia que
+# desbloquea la senal. `aporte_rio` corta cuando
+# `propagacion_dias_min * 24 > ventana_horas` porque la estacion de ANA mide en
+# Brasil y la onda tarda dias: con ventanas de 6/12/24 h esa senal no dispara
+# nunca. Las estaciones del INA miden EN EL PROPIO PUNTO donde la ruta cruza el
+# agua (mediana 1,3 km al tramo, tope 15 km): no hay onda que esperar, el dato
+# describe el ahora. Por eso aplica en las cinco ventanas.
+#
+# ---------------------------------------------------------------------------
+# EL TERCER ROL QUE VIENE, Y POR QUE ESTE BLOQUE NO SE LLAMA `ina:`
+# ---------------------------------------------------------------------------
+# `crecida` esta a punto de ser el UNICO fenomeno del sistema con los tres roles
+# de la v3 cubiertos por fuentes independientes:
+#   observacion EN EL PUNTO      -> `rio_umbral` (esta senal, INA)
+#   observacion AGUAS ARRIBA     -> `rio`        (ANA, Brasil, con propagacion)
+#   pronostico                   -> `caudal`     (GloFAS via Open-Meteo)
+#   pronostico OFICIAL ARGENTINO -> el INA publica ademas modelos hidrologicos
+#     corridos (`/pub/gui/seriesProno`, `/datosProno`, `/apibase`, con `calId`,
+#     `corId` y percentiles del ensamble). **NO esta implementado** y no entra
+#     en el alcance de este cableado, pero va a llegar y va a ser otra senal con
+#     `fenomeno: crecida` y `rol: pronostico`.
+# Por eso el bloque se llama `rio_umbral` y no `ina`: lo que lo define es COMO
+# se mide (nivel absoluto contra umbral oficial), no quien lo publica. Cuando
+# llegue el pronostico del INA es un bloque nuevo con su propio peso, no una
+# clave mas aca dentro: mezclar observado y pronosticado del mismo organismo en
+# una sola senal borraria justamente el rol, que es el eje que hace que la
+# corroboracion signifique algo.
+rio_umbral:
+  # Que operador de `estaciones_hidro` publica umbral oficial. Hoy solo `ina`;
+  # ANA (Brasil) no publica umbral y por eso sigue entrando por `rio`.
+  operador: ina
+  # Radio estacion -> tramo. **15 km es el mismo numero con el que `dedup.py`
+  # decide que dos reportes hablan del mismo lugar** (solape de km ±15), y es el
+  # mismo con el que se eligieron las 92 estaciones (ver FUENTE.md). Otro numero
+  # significaria que la estacion "cubre" un tramo que el dedup considera otro
+  # lugar. Se usa `ST_DWithin` contra toda `red_vial` y NO el `tramo_id` que
+  # guarda la estacion: ese es el tramo MAS CERCANO, uno solo, y una crecida no
+  # afecta 10 km de ruta sino todo lo que tiene alrededor. Cobertura medida:
+  # 761 tramos, 155 rutas.
+  radio_m: 15000
+  # Cuanto vale una lectura vieja. **72 h y no 24, y no es holgura: es la
+  # cadencia real de la red.** De las 92 estaciones, 14 son telemetricas
+  # (ultima lectura a 4-7 h) y 65 son escalas de lectura MANUAL que publican un
+  # valor diario (ultima lectura a 51 h en la corrida de referencia). Con 24 h
+  # la senal descartaria 65 de las 79 estaciones que efectivamente publican.
+  # Lo que se pierde a cambio hay que decirlo: en 72 h una onda de crecida se
+  # mueve, asi que una lectura de dos dias describe el rio de hace dos dias.
+  # Se corta duro y no se decae: un factor de decaimiento seria otro numero
+  # inventado. La antiguedad va entera a la evidencia (`horas_desde_medicion`).
+  horas_frescura: 72
+  # RAMPA. Arranca en 0 —justo en el nivel de alerta oficial— y llega al
+  # `peso_max` en el nivel de EVACUACION de ESA estacion. No hay ningun
+  # centimetraje nuestro en el medio: los dos extremos los publica el INA y son
+  # distintos en cada estacion (la diferencia evacuacion-alerta va de 20 a
+  # 300 cm, mediana 50). Esa es toda la novedad de esta senal.
+  #
+  # 8 de las 92 estaciones publican alerta pero NO evacuacion. Para esas se usa
+  # la MEDIANA de las otras 84 como ancho de rampa, que es lo unico que se
+  # puede hacer sin inventar un umbral por estacion; queda anotado en la
+  # evidencia (`rango_por_defecto: true`) para que no se lea como oficial.
+  #
+  # ⚠️ LA RAMPA ES NUESTRA Y ES MONOTONA, Y ESO NO SE COPIA DE LOS VISORES
+  # OFICIALES. La capa de alturas de Prefectura clasifica el estado con
+  # expresiones tipo `evacuacion <= registro` y
+  # `registro >= alerta AND registro <> evacuacion`, y su propia documentacion
+  # admite "posible solapamiento de la condicion de alerta por encima de
+  # evacuacion". Eso es una expresion de RENDERER de ArcGIS —sirve para elegir
+  # un color— y no una regla hidrologica: tiene un hueco exactamente en
+  # `registro = evacuacion` y solapa dos categorias por encima. Una funcion de
+  # riesgo con huecos y solapes es un bug, no una convencion. Aca la relacion es
+  # una rampa lineal continua: a mas centimetros sobre el nivel de alerta, mas
+  # aporte, siempre, sin escalones ni categorias. Si una estacion no permite
+  # construirla —evacuacion <= alerta, o sea rango cero o negativo— **no se le
+  # inventa un ancho**: se la marca sospechosa por el mismo camino que a
+  # Federacion y no aporta ni al vivo ni al prior.
+  rango_cm_defecto: 50.0
+  # Techo de la senal, y es MAS ALTO que el 0,35 de `rio` y que el 0,30 de
+  # `caudal` a proposito: aquellas dos son tendencias contra si mismas y esta es
+  # una comparacion contra un umbral OFICIAL. 0,55 la pone en el mismo escalon
+  # que un rojo de lluvia o un naranja de nieve del SMN en `peso_por_nivel`, que
+  # es la analogia correcta: los tres son "la magnitud cruzo el umbral que el
+  # organismo define como extremo".
+  #
+  # CONSECUENCIA QUE HAY QUE DECIR EN VOZ ALTA, no es un efecto lateral: con
+  # 0,55 la senal sola alcanza WATCH (0,40) pero NO WARNING (0,65); corroborada
+  # por un rol independiente (0,55 x 1,20 = 0,66) si lo cruza. O sea que el
+  # salto de WATCH a WARNING lo produce la CORROBORACION y no la magnitud. Es
+  # deliberado y es exactamente lo que la v3 dice que quiere premiar, pero el
+  # 0,55 no esta calibrado: si maniana aparece verdad de campo y dice que el
+  # nivel de evacuacion no corta rutas, este numero baja.
+  peso_max: 0.55
+
+  # -------------------------------------------------------------------------
+  # PRIOR HISTORICO POR PUNTO (30 anios de serie, `es_historico`)
+  # -------------------------------------------------------------------------
+  # `tasa_base` (mas abajo) esta cortocircuitada por falta de historia: el
+  # observatorio tiene menos de un dia de eventos y `dias_minimos` corta. Para
+  # CRECIDA, y solo para crecida, eso dejo de ser cierto: la carga historica del
+  # INA son 711.583 estacion-dia (1996-2026) medidos contra el MISMO umbral
+  # oficial. `dias_alerta / dias` es una tasa base de inundacion POR PUNTO DE LA
+  # RED, que es algo que el sistema no podia calcular de ninguna otra forma.
+  #
+  # TRES DECISIONES QUE NO SON DE ESTILO:
+  #
+  # 1. Se calcula SOLO sobre `es_historico` y la senal en vivo SOLO sobre
+  #    `NOT es_historico`. Nunca se mezclan. La serie historica que bajamos es
+  #    la validada a posteriori y el umbral es el de 2026: sirve para una tasa
+  #    base, no para medir anticipacion (ver "La marca anti-fuga" en FUENTE.md).
+  # 2. El prior declara `fenomeno: crecida` y **rol nulo**. Dentro de un
+  #    fenomeno la v3 combina por MAXIMO, asi que el prior es un PISO de la
+  #    senal de crecida y nunca un sumando: si hoy el rio esta sobre el umbral,
+  #    la lectura de hoy manda y el prior desaparece de la cuenta. Y el rol es
+  #    nulo porque una climatologia NO es una observacion independiente del
+  #    hecho de hoy: si declarara `observacion` corroboraria falsamente al
+  #    pronostico de GloFAS sobre el mismo tramo.
+  # 3. Se excluyen las estaciones con UMBRAL SOSPECHOSO (ver abajo).
+  prior:
+    # Minimo de estacion-dia para que el cociente signifique algo. 365 = un
+    # ciclo hidrologico completo: con menos, una tasa alta puede ser un anio
+    # humedo y nada mas. Con la carga actual lo cumplen 91 de 92 estaciones.
+    dias_minimos: 365
+    # P(crecida sobre umbral durante la ventana) x ESTO = aporte. El primer
+    # factor sale de los datos; este segundo es P(tramo no transitable | el rio
+    # de al lado esta sobre su nivel de alerta) y NO esta medido. Es bajo y
+    # deliberadamente mas bajo que el `peso_max` de la senal en vivo: el prior
+    # dice "aca pasa seguido", no "esta pasando". Solo puede llegar a INFO.
+    peso_max: 0.10
+    # ---------------------------------------------------------------------
+    # UMBRAL SOSPECHOSO: la estacion cuyo umbral no corresponde a su cero
+    # ---------------------------------------------------------------------
+    # Es el unico error de esta fuente que NO se ve mirando el dato: la serie
+    # esta bien, el umbral esta bien, y compararlos da basura. Federacion (76,
+    # rio Uruguay) declara alerta 3,90 m y evacuacion 4,20 m, pero la MEDIANA de
+    # su serie es 34,20 m: la estacion quedo dentro del embalse de Salto Grande
+    # y el catalogo publica el umbral del rio anterior a la represa. Sin filtro,
+    # el prior diria que el rio Uruguay esta desbordado 9 de cada 10 dias
+    # (94,8 % de los estacion-dia "en alerta").
+    #
+    # La deteccion es la misma que corre `cli.py ina catalogo` y sirve para
+    # cualquier estacion futura: **si la mediana historica de la serie ya esta
+    # por encima del umbral, el umbral no es un umbral**. Se aplica a las DOS
+    # senales (al prior y a la lectura en vivo): un umbral roto rompe las dos.
+    #
+    # El segundo motivo de sospecha es la NO MONOTONIA: si el nivel de
+    # evacuacion no esta por encima del de alerta, no hay rampa que construir.
+    # Hoy no dispara (las 84 estaciones con los dos umbrales tienen la
+    # evacuacion entre 20 y 300 cm por encima de la alerta, y la migracion 047
+    # ademas lo chequea al escribir), pero el motor no puede depender de que un
+    # CHECK de otra tabla siga existiendo.
+    excluir_umbral_sospechoso: true
 
 # ---------------------------------------------------------------------------
 # PRONOSTICO DE CAUDAL (pronostico_caudal, GloFAS v4 via Open-Meteo)
@@ -302,6 +832,13 @@ puentes:
   senales_hidricas:
     - clima_lluvia
     - rio
+    # `rio_umbral` es la señal hidrica MAS fuerte del motor (0,55) y por eso es
+    # la que mas necesita este freno: un rio sobre su nivel de evacuacion no
+    # dice nada sobre la cota de un puente que lo cruza varios metros mas
+    # arriba. `prior_crecida` tambien entra: es la misma inferencia hidrica,
+    # promediada en 30 anios.
+    - rio_umbral
+    - prior_crecida
     - caudal
     - evento_agua_sobre_calzada
   factor_sin_confirmacion: 0.30

@@ -122,6 +122,31 @@ def _guardar_binario(clave: str, hash_hex: str, contenido: bytes, content_type: 
 
 
 def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) -> int:
+    """Inserta una observacion cruda.
+
+    **Todos los parametros sueltos van con cast explicito** (`::text`,
+    `::numeric`). No es cosmetica y no es por el `prepare_threshold`: psycopg 3
+    usa el protocolo extendido (Parse/Bind) en TODAS las ejecuciones, no solo a
+    partir de la sexta, y manda la mayoria de los valores con OID 0
+    (`unknown`) para que Postgres decida el tipo por contexto. Cuando un
+    parametro cae en una posicion sin contexto de tipo, Parse falla con
+    `IndeterminateDatatype: could not determine data type of parameter $N` — y
+    falla en la PRIMERA ejecucion, no en la sexta.
+
+    Eso ya rompio una corrida real (`ingestion_runs` id 1, tomtom, estado
+    `parcial`). Reproducido: la version original de este INSERT tenia
+    `CASE WHEN %s IS NULL OR %s IS NULL` sin cast, y con `lat`/`lon` en `None`
+    revienta al primer intento porque `$19 IS NULL` no le da a Postgres ningun
+    tipo del que agarrarse. Con `lat`/`lon` en float no fallaba nunca, porque
+    ahi psycopg si manda el OID de `float8`: el bug dependia del DATO, no del
+    numero de ejecuciones.
+
+    Los casts de `%s::float8` ya estaban desde entonces. Se agregan ahora los de
+    `modelo_llm`, `id_externo` y los tres numericos: hoy resuelven por la
+    columna destino (estan dentro de un `INSERT ... VALUES`), pero cualquier
+    reordenamiento que los mueva a una expresion los deja sin contexto, y el
+    costo de blindarlos es cero.
+    """
     cur.execute(
         """
         INSERT INTO observations (
@@ -134,17 +159,17 @@ def _insertar_observacion(cur, obs: Observacion, raw_id: int, source_id: int) ->
             probabilidad_ocurrencia, geom, id_externo
         ) VALUES (
             %s, %s, %s::tipo_evento, %s, %s,
-            %s, %s, COALESCE(%s::sentido, 'desconocido'), %s, %s, %s,
+            %s::numeric, %s::numeric, COALESCE(%s::sentido, 'desconocido'), %s, %s, %s,
             %s, %s, %s,
             %s, %s, %s, COALESCE(%s::naturaleza_ventana, 'desconocida'),
             %s::severidad,
-            COALESCE(%s::extraido_por, 'regla'), %s, %s,
-            %s,
+            COALESCE(%s::extraido_por, 'regla'), %s::text, %s::numeric,
+            %s::numeric,
             CASE WHEN %s::text IS NOT NULL
                       THEN ST_GeogFromText('SRID=4326;' || %s::text)
                  WHEN %s::float8 IS NULL OR %s::float8 IS NULL THEN NULL
-                 ELSE ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography END,
-            %s
+                 ELSE ST_SetSRID(ST_MakePoint(%s::float8, %s::float8), 4326)::geography END,
+            %s::text
         )
         RETURNING id
         """,
@@ -397,11 +422,26 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
     raw_document y se vuelven a insertar las nuevas, reconsolidando. Los
     `raw_documents` nunca se tocan.
 
-    Los eventos que quedan sin NINGUNA observación se eliminan en la misma
-    transacción (`core.dedup.eliminar_eventos_huerfanos`, ahí está el porqué de
-    la excepción a "un evento nunca se borra"). Antes se los dejaba vivos y
-    `marcar_vencidos` los cerraba después: eso generó 970 cáscaras sobre 1.144
-    eventos, que ensuciaban todo conteo sobre `events`.
+    **Los eventos se RE-VINCULAN, no se recrean.** Este era el peor bug del
+    proyecto y está medido: reprocesar el crudo 493 (`smn_alertas`, 83
+    observaciones) regeneraba los 83 eventos de golpe, ids 36.956-37.038 →
+    43.377-43.459. El mecanismo: hasta la migración 038 la identidad del evento
+    vivía en `observations.id_externo`, y el DELETE de acá arriba la borraba
+    **antes** de que `consolidar_observacion` pudiera usarla. La observación
+    nueva no encontraba a qué engancharse, se creaba un evento nuevo y el viejo
+    quedaba huérfano. Ahí se quemaron los ~37.000 ids y ahí se cortó el enlace
+    de 28.385 filas de `amenaza_evidencia`.
+
+    Ahora la identidad vive en `events.clave_estable`, que es del evento y no de
+    sus observaciones: borrarlas todas ya no borra la identidad. Este método
+    verifica el re-enganche y avisa si algún evento se perdió igual, porque un
+    reproceso que crea eventos nuevos es exactamente la falla que hay que ver
+    apenas pasa y no tres semanas después en un backtest.
+
+    Los eventos que igual quedan sin NINGUNA observación se resuelven en la
+    misma transacción (`core.dedup.eliminar_eventos_huerfanos`): se cierran como
+    `vencido` si alguna `amenaza_evidencia` los apunta y solo se borran si no
+    los mira nadie.
 
     Un reproceso que usa el LLM gasta tokens igual que una corrida normal, así
     que **registra su propio `ingestion_run`** (con `items_encontrados = 1`, el
@@ -474,20 +514,40 @@ def reprocesar_raw_document(raw_document_id: int, dry_run: bool = False) -> dict
 
             cur.execute("DELETE FROM observations WHERE raw_document_id = %s", (raw_document_id,))
 
+            eventos_nuevos: list[int] = []
             for obs in observaciones:
                 obs_id = _insertar_observacion(cur, obs, raw_document_id, crudo["source_id"])
-                consolidar_observacion(cur, obs_id)
+                eventos_nuevos.append(consolidar_observacion(cur, obs_id))
 
             from core.dedup import eliminar_eventos_huerfanos, recalcular_evento
 
+            # Control de identidad. Si el reproceso hizo bien su trabajo, los
+            # eventos que quedan son los mismos de antes; cualquier id que
+            # aparezca aca y no estuviera en `eventos_afectados` es un evento
+            # recreado, o sea identidad perdida. Se avisa fuerte porque el
+            # sintoma es invisible hasta que alguien quiere calibrar.
+            recreados = sorted(set(eventos_nuevos) - set(eventos_afectados))
+            perdidos = sorted(set(eventos_afectados) - set(eventos_nuevos))
+            if recreados:
+                log.warning(
+                    "reproceso %s: %d evento(s) creados de nuevo en vez de re-vinculados "
+                    "(%s%s). Falta `clave_estable` para esta fuente.",
+                    raw_document_id, len(recreados), recreados[:5],
+                    "..." if len(recreados) > 5 else "",
+                )
+            else:
+                log.info(
+                    "reproceso %s: %d observacion(es) re-vinculadas a %d evento(s) existentes",
+                    raw_document_id, len(observaciones), len(set(eventos_nuevos)),
+                )
+
             # Los eventos que se quedaron sin ninguna observacion al borrar las
             # del crudo se resuelven ACA, en la misma transaccion: si no, el
-            # reproceso deja cascarones sin sostener que despues contaminan toda
-            # tasa base sobre `events` (eran 970 de 1.144). Ver
-            # `core.dedup.eliminar_eventos_huerfanos` para el porque del borrado.
-            huerfanos = eliminar_eventos_huerfanos(cur, eventos_afectados)
+            # reproceso deja cascarones sin sostener. Se limita a los eventos
+            # que este reproceso pudo dejar huerfanos.
+            huerfanos = eliminar_eventos_huerfanos(cur, perdidos)
             if huerfanos:
-                log.info("reproceso %s: %s evento(s) huerfano(s) eliminados",
+                log.info("reproceso %s: %s evento(s) huerfano(s) resueltos",
                          raw_document_id, huerfanos)
             for event_id in eventos_afectados:
                 recalcular_evento(cur, event_id)

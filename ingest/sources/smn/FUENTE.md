@@ -68,6 +68,62 @@ Semántica **verificada contra la simbología del propio portal** (items "Alerta
   "MAR DEL PLATA"), que **no** es una localidad ni una provincia. `provincia` queda en
   `NULL` porque la capa no la publica.
 
+## La capa además publica GEOGRAFÍA, no sólo alertas
+
+Los mismos 168 features traen los **polígonos de las zonas meteorológicas del
+SMN**, que teselan el país. Eso resuelve un problema que no tenía otra fuente:
+los umbrales del SMN son **regionalizados** y para aplicarlos hay que saber en
+qué región cae cada tramo de `red_vial`, pero `red_vial.provincia` es `NULL` en
+toda la red nacional (los mojones de DNV traen `distrito`, que no es la
+provincia) y aunque estuviera no alcanzaría, porque el umbral distingue
+**cordillera de llanura dentro de la misma provincia** — y los nombres de las
+zonas ya lo distinguen ("CORDILLERA MENDOZA SUR" contra "MENDOZA").
+
+- Se persisten desde `persistir_extra(cur, doc)`, **no** desde `extraer`: un
+  polígono de zona no es un hecho reportado (no vence, no se contradice, no se
+  deduplica), es geografía de referencia. Es el mismo camino por el que `clima`
+  escribe `weather_samples`. Ver `zonas.py` y `db/migrations/041_zonas_smn.sql`.
+- Tablas: `zonas_smn` (polígono + región + altitud + zonda) y `tramo_zona_smn`
+  (cruce materializado tramo → zona, cuasi-estático como `tramo_celda_clima`).
+- El cruce **sólo se recalcula cuando la geografía cambia** (zona nueva,
+  borrada o redibujada) o cuando está vacío. Cruzar 20.345 tramos contra 168
+  polígonos en cada corrida de una fuente de 30 min sería pagar lo mismo 48
+  veces por día.
+- Bootstrap manual: `uv run python -m sources.smn.zonas [--forzar]
+  [--desde-crudo <id>]`.
+- Cobertura medida el 2026-08-16: **19.834 de 19.834** tramos con geometría
+  quedaron con zona; 13 de ellos por cercanía (borde costero o de frontera, el
+  más lejano a 1.066 m). Los 511 tramos restantes de `red_vial` no tienen
+  `geom` y por eso no pueden tener zona: es un hueco de `red_vial`, no de acá.
+  La vista `v_cobertura_zonas_smn` lo responde en una consulta.
+
+## Umbrales oficiales
+
+`ingest/config/umbrales_smn.yaml` codifica los umbrales publicados por el SMN
+(8 regiones × fenómeno × 3 niveles) y `ingest/config/zonas_smn.yaml` mapea las
+168 zonas a esas regiones. La función pura de clasificación está en
+`umbrales.py` y **no** en `core/probabilidad.py`: la importa quien la necesite.
+
+```python
+from sources.smn.umbrales import clasificar, clasificar_viento, clasificar_nieve
+clasificar("lluvia", 45, "nea", horas=12)          # -> "amarillo"
+clasificar_nieve("cuyo", "cordillera", cm_24h=30)  # -> "verde"
+clasificar_nieve("cuyo", "llanura",    cm_24h=30)  # -> "rojo"
+```
+
+Sin región **no** devuelve `verde`: levanta `SinUmbral`. Un tramo sin región es
+un tramo sin umbral, y decir "verde" sería afirmar que no hay riesgo cuando lo
+que pasa es que no lo sabemos medir.
+
+Verificación contra doctrina publicada (`tests/test_umbrales_smn.py`): el SMN
+declara que el amarillo es >90 % de sus alertas, el naranja <10 % y el rojo ~1 %
+o menos. Corriendo esta codificación sobre las alertas **reales** del SMN —
+extrayendo la magnitud del texto que el propio SMN escribió, sin mirar el color
+que le puso — sale **97,1 % amarillo / 2,9 % naranja**, y coincide alerta por
+alerta en **133 de 136**. Las 3 que no, están documentadas: son zonas mendocinas
+que contienen cordillera y llanura a la vez y el SMN clasifica cada sub-área por
+separado.
+
 ## Diferencias contra el diseño previo (verificadas el 2026-08-15)
 
 1. **El diseño descartaba `"Sin datos"` como ausencia de alerta.** En la capa real hay

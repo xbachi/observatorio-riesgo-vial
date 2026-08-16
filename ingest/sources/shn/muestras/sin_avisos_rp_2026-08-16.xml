@@ -1,0 +1,68 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+
+
+
+
+<cap:alert xmlns:cap="urn:oasis:names:tc:emergency:cap:1.2">
+
+<cap:identifier>urn:oid:SHN1899.12.30.00.00.00</cap:identifier>
+<cap:sender>pronomarea@hidro.gov.ar</cap:sender>
+<cap:sent>1899-12-30T00:00:00-03:00</cap:sent>
+<cap:status>Actual</cap:status>
+<cap:msgType>Cancel</cap:msgType>
+<cap:scope>Public</cap:scope>
+
+<cap:info>
+
+<cap:category>Geo</cap:category>
+<cap:event>-</cap:event>
+<cap:urgency>Expected</cap:urgency>
+<cap:severity>Minor</cap:severity>
+<cap:certainty>Possible</cap:certainty>
+<cap:senderName>SERVICIO DE HIDROGRAFIA NAVAL - REPUBLICA ARGENTINA</cap:senderName>
+<cap:headline>Avisos / Alertas para el Río de la Plata</cap:headline>
+<cap:description> 
+
+
+
+
+
+
+
+
+ NO HAY NINGUN AVISO / ALERTA o CESE VIGENTE 
+
+
+
+
+
+
+
+
+
+
+</cap:description>
+
+<cap:web>http://www.hidro.gob.ar/cap/CapRP_xml.asp</cap:web>
+
+<cap:area>
+
+<cap:areaDesc>Franja Costera Sur del Río de la Plata, desde la ciudad de La Plata hasta San Fernando, incluyendo la isla Martín García y la zona del Delta.</cap:areaDesc>
+
+<cap:polygon>-34.944969,-57.697502 -34.794866,-57.551506 -34.555396,-57.945716 -34.152098,-58.249073 -34.081667,-58.397450 -34.025550,-58.723715 -34.059843,-59.059270 -34.154847,-58.977035 -34.192557,-58.902397 -34.292083,-58.792543 -34.393797,-58.657263 -34.469981,-58.514842 -34.537375,-58.462290 -34.594257,-58.373447 -34.656853,-58.335596 -34.715052,-58.233604 -34.755697,-58.172953 -34.795260,-58.020083 -34.867499,-57.895814 
+-34.945107,-57.697519 -34.944969,-57.697502</cap:polygon>
+
+
+</cap:area>
+</cap:info>
+
+
+
+
+
+</cap:alert>
+
+
+
+
+

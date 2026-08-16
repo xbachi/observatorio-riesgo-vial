@@ -1,9 +1,17 @@
-"""Scheduler de ingesta. Uso: uv run scheduler.py"""
+"""Scheduler de ingesta. Uso: uv run scheduler.py
+
+En producción NO se arranca a mano: lo supervisa launchd con
+`ops/observatorio.scheduler.plist` (`KeepAlive`), que lo relanza si muere y lo
+arranca solo al bootear. Ver ese archivo para el porqué de launchd y no cron.
+"""
 
 from __future__ import annotations
 
+import json
 import logging
-from datetime import datetime, timedelta
+import os
+import signal
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.blocking import BlockingScheduler
@@ -19,6 +27,37 @@ from sources.tomtom.fuente import dentro_de_ventana as dentro_de_ventana_tomtom
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
 log = logging.getLogger("scheduler")
+
+# Cada cuánto late el proceso. 5 min es un compromiso: suficientemente seguido
+# para que "hace más de 15 min que no late" sea un diagnóstico rápido, y
+# suficientemente espaciado para que el costo sea un UPDATE cada 300 s.
+MINUTOS_HEARTBEAT = 5
+COMPONENTE_HEARTBEAT = "scheduler"
+
+ARRANCADO_EN = datetime.now(timezone.utc)
+
+
+# ---------------------------------------------------------------------------
+# MISFIRE_GRACE_TIME — el default de APScheduler es 1 SEGUNDO
+# ---------------------------------------------------------------------------
+# Ningún job declaraba `misfire_grace_time`, así que regía el default de
+# APScheduler: **1 segundo**. Un job que llega un segundo tarde —por un GIL
+# ocupado, una consulta lenta, el pool de hilos lleno con otra fuente— no se
+# ejecuta y no avisa: APScheduler loguea el misfire en su propio logger y sigue.
+# Es candidato directo a los atrasos de 2 a 6 h que hoy tienen fuentes de 30
+# min, porque cada salteo silencioso corre el próximo intento un ciclo entero.
+#
+# Criterio elegido: **medio ciclo, con piso de 5 minutos**.
+#   * Medio ciclo porque si el atraso pasa de eso ya estamos más cerca del
+#     próximo turno que del que se perdió; correr ahí amontonaría dos corridas
+#     casi juntas y después dejaría un hueco largo. Con `coalesce=True` el
+#     salteo cuesta como mucho un ciclo.
+#   * Piso de 5 min porque para las fuentes rápidas (30 min) medio ciclo son 15
+#     min, pero para cualquier futura fuente de frecuencia corta medio ciclo
+#     podría quedar en segundos y volveríamos al problema original.
+def gracia_misfire(frecuencia_minutos: int) -> int:
+    """Segundos de tolerancia para un job que llega tarde."""
+    return max(300, int(frecuencia_minutos) * 60 // 2)
 
 
 def leer_fuentes_activas() -> list[dict]:
@@ -73,6 +112,56 @@ def job_marcar_vencidos() -> None:
         con.close()
 
 
+def job_heartbeat(componente: str = COMPONENTE_HEARTBEAT) -> None:
+    """Deja constancia de que el proceso está vivo AHORA.
+
+    Sin esto, la única evidencia de que el scheduler corre era que aparecieran
+    `ingestion_runs` nuevas, y eso no distingue "el proceso murió" de "las
+    fuentes no publicaron nada": el sistema se queda quieto y parece sano. Con
+    `tiepre` (SMN) eso deja de ser un detalle — su archivo se borra al día
+    siguiente y no admite backfill, así que un día sin correr se pierde para
+    siempre.
+
+    Escribe también `pid`: si el latido está al día pero el pid cambia todo el
+    tiempo, el proceso se está muriendo y `KeepAlive` lo relanza en loop, que es
+    una falla distinta de "murió y no volvió" y se arregla distinto.
+
+    Nunca propaga: un fallo escribiendo el latido no puede tirar el scheduler.
+
+    `componente` es parámetro y no una constante fija por un motivo concreto: el
+    test de este job lo llamaba con el nombre real y **pisaba el latido del
+    scheduler de producción**, dejando un `pid` que no existía. Una prueba que
+    corrompe la señal de vida del sistema es peor que no tener la prueba.
+    """
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO heartbeats (componente, latido_en, pid, arrancado_en, detalle)
+                VALUES (%s, now(), %s, %s, %s::jsonb)
+                ON CONFLICT (componente) DO UPDATE SET
+                    latido_en = excluded.latido_en,
+                    pid = excluded.pid,
+                    arrancado_en = excluded.arrancado_en,
+                    detalle = excluded.detalle
+                """,
+                (
+                    componente,
+                    os.getpid(),
+                    ARRANCADO_EN,
+                    json.dumps({"intervalo_min": MINUTOS_HEARTBEAT}),
+                ),
+            )
+        con.commit()
+        log.debug("latido de %s (pid %s)", componente, os.getpid())
+    except Exception:
+        con.rollback()
+        log.exception("Falló el heartbeat")
+    finally:
+        con.close()
+
+
 def job_amenazas() -> None:
     """Motor de probabilidad por tramo. Corre DESPUES de la ingesta.
 
@@ -92,6 +181,31 @@ def job_amenazas() -> None:
     except Exception:
         con.rollback()
         log.exception("Falló el cálculo de amenazas")
+    finally:
+        con.close()
+
+
+def job_impactos() -> None:
+    """Cataloga que consecuencia tuvo cada hecho de calzada que se cerro.
+
+    Va DESPUES de `marcar_vencidos`, porque deriva de los hechos que acaban de
+    pasar a `vencido`: un hecho todavia abierto no tiene consecuencia que
+    registrar. Y va antes que nada mas en el orden de valor a largo plazo: es la
+    unica tabla del sistema cuyo contenido no se puede recuperar despues. Sin
+    catalogo no hay calibracion posible de ningun umbral, solo anecdotas de
+    eventos extremos (WMO-No. 1150).
+    """
+    from core.impactos import registrar_impactos_de_hechos_cerrados
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            resumen = registrar_impactos_de_hechos_cerrados(cur)
+        con.commit()
+        log.info("impactos: %s", resumen)
+    except Exception:
+        con.rollback()
+        log.exception("Falló el registro de impactos")
     finally:
         con.close()
 
@@ -116,6 +230,7 @@ class Programador:
             if clave in self.actuales:
                 continue
             minutos = int(fila["frecuencia_minutos"] or 60)
+            gracia = gracia_misfire(minutos)
             self.scheduler.add_job(
                 job_fuente,
                 trigger=IntervalTrigger(minutes=minutos, timezone=TZ),
@@ -123,9 +238,12 @@ class Programador:
                 args=[clave, list(fila["corredores"] or [])],
                 max_instances=1,
                 coalesce=True,
+                misfire_grace_time=gracia,
             )
             self.actuales[clave] = minutos
-            log.info("job programado: %s cada %d min", clave, minutos)
+            log.info(
+                "job programado: %s cada %d min (gracia %d s)", clave, minutos, gracia
+            )
 
         if not self.actuales:
             log.warning("no hay fuentes implementadas activas para programar")
@@ -147,6 +265,7 @@ def main() -> None:
         id="marcar_vencidos",
         max_instances=1,
         coalesce=True,
+        misfire_grace_time=gracia_misfire(30),
     )
     scheduler.add_job(
         job_amenazas,
@@ -155,6 +274,19 @@ def main() -> None:
         id="amenazas",
         max_instances=1,
         coalesce=True,
+        misfire_grace_time=gracia_misfire(30),
+    )
+    scheduler.add_job(
+        job_impactos,
+        # 3 min despues de marcar_vencidos y antes de amenazas: cataloga lo que
+        # acaba de cerrarse, sin competir con el motor por la misma conexion.
+        trigger=IntervalTrigger(
+            minutes=30, timezone=TZ, start_date=datetime.now(TZ) + timedelta(minutes=3)
+        ),
+        id="impactos",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=gracia_misfire(30),
     )
     scheduler.add_job(
         programador.sincronizar,
@@ -162,9 +294,37 @@ def main() -> None:
         id="sincronizar_fuentes",
         max_instances=1,
         coalesce=True,
+        misfire_grace_time=gracia_misfire(10),
+    )
+    scheduler.add_job(
+        job_heartbeat,
+        trigger=IntervalTrigger(minutes=MINUTOS_HEARTBEAT, timezone=TZ),
+        id="heartbeat",
+        max_instances=1,
+        coalesce=True,
+        # Única excepción a la regla de medio ciclo: el latido se ejecuta SIEMPRE,
+        # por tarde que llegue (`None` = sin límite). Un latido atrasado no es un
+        # dato viejo, es la prueba de que el proceso sigue vivo aunque venga
+        # peleando; saltearlo lo haría parecer muerto justo cuando el sistema
+        # está bajo presión, que es cuando más importa saberlo.
+        misfire_grace_time=None,
+        # Primer latido inmediato: si arrancás con launchd y querés confirmar en
+        # 10 s que quedó vivo, no se puede depender de esperar 5 minutos.
+        next_run_time=datetime.now(TZ),
     )
 
-    log.info("scheduler arrancado (TZ %s)", TZ)
+    log.info("scheduler arrancado (TZ %s, pid %s)", TZ, os.getpid())
+
+    # SIGTERM es como launchd pide que un proceso termine (`launchctl stop`,
+    # `unload`, apagado). Sin esto el default de Python mata el proceso en el
+    # acto y una corrida a medias queda con la transaccion abierta hasta que
+    # Postgres la limpia. `shutdown()` deja terminar lo que esta corriendo.
+    def apagar(_sig, _frame):
+        log.info("SIGTERM recibido: apagando ordenadamente")
+        scheduler.shutdown(wait=True)
+
+    signal.signal(signal.SIGTERM, apagar)
+
     try:
         scheduler.start()
     except (KeyboardInterrupt, SystemExit):

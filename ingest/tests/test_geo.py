@@ -5,12 +5,15 @@ from core.geo import (
     UMBRAL_MOJON_KM,
     bbox_contiene,
     cargar_corredores,
+    celda_de_punto,
+    centro_de_celda,
     corredores_para_geom,
     corredores_para_punto,
     cortar_en_tramos,
     elegir_mojon,
     geom_por_ruta_km,
     haversine_km,
+    media_diagonal_celda_km,
     mojones_en_rango,
     normalizar_ruta,
     partir_linea_por_km,
@@ -328,3 +331,58 @@ def test_partir_linea_por_km_arranca_donde_se_le_pide():
 def test_partir_linea_por_km_ignora_lo_que_no_es_linea():
     assert partir_linea_por_km([(0.0, 0.0)]) == []
     assert partir_linea_por_km([]) == []
+
+
+# --------------------------------------------------------------------------
+# Grilla de clima (migracion 040)
+# --------------------------------------------------------------------------
+
+
+def test_la_celda_esta_anclada_al_origen_y_no_a_los_datos():
+    """Es la propiedad que hace que la serie de weather_samples sobreviva."""
+    assert celda_de_punto(-34.6, -58.4, 0.35) == (-99, -167)
+    # mover el punto dentro de la misma celda no cambia la celda
+    assert celda_de_punto(-34.61, -58.41, 0.35) == celda_de_punto(-34.6, -58.4, 0.35)
+    # el borde pertenece a la celda de arriba (rango semiabierto)
+    assert celda_de_punto(-34.65, -58.45, 0.35) == (-99, -167)
+    assert celda_de_punto(-34.650001, -58.4, 0.35) == (-100, -167)
+
+
+def test_el_centro_de_celda_es_estable_y_redondeado_a_la_clave():
+    lat, lon = centro_de_celda(-99, -167, 0.35)
+    # 4 decimales: es lo que guarda weather_samples.lat_r/lon_r (numeric(7,4)),
+    # asi que el punto pedido y el punto guardado son el mismo numero
+    assert (lat, lon) == (round(lat, 4), round(lon, 4))
+    assert celda_de_punto(lat, lon, 0.35) == (-99, -167)
+
+
+def test_todo_punto_de_su_celda_cae_dentro_de_la_media_diagonal():
+    i, j, paso = -99, -167, 0.35
+    lat_c, lon_c = centro_de_celda(i, j, paso)
+    cota = media_diagonal_celda_km(lat_c, paso)
+    esquinas = [
+        (i * paso, j * paso),
+        (i * paso, (j + 1) * paso),
+        ((i + 1) * paso, j * paso),
+        ((i + 1) * paso, (j + 1) * paso),
+    ]
+    for lat, lon in esquinas:
+        assert haversine_km(lat, lon, lat_c, lon_c) <= cota + 1e-6
+
+
+def test_el_paso_elegido_entra_en_el_radio_de_clima_en_toda_la_red():
+    """0,35 grados: el peor caso (extremo norte) tiene que quedar bajo 30 km.
+
+    Si esta assert se rompe, la señal de clima deja de existir para una parte
+    de la red: no hay punto de clima dentro de `radio_weather_m`.
+    """
+    assert media_diagonal_celda_km(-21.86, 0.35) < 30.0
+    # y 0,40 ya no entra: por eso el paso no es mas grueso
+    assert media_diagonal_celda_km(-21.86, 0.40) > 30.0
+
+
+def test_la_grilla_rechaza_un_paso_no_positivo():
+    with pytest.raises(ValueError):
+        celda_de_punto(-34.6, -58.4, 0)
+    with pytest.raises(ValueError):
+        centro_de_celda(0, 0, -1)

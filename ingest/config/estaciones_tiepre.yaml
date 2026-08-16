@@ -1,0 +1,1103 @@
+# Estaciones de superficie del SMN que publican el archivo horario `tiepre`.
+#
+# GENERADO por `ingest/sources/tiepre/construir_estaciones.py`. No editar a
+# mano salvo para corregir una coordenada; si el SMN suma estaciones, se
+# regenera con ese script (que además valida que ninguna quede sin coordenada).
+#
+# Por qué está congelado acá y no se resuelve en cada corrida: la conversión
+# grados+minutos → decimal, el nombre partido en el carácter 30 del catálogo y
+# el emparejamiento entre el nombre del catálogo (`AZUL AERO`) y el del archivo
+# horario (`Azul`) son curaduría. Un emparejamiento que cambia solo es un
+# emparejamiento que puede empezar a mentir sin que nadie se entere. Mismo
+# criterio que `estaciones_hidro.yaml`.
+#
+# `origen`:
+#   * `catalogo_smn`  — lat/lon del catálogo oficial (grados y minutos, ~1,5 km
+#                       de resolución en el minuto de arco).
+#   * `manual`        — la estación reporta pero NO está en el catálogo del SMN;
+#                       la coordenada es del ejido urbano de la localidad.
+#
+# Las mediciones van a `weather_samples` con `fuente = 'smn-tiepre'` y
+# `es_pronostico = false`. NO son eventos ni observaciones.
+
+estaciones:
+- nombre: Aeroparque Buenos Aires
+  nombre_catalogo: AEROPARQUE AERO
+  provincia: CAPITAL FEDERAL
+  lat: -34.55
+  lon: -58.41667
+  altura_m: 6
+  numero_omm: 87582
+  oaci: SABE
+  origen: catalogo_smn
+- nombre: Azul
+  nombre_catalogo: AZUL AERO
+  provincia: BUENOS AIRES
+  lat: -36.81667
+  lon: -59.88333
+  altura_m: 147
+  numero_omm: 87641
+  oaci: SAZA
+  origen: catalogo_smn
+- nombre: Bahía Blanca
+  nombre_catalogo: BAHIA BLANCA AERO
+  provincia: BUENOS AIRES
+  lat: -38.7
+  lon: -62.15
+  altura_m: 83
+  numero_omm: 87750
+  oaci: SAZB
+  origen: catalogo_smn
+- nombre: Bariloche
+  nombre_catalogo: BARILOCHE AERO
+  provincia: RIO NEGRO
+  lat: -41.13333
+  lon: -71.15
+  altura_m: 835
+  numero_omm: 87765
+  oaci: SAZS
+  origen: catalogo_smn
+- nombre: Base Belgrano II
+  nombre_catalogo: BASE BELGRANO II
+  provincia: ANTARTIDA
+  lat: -77.86667
+  lon: -34.61667
+  altura_m: 256
+  numero_omm: 89034
+  oaci: SAYB
+  origen: catalogo_smn
+- nombre: Base Carlini
+  nombre_catalogo: BASE CARLINI (EX JUBANY)
+  provincia: ANTARTIDA
+  lat: -62.23333
+  lon: -58.65
+  altura_m: 11
+  numero_omm: 89053
+  oaci: SAYJ
+  origen: catalogo_smn
+- nombre: Base Esperanza
+  nombre_catalogo: BASE ESPERANZA
+  provincia: ANTARTIDA
+  lat: -63.38333
+  lon: -56.98333
+  altura_m: 24
+  numero_omm: 88963
+  oaci: SAYE
+  origen: catalogo_smn
+- nombre: Base Marambio
+  nombre_catalogo: BASE MARAMBIO
+  provincia: ANTARTIDA
+  lat: -64.23333
+  lon: -56.61667
+  altura_m: 198
+  numero_omm: 89055
+  oaci: SAWB
+  origen: catalogo_smn
+- nombre: Base Orcadas
+  nombre_catalogo: BASE ORCADAS
+  provincia: ANTARTIDA
+  lat: -60.73333
+  lon: -44.73333
+  altura_m: 12
+  numero_omm: 88968
+  oaci: SAYO
+  origen: catalogo_smn
+- nombre: Base San Martín
+  nombre_catalogo: BASE SAN MARTIN
+  provincia: ANTARTIDA
+  lat: -68.11667
+  lon: -67.1
+  altura_m: 7
+  numero_omm: 89066
+  oaci: SAYS
+  origen: catalogo_smn
+- nombre: Benito Juárez
+  nombre_catalogo: BENITO JUAREZ AERO
+  provincia: BUENOS AIRES
+  lat: -37.7
+  lon: -59.78333
+  altura_m: 207
+  numero_omm: 87649
+  oaci: SAZJ
+  origen: catalogo_smn
+- nombre: Bernardo De Irigoyen
+  nombre_catalogo: BERNARDO DE IRIGOYEN AERO
+  provincia: MISIONES
+  lat: -26.26667
+  lon: -53.66667
+  altura_m: 815
+  numero_omm: 87163
+  oaci: SATI
+  origen: catalogo_smn
+- nombre: Bolívar
+  nombre_catalogo: BOLIVAR AERO
+  provincia: BUENOS AIRES
+  lat: -36.18333
+  lon: -61.06667
+  altura_m: 94
+  numero_omm: 87640
+  oaci: SAZI
+  origen: catalogo_smn
+- nombre: Buenos Aires
+  nombre_catalogo: BUENOS AIRES OBSERVATORIO
+  provincia: CAPITAL FEDERAL
+  lat: -34.58333
+  lon: -58.48333
+  altura_m: 25
+  numero_omm: 87585
+  oaci: SABA
+  origen: catalogo_smn
+- nombre: Campo de Mayo
+  nombre_catalogo: CAMPO DE MAYO AERO
+  provincia: BUENOS AIRES
+  lat: -34.53333
+  lon: -58.66667
+  altura_m: 26
+  numero_omm: 87570
+  oaci: SADO
+  origen: catalogo_smn
+- nombre: Catamarca
+  nombre_catalogo: CATAMARCA AERO
+  provincia: CATAMARCA
+  lat: -28.58333
+  lon: -65.75
+  altura_m: 464
+  numero_omm: 87222
+  oaci: SANC
+  origen: catalogo_smn
+- nombre: Ceres
+  nombre_catalogo: CERES AERO
+  provincia: SANTA FE
+  lat: -29.86667
+  lon: -61.93333
+  altura_m: 88
+  numero_omm: 87257
+  oaci: SANW
+  origen: catalogo_smn
+- nombre: Chamical
+  nombre_catalogo: CHAMICAL AERO
+  provincia: LA RIOJA
+  lat: -30.33333
+  lon: -66.28333
+  altura_m: 461
+  numero_omm: 87320
+  oaci: SACT
+  origen: catalogo_smn
+- nombre: Chapelco
+  nombre_catalogo: CHAPELCO AERO
+  provincia: NEUQUEN
+  lat: -40.06667
+  lon: -71.13333
+  altura_m: 779
+  numero_omm: 87761
+  oaci: SAZY
+  origen: catalogo_smn
+- nombre: Chepes
+  nombre_catalogo: CHEPES
+  provincia: LA RIOJA
+  lat: -31.35
+  lon: -66.56667
+  altura_m: 646
+  numero_omm: 87322
+  oaci: SACP
+  origen: catalogo_smn
+- nombre: Chilecito
+  nombre_catalogo: CHILECITO AERO
+  provincia: LA RIOJA
+  lat: -29.21667
+  lon: -67.43333
+  altura_m: 947
+  numero_omm: 87213
+  oaci: SANO
+  origen: catalogo_smn
+- nombre: Cipolletti
+  provincia: RIO NEGRO
+  lat: -38.9333
+  lon: -68.0
+  altura_m: 265
+  origen: manual
+- nombre: Comodoro Rivadavia
+  nombre_catalogo: COMODORO RIVADAVIA AERO
+  provincia: CHUBUT
+  lat: -45.78333
+  lon: -67.45
+  altura_m: 46
+  numero_omm: 87860
+  oaci: SAVC
+  origen: catalogo_smn
+- nombre: Concordia
+  nombre_catalogo: CONCORDIA AERO
+  provincia: ENTRE RIOS
+  lat: -31.3
+  lon: -58.0
+  altura_m: 37
+  numero_omm: 87395
+  oaci: SAAC
+  origen: catalogo_smn
+- nombre: Coronel Suarez
+  nombre_catalogo: CORONEL SUAREZ AERO
+  provincia: BUENOS AIRES
+  lat: -37.45
+  lon: -61.88333
+  altura_m: 233
+  numero_omm: 87637
+  oaci: SAZC
+  origen: catalogo_smn
+- nombre: Corrientes
+  nombre_catalogo: CORRIENTES AERO
+  provincia: CORRIENTES
+  lat: -27.43333
+  lon: -58.75
+  altura_m: 62
+  numero_omm: 87166
+  oaci: SARC
+  origen: catalogo_smn
+- nombre: Córdoba
+  nombre_catalogo: CORDOBA AERO
+  provincia: CORDOBA
+  lat: -31.28333
+  lon: -64.2
+  altura_m: 495
+  numero_omm: 87344
+  oaci: SACO
+  origen: catalogo_smn
+- nombre: Córdoba Observatorio
+  nombre_catalogo: CORDOBA OBSERVATORIO
+  provincia: CORDOBA
+  lat: -31.41667
+  lon: -64.18333
+  altura_m: 425
+  numero_omm: 87345
+  oaci: SACK
+  origen: catalogo_smn
+- nombre: Dolores
+  nombre_catalogo: DOLORES AERO
+  provincia: BUENOS AIRES
+  lat: -36.31667
+  lon: -57.71667
+  altura_m: 9
+  numero_omm: 87648
+  oaci: SAZD
+  origen: catalogo_smn
+- nombre: El Bolsón
+  nombre_catalogo: EL BOLSON AERO
+  provincia: RIO NEGRO
+  lat: -41.95
+  lon: -71.53333
+  altura_m: 326
+  numero_omm: 87800
+  oaci: SAVB
+  origen: catalogo_smn
+- nombre: El Calafate
+  nombre_catalogo: EL CALAFATE AERO
+  provincia: SANTA CRUZ
+  lat: -50.28333
+  lon: -72.05
+  altura_m: 204
+  numero_omm: 87904
+  oaci: SAWC
+  origen: catalogo_smn
+- nombre: El Palomar
+  nombre_catalogo: EL PALOMAR AERO
+  provincia: BUENOS AIRES
+  lat: -34.6
+  lon: -58.6
+  altura_m: 12
+  numero_omm: 87571
+  oaci: SADP
+  origen: catalogo_smn
+- nombre: Esc. Aviación Militar
+  nombre_catalogo: ESCUELA DE AVIACION MILITAR AERO
+  provincia: CORDOBA
+  lat: -31.43333
+  lon: -64.26667
+  altura_m: 502
+  numero_omm: 87347
+  oaci: SACE
+  origen: catalogo_smn
+- nombre: Esquel
+  nombre_catalogo: ESQUEL AERO
+  provincia: CHUBUT
+  lat: -42.9
+  lon: -71.13333
+  altura_m: 797
+  numero_omm: 87803
+  oaci: SAVE
+  origen: catalogo_smn
+- nombre: Ezeiza
+  nombre_catalogo: EZEIZA AERO
+  provincia: BUENOS AIRES
+  lat: -34.81667
+  lon: -58.53333
+  altura_m: 20
+  numero_omm: 87576
+  oaci: SAEZ
+  origen: catalogo_smn
+- nombre: Formosa
+  nombre_catalogo: FORMOSA AERO
+  provincia: FORMOSA
+  lat: -26.2
+  lon: -58.21667
+  altura_m: 60
+  numero_omm: 87162
+  oaci: SARF
+  origen: catalogo_smn
+- nombre: General Pico
+  nombre_catalogo: GENERAL PICO AERO
+  provincia: LA PAMPA
+  lat: -35.68333
+  lon: -63.75
+  altura_m: 145
+  numero_omm: 87532
+  oaci: SAZG
+  origen: catalogo_smn
+- nombre: Gobernador Gregores
+  nombre_catalogo: GOBERNADOR GREGORES AERO
+  provincia: SANTA CRUZ
+  lat: -48.76667
+  lon: -70.15
+  altura_m: 358
+  numero_omm: 87880
+  oaci: SAWR
+  origen: catalogo_smn
+- nombre: Gualeguaychú
+  nombre_catalogo: GUALEGUAYCHU AERO
+  provincia: ENTRE RIOS
+  lat: -33.0
+  lon: -58.6
+  altura_m: 23
+  numero_omm: 87497
+  oaci: SAAG
+  origen: catalogo_smn
+- nombre: Iguazú
+  nombre_catalogo: IGUAZU AERO
+  provincia: MISIONES
+  lat: -25.71667
+  lon: -54.46667
+  altura_m: 270
+  numero_omm: 87097
+  oaci: SARI
+  origen: catalogo_smn
+- nombre: Ituzaingó
+  nombre_catalogo: ITUZAINGO
+  provincia: CORRIENTES
+  lat: -27.58333
+  lon: -56.66667
+  altura_m: 72
+  numero_omm: 87173
+  oaci: SARO
+  origen: catalogo_smn
+- nombre: Jachal
+  nombre_catalogo: JACHAL
+  provincia: SAN JUAN
+  lat: -30.21667
+  lon: -68.73333
+  altura_m: 1175
+  numero_omm: 87305
+  oaci: SAMJ
+  origen: catalogo_smn
+- nombre: Jujuy
+  nombre_catalogo: JUJUY AERO
+  provincia: JUJUY
+  lat: -24.38333
+  lon: -65.08333
+  altura_m: 909
+  numero_omm: 87046
+  oaci: SASJ
+  origen: catalogo_smn
+- nombre: Jujuy Universidad Nacional
+  nombre_catalogo: JUJUY U N
+  provincia: JUJUY
+  lat: -24.16667
+  lon: -65.31667
+  altura_m: 1302
+  numero_omm: 87043
+  oaci: null
+  origen: catalogo_smn
+- nombre: Junín
+  nombre_catalogo: JUNIN AERO
+  provincia: BUENOS AIRES
+  lat: -34.55
+  lon: -60.91667
+  altura_m: 81
+  numero_omm: 87548
+  oaci: SAAJ
+  origen: catalogo_smn
+- nombre: La Plata
+  nombre_catalogo: LA PLATA AERO
+  provincia: BUENOS AIRES
+  lat: -34.95
+  lon: -57.88333
+  altura_m: 23
+  numero_omm: 87593
+  oaci: SADL
+  origen: catalogo_smn
+- nombre: La Quiaca
+  nombre_catalogo: LA QUIACA OBSERVATORIO
+  provincia: JUJUY
+  lat: -22.1
+  lon: -65.6
+  altura_m: 3459
+  numero_omm: 87007
+  oaci: SASQ
+  origen: catalogo_smn
+- nombre: La Rioja
+  nombre_catalogo: LA RIOJA AERO
+  provincia: LA RIOJA
+  lat: -29.36667
+  lon: -66.78333
+  altura_m: 438
+  numero_omm: 87217
+  oaci: SANL
+  origen: catalogo_smn
+- nombre: Laboulaye
+  nombre_catalogo: LABOULAYE AERO
+  provincia: CORDOBA
+  lat: -34.11667
+  lon: -63.36667
+  altura_m: 137
+  numero_omm: 87534
+  oaci: SAOL
+  origen: catalogo_smn
+- nombre: Las Flores
+  nombre_catalogo: LAS FLORES
+  provincia: BUENOS AIRES
+  lat: -36.03333
+  lon: -59.13333
+  altura_m: 36
+  numero_omm: 87563
+  oaci: SAEL
+  origen: catalogo_smn
+- nombre: Las Lomitas
+  nombre_catalogo: LAS LOMITAS
+  provincia: FORMOSA
+  lat: -24.7
+  lon: -60.58333
+  altura_m: 130
+  numero_omm: 87078
+  oaci: SATK
+  origen: catalogo_smn
+- nombre: Malargue
+  nombre_catalogo: MALARGUE AERO
+  provincia: MENDOZA
+  lat: -35.46667
+  lon: -69.58333
+  altura_m: 1425
+  numero_omm: 87506
+  oaci: SAMM
+  origen: catalogo_smn
+- nombre: Maquinchao
+  nombre_catalogo: MAQUINCHAO
+  provincia: RIO NEGRO
+  lat: -41.23333
+  lon: -68.7
+  altura_m: 888
+  numero_omm: 87774
+  oaci: SAVQ
+  origen: catalogo_smn
+- nombre: Mar del Plata
+  nombre_catalogo: MAR DEL PLATA AERO
+  provincia: BUENOS AIRES
+  lat: -37.91667
+  lon: -57.56667
+  altura_m: 21
+  numero_omm: 87692
+  oaci: SAZM
+  origen: catalogo_smn
+- nombre: Marcos Juárez
+  nombre_catalogo: MARCOS JUAREZ AERO
+  provincia: CORDOBA
+  lat: -32.66667
+  lon: -62.15
+  altura_m: 114
+  numero_omm: 87467
+  oaci: SAOM
+  origen: catalogo_smn
+- nombre: Mariano Moreno
+  nombre_catalogo: MARIANO MORENO AERO
+  provincia: BUENOS AIRES
+  lat: -34.55
+  lon: -58.78333
+  altura_m: 32
+  numero_omm: 87572
+  oaci: SADJ
+  origen: catalogo_smn
+- nombre: Mendoza
+  nombre_catalogo: MENDOZA AERO
+  provincia: MENDOZA
+  lat: -32.83333
+  lon: -68.78333
+  altura_m: 704
+  numero_omm: 87418
+  oaci: SAME
+  origen: catalogo_smn
+- nombre: Mendoza Observatorio
+  nombre_catalogo: MENDOZA OBSERVATORIO
+  provincia: MENDOZA
+  lat: -32.88333
+  lon: -68.86667
+  altura_m: 827
+  numero_omm: 87420
+  oaci: SAMK
+  origen: catalogo_smn
+- nombre: Mercedes
+  nombre_catalogo: MERCEDES AERO (CTES)
+  provincia: CORRIENTES
+  lat: -29.21667
+  lon: -58.08333
+  altura_m: 107
+  numero_omm: 87281
+  oaci: SATM
+  origen: catalogo_smn
+- nombre: Merlo
+  nombre_catalogo: MERLO AERO
+  provincia: BUENOS AIRES
+  lat: -34.68333
+  lon: -58.73333
+  altura_m: 24
+  numero_omm: 87573
+  oaci: SADR
+  origen: catalogo_smn
+- nombre: Metán
+  nombre_catalogo: METAN
+  provincia: SALTA
+  lat: -25.51667
+  lon: -64.96667
+  altura_m: 855
+  numero_omm: 87050
+  oaci: SASM
+  origen: catalogo_smn
+- nombre: Monte Caseros
+  nombre_catalogo: MONTE CASEROS AERO
+  provincia: CORRIENTES
+  lat: -30.25
+  lon: -57.63333
+  altura_m: 54
+  numero_omm: 87393
+  oaci: SARM
+  origen: catalogo_smn
+- nombre: Morón
+  nombre_catalogo: MORON AERO
+  provincia: BUENOS AIRES
+  lat: -34.66667
+  lon: -58.63333
+  altura_m: 24
+  numero_omm: 87574
+  oaci: SADM
+  origen: catalogo_smn
+- nombre: Mount Pleasant Airport (Islas Malvinas)
+  provincia: ISLAS MALVINAS
+  lat: -51.8228
+  lon: -58.4472
+  altura_m: 73
+  origen: manual
+- nombre: Neuquén
+  nombre_catalogo: NEUQUEN AERO
+  provincia: NEUQUEN
+  lat: -38.95
+  lon: -68.13333
+  altura_m: 271
+  numero_omm: 87715
+  oaci: SAZN
+  origen: catalogo_smn
+- nombre: Nueve de Julio
+  nombre_catalogo: NUEVE DE JULIO
+  provincia: BUENOS AIRES
+  lat: -35.43333
+  lon: -60.86667
+  altura_m: 76
+  numero_omm: 87550
+  oaci: SAZX
+  origen: catalogo_smn
+- nombre: Oberá
+  nombre_catalogo: OBERA
+  provincia: MISIONES
+  lat: -27.48333
+  lon: -55.11667
+  altura_m: 303
+  numero_omm: 87187
+  oaci: SATO
+  origen: catalogo_smn
+- nombre: Olavarría
+  nombre_catalogo: OLAVARRIA AERO
+  provincia: BUENOS AIRES
+  lat: -36.88333
+  lon: -60.21667
+  altura_m: 166
+  numero_omm: 87643
+  oaci: SAZF
+  origen: catalogo_smn
+- nombre: Orán
+  nombre_catalogo: ORAN AERO
+  provincia: SALTA
+  lat: -23.15
+  lon: -64.31667
+  altura_m: 357
+  numero_omm: 87016
+  oaci: SASO
+  origen: catalogo_smn
+- nombre: Paraná
+  nombre_catalogo: PARANA AERO
+  provincia: ENTRE RIOS
+  lat: -31.78333
+  lon: -60.48333
+  altura_m: 78
+  numero_omm: 87374
+  oaci: SAAP
+  origen: catalogo_smn
+- nombre: Paso De Indios
+  nombre_catalogo: PASO DE INDIOS
+  provincia: CHUBUT
+  lat: -43.85
+  lon: -69.03333
+  altura_m: 478
+  numero_omm: 87814
+  oaci: SAVP
+  origen: catalogo_smn
+- nombre: Paso De Los Libres
+  nombre_catalogo: PASO DE LOS LIBRES AERO
+  provincia: CORRIENTES
+  lat: -29.68333
+  lon: -57.13333
+  altura_m: 70
+  numero_omm: 87289
+  oaci: SARL
+  origen: catalogo_smn
+- nombre: Pcia. Roque Saenz Peña
+  nombre_catalogo: PRESIDENCIA ROQUE SAENZ PEÑA AERO
+  provincia: CHACO
+  lat: -26.73333
+  lon: -60.48333
+  altura_m: 93
+  numero_omm: 87148
+  oaci: SARS
+  origen: catalogo_smn
+- nombre: Pehuajó
+  nombre_catalogo: PEHUAJO AERO
+  provincia: BUENOS AIRES
+  lat: -35.83333
+  lon: -61.85
+  altura_m: 87
+  numero_omm: 87544
+  oaci: SAZP
+  origen: catalogo_smn
+- nombre: Perito Moreno
+  nombre_catalogo: PERITO MORENO AERO
+  provincia: SANTA CRUZ
+  lat: -46.53333
+  lon: -70.98333
+  altura_m: 429
+  numero_omm: 87852
+  oaci: SAWP
+  origen: catalogo_smn
+- nombre: Pigué
+  nombre_catalogo: PIGUE AERO
+  provincia: BUENOS AIRES
+  lat: -37.6
+  lon: -62.38333
+  altura_m: 304
+  numero_omm: 87679
+  oaci: SAZE
+  origen: catalogo_smn
+- nombre: Pilar Obs.
+  nombre_catalogo: PILAR OBSERVATORIO
+  provincia: CORDOBA
+  lat: -31.66667
+  lon: -63.86667
+  altura_m: 338
+  numero_omm: 87349
+  oaci: SACI
+  origen: catalogo_smn
+- nombre: Posadas
+  nombre_catalogo: POSADAS AERO
+  provincia: MISIONES
+  lat: -27.38333
+  lon: -55.96667
+  altura_m: 125
+  numero_omm: 87178
+  oaci: SARP
+  origen: catalogo_smn
+- nombre: Puerto Deseado
+  nombre_catalogo: PUERTO DESEADO AERO
+  provincia: SANTA CRUZ
+  lat: -47.73333
+  lon: -65.9
+  altura_m: 80
+  numero_omm: 87896
+  oaci: SAWD
+  origen: catalogo_smn
+- nombre: Puerto Madryn
+  nombre_catalogo: PUERTO MADRYN AERO
+  provincia: CHUBUT
+  lat: -42.75
+  lon: -65.1
+  altura_m: 136
+  numero_omm: 87823
+  oaci: SAVY
+  origen: catalogo_smn
+- nombre: Punta Indio B.A.
+  nombre_catalogo: PUNTA INDIO B.A.
+  provincia: BUENOS AIRES
+  lat: -35.35
+  lon: -57.28333
+  altura_m: 22
+  numero_omm: 87596
+  oaci: SAAI
+  origen: catalogo_smn
+- nombre: Rafaela
+  nombre_catalogo: RAFAELA AERO
+  provincia: SANTA FE
+  lat: -31.26667
+  lon: -61.5
+  altura_m: 99
+  numero_omm: 87360
+  oaci: SAFR
+  origen: catalogo_smn
+- nombre: Reconquista
+  nombre_catalogo: RECONQUISTA AERO
+  provincia: SANTA FE
+  lat: -29.2
+  lon: -59.68333
+  altura_m: 53
+  numero_omm: 87270
+  oaci: SATR
+  origen: catalogo_smn
+- nombre: Resistencia
+  nombre_catalogo: RESISTENCIA AERO
+  provincia: CHACO
+  lat: -27.43333
+  lon: -59.03333
+  altura_m: 52
+  numero_omm: 87155
+  oaci: SARE
+  origen: catalogo_smn
+- nombre: Rivadavia
+  nombre_catalogo: RIVADAVIA
+  provincia: SALTA
+  lat: -24.18333
+  lon: -62.88333
+  altura_m: 205
+  numero_omm: 87065
+  oaci: SASR
+  origen: catalogo_smn
+- nombre: Rosario
+  nombre_catalogo: ROSARIO AERO
+  provincia: SANTA FE
+  lat: -32.9
+  lon: -60.76667
+  altura_m: 25
+  numero_omm: 87480
+  oaci: SAAR
+  origen: catalogo_smn
+- nombre: Río Colorado
+  provincia: RIO NEGRO
+  lat: -38.9833
+  lon: -64.0833
+  altura_m: 80
+  origen: manual
+- nombre: Río Cuarto
+  nombre_catalogo: RIO CUARTO AERO
+  provincia: CORDOBA
+  lat: -33.08333
+  lon: -64.26667
+  altura_m: 421
+  numero_omm: 87453
+  oaci: SAOC
+  origen: catalogo_smn
+- nombre: Río Gallegos
+  nombre_catalogo: RIO GALLEGOS AERO
+  provincia: SANTA CRUZ
+  lat: -51.6
+  lon: -69.3
+  altura_m: 25
+  numero_omm: 87925
+  oaci: SAWG
+  origen: catalogo_smn
+- nombre: Río Grande B.A.
+  nombre_catalogo: RIO GRANDE B.A.
+  provincia: TIERRA DEL FUEGO
+  lat: -53.76667
+  lon: -67.75
+  altura_m: 22
+  numero_omm: 87934
+  oaci: SAWE
+  origen: catalogo_smn
+- nombre: Salta
+  nombre_catalogo: SALTA AERO
+  provincia: SALTA
+  lat: -24.83333
+  lon: -65.46667
+  altura_m: 1221
+  numero_omm: 87047
+  oaci: SASA
+  origen: catalogo_smn
+- nombre: San Antonio Oeste
+  nombre_catalogo: SAN ANTONIO OESTE AERO
+  provincia: RIO NEGRO
+  lat: -40.75
+  lon: -65.01667
+  altura_m: 20
+  numero_omm: 87784
+  oaci: SAVN
+  origen: catalogo_smn
+- nombre: San Fernando
+  nombre_catalogo: SAN FERNANDO AERO
+  provincia: BUENOS AIRES
+  lat: -34.45
+  lon: -58.58333
+  altura_m: 5
+  numero_omm: 87553
+  oaci: SADF
+  origen: catalogo_smn
+- nombre: San Juan
+  nombre_catalogo: SAN JUAN AERO
+  provincia: SAN JUAN
+  lat: -31.56667
+  lon: -68.41667
+  altura_m: 598
+  numero_omm: 87311
+  oaci: SANU
+  origen: catalogo_smn
+- nombre: San Julián
+  nombre_catalogo: SAN JULIAN AERO
+  provincia: SANTA CRUZ
+  lat: -49.3
+  lon: -67.8
+  altura_m: 62
+  numero_omm: 87909
+  oaci: SAWJ
+  origen: catalogo_smn
+- nombre: San Luis
+  nombre_catalogo: SAN LUIS AERO
+  provincia: SAN LUIS
+  lat: -33.26667
+  lon: -66.35
+  altura_m: 713
+  numero_omm: 87436
+  oaci: SAOU
+  origen: catalogo_smn
+- nombre: San Martín (Mza)
+  nombre_catalogo: SAN MARTIN (MZA)
+  provincia: MENDOZA
+  lat: -33.06667
+  lon: -68.45
+  altura_m: 653
+  numero_omm: 87416
+  oaci: SAMI
+  origen: catalogo_smn
+- nombre: San Rafael
+  nombre_catalogo: SAN RAFAEL AERO
+  provincia: MENDOZA
+  lat: -34.58333
+  lon: -68.4
+  altura_m: 748
+  numero_omm: 87509
+  oaci: SAMR
+  origen: catalogo_smn
+- nombre: Santa Cruz
+  nombre_catalogo: SANTA CRUZ AERO
+  provincia: SANTA CRUZ
+  lat: -50.01667
+  lon: -68.56667
+  altura_m: 111
+  numero_omm: 87912
+  oaci: SAWU
+  origen: catalogo_smn
+- nombre: Santa Fe
+  nombre_catalogo: SAUCE VIEJO AERO
+  provincia: SANTA FE
+  lat: -31.7
+  lon: -60.8
+  altura_m: 18
+  numero_omm: 87371
+  oaci: SAAV
+  origen: catalogo_smn
+- nombre: Santa Rosa
+  nombre_catalogo: SANTA ROSA AERO
+  provincia: LA PAMPA
+  lat: -36.58333
+  lon: -64.26667
+  altura_m: 191
+  numero_omm: 87623
+  oaci: SAZR
+  origen: catalogo_smn
+- nombre: Santa Rosa del Conlara
+  nombre_catalogo: SANTA ROSA DE CONLARA AERO
+  provincia: SAN LUIS
+  lat: -32.36667
+  lon: -65.16667
+  altura_m: 620
+  numero_omm: 87444
+  oaci: SAOS
+  origen: catalogo_smn
+- nombre: Santiago del Estero
+  nombre_catalogo: SANTIAGO DEL ESTERO AERO
+  provincia: SANTIAGO DEL ESTERO
+  lat: -27.75
+  lon: -64.28333
+  altura_m: 199
+  numero_omm: 87129
+  oaci: SANE
+  origen: catalogo_smn
+- nombre: Sunchales
+  nombre_catalogo: SUNCHALES AERO
+  provincia: SANTA FE
+  lat: -30.95
+  lon: -61.51667
+  altura_m: 92
+  numero_omm: 87356
+  oaci: SAFS
+  origen: catalogo_smn
+- nombre: Tandil
+  nombre_catalogo: TANDIL AERO
+  provincia: BUENOS AIRES
+  lat: -37.23333
+  lon: -59.21667
+  altura_m: 175
+  numero_omm: 87645
+  oaci: SAZT
+  origen: catalogo_smn
+- nombre: Tartagal
+  nombre_catalogo: TARTAGAL AERO
+  provincia: SALTA
+  lat: -22.6
+  lon: -63.78333
+  altura_m: 450
+  numero_omm: 87022
+  oaci: SAST
+  origen: catalogo_smn
+- nombre: Termas de Rio Hondo
+  nombre_catalogo: TERMAS DE RIO HONDO AERO
+  provincia: SANTIAGO DEL ESTERO
+  lat: -27.5
+  lon: -64.93333
+  altura_m: 280
+  numero_omm: 87127
+  oaci: SANR
+  origen: catalogo_smn
+- nombre: Tinogasta
+  nombre_catalogo: TINOGASTA
+  provincia: CATAMARCA
+  lat: -28.06667
+  lon: -67.55
+  altura_m: 1201
+  numero_omm: 87211
+  oaci: SANI
+  origen: catalogo_smn
+- nombre: Trelew
+  nombre_catalogo: TRELEW AERO
+  provincia: CHUBUT
+  lat: -43.2
+  lon: -65.26667
+  altura_m: 43
+  numero_omm: 87828
+  oaci: SAVT
+  origen: catalogo_smn
+- nombre: Trenque Lauquen
+  nombre_catalogo: TRENQUE LAUQUEN
+  provincia: BUENOS AIRES
+  lat: -35.96667
+  lon: -62.71667
+  altura_m: 95
+  numero_omm: 87540
+  oaci: SAET
+  origen: catalogo_smn
+- nombre: Tres Arroyos
+  nombre_catalogo: TRES ARROYOS
+  provincia: BUENOS AIRES
+  lat: -38.35
+  lon: -60.28333
+  altura_m: 115
+  numero_omm: 87688
+  oaci: SAZH
+  origen: catalogo_smn
+- nombre: Tucumán
+  nombre_catalogo: TUCUMAN AERO
+  provincia: TUCUMAN
+  lat: -26.83333
+  lon: -65.1
+  altura_m: 450
+  numero_omm: 87121
+  oaci: SANT
+  origen: catalogo_smn
+- nombre: Ushuaia
+  nombre_catalogo: USHUAIA AERO
+  provincia: TIERRA DEL FUEGO
+  lat: -54.83333
+  lon: -68.3
+  altura_m: 57
+  numero_omm: 87938
+  oaci: SAWH
+  origen: catalogo_smn
+- nombre: Uspallata
+  nombre_catalogo: USPALLATA
+  provincia: MENDOZA
+  lat: -32.58333
+  lon: -69.33333
+  altura_m: 1899
+  numero_omm: 87405
+  oaci: SAMU
+  origen: catalogo_smn
+- nombre: Venado Tuerto
+  nombre_catalogo: VENADO TUERTO AERO
+  provincia: SANTA FE
+  lat: -33.66667
+  lon: -61.95
+  altura_m: 112
+  numero_omm: 87468
+  oaci: SAFV
+  origen: catalogo_smn
+- nombre: Victorica
+  nombre_catalogo: VICTORICA
+  provincia: LA PAMPA
+  lat: -36.21667
+  lon: -65.43333
+  altura_m: 312
+  numero_omm: 87616
+  oaci: SAHV
+  origen: catalogo_smn
+- nombre: Viedma
+  nombre_catalogo: VIEDMA AERO
+  provincia: RIO NEGRO
+  lat: -40.85
+  lon: -63.0
+  altura_m: 7
+  numero_omm: 87791
+  oaci: SAVV
+  origen: catalogo_smn
+- nombre: Villa Dolores
+  nombre_catalogo: VILLA DOLORES AERO
+  provincia: CORDOBA
+  lat: -31.95
+  lon: -65.13333
+  altura_m: 569
+  numero_omm: 87328
+  oaci: SAOD
+  origen: catalogo_smn
+- nombre: Villa Gesell
+  nombre_catalogo: VILLA GESELL AERO
+  provincia: BUENOS AIRES
+  lat: -37.23333
+  lon: -57.01667
+  altura_m: 9
+  numero_omm: 87663
+  oaci: SAZV
+  origen: catalogo_smn
+- nombre: Villa María Del Río Seco
+  nombre_catalogo: VILLA DE MARIA DEL RIO SECO
+  provincia: CORDOBA
+  lat: -29.9
+  lon: -63.71667
+  altura_m: 341
+  numero_omm: 87244
+  oaci: SACV
+  origen: catalogo_smn
+- nombre: Villa Reynolds
+  nombre_catalogo: VILLA REYNOLDS AERO
+  provincia: SAN LUIS
+  lat: -33.71667
+  lon: -65.36667
+  altura_m: 486
+  numero_omm: 87448
+  oaci: SAOR
+  origen: catalogo_smn

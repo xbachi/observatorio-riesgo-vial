@@ -92,5 +92,120 @@ VALUES
      'Los 10 puntos calibrados en una llamada. Escribe en pronostico_caudal '
      '(pronosticos, no eventos): no genera observations ni events. Coordenadas '
      'calibradas a mano por la trampa de la grilla de 0,05 grados. '
-     'Ver ingest/sources/inundacion/FUENTE.md y docs/glofas.md.')
+     'Ver ingest/sources/inundacion/FUENTE.md y docs/glofas.md.'),
+
+    -- Unica fuente de visibilidad OBSERVADA de Argentina: 121 estaciones de
+    -- superficie del SMN, cadencia horaria, sin credencial. Escribe en
+    -- weather_samples (fuente = smn-tiepre, es_pronostico = false): no genera
+    -- observations ni events. Sin corredores: es nacional.
+    -- EL ARCHIVO SE BORRA AL DIA SIGUIENTE Y NO HAY BACKFILL.
+    -- Reflejo de 042_tiepre.sql: en una base nueva queda sembrada de una y la
+    -- migracion 042 no hace nada.
+    ('tiepre', 'SMN - Estado del tiempo horario (121 estaciones)', 'api', 'oficial',
+     'https://ssl.smn.gob.ar/dpd/descarga_opendata.php?file=observaciones/tiepre<YYYYMMDD>.txt',
+     '{}', 60, true,
+     'Unica fuente de visibilidad OBSERVADA del pais. El campo "estado del tiempo" '
+     'trae niebla/neblina/humo/polvo en suspension: el mecanismo por el que un foco '
+     'de calor o una tormenta cortan una ruta. Ver ingest/sources/tiepre/FUENTE.md.'),
+
+    -- UNICA fuente del pais que publica el UMBRAL OFICIAL junto al dato de
+    -- nivel de rio (nivel_alerta, nivel_evacuacion, nivel_aguas_bajas,
+    -- cero_ign). Con eso la senal de crecida deja de ser relativa ("subio")
+    -- y pasa a ser absoluta ("esta por encima del umbral oficial de Parana").
+    -- Escribe en niveles_rio con pais = AR y carga = vivo: no genera
+    -- observations ni events. Sin corredores (RN12/RN11/RN14/RN9 no son
+    -- c1/c2/c3) y 180 min porque las 92 series entran en UNA sola llamada.
+    -- Reflejo de 047_estaciones_hidro.sql: en una base nueva queda sembrada de
+    -- una y la migracion 047 no hace nada.
+    ('ina', 'INA Argentina - Alerta hidrologico a5 (nivel de rio + umbral oficial)',
+     'api', 'oficial',
+     'https://alerta.ina.gob.ar/a5',
+     '{}', 180, true,
+     'UNICA fuente del pais que publica el umbral oficial junto al dato. El '
+     'catalogo se sincroniza con `cli.py ina catalogo` y la serie historica con '
+     '`cli.py ina cargar`. Sin credencial. Ver ingest/sources/ina/FUENTE.md.'),
+
+    -- Sitio PRIVADO (no oficial): categoria `medio`, ver la justificacion en
+    -- 049_fuente_ruta0.sql. Unica fuente disponible con estado vial por tramo
+    -- Y traza; es el segundo ojo sobre la calzada que al observatorio le falta.
+    -- Reflejo de 049_fuente_ruta0.sql: en una base nueva queda sembrada de una
+    -- y la migracion 049 no hace nada.
+    ('ruta0', 'Ruta0.com - Estado de rutas (sitio privado)', 'scraper', 'medio',
+     'https://www.ruta0.com/estado-de-rutas/',
+     ARRAY['c1','c2','c3'], 180, true,
+     'Sitio privado, sin API ni contrato. El estado sale de bloques `capas[...]` '
+     'inline en el HTML y las trazas del endpoint AJAX interno `ajax=near_geo`. '
+     'EL COLOR DE LA POLILINEA ES EL TIPO DE EVENTO: por eso la fuente tiene un '
+     'monitor de esquema duro que falla la corrida ante un cambio de forma o de '
+     'semantica (`sources/ruta0/contrato.py`), en vez de degradar en silencio. '
+     'Republica a Vialidad Nacional y a las autoridades de pasos, que ya '
+     'ingerimos por separado: esa parte se baja pero NO genera observaciones, '
+     'para no fabricar corroboracion. Ver ingest/sources/ruta0/FUENTE.md.'),
+
+    -- FUEGO. El 76 % de lo que el Estado registra como emergencia son
+    -- incendios (4.947 de 6.492 eventos del SINAME) y el observatorio no tenia
+    -- ninguna señal de fuego. Son DOS fuentes porque son dos clases de dato
+    -- distintas; ver la justificacion larga en 050_snmf_incendios_y_focos.sql.
+    -- Reflejo de 050: en una base nueva quedan sembradas de una y la migracion
+    -- 050 no hace nada.
+    ('snmf',
+     'SNMF - Incendios reportados (formulario de eventos SINAME)',
+     'api', 'oficial',
+     'https://gis.minseg.gob.ar/server/rest/services/Hosted/service_acc7554b29a44efb81ebb5425155bd8f/FeatureServer/0',
+     '{}', 360, true,
+     'Incendios cargados por el sistema federal de manejo del fuego en el '
+     'portal del Ministerio de Seguridad (mismo host y mismas credenciales que '
+     'rutas_ra). Entra como tipo_evento = otro con causa = el subtipo '
+     'publicado: sabemos que hubo fuego, no que efecto tuvo sobre la calzada. '
+     'OJO: la capa `eventos_siname`, que es la que se suele encontrar primero, '
+     'esta CONGELADA (ultima alta 2025-09-18); la viva es esta. '
+     'Ver ingest/sources/snmf/FUENTE.md.'),
+
+    ('focos_viirs',
+     'VIIRS - Focos de calor (NASA FIRMS via ArcGIS publico)',
+     'api', 'oficial',
+     'https://services9.arcgis.com/RHVPKKiFTONKtxq3/arcgis/rest/services/Satellite_VIIRS_Thermal_Hotspots_and_Fire_Activity/FeatureServer/0',
+     '{}', 180, true,
+     'Sin credencial. Escribe en focos_calor: NO genera observations ni events. '
+     'Un foco es una medicion, no un hecho reportado, y no emite evento hasta '
+     'que la visibilidad observada (tiepre) lo confirme. Solo se guardan los '
+     'focos cercanos a red_vial (radio en ingest/config/focos_calor.yaml): sin '
+     'ese filtro el 83 % de lo que cae en el bbox de Argentina es monte a mas '
+     'de 20 km de cualquier ruta. Ver ingest/sources/snmf/FUENTE.md.'),
+
+    -- AGUA QUE VIENE. Dos altas con la misma motivacion y distinto destino;
+    -- la justificacion larga de las dos esta en 051_fuente_shn_y_orsep.sql.
+    -- Reflejo de 051: en una base nueva quedan sembradas de una y la migracion
+    -- 051 no hace nada.
+    --
+    -- `shn` es la UNICA fuente del observatorio que cancela sus propias
+    -- alertas. Todo lo demas se cierra por silencio a las 6 h, que es una
+    -- estimacion nuestra; el SHN emite un CESE explicito y ese cese CIERRA el
+    -- evento (no crea uno nuevo). Tapa la sudestada, que hoy no tiene ninguna
+    -- senal: `smn_alertas` avisa por viento y lluvia, no por nivel del rio.
+    ('shn',
+     'SHN - Avisos de crecida del Rio de la Plata y la costa (CAP)',
+     'api', 'oficial',
+     'https://www.hidro.gob.ar/cap/',
+     '{}', 30, true,
+     'Common Alerting Protocol 1.2 sobre dos endpoints (Rio de la Plata y Costa '
+     'Atlantica Bonaerense). Tres trampas del formato, todas verificadas y todas '
+     'MUDAS si se ignoran: (1) exige HTTPS y User-Agent de navegador, si no '
+     'devuelve 403 con una pagina de WAF (por esto se lo dio por caido antes); '
+     '(2) el "no hay avisos vigentes" viene como msgType=Cancel con fecha '
+     'centinela 1899-12-30, y tomarlo en serio cancelaria el episodio abierto en '
+     'cada corrida tranquila; (3) el cap:identifier deriva de cap:sent y CAMBIA '
+     'en cada boletin, asi que no es la identidad del episodio. '
+     'Ver ingest/sources/shn/FUENTE.md.'),
+
+    -- Inactiva por falta de fuente publica, igual que las dos vialidades
+    -- provinciales de mas arriba: la fila existe para que el motivo quede en la
+    -- base. orsep.gob.ar responde 503 y el dato de erogacion nunca se publico
+    -- por HTTP. Ver 051_fuente_shn_y_orsep.sql y ingest/sources/orsep/FUENTE.md.
+    ('orsep',
+     'ORSEP - Erogacion y nivel de embalse de presas fiscalizadas',
+     'scraper', 'oficial',
+     'https://www.argentina.gob.ar/orsep',
+     '{}', 180, false,
+     'APAGADA: no hay dato accesible. Ver ingest/sources/orsep/FUENTE.md.')
 ON CONFLICT (clave) DO NOTHING;
