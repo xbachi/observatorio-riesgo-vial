@@ -14,6 +14,9 @@ const ENLACES = [
   { href: "/fuentes", etiqueta: "Fuentes" },
   { href: "/revision", etiqueta: "Revisión" },
   { href: "/metricas", etiqueta: "Métricas" },
+  // La otra mitad del objetivo: qué datos FALTAN. "Métricas" mide lo que
+  // entró; "Cobertura" mide sobre qué parte de la red no sabemos nada.
+  { href: "/cobertura", etiqueta: "Cobertura" },
 ];
 
 export function Navegacion({ pendientes }: { pendientes: number }) {

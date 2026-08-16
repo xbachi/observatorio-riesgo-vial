@@ -4,9 +4,18 @@ import {
   AvisoHidrico,
   BadgeEstadoAmenaza,
   BarraProbabilidad,
-  EtiquetasSenales,
+  Corroboracion,
+  EtiquetasFenomenos,
   Probabilidad,
 } from "@/components/amenazas-ui";
+import {
+  esGrupoHidrico,
+  etiquetaGrupo,
+  etiquetaRol,
+  glosaGrupo,
+  leerDesglose,
+  type GrupoSenal,
+} from "@/lib/amenazas";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   amenazasDelTramo,
@@ -19,7 +28,6 @@ import {
 import {
   UMBRALES_AMENAZA,
   clasesEstadoEvento,
-  esSenalHidrica,
   etiqueta,
   etiquetaEstadoAmenaza,
   etiquetaSenal,
@@ -32,7 +40,6 @@ import {
   formatearProbabilidadAmenaza,
   formatearVentana,
   glosaEstadoAmenaza,
-  glosaSenal,
 } from "@/lib/formato";
 import { cn } from "@/lib/utils";
 
@@ -70,11 +77,20 @@ export default async function PaginaAmenaza({
     metaAmenazas(amenaza.ventana_horas),
   ]);
 
-  const desglose = leerSenales(amenaza.senales_detalle);
-  const senales = [...new Set([...Object.keys(desglose), ...evidencia.map((e) => e.senal)])]
-    .sort((a, b) => (desglose[b]?.aporte ?? 0) - (desglose[a]?.aporte ?? 0));
+  // El desglose viene indexado por FENÓMENO (reglas v3). Cada fila de
+  // evidencia se cuelga de su fenómeno; las filas viejas, anteriores a la v3,
+  // no lo traen y caen bajo su nombre de señal, que es lo que eran.
+  const desglose = leerDesglose(amenaza.senales_detalle);
+  const claveDeEvidencia = (e: FilaEvidencia) => {
+    const f = (e.detalle ?? {}) as Record<string, unknown>;
+    return typeof f.fenomeno === "string" ? f.fenomeno : e.senal;
+  };
+  const grupos = [
+    ...new Set([...Object.keys(desglose), ...evidencia.map(claveDeEvidencia)]),
+  ].sort((a, b) => (desglose[b]?.aporte ?? 0) - (desglose[a]?.aporte ?? 0));
 
-  const hayHidrologia = senales.some(esSenalHidrica);
+  const hayHidrologia = grupos.some(esGrupoHidrico);
+  const corroborados = grupos.filter((g) => desglose[g]?.corroborada);
 
   return (
     <div className="space-y-3">
@@ -176,35 +192,45 @@ export default async function PaginaAmenaza({
         </Campo>
       </dl>
 
-      {/* --------------------------------------------------------- Señales */}
+      {/* -------------------------------------------------------- Fenómenos */}
       <Card className="gap-3 py-4">
         <CardHeader className="px-4">
           <CardTitle className="text-sm">
-            De dónde salió este número ({senales.length}{" "}
-            {senales.length === 1 ? "señal" : "señales"})
+            De dónde salió este número ({grupos.length}{" "}
+            {grupos.length === 1 ? "fenómeno" : "fenómenos"}
+            {corroborados.length > 0
+              ? `, ${corroborados.length} corroborado${corroborados.length === 1 ? "" : "s"}`
+              : ""}
+            )
           </CardTitle>
           <p className="text-[11px] leading-relaxed text-neutral-500">
-            Cada señal aporta por separado y se combinan con noisy-OR, así que
-            los aportes <strong>no suman</strong> la probabilidad final: la
-            empujan hacia arriba con rendimientos decrecientes. Los umbrales de
-            estado son Atención ≥ {UMBRALES_AMENAZA.watch} · Alerta ≥{" "}
+            Las lecturas que hablan del <strong>mismo fenómeno</strong> no se
+            suman entre sí: se toma la más alta. El alerta de nieve del SMN y
+            nuestra clasificación de su propio pronóstico son la misma nevada, y
+            sumarlas como si fueran evidencia independiente inflaba el número.
+            Lo que sí cambia el peso es que <strong>miradas independientes</strong>{" "}
+            confirmen el fenómeno —un pronóstico y una observación, un pronóstico
+            y el parte de una vialidad—; y a la inversa, un pronóstico que ya
+            debería estar ocurriendo y que nadie confirma pesa menos. Recién{" "}
+            <strong>entre fenómenos distintos</strong> se combina con noisy-OR,
+            así que los aportes <strong>no suman</strong> la probabilidad final.
+            Umbrales: Atención ≥ {UMBRALES_AMENAZA.watch} · Alerta ≥{" "}
             {UMBRALES_AMENAZA.warning} · Crítico ≥ {UMBRALES_AMENAZA.critical}.
           </p>
         </CardHeader>
         <CardContent className="space-y-3 px-4">
-          {senales.length === 0 ? (
+          {grupos.length === 0 ? (
             <p className="text-xs text-neutral-500">
               La amenaza no registró señales. No debería pasar: el motor solo
               persiste tramos con al menos una.
             </p>
           ) : (
-            senales.map((senal) => (
-              <BloqueSenal
-                key={senal}
-                senal={senal}
-                aporte={desglose[senal]?.aporte ?? null}
-                veces={desglose[senal]?.veces ?? null}
-                evidencia={evidencia.filter((e) => e.senal === senal)}
+            grupos.map((clave) => (
+              <BloqueFenomeno
+                key={clave}
+                clave={clave}
+                grupo={desglose[clave] ?? null}
+                evidencia={evidencia.filter((e) => claveDeEvidencia(e) === clave)}
                 estado={amenaza.estado}
               />
             ))
@@ -252,7 +278,7 @@ export default async function PaginaAmenaza({
                   ) : null}
                 </span>
                 <span className="mt-1 block">
-                  <EtiquetasSenales senales={h.senales} max={2} />
+                  <EtiquetasFenomenos claves={h.senales} max={2} />
                 </span>
               </Link>
             ))}
@@ -324,54 +350,53 @@ export default async function PaginaAmenaza({
 }
 
 // ---------------------------------------------------------------------------
-// Señales
+// Fenómenos
 // ---------------------------------------------------------------------------
 
-type DesgloseSenal = { aporte: number | null; veces: number | null };
-
-/** Lee `amenazas.senales` sin confiar en su forma: es jsonb libre. */
-function leerSenales(crudo: unknown): Record<string, DesgloseSenal> {
-  const salida: Record<string, DesgloseSenal> = {};
-  if (typeof crudo !== "object" || crudo === null) return salida;
-  for (const [clave, valor] of Object.entries(crudo as Record<string, unknown>)) {
-    const obj = typeof valor === "object" && valor !== null ? (valor as Record<string, unknown>) : {};
-    salida[clave] = {
-      aporte: typeof obj.aporte === "number" ? obj.aporte : null,
-      veces: typeof obj.veces === "number" ? obj.veces : null,
-    };
-  }
-  return salida;
-}
-
-function BloqueSenal({
-  senal,
-  aporte,
-  veces,
+/**
+ * Un fenómeno con todo lo que lo sostiene.
+ *
+ * Arriba, lo que afirma y con qué respaldo: el aporte final, la frase de
+ * corroboración y —cuando el factor no es 1— la cuenta a la vista
+ * («0,55 × 0,80 = 0,44»). Abajo, cada lectura con su cadena hasta el documento
+ * crudo. La cuenta se muestra porque sin ella la corroboración sería un
+ * adjetivo: con ella es una afirmación auditable.
+ */
+function BloqueFenomeno({
+  clave,
+  grupo,
   evidencia,
   estado,
 }: {
-  senal: string;
-  aporte: number | null;
-  veces: number | null;
+  clave: string;
+  grupo: GrupoSenal | null;
   evidencia: FilaEvidencia[];
   estado: string;
 }) {
-  const esCierre = senal === "cierre_confirmado";
+  const esCierre = clave === "cierre_confirmado";
+  const aporte = grupo?.aporte ?? null;
   return (
     <div
       className={cn(
         "rounded-md border p-3",
         esCierre
           ? "border-red-300 bg-red-50"
-          : esSenalHidrica(senal)
+          : esGrupoHidrico(clave)
             ? "border-sky-200 bg-sky-50"
-            : "border-neutral-200 bg-neutral-50",
+            : grupo?.corroborada
+              ? "border-emerald-200 bg-emerald-50"
+              : "border-neutral-200 bg-neutral-50",
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-medium text-neutral-900">
-          {etiquetaSenal(senal)}
+          {etiquetaGrupo(clave)}
         </span>
+        {grupo?.nivel ? (
+          <span className="rounded border border-neutral-300 bg-white px-1 py-0.5 text-[10px] text-neutral-700">
+            nivel {grupo.nivel}
+          </span>
+        ) : null}
         {aporte !== null ? (
           <span className="inline-flex items-center gap-1.5">
             <span className="text-xs tabular-nums text-neutral-700">
@@ -380,20 +405,26 @@ function BloqueSenal({
             <BarraProbabilidad valor={aporte} estado={estado} ancho={56} />
           </span>
         ) : null}
-        {veces !== null ? (
-          <span className="text-[11px] text-neutral-500">
-            {veces} {veces === 1 ? "coincidencia" : "coincidencias"}
-          </span>
-        ) : null}
       </div>
-      <p className="mt-1 text-[11px] leading-relaxed text-neutral-600">
-        {glosaSenal(senal)}
+      {grupo ? (
+        <div className="mt-1.5">
+          <Corroboracion grupo={grupo} />
+        </div>
+      ) : null}
+      <p className="mt-1.5 text-[11px] leading-relaxed text-neutral-600">
+        {glosaGrupo(clave)}
       </p>
+      {grupo && grupo.senales.length > 0 ? (
+        <p className="mt-1 text-[11px] text-neutral-500">
+          Señales que lo sostienen:{" "}
+          {grupo.senales.map((s) => etiquetaSenal(s)).join(" · ")}
+        </p>
+      ) : null}
 
       <div className="mt-2 space-y-2">
         {evidencia.length === 0 ? (
           <p className="text-[11px] text-neutral-500">
-            Sin filas en `amenaza_evidencia` para esta señal.
+            Sin filas en `amenaza_evidencia` para este fenómeno.
           </p>
         ) : (
           evidencia.map((e) => <FilaDeEvidencia key={e.id} e={e} />)
@@ -415,6 +446,7 @@ function BloqueSenal({
  */
 function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
   const detalle = (e.detalle ?? {}) as Record<string, unknown>;
+  const rol = typeof detalle.rol === "string" ? detalle.rol : null;
   const idAnotado = e.event_id_declarado;
   const eventoVive = e.evento_id !== null;
   const enlaceRoto = idAnotado !== null && !eventoVive;
@@ -427,6 +459,15 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
             {formatearAporte(e.aporte)}
           </span>
         ) : null}
+
+        {/* El ROL es lo que decide si esta lectura corrobora o repite. */}
+        <span
+          className="rounded border border-neutral-200 bg-neutral-50 px-1 py-0.5 text-[10px] text-neutral-600"
+          title="Desde dónde se mira el fenómeno. Dos roles distintos sobre el mismo fenómeno lo corroboran; dos lecturas del mismo rol son la misma mirada repetida."
+        >
+          {etiquetaSenal(e.senal)}
+          {rol ? ` · ${etiquetaRol(rol)}` : ""}
+        </span>
 
         {eventoVive ? (
           <>
@@ -533,13 +574,24 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
 }
 
 /** Ya se muestran arriba con su propio formato: no se repiten en la lista. */
-const CAMPOS_OCULTOS = new Set(["resumen", "aporte", "event_id"]);
+const CAMPOS_OCULTOS = new Set([
+  "resumen",
+  "aporte",
+  "event_id",
+  // Ya se muestran arriba: el fenómeno es el título del bloque y el rol va en
+  // la etiqueta de la fila.
+  "fenomeno",
+  "rol",
+  "senal",
+]);
 
 const ETIQUETAS_CAMPO: Record<string, string> = {
   ruta: "ruta del evento",
   tipo: "tipo",
   fuentes: "fuentes",
   metodo_match: "cómo se asoció al tramo",
+  puente_sin_confirmacion: "atenuado por la trampa del puente",
+  escalado_por_tope_puente: "escalado por el tope del puente",
   observation_ids: "observaciones",
   solape: "solape con la ventana",
   frescura: "frescura del parte",

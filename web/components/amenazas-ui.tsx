@@ -1,6 +1,13 @@
 import Link from "next/link";
 import type { MetaAmenazas } from "@/lib/consultas";
-import type { ConteoAmenazas } from "@/lib/amenazas";
+import type { ConteoAmenazas, GrupoSenal } from "@/lib/amenazas";
+import {
+  esGrupoHidrico,
+  etiquetaGrupo,
+  fraseCorroboracion,
+  frasePlural,
+  glosaGrupo,
+} from "@/lib/amenazas";
 import {
   ADVERTENCIA_HIDRICA,
   CLASES_CIERRE_CONFIRMADO,
@@ -11,6 +18,7 @@ import {
   esSenalHidrica,
   etiquetaEstadoAmenaza,
   etiquetaSenal,
+  formatearAporte,
   formatearFechaHora,
   formatearNumero,
   formatearProbabilidadAmenaza,
@@ -240,7 +248,13 @@ export function BarraProbabilidad({
   );
 }
 
-/** Las señales que aportaron, como etiquetas. La hidrológica va marcada. */
+/**
+ * Las señales que aportaron, como etiquetas. La hidrológica va marcada.
+ *
+ * Se sigue usando para las filas de `amenaza_evidencia`, que siguen guardando
+ * el nombre de la SEÑAL. Para lo que la amenaza afirma —el fenómeno— está
+ * `EtiquetasFenomenos`.
+ */
 export function EtiquetasSenales({
   senales,
   max = 4,
@@ -270,6 +284,87 @@ export function EtiquetasSenales({
       ))}
       {resto > 0 ? (
         <span className="text-[10px] text-neutral-500">+{resto}</span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * Los FENÓMENOS que sostienen la amenaza, no las señales sueltas.
+ *
+ * Es la diferencia entre decir «Nieve pronosticada · Alerta del SMN» —que suena
+ * a dos evidencias y es una sola nevada informada dos veces— y decir «Nieve».
+ * Las señales que la componen se ven en el detalle.
+ */
+export function EtiquetasFenomenos({
+  claves,
+  max = 4,
+}: {
+  claves: string[];
+  max?: number;
+}) {
+  const visibles = claves.slice(0, max);
+  const resto = claves.length - visibles.length;
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      {visibles.map((c) => (
+        <span
+          key={c}
+          title={glosaGrupo(c)}
+          className={cn(
+            "rounded border px-1 py-0.5 text-[10px]",
+            c === "cierre_confirmado"
+              ? "border-red-300 bg-red-50 text-red-800"
+              : esGrupoHidrico(c)
+                ? "border-sky-300 bg-sky-50 text-sky-800"
+                : "border-neutral-200 bg-neutral-50 text-neutral-600",
+          )}
+        >
+          {etiquetaGrupo(c)}
+        </span>
+      ))}
+      {resto > 0 ? (
+        <span className="text-[10px] text-neutral-500">+{resto}</span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * La corroboración de un fenómeno, dicha en una frase.
+ *
+ * «Corroborada por pronóstico y observación» es la diferencia entre una alerta
+ * que un transportista cree y una que ignora. Y su reverso —«el fenómeno ya
+ * debería estar ocurriendo y nadie lo confirma»— también hay que decirlo: es la
+ * razón por la que el motor le bajó el peso, y esconderla dejaría un número sin
+ * explicación.
+ */
+export function Corroboracion({ grupo }: { grupo: GrupoSenal }) {
+  const factor = grupo.factor_corroboracion;
+  const detalle =
+    factor !== null && factor !== 1 && grupo.base !== null
+      ? `${formatearAporte(grupo.base)} × ${formatearNumero(factor, 2)} = ${formatearAporte(grupo.aporte ?? 0)}`
+      : null;
+
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <span
+        className={cn(
+          "inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+          grupo.corroborada
+            ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+            : grupo.motivo === "pronostico_en_curso_sin_respaldo"
+              ? "border-amber-300 bg-amber-50 text-amber-900"
+              : "border-neutral-200 bg-neutral-50 text-neutral-600",
+        )}
+      >
+        {fraseCorroboracion(grupo)}
+      </span>
+      {detalle ? (
+        <span className="text-[10px] tabular-nums text-neutral-500">{detalle}</span>
+      ) : null}
+      {frasePlural(grupo) ? (
+        <span className="text-[10px] text-neutral-500">{frasePlural(grupo)}</span>
       ) : null}
     </span>
   );
@@ -359,10 +454,18 @@ export function NotaMetodologica({
     <div className="rounded-md border border-neutral-200 bg-white p-3 text-[11px] leading-relaxed text-neutral-600">
       <p className="font-medium text-neutral-800">Cómo se calcula</p>
       <p className="mt-1">
-        Cada señal aporta una probabilidad y se combinan con{" "}
-        <em>noisy-OR</em> (nada de sumar), con techo 0,99: la certeza queda
-        reservada al cierre confirmado por autoridad. El estado sale de los
-        umbrales <strong>Atención ≥ {UMBRALES_AMENAZA.watch}</strong> ·{" "}
+        Cada señal aporta una probabilidad, pero <strong>no todas son
+        independientes</strong>. Las que hablan del <strong>mismo fenómeno</strong>{" "}
+        —el alerta de nieve del SMN y nuestra clasificación del pronóstico contra
+        los umbrales del propio SMN son la misma nevada mirada dos veces— se
+        combinan tomando <strong>la más alta</strong>, no sumándolas, y después
+        se ajustan según cuántas <em>miradas independientes</em> las confirman:
+        un pronóstico que una observación corrobora pesa más; un pronóstico que
+        ya debería estar ocurriendo y que nadie confirma pesa menos. Recién{" "}
+        <strong>entre fenómenos distintos</strong> se combina con <em>noisy-OR</em>{" "}
+        (nada de sumar), con techo 0,99: la certeza queda reservada al cierre
+        confirmado por autoridad. El estado sale de los umbrales{" "}
+        <strong>Atención ≥ {UMBRALES_AMENAZA.watch}</strong> ·{" "}
         <strong>Alerta ≥ {UMBRALES_AMENAZA.warning}</strong> ·{" "}
         <strong>Crítico ≥ {UMBRALES_AMENAZA.critical}</strong>, definidos en{" "}
         <code className="rounded bg-neutral-100 px-1">

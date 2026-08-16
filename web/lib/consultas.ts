@@ -772,12 +772,22 @@ export async function listarFuentes(): Promise<FilaFuente[]> {
 export type MetricasFuente = {
   source_id: number;
   runs_24h: number;
-  errores_24h: number;
+  fallidas_24h: number;
   runs_mes: number;
   costo_mes: number;
 };
 
-/** Agregados por fuente: error de 24 h, corridas y costo LLM del mes ART. */
+/**
+ * Agregados por fuente: fallas de 24 h, corridas y costo LLM del mes ART.
+ *
+ * Una corrida cuenta como FALLA si `estado IN ('parcial','error')` o si dejó
+ * `error_mensaje`. Antes solo contaba `estado = 'error'` y las `parcial`
+ * figuraban como sanas en todas las métricas, que es exactamente al revés de
+ * lo que conviene: una corrida parcial **perdió documentos** y se disfraza de
+ * ok, mientras que el error franco al menos se ve. El caso que esto tiene que
+ * evitar es que una fuente como `tiepre` del SMN pierda días enteros de datos
+ * sin que el tablero diga nada.
+ */
 export async function metricasPorFuente(): Promise<MetricasFuente[]> {
   return sql<MetricasFuente[]>`
     SELECT
@@ -786,7 +796,8 @@ export async function metricasPorFuente(): Promise<MetricasFuente[]> {
         WHERE r.iniciada_en >= now() - interval '24 hours')::int AS runs_24h,
       COUNT(r.id) FILTER (
         WHERE r.iniciada_en >= now() - interval '24 hours'
-          AND r.estado = 'error')::int AS errores_24h,
+          AND (r.estado IN ('parcial', 'error')
+               OR r.error_mensaje IS NOT NULL))::int AS fallidas_24h,
       COUNT(r.id) FILTER (WHERE r.iniciada_en >= ${MES_ART})::int AS runs_mes,
       COALESCE(SUM(r.costo_llm_usd) FILTER (
         WHERE r.iniciada_en >= ${MES_ART}), 0)::float8 AS costo_mes
@@ -1463,4 +1474,383 @@ export async function historialAmenaza(
       forzada_por_cierre: boolean;
     }[]
   >;
+}
+
+// ---------------------------------------------------------- Cobertura
+
+/**
+ * Tablero de cobertura (vistas `cobertura_red` y `cobertura_fuentes`, migración
+ * 039). No mide eventos: mide **con qué datos contamos** sobre la red vial y
+ * qué tan al día está cada fuente. Es el tablero de progreso del plan: cada
+ * capa faltante es una celda que se va a llenar cuando entre la fuente que le
+ * corresponde.
+ *
+ * `cobertura_red` tiene ~20.000 filas (una por tramo), así que nunca se lee
+ * completa: siempre agregada acá, en SQL.
+ */
+
+export type ResumenCoberturaRed = {
+  tramos: number;
+  km_totales: number;
+  con_geom: number;
+  con_mojones: number;
+  con_clima: number;
+  con_tmda: number;
+  con_senal: number;
+  km_oficial: number;
+  con_eventos_cerca: number;
+  con_amenazas: number;
+  capas_promedio: number;
+  tramos_sin_ninguna_capa: number;
+  rutas: number;
+};
+
+/**
+ * Totales de la red para calcular los porcentajes por capa en la UI.
+ *
+ * Se devuelven los conteos crudos (no los porcentajes) para que la página
+ * pueda mostrar "14.849 de 20.345" junto al porcentaje: un porcentaje solo
+ * esconde el tamaño del denominador.
+ *
+ * `km_totales` sale de `km_hasta - km_desde` y es kilometraje declarado del
+ * tramo, no longitud de la geometría: hay tramos sin `geom` que igual aportan
+ * km, y usar `ST_Length` los borraría del denominador justo cuando lo que se
+ * quiere medir es cuánto falta.
+ */
+export async function resumenCoberturaRed(): Promise<ResumenCoberturaRed> {
+  const [fila] = await sql<ResumenCoberturaRed[]>`
+    SELECT
+      COUNT(*)::int                                              AS tramos,
+      COALESCE(SUM(km_hasta - km_desde), 0)::float8              AS km_totales,
+      COUNT(*) FILTER (WHERE tiene_geom)::int                    AS con_geom,
+      COUNT(*) FILTER (WHERE tiene_mojones)::int                 AS con_mojones,
+      COUNT(*) FILTER (WHERE tiene_clima)::int                   AS con_clima,
+      COUNT(*) FILTER (WHERE tiene_tmda)::int                    AS con_tmda,
+      COUNT(*) FILTER (WHERE tuvo_senal)::int                    AS con_senal,
+      COUNT(*) FILTER (WHERE km_oficial)::int                    AS km_oficial,
+      COUNT(*) FILTER (WHERE eventos_cerca > 0)::int             AS con_eventos_cerca,
+      COUNT(*) FILTER (WHERE amenazas_calculadas > 0)::int       AS con_amenazas,
+      COALESCE(AVG(capas_presentes), 0)::float8                  AS capas_promedio,
+      COUNT(*) FILTER (WHERE capas_presentes = 0)::int           AS tramos_sin_ninguna_capa,
+      COUNT(DISTINCT ruta)::int                                  AS rutas
+    FROM cobertura_red
+  `;
+  return fila;
+}
+
+export type CoberturaPorRuta = {
+  ruta: string;
+  tramos: number;
+  km: number;
+  con_geom: number;
+  con_mojones: number;
+  con_clima: number;
+  con_senal: number;
+  capas_promedio: number;
+};
+
+/**
+ * Peores rutas por cobertura promedio de capas.
+ *
+ * El `HAVING COUNT(*) >= minimoTramos` no es cosmético: hay ~1.070 rutas y la
+ * cola larga son ramales de 2 o 3 tramos que siempre dan cobertura 1,00 y
+ * coparían el ranking sin decir nada. Con el piso quedan ~180 rutas y arriba
+ * aparecen corredores reales (RP75, RP72, RN22) donde el hueco sí importa.
+ *
+ * Empate resuelto por cantidad de tramos DESC: entre dos rutas igual de mal
+ * cubiertas, primero la más grande, que es donde más falta hay que llenar.
+ */
+export async function coberturaPeoresRutas(
+  limite = 12,
+  minimoTramos = 20,
+): Promise<CoberturaPorRuta[]> {
+  return sql<CoberturaPorRuta[]>`
+    SELECT
+      ruta,
+      COUNT(*)::int                                   AS tramos,
+      COALESCE(SUM(km_hasta - km_desde), 0)::float8   AS km,
+      COUNT(*) FILTER (WHERE tiene_geom)::int         AS con_geom,
+      COUNT(*) FILTER (WHERE tiene_mojones)::int      AS con_mojones,
+      COUNT(*) FILTER (WHERE tiene_clima)::int        AS con_clima,
+      COUNT(*) FILTER (WHERE tuvo_senal)::int         AS con_senal,
+      AVG(capas_presentes)::float8                    AS capas_promedio
+    FROM cobertura_red
+    GROUP BY ruta
+    HAVING COUNT(*) >= ${minimoTramos}
+    ORDER BY AVG(capas_presentes) ASC, COUNT(*) DESC
+    LIMIT ${limite}
+  `;
+}
+
+export type CoberturaPorProvincia = {
+  provincia: string | null;
+  tramos: number;
+  con_geom: number;
+  con_mojones: number;
+  con_clima: number;
+  con_senal: number;
+  capas_promedio: number;
+};
+
+/**
+ * Mismo corte por provincia. Se deja `provincia` nullable a propósito: hoy
+ * 13.886 de 20.345 tramos no la tienen cargada, y ese "sin provincia" es en sí
+ * mismo un hueco de datos que la página tiene que mostrar, no filtrar.
+ */
+export async function coberturaPorProvincia(): Promise<CoberturaPorProvincia[]> {
+  return sql<CoberturaPorProvincia[]>`
+    SELECT
+      provincia,
+      COUNT(*)::int                              AS tramos,
+      COUNT(*) FILTER (WHERE tiene_geom)::int    AS con_geom,
+      COUNT(*) FILTER (WHERE tiene_mojones)::int AS con_mojones,
+      COUNT(*) FILTER (WHERE tiene_clima)::int   AS con_clima,
+      COUNT(*) FILTER (WHERE tuvo_senal)::int    AS con_senal,
+      AVG(capas_presentes)::float8               AS capas_promedio
+    FROM cobertura_red
+    GROUP BY provincia
+    ORDER BY COUNT(*) DESC
+  `;
+}
+
+export type CoberturaFuente = {
+  source_id: number;
+  clave: string;
+  nombre: string;
+  activa: boolean;
+  categoria_confianza: string;
+  frecuencia_minutos: number | null;
+  ultima_corrida: Date | null;
+  corridas: number;
+  corridas_fallidas: number;
+  corridas_24h: number;
+  fallidas_24h: number;
+  atraso_min: number | null;
+  atraso_ciclos: number | null;
+  observaciones: number;
+  observaciones_con_geom: number;
+  observaciones_en_tramo: number;
+};
+
+/**
+ * Estado de cada fuente contra su propia frecuencia declarada.
+ *
+ * `atraso_ciclos` = atraso / frecuencia: 1,0 es "justo a tiempo", 14 son
+ * catorce ciclos perdidos. Normalizar por frecuencia es lo único que permite
+ * comparar una fuente cada 30 min con una cada 12 h en la misma tabla.
+ *
+ * Orden: primero las activas (una fuente apagada a mano no es una falla), y
+ * dentro de ellas por atraso. `NULLS FIRST` deja arriba a las activas que
+ * **nunca corrieron** (atraso NULL porque no hay última corrida): son el peor
+ * caso, no el mejor, y ordenarlas al final las escondería.
+ */
+export async function coberturaFuentes(): Promise<CoberturaFuente[]> {
+  return sql<CoberturaFuente[]>`
+    SELECT
+      source_id::int              AS source_id,
+      clave,
+      nombre,
+      activa,
+      categoria_confianza,
+      frecuencia_minutos,
+      ultima_corrida,
+      corridas::int               AS corridas,
+      corridas_fallidas::int      AS corridas_fallidas,
+      corridas_24h::int           AS corridas_24h,
+      fallidas_24h::int           AS fallidas_24h,
+      atraso_min,
+      atraso_ciclos::float8       AS atraso_ciclos,
+      observaciones::int          AS observaciones,
+      observaciones_con_geom::int AS observaciones_con_geom,
+      observaciones_en_tramo::int AS observaciones_en_tramo
+    FROM cobertura_fuentes
+    ORDER BY activa DESC, atraso_ciclos DESC NULLS FIRST, nombre
+  `;
+}
+
+// ------------------------------------------- Catálogo de impactos (verdad de campo)
+
+/**
+ * La cola de "¿qué pasó en la ruta?".
+ *
+ * QUÉ ES
+ * ------
+ * Un impacto (tabla `impactos`, migración 043) es el registro de qué
+ * consecuencia tuvo una magnitud sobre un tramo. El job lo DERIVA del tipo del
+ * evento, así que nace con `origen = 'automatico'`: hereda todos los errores de
+ * la fuente y no es verdad de campo. Sólo lo es cuando un humano lo firma.
+ *
+ * POR QUÉ LA COLA ES CORTA Y POR QUÉ TIENE UNA MUESTRA
+ * ----------------------------------------------------
+ * El presupuesto real de verificación es media hora por día. Una pantalla que
+ * pide 200 veredictos no consigue ninguno, así que la cola se topea y se ordena
+ * por valor. El orden tiene dos mitades y las dos son obligatorias:
+ *
+ *   1. TODO lo que llegó a alerta (una amenaza WARNING o CRITICAL sobre alguno
+ *      de los tramos del hecho, con ventana solapada). Mide falsos positivos:
+ *      cuántas veces avisamos y no pasó nada.
+ *   2. Una MUESTRA ALEATORIA del resto. **No es opcional.** Sin ella sólo se
+ *      miden los falsos positivos y nunca los falsos negativos, y el catálogo
+ *      queda sesgado exactamente en la dirección que lo vuelve inútil para
+ *      calibrar: todo parecería cortar, porque sólo se miran los casos que ya
+ *      habíamos marcado. Por eso la muestra tiene un CUPO RESERVADO que los
+ *      alertados no pueden invadir aunque sobren.
+ *
+ * La muestra es determinística por día (`md5(hecho || fecha)`): si se
+ * reordenara en cada render, el que está verificando perdería el hilo y la
+ * media hora se iría en volver a leer lo mismo.
+ */
+export type CasoImpacto = {
+  hecho_id: number;
+  tipo: string;
+  ruta: string | null;
+  resumen: string | null;
+  severidad: string | null;
+  provincia: string | null;
+  desde: Date;
+  hasta: Date;
+  consecuencia: string;
+  filas: number;
+  tramos: number;
+  rutas_tramo: string[];
+  alertado: boolean;
+  prob_alerta: number | null;
+  magnitudes: { fenomeno: string; magnitud: number | null; unidad: string | null }[];
+};
+
+export async function listarColaImpactos(
+  limite = 12,
+  reservaMuestra = 4,
+): Promise<CasoImpacto[]> {
+  return sql<CasoImpacto[]>`
+    WITH hechos AS (
+      SELECT i.hecho_id,
+             MIN(i.desde)                    AS desde,
+             MAX(i.hasta)                    AS hasta,
+             MAX(i.consecuencia)             AS consecuencia,
+             COUNT(*)::int                   AS filas,
+             ARRAY_AGG(DISTINCT i.tramo_id)  AS tramos
+      FROM impactos i
+      WHERE i.hecho_id IS NOT NULL
+        AND i.verificado_en IS NULL
+        AND i.origen = 'automatico'
+      GROUP BY i.hecho_id
+    ),
+    alerta AS (
+      SELECT h.hecho_id, MAX(a.probabilidad)::float8 AS prob_alerta
+      FROM hechos h
+      JOIN amenazas a
+        ON a.tramo_id = ANY(h.tramos)
+       AND a.estado IN ('WARNING', 'CRITICAL')
+       AND a.desde <= h.hasta
+       AND a.hasta >= h.desde
+      GROUP BY h.hecho_id
+    ),
+    ordenados AS (
+      SELECT h.*,
+             al.prob_alerta,
+             (al.prob_alerta IS NOT NULL) AS alertado,
+             ROW_NUMBER() OVER (
+               PARTITION BY (al.prob_alerta IS NOT NULL)
+               ORDER BY al.prob_alerta DESC NULLS LAST,
+                        md5(h.hecho_id::text || to_char(
+                          now() AT TIME ZONE 'America/Argentina/Buenos_Aires',
+                          'YYYY-MM-DD'))
+             )::int AS rango
+      FROM hechos h
+      LEFT JOIN alerta al ON al.hecho_id = h.hecho_id
+    ),
+    cupos AS (
+      SELECT LEAST(
+               COUNT(*) FILTER (WHERE alertado),
+               GREATEST(${limite}::int - ${reservaMuestra}::int, 0)
+             )::int AS cupo_alerta
+      FROM ordenados
+    )
+    SELECT o.hecho_id::int            AS hecho_id,
+           e.tipo::text               AS tipo,
+           e.ruta,
+           e.resumen,
+           e.severidad::text          AS severidad,
+           e.provincia,
+           o.desde,
+           o.hasta,
+           o.consecuencia::text       AS consecuencia,
+           o.filas,
+           COALESCE(ARRAY_LENGTH(o.tramos, 1), 0)::int AS tramos,
+           COALESCE(rt.rutas, '{}')   AS rutas_tramo,
+           o.alertado,
+           o.prob_alerta,
+           COALESCE(mg.magnitudes, '[]'::jsonb) AS magnitudes
+    FROM ordenados o
+    CROSS JOIN cupos c
+    JOIN events e ON e.id = o.hecho_id
+    LEFT JOIN LATERAL (
+      SELECT ARRAY_AGG(DISTINCT r.ruta) AS rutas
+      FROM red_vial r WHERE r.id = ANY(o.tramos)
+    ) rt ON true
+    LEFT JOIN LATERAL (
+      -- Una magnitud por fenómeno, quedándose con la PEOR del hecho: máxima
+      -- para lluvia/ráfaga/nieve, mínima para visibilidad y temperatura. Tomar
+      -- siempre el máximo mostraría "visibilidad 64 km" en un hecho que tuvo
+      -- 560 m sobre el otro tramo, o sea justo al revés de lo que importa.
+      SELECT JSONB_AGG(
+               JSONB_BUILD_OBJECT('fenomeno', f.fenomeno,
+                                  'magnitud', f.magnitud,
+                                  'unidad',   f.unidad)
+               ORDER BY f.fenomeno
+             ) AS magnitudes
+      FROM (
+        SELECT i2.fenomeno,
+               (CASE WHEN i2.fenomeno IN ('visibilidad', 'temperatura_min')
+                     THEN MIN(i2.magnitud) ELSE MAX(i2.magnitud) END)::float8 AS magnitud,
+               MIN(i2.magnitud_unidad) AS unidad
+        FROM impactos i2
+        WHERE i2.hecho_id = o.hecho_id
+        GROUP BY i2.fenomeno
+      ) f
+    ) mg ON true
+    WHERE (o.alertado AND o.rango <= c.cupo_alerta)
+       OR (NOT o.alertado AND o.rango <= ${limite}::int - c.cupo_alerta)
+    ORDER BY o.alertado DESC, o.prob_alerta DESC NULLS LAST, o.hasta DESC
+  `;
+}
+
+/** Cuántos hechos catalogados esperan la firma de un humano (sin tope). */
+export async function contarColaImpactos(): Promise<number> {
+  const filas = await sql<{ n: number }[]>`
+    SELECT COUNT(DISTINCT hecho_id)::int AS n
+    FROM impactos
+    WHERE hecho_id IS NOT NULL AND verificado_en IS NULL AND origen = 'automatico'
+  `;
+  return filas[0]?.n ?? 0;
+}
+
+/**
+ * Un humano firma qué pasó en la ruta. Toca TODAS las filas del hecho (una por
+ * fenómeno y tramo) porque el veredicto es sobre el hecho, no sobre cada
+ * fenómeno: pedir una respuesta por fila convertiría media hora en cinco.
+ *
+ * `origen` pasa a `corroborado` aunque la consecuencia no haya cambiado: lo que
+ * hace valiosa a la fila no es que se haya corregido algo, sino que alguien la
+ * MIRÓ. Una confirmada vale igual que una corregida para calibrar.
+ *
+ * `verificado_por` es constante ('dashboard') porque el observatorio es interno
+ * y de un solo usuario: la protección es una contraseña compartida, no
+ * identidad. El día que haya usuarios, acá va el suyo.
+ */
+export async function firmarConsecuenciaEnDb(
+  hechoId: number,
+  consecuencia: string,
+  nota: string | null,
+) {
+  await sql`
+    UPDATE impactos
+    SET consecuencia   = ${consecuencia}::consecuencia_impacto,
+        origen         = 'corroborado'::origen_impacto,
+        verificado_por = 'dashboard',
+        verificado_en  = now(),
+        nota           = COALESCE(${nota}, nota)
+    WHERE hecho_id = ${hechoId}
+  `;
 }

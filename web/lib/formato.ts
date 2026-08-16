@@ -601,7 +601,7 @@ export function formatearAporte(valor: number | null | undefined) {
  * cuánta agua viene, NO si la ruta se corta. Sin curva nivel-caudal ni cota de
  * calzada no hay forma de traducir m³/s a "tramo cortado".
  */
-const SENALES_HIDRICAS = new Set(["caudal", "rio"]);
+const SENALES_HIDRICAS = new Set(["caudal", "rio", "rio_umbral", "prior_crecida"]);
 
 export function esSenalHidrica(senal: string) {
   return SENALES_HIDRICAS.has(senal);
@@ -619,8 +619,11 @@ export function etiquetaSenal(senal: string) {
     alerta_smn: "Alerta del SMN",
     caudal: "Pronóstico de caudal",
     rio: "Nivel de río aguas arriba",
+    rio_umbral: "Río sobre su nivel de alerta oficial",
+    prior_crecida: "Frecuencia histórica de crecida en el punto",
     clima_lluvia: "Lluvia pronosticada",
-    clima_rafaga: "Ráfagas pronosticadas",
+    clima_rafaga: "Viento pronosticado",
+    clima_visibilidad: "Visibilidad observada",
     clima_nieve: "Nieve pronosticada",
     tasa_base: "Frecuencia histórica del tramo",
   };
@@ -642,8 +645,16 @@ export function glosaSenal(senal: string) {
       "GloFAS pronostica cuántos m³/s van a pasar por el cruce. La señal mide el crecimiento contra el caudal de hoy en ese mismo punto; no afirma que la ruta se vaya a cortar.",
     rio:
       "Subida medida en una estación aguas arriba. El cero de cada regla es local, así que se mira la tendencia de la serie contra sí misma, nunca el valor absoluto.",
-    clima_lluvia: "Lluvia acumulada pronosticada sobre el punto de clima más cercano al tramo.",
-    clima_rafaga: "Ráfagas pronosticadas sobre el punto de clima más cercano al tramo.",
+    rio_umbral:
+      "Nivel medido por una estación del INA a menos de 15 km del tramo, comparado contra el nivel de alerta y el de evacuación OFICIALES de esa misma estación. Es la única señal de crecida que no se compara contra sí misma. Lo que no afirma: que el agua esté sobre la calzada — el nivel de evacuación es el de la población ribereña y la ruta puede estar terraplenada varios metros más arriba.",
+    prior_crecida:
+      "Cada cuánto, en este punto, el río superó su nivel de alerta oficial en 30 años de serie del INA. Es un piso climatológico, no una medición de hoy: si hoy hay una crecida en curso, manda la medición y este número no suma.",
+    clima_lluvia:
+      "Lluvia acumulada pronosticada sobre el punto de clima más cercano al tramo, clasificada con el umbral oficial del SMN para la región.",
+    clima_rafaga:
+      "Viento sostenido o ráfaga pronosticados sobre el punto de clima más cercano al tramo. El criterio del SMN mira los dos.",
+    clima_visibilidad:
+      "Visibilidad medida por una estación del SMN, no pronosticada por un modelo: de 20 casos de visibilidad bajo 5 km, el modelo no la vio en 18. El SMN la trata como advertencia (niebla, ceniza, polvo, humo), sin escala de color.",
     clima_nieve: "Nieve acumulada pronosticada sobre el punto de clima más cercano al tramo.",
     tasa_base:
       "Frecuencia histórica de eventos sobre el tramo. Con la historia que hay hoy devuelve cero para casi todo, y esa es la respuesta honesta.",

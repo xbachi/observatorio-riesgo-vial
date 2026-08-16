@@ -54,7 +54,8 @@ export default async function PaginaFuentes() {
           Salud de fuentes
         </h1>
         <p className="text-xs text-neutral-500">
-          {fuentes.length} fuente(s) · costo y corridas del mes calendario (ART)
+          {fuentes.length} fuente(s) · costo y corridas del mes calendario
+          (ART) · falla = parcial, error o con mensaje de error
         </p>
       </div>
 
@@ -62,8 +63,11 @@ export default async function PaginaFuentes() {
         {fuentes.map((f) => {
           const m = metricaPorId.get(f.id);
           const runs24 = m?.runs_24h ?? 0;
-          const errores24 = m?.errores_24h ?? 0;
-          const tasaError = runs24 > 0 ? (errores24 / runs24) * 100 : null;
+          // Falla = `parcial` o `error` o con `error_mensaje`. La corrida
+          // parcial perdió documentos y antes figuraba como sana: es peor que
+          // un error franco, porque el error se ve y la parcial se disfraza.
+          const fallidas24 = m?.fallidas_24h ?? 0;
+          const tasaFalla = runs24 > 0 ? (fallidas24 / runs24) * 100 : null;
           const contador = contadorPorClave.get(f.clave);
           const propias = corridasPorId.get(f.id) ?? [];
 
@@ -142,16 +146,16 @@ export default async function PaginaFuentes() {
                 </div>
 
                 <dl className="grid grid-cols-3 gap-x-3 gap-y-0.5 border-t border-neutral-200 pt-2">
-                  <Par titulo="Tasa de error 24 h">
-                    {tasaError === null ? (
+                  <Par titulo="Tasa de falla 24 h">
+                    {tasaFalla === null ? (
                       "sin corridas"
                     ) : (
                       <span
                         className={
-                          tasaError > 0 ? "text-red-700" : "text-emerald-700"
+                          tasaFalla > 0 ? "text-red-700" : "text-emerald-700"
                         }
                       >
-                        {formatearPorcentaje(tasaError)} ({errores24}/{runs24})
+                        {formatearPorcentaje(tasaFalla)} ({fallidas24}/{runs24})
                       </span>
                     )}
                   </Par>

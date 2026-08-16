@@ -33,6 +33,42 @@ export default async function RootLayout({
           </div>
         </header>
         <main className="px-4 py-4">{children}</main>
+        {/*
+          Atribución. No es decorativa: el plan gratuito de Open-Meteo sirve los
+          datos bajo CC BY 4.0, que EXIGE atribución, y toda la rama
+          meteorológica del motor de probabilidad se apoya en esa fuente (ver
+          ingest/sources/clima/FUENTE.md). Va en el layout para que aparezca en
+          todas las pantallas, no sólo en la que se acuerde de ponerla.
+        */}
+        <footer className="border-t border-neutral-200 px-4 py-3 text-xs text-neutral-500">
+          Datos meteorológicos:{" "}
+          <a
+            href="https://open-meteo.com/"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="underline underline-offset-2 hover:text-neutral-900"
+          >
+            Open-Meteo
+          </a>{" "}
+          (
+          <a
+            href="https://creativecommons.org/licenses/by/4.0/"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="underline underline-offset-2 hover:text-neutral-900"
+          >
+            CC BY 4.0
+          </a>
+          , uso no comercial) · Mapa base:{" "}
+          <a
+            href="https://www.openstreetmap.org/copyright"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="underline underline-offset-2 hover:text-neutral-900"
+          >
+            © OpenStreetMap contributors
+          </a>
+        </footer>
       </body>
     </html>
   );

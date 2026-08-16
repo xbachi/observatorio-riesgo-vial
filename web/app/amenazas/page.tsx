@@ -4,7 +4,7 @@ import {
   AvisoHidrico,
   BadgeEstadoAmenaza,
   ContadoresAmenazas,
-  EtiquetasSenales,
+  EtiquetasFenomenos,
   NotaMetodologica,
   Probabilidad,
   SelectorVentana,
@@ -15,15 +15,15 @@ import {
   agruparAmenazas,
   contarAmenazas,
   contarPorSenal,
+  esGrupoHidrico,
+  etiquetaGrupo,
   resumirPorRuta,
   type GrupoAmenaza,
   type ResumenRuta,
 } from "@/lib/amenazas";
 import { listarAmenazas, metaAmenazas } from "@/lib/consultas";
 import {
-  esSenalHidrica,
   esVentanaValida,
-  etiquetaSenal,
   formatearFechaHora,
   formatearHace,
   formatearKm,
@@ -72,7 +72,7 @@ export default async function PaginaAmenazas({
 
   const conteo = contarAmenazas(filas);
   const porSenal = contarPorSenal(filas);
-  const hayHidrologia = filas.some((f) => f.senales.some(esSenalHidrica));
+  const hayHidrologia = filas.some((f) => f.senales.some(esGrupoHidrico));
 
   const cierres = agruparAmenazas(filas.filter((f) => f.forzada_por_cierre));
   const inferencias = agruparAmenazas(
@@ -189,7 +189,10 @@ export default async function PaginaAmenazas({
               De qué está hecha esta ventana
             </p>
             <p className="mt-0.5 text-[11px] text-neutral-500">
-              Tramos que recibieron cada señal (un tramo puede recibir varias).
+              Tramos donde aparece cada fenómeno (un tramo puede tener varios).
+              Se cuenta por fenómeno y no por señal: el alerta del SMN y nuestra
+              clasificación del pronóstico son la misma nevada, y contarlas dos
+              veces era decir que hay el doble de evidencia de la que hay.
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {porSenal.map(([senal, n]) => (
@@ -197,7 +200,7 @@ export default async function PaginaAmenazas({
                   key={senal}
                   className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[11px] text-neutral-700"
                 >
-                  {etiquetaSenal(senal)}{" "}
+                  {etiquetaGrupo(senal)}{" "}
                   <span className="tabular-nums text-neutral-500">
                     {formatearNumero(n)}
                   </span>
@@ -265,7 +268,7 @@ function TablaGrupos({
             </span>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
-            <EtiquetasSenales senales={g.senales} />
+            <EtiquetasFenomenos claves={g.senales} />
           </div>
           {g.tramos.length > 1 ? (
             <details className="mt-1">
@@ -305,7 +308,7 @@ function TablaInformativas({ filas }: { filas: ResumenRuta[] }) {
             <th className="py-1 font-medium">Tramo cubierto</th>
             <th className="py-1 text-right font-medium">Tramos</th>
             <th className="py-1 text-right font-medium">Probabilidad máx.</th>
-            <th className="py-1 font-medium">Señales</th>
+            <th className="py-1 font-medium">Fenómenos</th>
           </tr>
         </thead>
         <tbody>
@@ -325,7 +328,7 @@ function TablaInformativas({ filas }: { filas: ResumenRuta[] }) {
                 {formatearProbabilidadAmenaza(r.probabilidad_max)}
               </td>
               <td className="py-1">
-                <EtiquetasSenales senales={r.senales} max={3} />
+                <EtiquetasFenomenos claves={r.senales} max={3} />
               </td>
             </tr>
           ))}

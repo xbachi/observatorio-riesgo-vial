@@ -1,0 +1,542 @@
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { EstadoVacio } from "@/components/estado-vacio";
+import {
+  coberturaFuentes,
+  coberturaPeoresRutas,
+  coberturaPorProvincia,
+  resumenCoberturaRed,
+  type CoberturaFuente,
+} from "@/lib/consultas";
+import {
+  etiqueta,
+  formatearFechaHora,
+  formatearNumero,
+  formatearPorcentaje,
+} from "@/lib/formato";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Tablero de cobertura: qué sabemos de la red vial y qué tan al día está cada
+ * fuente. No es una pantalla de eventos — es el tablero de progreso del plan.
+ * Cada capa vacía de acá es una celda que va a cambiar cuando entre la fuente
+ * que le corresponde, así que el hueco se muestra explícito en vez de
+ * esconderse detrás de un promedio.
+ */
+
+/** Cuántos ciclos perdidos ya son un problema (ámbar) y cuántos una alarma. */
+const CICLOS_ATENCION = 3;
+const CICLOS_ALARMA = 6;
+
+type Capa = {
+  clave: string;
+  titulo: string;
+  glosa: string;
+  cubiertos: number;
+  total: number;
+  /** Hueco conocido y esperado: se pinta distinto para que no se lea como bug. */
+  pendiente?: string;
+};
+
+export default async function PaginaCobertura() {
+  const [resumen, peoresRutas, porProvincia, fuentes] = await Promise.all([
+    resumenCoberturaRed(),
+    coberturaPeoresRutas(12),
+    coberturaPorProvincia(),
+    coberturaFuentes(),
+  ]);
+
+  if (!resumen || resumen.tramos === 0) {
+    return (
+      <div className="space-y-3">
+        <h1 className="text-lg font-semibold tracking-tight">Cobertura</h1>
+        <EstadoVacio detalle="La tabla `red_vial` está vacía: no hay tramos sobre los que medir cobertura." />
+      </div>
+    );
+  }
+
+  const total = resumen.tramos;
+
+  const capas: Capa[] = [
+    {
+      clave: "geom",
+      titulo: "Geometría",
+      glosa: "El tramo tiene traza cargada (`red_vial.geom`)",
+      cubiertos: resumen.con_geom,
+      total,
+    },
+    {
+      clave: "mojones",
+      titulo: "Mojones de km",
+      glosa: "Hay al menos un mojón georreferenciado dentro del tramo",
+      cubiertos: resumen.con_mojones,
+      total,
+    },
+    {
+      clave: "clima",
+      titulo: "Clima a < 30 km",
+      glosa: "Existe una muestra de `weather_samples` a menos de 30 km",
+      cubiertos: resumen.con_clima,
+      total,
+    },
+    {
+      clave: "tmda",
+      titulo: "TMDA",
+      glosa: "Tránsito medio diario anual por tramo",
+      cubiertos: resumen.con_tmda,
+      total,
+      pendiente:
+        "Todavía no hay ninguna fuente de TMDA ingerida: la vista devuelve " +
+        "`false` a propósito para todos los tramos. Es un hueco conocido del " +
+        "plan, no una falla de cálculo.",
+    },
+    {
+      clave: "senal",
+      titulo: "Señal histórica",
+      glosa: "El tramo alguna vez tuvo evidencia asociada a una amenaza",
+      cubiertos: resumen.con_senal,
+      total,
+    },
+  ];
+
+  const sinProvincia = porProvincia.find((p) => p.provincia === null);
+  const conProvincia = porProvincia.filter((p) => p.provincia !== null);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h1 className="text-lg font-semibold tracking-tight">Cobertura</h1>
+        <p className="text-xs text-neutral-500">
+          {formatearNumero(total)} tramos ·{" "}
+          {formatearNumero(resumen.km_totales, 0)} km declarados ·{" "}
+          {formatearNumero(resumen.rutas)} rutas
+        </p>
+      </div>
+
+      {/* (a) Las cinco capas de la red */}
+      <Card className="gap-3 border-neutral-300 bg-white py-4">
+        <CardHeader className="px-4">
+          <CardTitle className="text-sm">Capas de la red vial</CardTitle>
+          <p className="text-[11px] text-neutral-500">
+            Porcentaje de los {formatearNumero(total)} tramos de{" "}
+            <code className="font-mono">red_vial</code> que tienen cada capa.
+            Promedio actual: <strong>{resumen.capas_promedio.toFixed(2)}</strong>{" "}
+            de 5 capas por tramo.
+          </p>
+        </CardHeader>
+        <CardContent className="space-y-3 px-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            {capas.map((c) => (
+              <TarjetaCapa key={c.clave} capa={c} />
+            ))}
+          </div>
+          <div className="grid gap-3 border-t border-neutral-200 pt-3 text-xs sm:grid-cols-4">
+            <Metrica
+              titulo="Km oficial declarado"
+              valor={`${formatearPorcentaje((resumen.km_oficial / total) * 100)}`}
+              detalle={`${formatearNumero(resumen.km_oficial)} tramos`}
+            />
+            <Metrica
+              titulo="Con evento a < 2 km"
+              valor={formatearPorcentaje(
+                (resumen.con_eventos_cerca / total) * 100,
+              )}
+              detalle={`${formatearNumero(resumen.con_eventos_cerca)} tramos`}
+            />
+            <Metrica
+              titulo="Con amenaza calculada"
+              valor={formatearPorcentaje((resumen.con_amenazas / total) * 100)}
+              detalle={`${formatearNumero(resumen.con_amenazas)} tramos`}
+            />
+            <Metrica
+              titulo="Sin ninguna capa"
+              valor={formatearPorcentaje(
+                (resumen.tramos_sin_ninguna_capa / total) * 100,
+              )}
+              detalle={`${formatearNumero(resumen.tramos_sin_ninguna_capa)} tramos a ciegas`}
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* (b) Peores rutas */}
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
+            <CardTitle className="text-sm">Rutas peor cubiertas</CardTitle>
+            <p className="text-[11px] text-neutral-500">
+              Ordenadas por capas promedio ascendente. Solo rutas con 20 o más
+              tramos: la cola larga de ramales de 2 o 3 tramos daría 1,00 de
+              cobertura y coparía el ranking sin decir nada.
+            </p>
+          </CardHeader>
+          <CardContent className="px-4">
+            {peoresRutas.length === 0 ? (
+              <EstadoVacio detalle="Ninguna ruta llega al piso de tramos." />
+            ) : (
+              <Table className="text-xs">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Ruta</TableHead>
+                    <TableHead className="text-right">Tramos</TableHead>
+                    <TableHead className="text-right">Km</TableHead>
+                    <TableHead className="text-right">Geom</TableHead>
+                    <TableHead className="text-right">Mojones</TableHead>
+                    <TableHead className="text-right">Clima</TableHead>
+                    <TableHead className="text-right">Señal</TableHead>
+                    <TableHead className="text-right">Capas</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {peoresRutas.map((r) => (
+                    <TableRow key={r.ruta}>
+                      <TableCell className="font-medium">{r.ruta}</TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {formatearNumero(r.tramos)}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {formatearNumero(r.km, 0)}
+                      </TableCell>
+                      <CeldaCapa cubiertos={r.con_geom} total={r.tramos} />
+                      <CeldaCapa cubiertos={r.con_mojones} total={r.tramos} />
+                      <CeldaCapa cubiertos={r.con_clima} total={r.tramos} />
+                      <CeldaCapa cubiertos={r.con_senal} total={r.tramos} />
+                      <TableCell className="text-right font-medium tabular-nums">
+                        {r.capas_promedio.toFixed(2)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* (c) Por provincia */}
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
+            <CardTitle className="text-sm">Cobertura por provincia</CardTitle>
+            <p className="text-[11px] text-neutral-500">
+              La provincia sale de la red vial cargada, no del evento.
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-2 px-4">
+            {sinProvincia ? (
+              <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
+                <strong>{formatearNumero(sinProvincia.tramos)}</strong> tramos (
+                {formatearPorcentaje((sinProvincia.tramos / total) * 100)}) no
+                tienen provincia cargada. No se filtran: ese vacío es en sí
+                mismo un hueco de datos.
+              </p>
+            ) : null}
+            {conProvincia.length === 0 ? (
+              <EstadoVacio detalle="Ningún tramo tiene provincia cargada." />
+            ) : (
+              <Table className="text-xs">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Provincia</TableHead>
+                    <TableHead className="text-right">Tramos</TableHead>
+                    <TableHead className="text-right">Geom</TableHead>
+                    <TableHead className="text-right">Mojones</TableHead>
+                    <TableHead className="text-right">Clima</TableHead>
+                    <TableHead className="text-right">Señal</TableHead>
+                    <TableHead className="text-right">Capas</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {conProvincia.map((p) => (
+                    <TableRow key={p.provincia}>
+                      <TableCell className="font-medium">
+                        {p.provincia}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">
+                        {formatearNumero(p.tramos)}
+                      </TableCell>
+                      <CeldaCapa cubiertos={p.con_geom} total={p.tramos} />
+                      <CeldaCapa cubiertos={p.con_mojones} total={p.tramos} />
+                      <CeldaCapa cubiertos={p.con_clima} total={p.tramos} />
+                      <CeldaCapa cubiertos={p.con_senal} total={p.tramos} />
+                      <TableCell className="text-right font-medium tabular-nums">
+                        {p.capas_promedio.toFixed(2)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* (d) Fuentes contra su propia frecuencia */}
+      <Card className="gap-3 py-4">
+        <CardHeader className="px-4">
+          <CardTitle className="text-sm">Fuentes: atraso y aterrizaje</CardTitle>
+          <p className="text-[11px] text-neutral-500">
+            <strong>Atraso</strong> = minutos desde la última corrida dividido la
+            frecuencia declarada: 1,0 es a tiempo, {CICLOS_ALARMA} son{" "}
+            {CICLOS_ALARMA} ciclos perdidos. <strong>Aterrizaje</strong> = qué
+            proporción de las observaciones trae geometría y cuánta de esa cae
+            sobre un tramo de la red (a menos de 2 km): una fuente puede correr
+            perfecto y no aportar nada al mapa.
+          </p>
+        </CardHeader>
+        <CardContent className="px-4">
+          {fuentes.length === 0 ? (
+            <EstadoVacio detalle="No hay fuentes cargadas en la tabla `sources`." />
+          ) : (
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Fuente</TableHead>
+                  <TableHead>Categoría</TableHead>
+                  <TableHead className="text-right">Frecuencia</TableHead>
+                  <TableHead>Última corrida</TableHead>
+                  <TableHead className="text-right">Atraso</TableHead>
+                  <TableHead className="text-right">Corridas</TableHead>
+                  <TableHead className="text-right">Fallidas</TableHead>
+                  <TableHead className="text-right">Obs.</TableHead>
+                  <TableHead className="text-right">Con geom</TableHead>
+                  <TableHead className="text-right">En tramo</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {fuentes.map((f) => (
+                  <FilaFuente key={f.source_id} f={f} />
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+/** Una capa con su barra. El estado "pendiente" se pinta aparte y en 0 %. */
+function TarjetaCapa({ capa }: { capa: Capa }) {
+  const porcentaje = capa.total > 0 ? (capa.cubiertos / capa.total) * 100 : 0;
+  const pendiente = Boolean(capa.pendiente);
+
+  return (
+    <div
+      className={
+        pendiente
+          ? "rounded-md border border-dashed border-amber-300 bg-amber-50 px-3 py-2.5"
+          : "rounded-md border border-neutral-200 bg-white px-3 py-2.5"
+      }
+    >
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] font-medium text-neutral-600">
+          {capa.titulo}
+        </span>
+        {pendiente ? (
+          <Badge
+            variant="outline"
+            className="border-amber-300 bg-amber-100 text-[10px] text-amber-900"
+          >
+            sin fuente
+          </Badge>
+        ) : null}
+      </div>
+      <p
+        className={
+          pendiente
+            ? "text-2xl font-semibold tabular-nums text-amber-800"
+            : "text-2xl font-semibold tabular-nums"
+        }
+      >
+        {formatearPorcentaje(porcentaje)}
+      </p>
+      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-neutral-200">
+        <div
+          className={
+            pendiente
+              ? "h-full rounded-full bg-amber-400"
+              : "h-full rounded-full bg-neutral-800"
+          }
+          style={{ width: `${Math.min(100, Math.max(0, porcentaje))}%` }}
+        />
+      </div>
+      <p className="mt-1 text-[10px] text-neutral-500">
+        {formatearNumero(capa.cubiertos)} de {formatearNumero(capa.total)} ·{" "}
+        {capa.glosa}
+      </p>
+      {capa.pendiente ? (
+        <p className="mt-1 text-[10px] text-amber-800">{capa.pendiente}</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Celda "x/y (z %)" comprimida a porcentaje, con 0 % marcado en ámbar. */
+function CeldaCapa({
+  cubiertos,
+  total,
+}: {
+  cubiertos: number;
+  total: number;
+}) {
+  const porcentaje = total > 0 ? (cubiertos / total) * 100 : 0;
+  return (
+    <TableCell
+      className={
+        cubiertos === 0
+          ? "text-right tabular-nums text-amber-700"
+          : "text-right tabular-nums text-neutral-700"
+      }
+      title={`${cubiertos} de ${total}`}
+    >
+      {formatearNumero(porcentaje, 0)} %
+    </TableCell>
+  );
+}
+
+/**
+ * Fila de fuente. Dos casos se resaltan porque son distintos entre sí:
+ *   - activa y con `corridas = 0` ⇒ nunca corrió; el atraso es NULL, así que
+ *     sin este caso especial se vería como la fuente más sana de la tabla.
+ *   - atraso alto ⇒ corre, pero hace ciclos que no trae nada.
+ * Una fuente inactiva no se resalta: está apagada a propósito.
+ */
+function FilaFuente({ f }: { f: CoberturaFuente }) {
+  const nuncaCorrio = f.activa && f.corridas === 0;
+  const ciclos = f.atraso_ciclos;
+  const alarma = f.activa && ciclos !== null && ciclos >= CICLOS_ALARMA;
+  const atencion =
+    f.activa &&
+    ciclos !== null &&
+    ciclos >= CICLOS_ATENCION &&
+    ciclos < CICLOS_ALARMA;
+
+  const clasesFila = nuncaCorrio || alarma
+    ? "bg-red-50"
+    : atencion
+      ? "bg-amber-50"
+      : undefined;
+
+  const pctGeom =
+    f.observaciones > 0
+      ? (f.observaciones_con_geom / f.observaciones) * 100
+      : null;
+  const pctTramo =
+    f.observaciones > 0
+      ? (f.observaciones_en_tramo / f.observaciones) * 100
+      : null;
+
+  return (
+    <TableRow className={clasesFila}>
+      <TableCell>
+        <span className="font-medium">{f.nombre}</span>
+        <span className="ml-1.5 font-mono text-[10px] text-neutral-500">
+          {f.clave}
+        </span>
+        {!f.activa ? (
+          <Badge
+            variant="outline"
+            className="ml-1.5 border-neutral-300 bg-neutral-100 text-[10px] text-neutral-600"
+          >
+            inactiva
+          </Badge>
+        ) : null}
+      </TableCell>
+      <TableCell className="text-neutral-600">
+        {etiqueta(f.categoria_confianza)}
+      </TableCell>
+      <TableCell className="text-right tabular-nums">
+        {f.frecuencia_minutos !== null ? `${f.frecuencia_minutos} min` : "—"}
+      </TableCell>
+      <TableCell className="text-neutral-600">
+        {f.ultima_corrida ? (
+          formatearFechaHora(f.ultima_corrida)
+        ) : (
+          <span className={f.activa ? "text-red-700" : "text-neutral-400"}>
+            nunca corrió
+          </span>
+        )}
+      </TableCell>
+      <TableCell
+        className={
+          alarma
+            ? "text-right font-medium tabular-nums text-red-700"
+            : atencion
+              ? "text-right font-medium tabular-nums text-amber-700"
+              : "text-right tabular-nums text-neutral-700"
+        }
+        title={f.atraso_min !== null ? `${f.atraso_min} min de atraso` : undefined}
+      >
+        {ciclos !== null ? `${ciclos.toFixed(2)}×` : "—"}
+      </TableCell>
+      <TableCell
+        className={
+          nuncaCorrio
+            ? "text-right font-medium tabular-nums text-red-700"
+            : "text-right tabular-nums"
+        }
+      >
+        {formatearNumero(f.corridas)}
+      </TableCell>
+      <TableCell
+        className={
+          f.corridas_fallidas > 0
+            ? "text-right font-medium tabular-nums text-red-700"
+            : "text-right tabular-nums text-neutral-500"
+        }
+        title={`${f.fallidas_24h} en las últimas 24 h`}
+      >
+        {formatearNumero(f.corridas_fallidas)}
+      </TableCell>
+      <TableCell className="text-right tabular-nums">
+        {formatearNumero(f.observaciones)}
+      </TableCell>
+      <CeldaPorcentaje valor={pctGeom} />
+      <CeldaPorcentaje valor={pctTramo} />
+    </TableRow>
+  );
+}
+
+/** `null` = no hay observaciones, que no es lo mismo que 0 %. */
+function CeldaPorcentaje({ valor }: { valor: number | null }) {
+  if (valor === null) {
+    return <TableCell className="text-right text-neutral-400">—</TableCell>;
+  }
+  return (
+    <TableCell
+      className={
+        valor === 0
+          ? "text-right tabular-nums text-amber-700"
+          : "text-right tabular-nums text-neutral-700"
+      }
+    >
+      {formatearNumero(valor, 0)} %
+    </TableCell>
+  );
+}
+
+function Metrica({
+  titulo,
+  valor,
+  detalle,
+}: {
+  titulo: string;
+  valor: string;
+  detalle: string;
+}) {
+  return (
+    <div>
+      <p className="text-[11px] text-neutral-500">{titulo}</p>
+      <p className="text-lg font-semibold tabular-nums">{valor}</p>
+      <p className="text-[10px] text-neutral-500">{detalle}</p>
+    </div>
+  );
+}
