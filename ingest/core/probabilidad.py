@@ -2685,6 +2685,11 @@ def evaluar_tramo(
     composicion = composicion_de_aportes(aportes, cfg)
 
     cruda, desglose = combinar_aportes(aportes, cfg, moduladores)
+    # Una lectura verde solo dice algo FRENTE a un pronostico o un reporte del
+    # mismo fenomeno: una estacion en calma no es evidencia de una amenaza de
+    # fuego, y persistirla ahi seria ruido (medido: 1.841 filas por ventana
+    # colgadas de amenazas que no hablaban de viento).
+    lecturas = [l for l in lecturas if (l.fenomeno or l.senal) in desglose]
     anotar_lecturas_negativas(desglose, lecturas)
     probabilidad = min(float(cfg.get("tope_probabilidad", 0.99)), cruda)
     # El estado sale de la probabilidad y SOLO de la probabilidad. La exposicion
@@ -4289,6 +4294,84 @@ def _tabla_moduladores(amenazas: list[Amenaza]) -> dict:
                         fila["bajaron"] += 1
                     if item.get("topeado_por_modulacion"):
                         fila["topeados"] += 1
+    return tabla
+
+
+#: Fuente que sostiene cada señal fija, para la tabla fenomeno x rol. Los
+#: `evento_<tipo>` traen sus fuentes en `detalle.fuentes` y no figuran aca.
+#: Tiene que coincidir con `FUENTE_POR_SENAL` de web/lib/amenazas.ts.
+FUENTE_POR_SENAL = {
+    "clima_lluvia": "open-meteo",
+    "clima_rafaga": "open-meteo",
+    "clima_nieve": "open-meteo",
+    "clima_visibilidad": "smn-tiepre",
+    "viento_observado": "smn-tiepre",
+    "lluvia_observada": "ina-pluviometro",
+    "alerta_smn": "smn_alertas",
+    "rio": "ana",
+    "rio_umbral": "ina",
+    "prior_crecida": "ina",
+    "caudal": "glofas",
+    "indice_fuego": "snmf",
+    "foco_calor": "viirs-firms",
+}
+
+#: La consulta de la tabla fenomeno x rol VIVA (v4). La comparte `cli.py
+#: cobertura` (via `tabla_fenomeno_rol_vigente`) y `/cobertura`
+#: (web/lib/consultas.ts): los dos numeros tienen que coincidir siempre.
+#: "Vigente" = la ultima amenaza de cada (tramo, ventana) entre las escritas en
+#: las ultimas `horas`; como `retencion.heartbeat_horas` fuerza una fila cada
+#: 12 h, 24 h alcanza para reconstruir el estado sin leer la tabla entera.
+SQL_FENOMENO_ROL_VIGENTE = """
+    WITH vig AS (
+        SELECT DISTINCT ON (tramo_id, ventana_horas) id, calculado_en
+          FROM amenazas
+         WHERE calculado_en >= now() - make_interval(hours => %(horas)s)
+         ORDER BY tramo_id, ventana_horas, calculado_en DESC
+    )
+    SELECT ae.fenomeno,
+           coalesce(ae.rol, 'sin_rol')                 AS rol,
+           count(*)                                    AS filas,
+           count(*) FILTER (WHERE ae.aporte > 0)       AS aportan,
+           count(DISTINCT vig.id)                      AS amenazas,
+           array_agg(DISTINCT ae.senal)                AS senales,
+           coalesce(array_agg(DISTINCT f.fuente) FILTER (WHERE f.fuente IS NOT NULL),
+                    '{}')                              AS fuentes_evento,
+           max(vig.calculado_en)                       AS ultima
+      FROM vig
+      JOIN amenaza_evidencia ae ON ae.amenaza_id = vig.id
+      LEFT JOIN LATERAL jsonb_array_elements_text(
+            CASE WHEN jsonb_typeof(ae.detalle -> 'fuentes') = 'array'
+                 THEN ae.detalle -> 'fuentes' ELSE '[]'::jsonb END) AS f(fuente) ON true
+     WHERE ae.fenomeno IS NOT NULL
+     GROUP BY 1, 2
+     ORDER BY 1, 2
+"""
+
+
+def tabla_fenomeno_rol_vigente(cur, horas: int = 24) -> dict:
+    """{fenomeno: {rol: {filas, aportan, amenazas, senales, fuentes}}} desde la base.
+
+    Es la tabla del diagnostico de la v4 leida de `amenaza_evidencia` (no del
+    resumen en memoria): la misma que muestra `/cobertura`. Las celdas
+    ausentes son las que estan en rojo en la pantalla: fenomeno sin ese ojo.
+    """
+    cur.execute(SQL_FENOMENO_ROL_VIGENTE, {"horas": int(horas)})
+    tabla: dict[str, dict[str, dict]] = {}
+    for f in cur.fetchall():
+        senales = sorted(f["senales"] or [])
+        fuentes = set(f["fuentes_evento"] or [])
+        for s_ in senales:
+            if s_ in FUENTE_POR_SENAL:
+                fuentes.add(FUENTE_POR_SENAL[s_])
+        tabla.setdefault(f["fenomeno"], {})[f["rol"]] = {
+            "filas": int(f["filas"]),
+            "aportan": int(f["aportan"]),
+            "amenazas": int(f["amenazas"]),
+            "senales": senales,
+            "fuentes": sorted(fuentes),
+            "ultima": f["ultima"],
+        }
     return tabla
 
 

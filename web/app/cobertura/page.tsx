@@ -10,12 +10,19 @@ import {
 } from "@/components/ui/table";
 import { EstadoVacio } from "@/components/estado-vacio";
 import {
+  coberturaFenomenoRol,
   coberturaFuentes,
   coberturaPeoresRutas,
   coberturaPorProvincia,
   resumenCoberturaRed,
   type CoberturaFuente,
+  type FilaCoberturaFenomenoRol,
 } from "@/lib/consultas";
+import {
+  etiquetaGrupo,
+  etiquetaRol,
+  FUENTE_POR_SENAL,
+} from "@/lib/amenazas";
 import {
   etiqueta,
   formatearFechaHora,
@@ -47,13 +54,30 @@ type Capa = {
   pendiente?: string;
 };
 
+/** Los 8 fenómenos, en el orden fijo que pide la pantalla. */
+const FENOMENOS_COBERTURA = [
+  "lluvia",
+  "viento",
+  "nieve",
+  "visibilidad",
+  "crecida",
+  "fuego",
+  "bloqueo",
+  "conflicto",
+] as const;
+
+/** Las 3 columnas del tablero. `sin_rol` (prior_crecida / focos antorcha) no entra. */
+const ROLES_COBERTURA = ["pronostico", "observacion", "reporte"] as const;
+
 export default async function PaginaCobertura() {
-  const [resumen, peoresRutas, porProvincia, fuentes] = await Promise.all([
-    resumenCoberturaRed(),
-    coberturaPeoresRutas(12),
-    coberturaPorProvincia(),
-    coberturaFuentes(),
-  ]);
+  const [resumen, peoresRutas, porProvincia, fuentes, fenomenoRol] =
+    await Promise.all([
+      resumenCoberturaRed(),
+      coberturaPeoresRutas(12),
+      coberturaPorProvincia(),
+      coberturaFuentes(),
+      coberturaFenomenoRol(24),
+    ]);
 
   if (!resumen || resumen.tramos === 0) {
     return (
@@ -167,6 +191,9 @@ export default async function PaginaCobertura() {
           </div>
         </CardContent>
       </Card>
+
+      {/* (a-bis) Fenómeno × rol */}
+      <TarjetaFenomenoRol filas={fenomenoRol} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         {/* (b) Peores rutas */}
@@ -538,5 +565,152 @@ function Metrica({
       <p className="text-lg font-semibold tabular-nums">{valor}</p>
       <p className="text-[10px] text-neutral-500">{detalle}</p>
     </div>
+  );
+}
+
+// ------------------------------------------- Fenómeno × rol ("qué ojo tiene")
+
+type CeldaFenomenoRol = {
+  filas: number;
+  aportan: number;
+  fuentes: string[];
+};
+
+/**
+ * Arma la matriz fenómeno → rol → celda a partir de las filas planas de la
+ * consulta. `sin_rol` (prior_crecida, focos tipo antorcha) queda afuera: no
+ * es ni pronóstico, ni observación, ni reporte.
+ *
+ * Las fuentes de una celda son la unión de `fuentes_evento` (las que trae la
+ * propia fila, para evidencia `evento_*`) y el mapeo `FUENTE_POR_SENAL` de
+ * cada señal presente en la celda.
+ */
+function armarTablaFenomenoRol(
+  filas: FilaCoberturaFenomenoRol[],
+): Map<string, Map<string, CeldaFenomenoRol>> {
+  const roles: readonly string[] = ROLES_COBERTURA;
+  const tabla = new Map<string, Map<string, CeldaFenomenoRol>>();
+  for (const f of filas) {
+    if (!roles.includes(f.rol)) continue;
+    let porRol = tabla.get(f.fenomeno);
+    if (!porRol) {
+      porRol = new Map();
+      tabla.set(f.fenomeno, porRol);
+    }
+    const fuentesDeSenales = f.senales
+      .map((s) => FUENTE_POR_SENAL[s])
+      .filter((x): x is string => Boolean(x));
+    const fuentes = [...new Set([...f.fuentes_evento, ...fuentesDeSenales])].sort();
+    porRol.set(f.rol, { filas: f.filas, aportan: f.aportan, fuentes });
+  }
+  return tabla;
+}
+
+/**
+ * Tablero fenómeno × rol: de qué mirada dispone cada fenómeno (pronóstico,
+ * observación, reporte en el terreno). Una celda vacía (roja) es el hueco que
+ * ordena qué fuente sumar después; corroborar un fenómeno exige que dos
+ * columnas del mismo renglón tengan datos, no la misma mirada repetida.
+ */
+function TarjetaFenomenoRol({ filas }: { filas: FilaCoberturaFenomenoRol[] }) {
+  const tabla = armarTablaFenomenoRol(filas);
+  const corroborablesHoy = FENOMENOS_COBERTURA.filter((fen) => {
+    const porRol = tabla.get(fen);
+    if (!porRol) return false;
+    let noVacias = 0;
+    for (const rol of ROLES_COBERTURA) {
+      const celda = porRol.get(rol);
+      if (celda && celda.filas > 0) noVacias += 1;
+    }
+    return noVacias >= 2;
+  }).length;
+
+  return (
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
+        <CardTitle className="text-sm">Qué ojo tiene cada fenómeno</CardTitle>
+        <p className="text-[11px] leading-relaxed text-neutral-500">
+          <strong>Pronóstico</strong>: un modelo estima el fenómeno antes de
+          que pase. <strong>Observación</strong>: una estación lo midió.{" "}
+          <strong>Reporte</strong>: alguien en el terreno lo contó. Una celda
+          en rojo dice que ese fenómeno <strong>no tiene esa mirada</strong> —
+          es la métrica que ordena qué fuente conviene sumar después.
+          Corroborar un fenómeno exige dos columnas con datos en el mismo
+          renglón, no la misma mirada repetida dos veces. (El rol{" "}
+          <code className="rounded bg-neutral-100 px-1 font-mono text-[10px]">
+            sin_rol
+          </code>{" "}
+          — frecuencia histórica de crecida, focos tipo antorcha — no entra
+          acá porque no es pronóstico, ni observación, ni reporte.)
+        </p>
+        <p className="text-[11px] text-neutral-600">
+          Corroborables hoy:{" "}
+          <strong>
+            {corroborablesHoy} de {FENOMENOS_COBERTURA.length}
+          </strong>{" "}
+          fenómenos tienen 2 o más miradas distintas con evidencia vigente.
+        </p>
+      </CardHeader>
+      <CardContent className="px-4">
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Fenómeno</TableHead>
+              {ROLES_COBERTURA.map((rol) => (
+                <TableHead key={rol}>{etiquetaRol(rol)}</TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {FENOMENOS_COBERTURA.map((fen) => (
+              <TableRow key={fen}>
+                <TableCell className="font-medium">
+                  {etiquetaGrupo(fen)}
+                </TableCell>
+                {ROLES_COBERTURA.map((rol) => (
+                  <CeldaFenomenoRolVista
+                    key={rol}
+                    celda={tabla.get(fen)?.get(rol) ?? null}
+                  />
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** `filas === 0` es la celda que importa señalar: ese fenómeno no tiene esa mirada. */
+function CeldaFenomenoRolVista({ celda }: { celda: CeldaFenomenoRol | null }) {
+  if (!celda || celda.filas === 0) {
+    return (
+      <TableCell className="align-top bg-red-50 font-medium text-red-700">
+        sin ojo
+      </TableCell>
+    );
+  }
+  const texto =
+    celda.aportan < celda.filas
+      ? `${formatearNumero(celda.filas)} lecturas, ${formatearNumero(celda.aportan)} confirman`
+      : `${formatearNumero(celda.filas)} ${celda.filas === 1 ? "fila" : "filas"}`;
+  return (
+    <TableCell className="align-top">
+      <p className="tabular-nums text-neutral-800">{texto}</p>
+      {celda.fuentes.length > 0 ? (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {celda.fuentes.map((f) => (
+            <Badge
+              key={f}
+              variant="outline"
+              className="border-neutral-200 bg-neutral-50 text-[10px] text-neutral-600"
+            >
+              {f}
+            </Badge>
+          ))}
+        </div>
+      ) : null}
+    </TableCell>
   );
 }

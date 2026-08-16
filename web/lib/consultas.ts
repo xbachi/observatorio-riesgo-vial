@@ -1815,6 +1815,61 @@ export async function coberturaFuentes(): Promise<CoberturaFuente[]> {
   `;
 }
 
+// ---------------------------------------- Cobertura fenómeno × rol (motor v4)
+
+/**
+ * Qué ROL (pronóstico, observación, reporte) mira cada FENÓMENO, sobre las
+ * amenazas vigentes de la ventana. Es el mismo SQL que usa `cli.py cobertura`
+ * — no tocar sin actualizar los dos a la vez, porque los números tienen que
+ * coincidir entre la CLI y esta pantalla.
+ *
+ * `vig` toma la última corrida por `(tramo_id, ventana_horas)` dentro de las
+ * `horas` pedidas: es la MISMA amenaza vigente que usa el resto del tablero,
+ * no un promedio de corridas viejas. `fuentes_evento` sale de
+ * `detalle.fuentes` cuando la evidencia es un `evento_*` (no tiene fuente fija
+ * por señal); las demás señales se resuelven con `FUENTE_POR_SENAL` en
+ * `lib/amenazas.ts`.
+ */
+export type FilaCoberturaFenomenoRol = {
+  fenomeno: string;
+  rol: string;
+  filas: number;
+  aportan: number;
+  amenazas: number;
+  senales: string[];
+  fuentes_evento: string[];
+  ultima: Date | null;
+};
+
+export async function coberturaFenomenoRol(
+  horas = 24,
+): Promise<FilaCoberturaFenomenoRol[]> {
+  return sql<FilaCoberturaFenomenoRol[]>`
+    WITH vig AS (
+        SELECT DISTINCT ON (tramo_id, ventana_horas) id, calculado_en
+          FROM amenazas
+         WHERE calculado_en >= now() - make_interval(hours => ${horas})
+         ORDER BY tramo_id, ventana_horas, calculado_en DESC
+    )
+    SELECT ae.fenomeno,
+           coalesce(ae.rol, 'sin_rol')                 AS rol,
+           count(*)::int                               AS filas,
+           (count(*) FILTER (WHERE ae.aporte > 0))::int AS aportan,
+           count(DISTINCT vig.id)::int                 AS amenazas,
+           array_agg(DISTINCT ae.senal)                AS senales,
+           coalesce(array_agg(DISTINCT f.fuente) FILTER (WHERE f.fuente IS NOT NULL), '{}') AS fuentes_evento,
+           max(vig.calculado_en)                       AS ultima
+      FROM vig
+      JOIN amenaza_evidencia ae ON ae.amenaza_id = vig.id
+      LEFT JOIN LATERAL jsonb_array_elements_text(
+            CASE WHEN jsonb_typeof(ae.detalle -> 'fuentes') = 'array'
+                 THEN ae.detalle -> 'fuentes' ELSE '[]'::jsonb END) AS f(fuente) ON true
+     WHERE ae.fenomeno IS NOT NULL
+     GROUP BY 1, 2
+     ORDER BY 1, 2
+  `;
+}
+
 // ------------------------------------------- Catálogo de impactos (verdad de campo)
 
 /**

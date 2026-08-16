@@ -17,6 +17,7 @@ import {
   formatearExposicion,
   formatearRiesgo,
   formatearTmda,
+  fraseModulador,
   glosaGrupo,
   leerDesglose,
   type GrupoSenal,
@@ -536,6 +537,39 @@ function BloqueFenomeno({
         </p>
       ) : null}
 
+      {grupo && grupo.moduladores.length > 0 ? (
+        <p className="mt-1.5 rounded border border-neutral-200 bg-white px-2 py-1 text-[11px] leading-relaxed text-neutral-700">
+          <strong>Moduladores:</strong>{" "}
+          {grupo.moduladores.map(fraseModulador).join(" · ")}
+          {grupo.aporte_sin_modular !== null ? (
+            <span className="ml-1 tabular-nums text-neutral-500">
+              ({formatearAporte(grupo.aporte_sin_modular)} →{" "}
+              {formatearAporte(grupo.aporte)})
+            </span>
+          ) : null}
+          {grupo.topeado_por_modulacion ? (
+            <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1 py-0.5 text-[10px] text-amber-900">
+              tope de modulación aplicado
+            </span>
+          ) : null}
+        </p>
+      ) : null}
+
+      {grupo?.observacion_negativa ? (
+        <p className="mt-1.5 rounded border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] leading-relaxed text-sky-900">
+          <strong>Observación que no confirma:</strong> estación{" "}
+          {grupo.observacion_negativa.estacion} a{" "}
+          {formatearNumero(grupo.observacion_negativa.distancia_km, 0)} km
+          midió
+          {grupo.observacion_negativa.magnitud !== null
+            ? ` ${formatearNumero(grupo.observacion_negativa.magnitud, 1)}`
+            : ""}{" "}
+          (nivel {grupo.observacion_negativa.nivel}) hace{" "}
+          {formatearNumero(grupo.observacion_negativa.horas_desde_medicion, 0)}{" "}
+          h
+        </p>
+      ) : null}
+
       <div className="mt-2 space-y-2">
         {evidencia.length === 0 ? (
           <p className="text-[11px] text-neutral-500">
@@ -732,6 +766,14 @@ const ETIQUETAS_CAMPO: Record<string, string> = {
   cm: "nieve (cm)",
   dias: "días de historia",
   eventos: "eventos históricos",
+  observada: "observado",
+  aporta: "aporta",
+  viento_kmh: "viento (km/h)",
+  precipitacion_mm: "precipitación (mm)",
+  umbral_aplicado_kmh: "umbral aplicado (km/h)",
+  escala_sostenido_kmh: "escala de viento sostenido (km/h)",
+  variable: "variable medida",
+  moduladores: "moduladores",
 };
 
 function etiquetaCampo(clave: string) {

@@ -480,6 +480,35 @@ def cmd_cobertura(args) -> int:
                 """
             )
             _tabla("cobertura por fuente (atraso_ciclos = atraso / frecuencia)", cur.fetchall())
+
+            # v4: la tabla fenomeno x rol VIVA, la metrica que ordena que fuente
+            # sigue. Misma consulta que /cobertura (core.probabilidad); una
+            # celda vacia es un fenomeno sin ese ojo.
+            from core.probabilidad import FENOMENOS, ROLES, tabla_fenomeno_rol_vigente
+
+            tabla = tabla_fenomeno_rol_vigente(cur)
+            filas = []
+            for fen in FENOMENOS:
+                fila = {"fenomeno": fen}
+                for rol in ROLES:
+                    c = (tabla.get(fen) or {}).get(rol)
+                    fila[rol] = (
+                        f"{c['filas']}/{c['aportan']} · {len(c['fuentes'])} fte"
+                        if c else "— VACIA —"
+                    )
+                filas.append(fila)
+            _tabla(
+                "fenomeno x rol (evidencia vigente: filas/aportan · fuentes; "
+                "VACIA = ese fenomeno no tiene ese ojo)",
+                filas,
+            )
+            fuentes = [
+                {"fenomeno": fen, "rol": rol, "fuentes": ", ".join(c["fuentes"])}
+                for fen in FENOMENOS
+                for rol in ROLES
+                if (c := (tabla.get(fen) or {}).get(rol))
+            ]
+            _tabla("quien alimenta cada celda", fuentes)
     finally:
         con.close()
     return 0
@@ -1061,7 +1090,9 @@ def cmd_backtest_correr(args) -> int:
         bloque = r[clave]
         valor = bloque[tasa]
         print(f"{etiqueta}: {bloque[num]}/{bloque[den]} = "
-              + (f"{valor:.3f}" if valor is not None else "no calculable (sin denominador)"))
+              + (f"{valor:.3f}" if valor is not None
+                 else ("no calculable (sin denominador)" if not bloque[den]
+                       else "no calculable (ver motivos abajo)")))
         for eje in ("por_ventana", "por_fenomeno", "por_tipo_de_hecho", "por_region"):
             datos = bloque.get(eje) or {}
             if datos:
@@ -1073,7 +1104,9 @@ def cmd_backtest_correr(args) -> int:
     if r["calculable"]:
         print("resultado CALCULABLE")
     else:
-        print(f"resultado NO CALCULABLE: {r['motivo_no_calculable']}")
+        print(f"resultado NO CALCULABLE  motivos={','.join(r['motivos'])}")
+        for m in r["motivos"]:
+            print(f"  - {m}: {r['glosa_motivos'][m]}")
         print("  (los números de arriba están igual, y están mal: no los uses para decidir nada)")
     if r.get("id_corrida"):
         print(f"guardado en backtest_corridas id={r['id_corrida']}")

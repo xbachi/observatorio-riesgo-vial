@@ -1,5 +1,10 @@
 import type { FilaAmenaza } from "@/lib/consultas";
-import { etiquetaSenal, glosaSenal, gravedadAmenaza } from "@/lib/formato";
+import {
+  etiquetaSenal,
+  formatearNumero,
+  glosaSenal,
+  gravedadAmenaza,
+} from "@/lib/formato";
 
 // ---------------------------------------------------------------------------
 // FENÓMENOS Y CORROBORACIÓN
@@ -90,6 +95,34 @@ const ETIQUETAS_ROL: Record<string, string> = {
 export function etiquetaRol(rol: string) {
   return ETIQUETAS_ROL[rol] ?? rol;
 }
+
+// ---------------------------------------------------------------------------
+// COBERTURA fenómeno × rol — "qué ojo tiene cada fenómeno"
+// ---------------------------------------------------------------------------
+//
+// De qué fuente sale cada señal, para poder decir de qué está armada cada
+// celda del tablero de `/cobertura`. Tiene que coincidir EXACTO con el
+// homónimo `FUENTE_POR_SENAL` de `ingest/core/probabilidad.py`: si alguno de
+// los dos cambia sin el otro, la pantalla miente sobre quién mira qué.
+//
+// Las señales `evento_*` no están acá a propósito: su fuente viaja en
+// `detalle.fuentes` de `amenaza_evidencia` (columna `fuentes_evento` de la
+// consulta), no es fija por señal.
+export const FUENTE_POR_SENAL: Record<string, string> = {
+  clima_lluvia: "open-meteo",
+  clima_rafaga: "open-meteo",
+  clima_nieve: "open-meteo",
+  clima_visibilidad: "smn-tiepre",
+  viento_observado: "smn-tiepre",
+  lluvia_observada: "ina-pluviometro",
+  alerta_smn: "smn_alertas",
+  rio: "ana",
+  rio_umbral: "ina",
+  prior_crecida: "ina",
+  caudal: "glofas",
+  indice_fuego: "snmf",
+  foco_calor: "viirs-firms",
+};
 
 // ---------------------------------------------------------------------------
 // PROCEDENCIA: de qué está hecho el número
@@ -303,6 +336,127 @@ export function notaPeso() {
   return "Ninguna señal está calibrada de punta a punta: el umbral decide el nivel, pero la traducción de ese nivel a «probabilidad de que el tramo no sea transitable» la elegimos nosotros y no está ajustada contra verdad de campo.";
 }
 
+// ---------------------------------------------------------------------------
+// MODULADORES — puente, precipitación antecedente, humo observado
+// ---------------------------------------------------------------------------
+//
+// Capa que multiplica el aporte de un fenómeno y deja rastro de POR QUÉ, en
+// vez de mezclarse en el número sin dejar huella. Cada modulador es un factor
+// (aplicado o no, con motivo) y el grupo guarda además el aporte SIN modular
+// para que se pueda ver el antes y el después, no sólo el resultado.
+
+/** Un modulador del jsonb: campos fijos + detalle libre (percentil, estación, etc). */
+export type Modulador = {
+  modulador: string;
+  fenomeno: string;
+  factor: number;
+  aplicado: boolean;
+  motivo: string | null;
+  tope_conjunto?: number | null;
+  [detalle: string]: unknown;
+};
+
+function parseModulador(v: unknown): Modulador | null {
+  if (typeof v !== "object" || v === null) return null;
+  const m = v as Record<string, unknown>;
+  if (
+    typeof m.modulador !== "string" ||
+    typeof m.fenomeno !== "string" ||
+    typeof m.factor !== "number"
+  ) {
+    return null;
+  }
+  return {
+    ...m,
+    modulador: m.modulador,
+    fenomeno: m.fenomeno,
+    factor: m.factor,
+    aplicado: m.aplicado === true,
+    motivo: typeof m.motivo === "string" ? m.motivo : null,
+    tope_conjunto: typeof m.tope_conjunto === "number" ? m.tope_conjunto : null,
+  };
+}
+
+/** Lo que midió una estación que NO confirma el fenómeno pronosticado (nivel verde). */
+export type ObservacionNegativa = {
+  senal: string;
+  nivel: string;
+  estacion: string;
+  distancia_km: number;
+  medido_en: string | null;
+  horas_desde_medicion: number;
+  magnitud: number | null;
+  confirma: false;
+};
+
+function parseObservacionNegativa(v: unknown): ObservacionNegativa | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.senal !== "string" || typeof o.nivel !== "string") return null;
+  return {
+    senal: o.senal,
+    nivel: o.nivel,
+    estacion: typeof o.estacion === "string" ? o.estacion : "estación sin nombre",
+    distancia_km: typeof o.distancia_km === "number" ? o.distancia_km : 0,
+    medido_en: typeof o.medido_en === "string" ? o.medido_en : null,
+    horas_desde_medicion:
+      typeof o.horas_desde_medicion === "number" ? o.horas_desde_medicion : 0,
+    magnitud: typeof o.magnitud === "number" ? o.magnitud : null,
+    confirma: false,
+  };
+}
+
+const ETIQUETAS_MODULADOR: Record<string, string> = {
+  puente: "puente en el tramo",
+  precipitacion_antecedente: "precipitación antecedente (CONAE)",
+  humo_observado: "humo/polvo observado (SMN)",
+};
+
+/** Etiqueta corta de un modulador por su clave. */
+export function etiquetaModulador(nombre: string) {
+  return ETIQUETAS_MODULADOR[nombre] ?? nombre.replace(/_/g, " ");
+}
+
+/**
+ * Detalle libre relevante de un modulador, si lo trae (percentil, estación,
+ * atraso...). `precipitacion_antecedente` guarda el percentil en `valor` con
+ * `variable: "api_percentil"`, no en un campo `percentil` aparte.
+ */
+function detalleModulador(m: Modulador): string | null {
+  if (
+    typeof m.variable === "string" &&
+    m.variable.includes("percentil") &&
+    typeof m.valor === "number"
+  ) {
+    return `percentil ${Math.round(m.valor)}`;
+  }
+  if (typeof m.percentil === "number") return `percentil ${Math.round(m.percentil)}`;
+  if (typeof m.mecanismo === "string") return m.mecanismo;
+  if (typeof m.estacion === "string" && typeof m.distancia_km === "number") {
+    return `${m.estacion}, ${formatearNumero(m.distancia_km, 1)} km`;
+  }
+  if (typeof m.dias_atraso === "number") return `${m.dias_atraso} días de atraso`;
+  return null;
+}
+
+/**
+ * La frase de un modulador: "×1,15 precipitación antecedente (percentil 82)"
+ * o, si no se aplicó, "no aplicado: <motivo>".
+ */
+export function fraseModulador(m: Modulador): string {
+  const etiqueta = etiquetaModulador(m.modulador);
+  if (!m.aplicado) {
+    const motivo = m.motivo ? m.motivo.replace(/_/g, " ") : "condición no cumplida";
+    return `no aplicado: ${motivo}`;
+  }
+  const factorTexto = `×${m.factor.toLocaleString("es-AR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+  const detalle = detalleModulador(m);
+  return detalle ? `${factorTexto} ${etiqueta} (${detalle})` : `${factorTexto} ${etiqueta}`;
+}
+
 /** Un grupo del jsonb `amenazas.senales`, ya indexado por fenómeno. */
 export type GrupoSenal = {
   clave: string;
@@ -317,8 +471,17 @@ export type GrupoSenal = {
   motivo: string | null;
   nivel: string | null;
   veces: number | null;
-  /** De qué está hecho este fenómeno (ver el bloque de PROCEDENCIA más abajo). */
+  /** De qué está hecho este fenómeno (ver el bloque de PROCEDENCIA más arriba). */
   procedencia: ProcedenciaGrupo;
+  /** Moduladores que multiplicaron este fenómeno (puente, precipitación antecedente, humo). */
+  moduladores: Modulador[];
+  factor_modulacion: number | null;
+  aporte_sin_modular: number | null;
+  tope_modulacion: number | null;
+  topeado_por_modulacion: boolean;
+  escalado_por_tope_conjunto: number | null;
+  /** Estación que midió y NO confirmó el fenómeno (segundo ojo negativo). */
+  observacion_negativa: ObservacionNegativa | null;
 };
 
 /** Lee `amenazas.senales` sin confiar en su forma: es jsonb libre. */
@@ -347,6 +510,20 @@ export function leerDesglose(crudo: unknown): Record<string, GrupoSenal> {
       nivel: typeof o.nivel === "string" ? o.nivel : null,
       veces: typeof o.veces === "number" ? o.veces : null,
       procedencia: leerProcedencia(o.procedencia),
+      moduladores: Array.isArray(o.moduladores)
+        ? o.moduladores.map(parseModulador).filter((m): m is Modulador => m !== null)
+        : [],
+      factor_modulacion:
+        typeof o.factor_modulacion === "number" ? o.factor_modulacion : null,
+      aporte_sin_modular:
+        typeof o.aporte_sin_modular === "number" ? o.aporte_sin_modular : null,
+      tope_modulacion: typeof o.tope_modulacion === "number" ? o.tope_modulacion : null,
+      topeado_por_modulacion: o.topeado_por_modulacion === true,
+      escalado_por_tope_conjunto:
+        typeof o.escalado_por_tope_conjunto === "number"
+          ? o.escalado_por_tope_conjunto
+          : null,
+      observacion_negativa: parseObservacionNegativa(o.observacion_negativa),
     };
   }
   return salida;

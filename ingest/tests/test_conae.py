@@ -312,3 +312,52 @@ def test_suelo_crudo_y_krigeado_comparten_nombre_y_no_se_cruzan():
 
 def test_suelo_fuera_de_bbox_da_todo_none():
     assert aparear_por_propiedad([], ["msm", "msm_kr", "psm", "psm_kr"]) == [None] * 4
+
+
+def test_camino_real_de_carga_no_corre_valores_con_capa_omitida(monkeypatch):
+    """El bug de verdad, por el camino de verdad: `_recorrer` -> documento.
+
+    Se simula el GeoServer devolviendo la lista CORTA (sin CN) para una celda
+    patagonica y la completa para una pampeana, y se verifica que el crudo que
+    queda en el documento tiene cada valor en SU posicion. Contra el codigo
+    viejo (apareo posicional) la celda patagonica quedaba con `hidrico` todo
+    None -- que es lo que produjo 493 de 500 celdas sin API.
+    """
+    from datetime import date as _date
+    from sources.conae import fuente as F
+    from sources.conae.capas import Capa
+
+    def falso_consultar(cliente, url, capas, lat, lon):
+        if url == F.WMS_HUMEDAD:
+            return []  # fuera de la pampa no se consulta; si se consultara, vacio
+        if lat < -50:  # sur: sin CN, sin agua -> lista de 2
+            return [("APIDIARIO", 5.49), ("PCNTLAPI", 17.51)]
+        return [("APIDIARIO", 10.39), ("PCNTLAPI", 57.87), ("CNDinamico", 74.0), ("FLD", 1)]
+
+    monkeypatch.setattr(F, "consultar_punto", falso_consultar)
+    monkeypatch.setattr(F, "SEGUNDOS_POR_CONSULTA", 0.0)
+
+    d = _date(2026, 8, 15)
+    capa = lambda n: Capa(nombre=n, titulo=n, desde=d, hasta=d)
+    plan = {
+        "fecha": d, "percentil_desde": d, "percentil_hasta": d, "fecha_suelo": None,
+        "hidricas": [capa("API_1"), capa("PCT_1"), capa("CN_2"), capa("FLD_1")],
+        "suelo": [None, None, None, None],
+    }
+    celdas = [
+        {"id": 1, "lat": -51.62, "lon": -69.22},   # Rio Gallegos: sin CN
+        {"id": 2, "lat": -32.95, "lon": -60.65},   # Rosario: completa
+    ]
+    docs = list(F.FuenteConae()._recorrer(cliente=None, celdas=celdas, plan=plan))
+    assert len(docs) == 1
+    medidas = json.loads(docs[0].contenido_texto)["medidas"]
+    por_celda = {m["celda_id"]: m["hidrico"] for m in medidas}
+    assert por_celda[1] == [5.49, 17.51, None, None]      # nada se corrio
+    assert por_celda[2] == [10.39, 57.87, 74.0, 1]
+
+    # Y del crudo a la fila: el API de la celda patagonica sobrevive.
+    filas = F.FuenteConae.filas(docs[0])
+    fila_sur = next(f for f in filas if f[0] == 1)
+    assert fila_sur[4] == pytest.approx(5.49)   # api_mm
+    assert fila_sur[8] is None                  # cn_dinamico
+    assert fila_sur[10] is None                 # agua_clase (omitida, no 'sin_dato')
