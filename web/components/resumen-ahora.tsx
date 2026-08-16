@@ -3,16 +3,21 @@ import type {
   Corredor,
   EventoGrave,
   ResumenCorredor,
+  ResumenFronteras,
+  ResumenNaturaleza,
   ResumenProximos,
 } from "@/lib/consultas";
 import {
+  clasesNaturaleza,
   clasesSeveridad,
+  esFrontera,
   colorSeveridad,
   etiqueta,
   formatearEn,
   formatearFechaHora,
   formatearHace,
-  formatearKm,
+  glosaNaturaleza,
+  ubicacionEvento,
 } from "@/lib/formato";
 
 const SEVERIDADES_TARJETA = [
@@ -23,37 +28,57 @@ const SEVERIDADES_TARJETA = [
 ] as const;
 
 /**
- * Franja superior del feed: qué está pasando ahora en los tres corredores,
- * lo más grave vigente y lo que viene. Solo cuenta eventos con estado activo.
+ * Franja superior del feed: qué está pasando ahora, qué está anunciado y qué
+ * es lo más grave. Solo cuenta eventos con estado activo.
+ *
+ * La grilla es fluida (`auto-fit`) y no una cantidad fija de columnas: la
+ * cantidad de corredores activos cambia y ya no son tres.
  */
 export function ResumenAhora({
   corredores,
   porCorredor,
   graves,
   proximos,
+  naturaleza,
+  fronteras,
 }: {
   corredores: Corredor[];
   porCorredor: ResumenCorredor[];
   graves: EventoGrave[];
   proximos: ResumenProximos;
+  naturaleza: ResumenNaturaleza;
+  fronteras: ResumenFronteras;
 }) {
   const porId = new Map(porCorredor.map((r) => [r.corredor, r]));
   const sinCorredor = porId.get(null);
+  const activos = corredores.filter((c) => c.activo);
+  const nombresCorredores = activos.map((c) => c.id.toUpperCase()).join(", ");
 
   return (
     <section className="space-y-2">
-      <div className="flex items-baseline justify-between">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-sm font-semibold tracking-tight">
           Qué está pasando ahora
         </h2>
         <p className="text-[11px] text-neutral-500">
-          Solo eventos vigentes (estado activo) · actualizado{" "}
+          Solo eventos vigentes (estado activo) · dato más reciente{" "}
+          {formatearHace(naturaleza.mas_reciente)} · pantalla armada{" "}
           {formatearFechaHora(new Date())}
         </p>
       </div>
 
-      <div className="grid gap-2 lg:grid-cols-5">
-        {corredores.map((c) => (
+      <div
+        className="grid gap-2"
+        style={{
+          gridTemplateColumns: "repeat(auto-fit, minmax(15rem, 1fr))",
+        }}
+      >
+        <TarjetaNaturaleza naturaleza={naturaleza} />
+        <TarjetaGraves graves={graves} />
+        <TarjetaProximos proximos={proximos} />
+        <TarjetaFronteras fronteras={fronteras} />
+
+        {activos.map((c) => (
           <TarjetaCorredor
             key={c.id}
             id={c.id}
@@ -61,19 +86,106 @@ export function ResumenAhora({
             fila={porId.get(c.id)}
           />
         ))}
-
-        <TarjetaGraves graves={graves} />
-        <TarjetaProximos proximos={proximos} />
       </div>
 
       {sinCorredor && sinCorredor.vigentes > 0 ? (
         <p className="text-[11px] text-neutral-500">
-          Además hay {sinCorredor.vigentes} evento(s) vigente(s) sin corredor
-          asignado: caen fuera de las trazas de c1, c2 y c3 y no se cuentan en
-          las tarjetas de arriba.
+          {sinCorredor.vigentes} evento(s) vigente(s) no caen en ningún corredor
+          {nombresCorredores ? ` (${nombresCorredores})` : ""}: el país entero
+          está fuera de esas trazas, así que mirá las agrupaciones por provincia
+          y por ruta de más abajo.
         </p>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Hecho, anuncio o pronóstico. Es la distinción más importante del tablero:
+ * sin ella, un corte que está ocurriendo y una alerta meteorológica para
+ * pasado mañana se leen igual.
+ */
+function TarjetaNaturaleza({ naturaleza }: { naturaleza: ResumenNaturaleza }) {
+  const filas = [
+    { clave: "observada", n: naturaleza.observada },
+    { clave: "anunciada", n: naturaleza.anunciada },
+    { clave: "pronosticada", n: naturaleza.pronosticada },
+    { clave: "desconocida", n: naturaleza.desconocida },
+  ];
+  const total = filas.reduce((a, f) => a + f.n, 0);
+
+  return (
+    <div className="rounded-md border border-neutral-200 bg-white p-3">
+      <p className="text-xs font-medium text-neutral-900">Hecho o anuncio</p>
+      <p className="text-[11px] text-neutral-500">
+        Qué clase de afirmación es cada evento vigente
+      </p>
+      <p className="mt-1 text-2xl font-semibold tabular-nums">
+        {total}{" "}
+        <span className="text-xs font-normal text-neutral-500">
+          evento(s) vigente(s)
+        </span>
+      </p>
+      <ul className="mt-1.5 space-y-1">
+        {filas.map(({ clave, n }) => (
+          <li key={clave}>
+            <Link
+              href={`/?naturaleza=${clave}&estado=activo`}
+              className="flex items-center gap-1.5 text-[11px] text-neutral-700 hover:underline"
+              title={glosaNaturaleza(clave)}
+            >
+              <span
+                className={`rounded border px-1 text-[10px] ${clasesNaturaleza(clave)}`}
+              >
+                {etiqueta(clave)}
+              </span>
+              <span className="tabular-nums">{n}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[11px] text-neutral-500">
+        {naturaleza.frescos_6h} con dato de las últimas 6 h ·{" "}
+        {naturaleza.viejos_24h} sin refrescar hace más de 24 h
+      </p>
+    </div>
+  );
+}
+
+/** Pasos fronterizos: no tienen ruta, se identifican por el nombre del paso. */
+function TarjetaFronteras({ fronteras }: { fronteras: ResumenFronteras }) {
+  const total = fronteras.cerrados + fronteras.con_demora;
+  return (
+    <div className="rounded-md border border-neutral-200 bg-white p-3">
+      <p className="text-xs font-medium text-neutral-900">Pasos fronterizos</p>
+      <p className="text-[11px] text-neutral-500">
+        Se ubican por el nombre del paso, no por ruta
+      </p>
+      {total === 0 ? (
+        <p className="mt-1.5 text-[11px] text-neutral-600">
+          Ninguna fuente reporta pasos con novedad.
+        </p>
+      ) : (
+        <>
+          <p className="mt-1 text-2xl font-semibold tabular-nums">
+            {fronteras.cerrados}{" "}
+            <span className="text-xs font-normal text-neutral-500">
+              paso(s) cerrado(s)
+            </span>
+          </p>
+          <p className="mt-1 text-[11px] text-neutral-700">
+            {fronteras.con_demora} con demora · {fronteras.provincias}{" "}
+            provincia(s)
+          </p>
+          <Link
+            href="/?tipo=frontera_cerrada&estado=activo"
+            className="mt-1 inline-block text-[11px] text-blue-700 underline"
+          >
+            Ver los pasos cerrados
+          </Link>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -156,14 +268,18 @@ function TarjetaCorredor({
   );
 }
 
-/** "RN9 km 120–134 · Santa Fe", omitiendo lo que no vino en el dato. */
+/**
+ * "RN9 km 120–134 · Santa Fe", o "Paso Cardenal Samoré · Neuquén" cuando el
+ * evento es fronterizo y no tiene ruta.
+ */
 function ubicacion(e: EventoGrave) {
-  const km = formatearKm(e.km_desde, e.km_hasta);
-  const partes = [
-    [e.ruta, km !== "—" ? km : null].filter(Boolean).join(" ") || "ruta sin dato",
-    e.provincia ?? e.localidad,
-  ].filter(Boolean);
-  return partes.join(" · ");
+  const { principal, secundario } = ubicacionEvento(e);
+  return [
+    [principal, secundario].filter(Boolean).join(" "),
+    e.provincia,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function TarjetaGraves({ graves }: { graves: EventoGrave[] }) {
@@ -192,9 +308,17 @@ function TarjetaGraves({ graves }: { graves: EventoGrave[] }) {
                   <span className="text-[11px] font-medium text-neutral-900">
                     {etiqueta(e.tipo)}
                   </span>
+                  <span
+                    className={`rounded border px-1 text-[10px] ${clasesNaturaleza(
+                      e.naturaleza_ventana,
+                    )}`}
+                    title={glosaNaturaleza(e.naturaleza_ventana)}
+                  >
+                    {etiqueta(e.naturaleza_ventana)}
+                  </span>
                 </span>
                 <span className="block text-[11px] text-neutral-600">
-                  {ubicacion(e)} · {formatearHace(e.ultima_actualizacion)}
+                  {ubicacion(e)} · dato {formatearHace(e.ultima_actualizacion)}
                 </span>
               </Link>
             </li>
@@ -210,12 +334,12 @@ function TarjetaProximos({ proximos }: { proximos: ResumenProximos }) {
     <div className="rounded-md border border-neutral-200 bg-white p-3">
       <p className="text-xs font-medium text-neutral-900">Próximos</p>
       <p className="text-[11px] text-neutral-500">
-        Anunciados que todavía no empezaron
+        Todavía no pasaron: la ventana declarada empieza en el futuro
       </p>
 
       {proximos.cantidad === 0 ? (
         <p className="mt-1.5 text-[11px] text-neutral-600">
-          Ningún evento anunciado para las próximas horas.
+          Ningún evento con ventana futura declarada.
         </p>
       ) : (
         <>
@@ -226,16 +350,32 @@ function TarjetaProximos({ proximos }: { proximos: ResumenProximos }) {
             </span>
           </p>
           <p className="mt-1 text-[11px] text-neutral-700">
-            El más próximo: {etiqueta(proximos.proximo_tipo)} en{" "}
-            {proximos.proximo_ruta ?? "ruta sin dato"} ·{" "}
-            {formatearFechaHora(proximos.proximo_desde)} (
+            {proximos.anunciados} anuncio(s) · {proximos.pronosticados}{" "}
+            pronóstico(s)
+          </p>
+          <p className="mt-1 text-[11px] text-neutral-700">
+            <span
+              className={`rounded border px-1 text-[10px] ${clasesNaturaleza(
+                proximos.proximo_naturaleza,
+              )}`}
+            >
+              {etiqueta(proximos.proximo_naturaleza)}
+            </span>{" "}
+            {etiqueta(proximos.proximo_tipo)} en{" "}
+            {proximos.proximo_ruta ??
+              (proximos.proximo_localidad
+                ? esFrontera(proximos.proximo_tipo)
+                  ? `paso ${proximos.proximo_localidad}`
+                  : proximos.proximo_localidad
+                : "ubicación sin dato")}{" "}
+            · {formatearFechaHora(proximos.proximo_desde)} (
             {formatearEn(proximos.proximo_desde)})
           </p>
           <Link
             href="/?futuros=1&estado=todos"
             className="mt-1 inline-block text-[11px] text-blue-700 underline"
           >
-            Ver los anunciados
+            Ver lo que todavía no pasó
           </Link>
         </>
       )}

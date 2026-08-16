@@ -22,13 +22,19 @@ import { Separator } from "@/components/ui/separator";
 import { BarraConfianza } from "@/components/barra-confianza";
 import {
   clasesEstadoEvento,
+  clasesNaturaleza,
   clasesSeveridad,
+  esFrontera,
   etiqueta,
+  formatearEn,
   formatearFechaHora,
   formatearFuentes,
+  formatearHace,
   formatearKm,
   formatearVigencia,
+  glosaNaturaleza,
   truncar,
+  ubicacionEvento,
 } from "@/lib/formato";
 import type { FilaEvento, ObservacionDetalle } from "@/lib/consultas";
 
@@ -82,10 +88,21 @@ export function TablaEventos({
             <TableRow className="bg-neutral-100">
               <TableHead className="h-8">Sev.</TableHead>
               <TableHead className="h-8">Tipo</TableHead>
-              <TableHead className="h-8">Ruta / km</TableHead>
+              <TableHead
+                className="h-8"
+                title="Ruta y km, o nombre del paso cuando el evento es fronterizo"
+              >
+                Ruta / km · paso
+              </TableHead>
               <TableHead className="h-8">Provincia</TableHead>
+              <TableHead
+                className="h-8"
+                title="Hecho = está pasando · Anuncio y Pronóstico = todavía no pasó"
+              >
+                Qué es
+              </TableHead>
               <TableHead className="h-8">Resumen</TableHead>
-              <TableHead className="h-8">Vigencia</TableHead>
+              <TableHead className="h-8">Cuándo</TableHead>
               <TableHead
                 className="h-8"
                 title="Confianza del evento: Alta ≥ 80 % · Media 50–79 % · Baja < 50 %"
@@ -99,7 +116,12 @@ export function TablaEventos({
                 Fuentes
               </TableHead>
               <TableHead className="h-8">Estado</TableHead>
-              <TableHead className="h-8">Actualizado</TableHead>
+              <TableHead
+                className="h-8"
+                title="Antigüedad del dato: cuándo lo reportó por última vez alguna fuente"
+              >
+                Antigüedad
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -121,24 +143,28 @@ export function TablaEventos({
                   {etiqueta(e.tipo)}
                 </TableCell>
                 <TableCell className="py-1.5 whitespace-nowrap">
-                  <span className="font-medium">{e.ruta ?? "—"}</span>{" "}
-                  <span className="text-neutral-500">
-                    {formatearKm(e.km_desde, e.km_hasta)}
-                  </span>
+                  <CeldaUbicacion evento={e} />
                 </TableCell>
                 <TableCell className="py-1.5">{e.provincia ?? "—"}</TableCell>
+                <TableCell className="py-1.5">
+                  <Badge
+                    variant="outline"
+                    className={clasesNaturaleza(e.naturaleza_ventana)}
+                    title={glosaNaturaleza(e.naturaleza_ventana)}
+                  >
+                    {etiqueta(e.naturaleza_ventana)}
+                  </Badge>
+                </TableCell>
                 <TableCell className="py-1.5 text-neutral-700">
                   <span className="block max-w-[28rem] truncate">
                     {truncar(e.resumen, 110)}
                   </span>
                 </TableCell>
-                <TableCell className="py-1.5 whitespace-nowrap text-neutral-600">
-                  {formatearVigencia(e.vigencia_desde, e.vigencia_hasta)}
-                  {e.es_futuro ? (
-                    <Badge className="ml-1.5 bg-indigo-600 text-white">
-                      FUTURO
-                    </Badge>
-                  ) : null}
+                <TableCell
+                  className="py-1.5 whitespace-nowrap text-neutral-600"
+                  suppressHydrationWarning
+                >
+                  <CeldaCuando evento={e} />
                 </TableCell>
                 <TableCell className="py-1.5">
                   <BarraConfianza valor={e.confianza} />
@@ -157,8 +183,16 @@ export function TablaEventos({
                     {etiqueta(e.estado)}
                   </Badge>
                 </TableCell>
-                <TableCell className="py-1.5 whitespace-nowrap text-neutral-600">
-                  {formatearFechaHora(e.ultima_actualizacion)}
+                <TableCell
+                  className="py-1.5 whitespace-nowrap text-neutral-600"
+                  title={`Última actualización: ${formatearFechaHora(
+                    e.ultima_actualizacion,
+                  )}`}
+                  // La antigüedad se calcula contra el reloj: entre el render
+                  // del servidor y la hidratación puede cruzar un minuto.
+                  suppressHydrationWarning
+                >
+                  {formatearHace(e.ultima_actualizacion)}
                 </TableCell>
               </TableRow>
             ))}
@@ -176,7 +210,9 @@ export function TablaEventos({
           <SheetHeader>
             <SheetTitle>
               {detalle
-                ? `${etiqueta(detalle.evento.tipo)} — ${detalle.evento.ruta ?? "sin ruta"}`
+                ? `${etiqueta(detalle.evento.tipo)} — ${
+                    ubicacionEvento(detalle.evento).principal
+                  }`
                 : `Evento #${seleccionado ?? ""}`}
             </SheetTitle>
             <SheetDescription>
@@ -221,11 +257,33 @@ export function TablaEventos({
                       ? ` · ${detalle.evento.localidad}`
                       : ""}
                   </Dato>
-                  <Dato titulo="Vigencia">
+                  <Dato titulo="Qué es este dato">
+                    <Badge
+                      variant="outline"
+                      className={clasesNaturaleza(
+                        detalle.evento.naturaleza_ventana,
+                      )}
+                    >
+                      {etiqueta(detalle.evento.naturaleza_ventana)}
+                    </Badge>
+                    <span className="mt-0.5 block text-[11px] text-neutral-500">
+                      {glosaNaturaleza(detalle.evento.naturaleza_ventana)}
+                    </span>
+                  </Dato>
+                  <Dato titulo="Cuándo ocurre">
                     {formatearVigencia(
-                      detalle.evento.vigencia_desde,
-                      detalle.evento.vigencia_hasta,
+                      detalle.evento.ocurrido_desde ??
+                        detalle.evento.vigencia_desde,
+                      detalle.evento.ocurrido_hasta ??
+                        detalle.evento.vigencia_hasta,
                     )}
+                  </Dato>
+                  <Dato titulo="Publicado por la fuente">
+                    {detalle.evento.publicado_en
+                      ? `${formatearFechaHora(detalle.evento.publicado_en)} (${formatearHace(
+                          detalle.evento.publicado_en,
+                        )})`
+                      : "—"}
                   </Dato>
                   <Dato titulo="Corredores">
                     {detalle.evento.corredores?.length
@@ -242,7 +300,10 @@ export function TablaEventos({
                     {formatearFechaHora(detalle.evento.primera_vez_visto)}
                   </Dato>
                   <Dato titulo="Última actualización">
-                    {formatearFechaHora(detalle.evento.ultima_actualizacion)}
+                    {formatearFechaHora(detalle.evento.ultima_actualizacion)}{" "}
+                    <span className="text-neutral-500">
+                      ({formatearHace(detalle.evento.ultima_actualizacion)})
+                    </span>
                   </Dato>
                 </dl>
 
@@ -266,9 +327,20 @@ export function TablaEventos({
                               {o.fuente_nombre ?? "Fuente desconocida"}
                             </span>
                             <Badge variant="outline">{etiqueta(o.tipo)}</Badge>
+                            <Badge
+                              variant="outline"
+                              className={clasesNaturaleza(o.naturaleza_ventana)}
+                              title={glosaNaturaleza(o.naturaleza_ventana)}
+                            >
+                              {etiqueta(o.naturaleza_ventana)}
+                            </Badge>
                             <span className="text-neutral-500">
-                              {o.ruta ?? "sin ruta"}{" "}
-                              {formatearKm(o.km_desde, o.km_hasta)}
+                              {esFrontera(o.tipo)
+                                ? `Paso ${o.localidad ?? "sin nombre"}`
+                                : `${o.ruta ?? "sin ruta"} ${formatearKm(
+                                    o.km_desde,
+                                    o.km_hasta,
+                                  )}`}
                             </span>
                           </div>
                           <p className="mt-1.5 whitespace-pre-wrap text-neutral-800">
@@ -283,7 +355,15 @@ export function TablaEventos({
                               Confianza extracción:{" "}
                               {o.confianza_extraccion ?? "—"}
                             </span>
-                            <span>{formatearFechaHora(o.creado_en)}</span>
+                            <span>
+                              Ingestado {formatearFechaHora(o.creado_en)} (
+                              {formatearHace(o.creado_en)})
+                            </span>
+                            {o.publicado_en ? (
+                              <span>
+                                Publicado {formatearFechaHora(o.publicado_en)}
+                              </span>
+                            ) : null}
                             {o.raw_document_id ? (
                               <Link
                                 href={`/raw/${o.raw_document_id}`}
@@ -305,6 +385,64 @@ export function TablaEventos({
           </div>
         </SheetContent>
       </Sheet>
+    </>
+  );
+}
+
+/**
+ * Ubicación de un evento. Los eventos fronterizos (73 pasos cerrados hoy) no
+ * tienen ruta ni km: si se mostrara la columna «Ruta / km» quedaría vacía y el
+ * evento se leería como si no se supiera dónde pasa. Se muestra el paso.
+ */
+function CeldaUbicacion({ evento }: { evento: FilaEvento }) {
+  const { principal, secundario } = ubicacionEvento(evento);
+  return (
+    <>
+      <span className="font-medium">{principal}</span>
+      {secundario ? (
+        <span className="text-neutral-500"> {secundario}</span>
+      ) : null}
+      {esFrontera(evento.tipo) ? (
+        <span className="ml-1 text-[10px] text-neutral-400">(sin ruta)</span>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Cuándo pasa (o va a pasar) el fenómeno, según `ocurrido_desde/hasta`.
+ * Si la fuente no declara ventana, se cae a `publicado_en` (fecha del parte) y
+ * se dice explícitamente que es eso, no la ventana del hecho.
+ */
+function CeldaCuando({ evento }: { evento: FilaEvento }) {
+  const desde = evento.ocurrido_desde ?? evento.vigencia_desde;
+  const hasta = evento.ocurrido_hasta ?? evento.vigencia_hasta;
+
+  if (!desde && !hasta) {
+    return (
+      <span className="text-neutral-500">
+        {evento.publicado_en ? (
+          <>
+            parte del {formatearFechaHora(evento.publicado_en)}
+            <span className="block text-[10px] text-neutral-400">
+              sin ventana declarada
+            </span>
+          </>
+        ) : (
+          "sin ventana declarada"
+        )}
+      </span>
+    );
+  }
+
+  return (
+    <>
+      {formatearVigencia(desde, hasta)}
+      {evento.es_futuro ? (
+        <Badge className="ml-1.5 bg-indigo-600 text-white">
+          empieza {formatearEn(desde)}
+        </Badge>
+      ) : null}
     </>
   );
 }

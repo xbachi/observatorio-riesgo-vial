@@ -1,12 +1,17 @@
 import { EstadoVacio } from "@/components/estado-vacio";
 import { FiltrosFeed } from "@/components/filtros-feed";
 import { ResumenAhora } from "@/components/resumen-ahora";
+import { ResumenTerritorio } from "@/components/resumen-territorio";
 import { TablaEventos } from "@/components/tabla-eventos";
 import {
   eventosMasGraves,
   listarCorredores,
   listarEventos,
+  resumenFronteras,
+  resumenNaturaleza,
   resumenPorCorredor,
+  resumenPorProvincia,
+  resumenPorRuta,
   resumenProximos,
   type FiltrosFeed as Filtros,
 } from "@/lib/consultas";
@@ -43,9 +48,12 @@ export default async function PaginaFeed({
 
   const filtros: Filtros = {
     corredor: texto(params.corredor),
+    provincia: texto(params.provincia),
+    ruta: texto(params.ruta),
     tipo: texto(params.tipo),
     severidad: texto(params.severidad),
     estado: estadoElegido === ESTADO_TODOS ? null : estadoElegido,
+    naturaleza: texto(params.naturaleza),
     desde: texto(params.desde),
     hasta: texto(params.hasta),
     confianzaMin,
@@ -54,7 +62,10 @@ export default async function PaginaFeed({
 
   const valores: Record<string, string> = {
     corredor: filtros.corredor ?? "",
+    provincia: filtros.provincia ?? "",
+    ruta: filtros.ruta ?? "",
     tipo: filtros.tipo ?? "",
+    naturaleza: filtros.naturaleza ?? "",
     severidad: filtros.severidad ?? "",
     estado: estadoElegido,
     desde: filtros.desde ?? "",
@@ -63,21 +74,38 @@ export default async function PaginaFeed({
     futuros: filtros.soloFuturos ? "1" : "",
   };
 
-  const [eventos, corredores, porCorredor, graves, proximos] =
-    await Promise.all([
-      listarEventos(filtros),
-      listarCorredores(),
-      resumenPorCorredor(),
-      eventosMasGraves(3),
-      resumenProximos(),
-    ]);
+  const [
+    eventos,
+    corredores,
+    porCorredor,
+    graves,
+    proximos,
+    naturaleza,
+    fronteras,
+    porProvincia,
+    porRuta,
+  ] = await Promise.all([
+    listarEventos(filtros),
+    listarCorredores(),
+    resumenPorCorredor(),
+    eventosMasGraves(3),
+    resumenProximos(),
+    resumenNaturaleza(),
+    resumenFronteras(),
+    resumenPorProvincia(10),
+    resumenPorRuta(10),
+  ]);
+
+  // La agrupación por provincia trae la fila `null` (eventos sin provincia):
+  // se saca de la tabla y se informa aparte para no leerla como una provincia.
+  const provinciasConDato = porProvincia.filter((f) => f.clave !== null);
 
   const soloVigentes = estadoElegido === ESTADO_POR_DEFECTO;
 
   return (
     <div className="space-y-3">
       <h1 className="text-lg font-semibold tracking-tight">
-        Estado de los corredores
+        Estado de las rutas del país
       </h1>
 
       <ResumenAhora
@@ -85,6 +113,15 @@ export default async function PaginaFeed({
         porCorredor={porCorredor}
         graves={graves}
         proximos={proximos}
+        naturaleza={naturaleza}
+        fronteras={fronteras}
+      />
+
+      <ResumenTerritorio
+        porProvincia={provinciasConDato}
+        porRuta={porRuta}
+        sinProvincia={naturaleza.sin_provincia}
+        sinRuta={naturaleza.sin_ruta}
       />
 
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">

@@ -12,17 +12,31 @@ import {
   type MapOptions,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { colorSeveridad, etiqueta, formatearFechaHora } from "@/lib/formato";
+import {
+  colorSeveridad,
+  esFrontera,
+  etiqueta,
+  formatearFechaHora,
+  formatearHace,
+  glosaNaturaleza,
+} from "@/lib/formato";
 
 type PropsEvento = {
   id: number;
   tipo: string;
   severidad: string | null;
   ruta: string | null;
+  localidad: string | null;
+  provincia: string | null;
   resumen: string | null;
+  naturaleza_ventana: string;
+  ocurrido_desde: string | null;
+  ocurrido_hasta: string | null;
+  publicado_en: string | null;
   vigencia_desde: string | null;
   vigencia_hasta: string | null;
   primera_vez_visto: string;
+  ultima_actualizacion: string;
   estado: string;
   confianza: number;
 };
@@ -34,7 +48,14 @@ type Rasgo<P> = {
   geometry: { type: string; coordinates: unknown } | null;
   properties: P;
 };
-type Coleccion<P> = { type: "FeatureCollection"; features: Rasgo<P>[] };
+type Coleccion<P> = {
+  type: "FeatureCollection";
+  features: Rasgo<P>[];
+  /** Metadatos que agrega la API: cuántos hay en total y si se recortó. */
+  total?: number;
+  limite?: number;
+  truncado?: boolean;
+};
 type ColeccionEventos = Coleccion<PropsEvento>;
 type ColeccionCorredores = Coleccion<Record<string, unknown>>;
 
@@ -75,6 +96,56 @@ const COLOR_POR_SEVERIDAD = [
   colorSeveridad(null),
 ];
 
+/**
+ * Lo observado se dibuja lleno; lo anunciado o pronosticado, translúcido:
+ * en el mapa tiene que verse de un vistazo qué está pasando y qué todavía no.
+ */
+const OPACIDAD_POR_NATURALEZA = [
+  "match",
+  ["get", "naturaleza_ventana"],
+  "observada",
+  0.95,
+  "anunciada",
+  0.5,
+  "pronosticada",
+  0.4,
+  0.75,
+];
+
+type Caja = [number, number, number, number];
+
+/** Extiende `caja` con todas las coordenadas de una geometría GeoJSON. */
+function extender(caja: Caja, coords: unknown): void {
+  if (!Array.isArray(coords)) return;
+  if (typeof coords[0] === "number" && typeof coords[1] === "number") {
+    const [lng, lat] = coords as [number, number];
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
+    if (Math.abs(lng) > 180 || Math.abs(lat) > 90) return;
+    caja[0] = Math.min(caja[0], lng);
+    caja[1] = Math.min(caja[1], lat);
+    caja[2] = Math.max(caja[2], lng);
+    caja[3] = Math.max(caja[3], lat);
+    return;
+  }
+  for (const parte of coords) extender(caja, parte);
+}
+
+/**
+ * Caja que contiene todos los rasgos, o `null` si no hay ninguno con
+ * coordenadas usables. Reemplaza al centro/zoom fijos sobre los tres
+ * corredores del Litoral: a escala nacional, un corte en Salta quedaba fuera
+ * de pantalla.
+ */
+function cajaDe(...colecciones: Coleccion<unknown>[]): Caja | null {
+  const caja: Caja = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const c of colecciones) {
+    for (const f of c.features) {
+      if (f.geometry) extender(caja, f.geometry.coordinates);
+    }
+  }
+  return Number.isFinite(caja[0]) && caja[2] > -Infinity ? caja : null;
+}
+
 function escapar(texto: string) {
   return texto.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -83,6 +154,7 @@ export function MapaCliente() {
   const contenedor = useRef<HTMLDivElement | null>(null);
   const mapa = useRef<MapLibreMap | null>(null);
   const [listo, setListo] = useState(false);
+  const encuadrado = useRef(false);
   const [eventos, setEventos] = useState<ColeccionEventos>(VACIA);
   const [corredores, setCorredores] =
     useState<ColeccionCorredores>(VACIA_CORREDORES);
@@ -97,11 +169,11 @@ export function MapaCliente() {
   const visibles = useMemo<ColeccionEventos>(() => {
     const features = eventos.features.filter((f) => {
       const p = f.properties;
-      const inicioTexto = p.vigencia_desde ?? p.primera_vez_visto;
+      const inicioTexto =
+        p.ocurrido_desde ?? p.vigencia_desde ?? p.primera_vez_visto;
       const inicio = inicioTexto ? new Date(inicioTexto).getTime() : -Infinity;
-      const fin = p.vigencia_hasta
-        ? new Date(p.vigencia_hasta).getTime()
-        : Infinity;
+      const finTexto = p.ocurrido_hasta ?? p.vigencia_hasta;
+      const fin = finTexto ? new Date(finTexto).getTime() : Infinity;
       return instante >= inicio && instante < fin;
     });
     return { type: "FeatureCollection", features };
@@ -157,7 +229,7 @@ export function MapaCliente() {
         paint: {
           "line-color": COLOR_POR_SEVERIDAD,
           "line-width": 6,
-          "line-opacity": 0.85,
+          "line-opacity": OPACIDAD_POR_NATURALEZA,
         },
       },
       {
@@ -168,6 +240,7 @@ export function MapaCliente() {
         paint: {
           "circle-radius": 6,
           "circle-color": COLOR_POR_SEVERIDAD,
+          "circle-opacity": OPACIDAD_POR_NATURALEZA,
           "circle-stroke-color": "#ffffff",
           "circle-stroke-width": 1.5,
         },
@@ -182,20 +255,43 @@ export function MapaCliente() {
       const rasgo = e.features?.[0];
       if (!rasgo) return;
       const p = rasgo.properties as unknown as PropsEvento;
-      const vigencia = `${
-        p.vigencia_desde ? formatearFechaHora(p.vigencia_desde) : "sin inicio"
-      } → ${p.vigencia_hasta ? formatearFechaHora(p.vigencia_hasta) : "sin fin"}`;
+      const desde = p.ocurrido_desde ?? p.vigencia_desde;
+      const hasta = p.ocurrido_hasta ?? p.vigencia_hasta;
+      const ventana = `${
+        desde ? formatearFechaHora(desde) : "sin inicio"
+      } → ${hasta ? formatearFechaHora(hasta) : "sin fin"}`;
+      // Los pasos fronterizos no tienen ruta: se ubican por el nombre del paso.
+      const donde = esFrontera(p.tipo)
+        ? `Paso ${p.localidad ?? "sin nombre"}`
+        : (p.ruta ?? p.localidad ?? "sin ruta");
+      const naturaleza = p.naturaleza_ventana ?? "desconocida";
+      const colorNat =
+        naturaleza === "observada"
+          ? "#9f1239"
+          : naturaleza === "desconocida"
+            ? "#737373"
+            : "#3730a3";
       new Popup({ closeButton: true, maxWidth: "320px" })
         .setLngLat(e.lngLat)
         .setHTML(
           `<div style="font-size:12px;line-height:1.35">
              <div style="font-weight:600">${escapar(etiqueta(p.tipo))}</div>
-             <div style="color:#525252">${escapar(p.ruta ?? "sin ruta")} · ${escapar(
+             <div style="color:#525252">${escapar(donde)} · ${escapar(
                etiqueta(p.severidad),
              )}</div>
+             <div style="margin-top:4px;color:${colorNat};font-weight:500">${escapar(
+               etiqueta(naturaleza),
+             )} — ${escapar(glosaNaturaleza(naturaleza))}</div>
              <div style="margin-top:4px">${escapar(p.resumen ?? "Sin resumen")}</div>
-             <div style="margin-top:4px;color:#525252">${escapar(vigencia)}</div>
-             <div style="margin-top:4px;color:#737373">Evento #${p.id} · ${escapar(
+             <div style="margin-top:4px;color:#525252">${escapar(ventana)}</div>
+             <div style="margin-top:4px;color:#737373">Dato ${escapar(
+               formatearHace(p.ultima_actualizacion ?? p.primera_vez_visto),
+             )}${
+               p.publicado_en
+                 ? ` · publicado ${escapar(formatearFechaHora(p.publicado_en))}`
+                 : ""
+             }</div>
+             <div style="margin-top:2px;color:#737373">Evento #${p.id} · ${escapar(
                etiqueta(p.estado),
              )}</div>
            </div>`,
@@ -219,8 +315,13 @@ export function MapaCliente() {
     const m = new MapLibreMap({
       container: contenedor.current,
       style: ESTILO_OSM,
-      center: [-61.5, -34.5],
-      zoom: 6,
+      // Encuadre provisional (Argentina continental) hasta que llegan los
+      // datos: el encuadre real lo hace el `fitBounds` de más abajo.
+      bounds: [
+        [-73.6, -55.2],
+        [-53.6, -21.8],
+      ],
+      fitBoundsOptions: { padding: 24 },
     });
     m.addControl(new NavigationControl({ showCompass: false }), "top-right");
     m.on("load", () => {
@@ -247,6 +348,40 @@ export function MapaCliente() {
     const fuente = m.getSource("eventos") as GeoJSONSource | undefined;
     fuente?.setData(visibles as unknown as DatosFuente);
   }, [visibles, listo]);
+
+  // Encuadre inicial sobre los datos realmente cargados. Se hace una sola vez
+  // (`encuadrado`) para no pelear con el usuario cuando mueve el mapa o
+  // cambia el instante del deslizador.
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !listo || encuadrado.current) return;
+    if (eventos.features.length === 0 && corredores.features.length === 0) return;
+    const caja = cajaDe(eventos, corredores);
+    encuadrado.current = true;
+    if (!caja) return;
+    const [oeste, sur, este, norte] = caja;
+    m.fitBounds(
+      [
+        [oeste, sur],
+        [este, norte],
+      ],
+      { padding: 40, maxZoom: 11, duration: 0 },
+    );
+  }, [eventos, corredores, listo]);
+
+  const reencuadrar = useCallback(() => {
+    const m = mapa.current;
+    if (!m) return;
+    const caja = cajaDe(visibles.features.length > 0 ? visibles : eventos);
+    if (!caja) return;
+    m.fitBounds(
+      [
+        [caja[0], caja[1]],
+        [caja[2], caja[3]],
+      ],
+      { padding: 40, maxZoom: 11 },
+    );
+  }, [visibles, eventos]);
 
   return (
     <div className="space-y-2">
@@ -298,10 +433,32 @@ export function MapaCliente() {
             />
             Trazas
           </span>
+          <span
+            className="flex items-center gap-1 text-neutral-600"
+            title="Lo observado se dibuja lleno; lo anunciado o pronosticado, translúcido"
+          >
+            <span
+              className="inline-block size-2.5 rounded-full"
+              style={{ backgroundColor: "#525252", opacity: 0.4 }}
+            />
+            Anuncio / pronóstico
+          </span>
         </div>
-        <div className="text-xs text-neutral-500">
-          {visibles.features.length} de {eventos.features.length} evento(s) con
-          geometría
+        <div className="flex items-center gap-2 text-xs text-neutral-500">
+          <span>
+            {visibles.features.length} de {eventos.features.length} evento(s) con
+            geometría
+            {eventos.truncado
+              ? ` · recortado al tope de ${eventos.limite} sobre ${eventos.total} (se priorizan los más graves)`
+              : ""}
+          </span>
+          <button
+            type="button"
+            onClick={reencuadrar}
+            className="text-blue-700 underline"
+          >
+            Encuadrar
+          </button>
         </div>
       </div>
 

@@ -16,17 +16,23 @@ import { EstadoVacio } from "@/components/estado-vacio";
 import {
   contadoresApiDelPeriodo,
   costoDelMes,
-  eventosPorCorredor,
   eventosPorDiaYTipo,
+  eventosPorNaturaleza,
+  eventosPorProvincia,
+  eventosPorRuta,
   histogramaConfianza,
   metricaAnticipacion,
   resumenGeneral,
   tasaDeAcierto,
+  type EventosPorEje,
 } from "@/lib/consultas";
 import {
+  clasesNaturaleza,
+  etiqueta,
   formatearNumero,
   formatearPorcentaje,
   formatearUsd,
+  glosaNaturaleza,
 } from "@/lib/formato";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +54,9 @@ export default async function PaginaMetricas({
 
   const [
     porDia,
-    porCorredor,
+    porProvincia,
+    porRuta,
+    porNaturaleza,
     anticipacion,
     bins,
     acierto,
@@ -57,7 +65,9 @@ export default async function PaginaMetricas({
     resumen,
   ] = await Promise.all([
     eventosPorDiaYTipo(dias),
-    eventosPorCorredor(dias),
+    eventosPorProvincia(dias, 10),
+    eventosPorRuta(dias, 10),
+    eventosPorNaturaleza(dias),
     metricaAnticipacion(dias),
     histogramaConfianza(dias),
     tasaDeAcierto(dias),
@@ -67,8 +77,8 @@ export default async function PaginaMetricas({
   ]);
 
   const porcentajeAnticipados =
-    anticipacion.con_vigencia > 0
-      ? (anticipacion.anticipados / anticipacion.con_vigencia) * 100
+    anticipacion.evaluados > 0
+      ? (anticipacion.anticipados / anticipacion.evaluados) * 100
       : null;
 
   const porcentajeAcierto =
@@ -102,36 +112,39 @@ export default async function PaginaMetricas({
       <Card className="gap-3 border-neutral-300 bg-white py-4">
         <CardHeader className="px-4">
           <CardTitle className="text-sm">
-            Eventos anticipados (últimos {dias} días)
+            Anticipación (últimos {dias} días)
           </CardTitle>
           <p className="text-[11px] text-neutral-500">
-            Detectados antes de que empezara su vigencia (
-            <code className="font-mono">primera_vez_visto &lt; vigencia_desde</code>
-            )
+            Cuántas horas antes de que empiece el fenómeno nos enteramos:{" "}
+            <code className="font-mono">
+              ocurrido_desde − primera_vez_visto
+            </code>
+            , solo sobre ventanas <strong>anunciadas</strong> o{" "}
+            <strong>pronosticadas</strong>
           </p>
         </CardHeader>
         <CardContent className="px-4">
-          {anticipacion.con_vigencia === 0 ? (
+          {anticipacion.evaluados === 0 ? (
             <EstadoVacio
               titulo="Sin datos suficientes todavía"
-              detalle="Ningún evento del rango tiene fecha de inicio de vigencia, así que no se puede calcular el porcentaje. No es 0 %: es que todavía no hay con qué medir."
+              detalle="Ninguna observación del rango declara una ventana anunciada o pronosticada, así que no hay nada que medir. No es 0 %: es que todavía no hay con qué."
             />
           ) : (
-            <div className="grid gap-4 sm:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-5">
               <div>
                 <p className="text-4xl font-semibold tabular-nums">
                   {formatearPorcentaje(porcentajeAnticipados, 1)}
                 </p>
                 <p className="text-[11px] text-neutral-500">
-                  {anticipacion.anticipados} de {anticipacion.con_vigencia}{" "}
-                  eventos con vigencia
+                  {anticipacion.anticipados} anticipados de{" "}
+                  {anticipacion.evaluados} evaluados
                 </p>
               </div>
               <Metrica
                 titulo="Ventaja promedio"
                 valor={
                   anticipacion.horas_promedio !== null
-                    ? `${formatearNumero(anticipacion.horas_promedio, 1)} h`
+                    ? `${formatearNumero(anticipacion.horas_promedio, 2)} h`
                     : "—"
                 }
               />
@@ -144,30 +157,59 @@ export default async function PaginaMetricas({
                 }
               />
               <Metrica
-                titulo="Eventos futuros ahora"
+                titulo="Ventaja máxima"
+                valor={
+                  anticipacion.horas_max !== null
+                    ? `${formatearNumero(anticipacion.horas_max, 1)} h`
+                    : "—"
+                }
+              />
+              <Metrica
+                titulo="No empezaron todavía"
                 valor={formatearNumero(resumen.futuros)}
               />
             </div>
           )}
 
           <p className="mt-3 text-[11px] leading-relaxed text-neutral-500">
-            Qué mide: un evento cuenta como anticipado cuando lo detectamos
-            <strong className="font-medium"> antes </strong>
-            de que empezara a regir, es decir cuando la primera vez que lo vimos
-            es anterior a su inicio de vigencia. Es la métrica que define el
-            negocio: avisar antes, no describir después.
-            {porcentajeAnticipados !== null && porcentajeAnticipados < 5 ? (
-              <>
-                {" "}
-                Hoy el valor es casi nulo porque los casos anticipados los
-                aportan los medios
-                (cortes y paros anunciados con horas de anticipación) y esa
-                fuente todavía no tiene la extracción con LLM corriendo: lo que
-                entra hoy son estados en tiempo real, que por definición no se
-                anticipan.
-              </>
-            ) : null}
+            <strong className="font-medium">Qué mide:</strong> las horas de
+            ventaja entre el momento en que vimos el dato por primera vez y el
+            momento en que el fenómeno empieza, contando solo los casos donde
+            la fuente dice cuándo <em>va a</em> pasar algo que todavía no pasó.
           </p>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-neutral-500">
+            Quedan afuera a propósito las ventanas{" "}
+            <strong>observadas</strong> (el fenómeno ya está ocurriendo cuando
+            lo vemos, medir anticipación ahí da negativo por definición) y las{" "}
+            <strong>sin declarar</strong> (solo tienen la fecha del parte en{" "}
+            <code className="font-mono">publicado_en</code>; restarla mide el
+            retraso de publicación, no la anticipación). Mezclar ambas cosas era
+            lo que hacía la versión anterior de esta métrica —calculada sobre
+            el campo deprecado <code className="font-mono">vigencia_desde</code>
+            — y por eso daba 0,4 %. Es el mismo cálculo que{" "}
+            <code className="font-mono">cli.py stats</code>.
+          </p>
+
+          {porNaturaleza.length > 0 ? (
+            <div className="mt-3 flex flex-wrap gap-3 text-[11px]">
+              {porNaturaleza.map((n) => (
+                <span
+                  key={n.naturaleza}
+                  className="flex items-center gap-1.5"
+                  title={glosaNaturaleza(n.naturaleza)}
+                >
+                  <span
+                    className={`rounded border px-1 text-[10px] ${clasesNaturaleza(n.naturaleza)}`}
+                  >
+                    {etiqueta(n.naturaleza)}
+                  </span>
+                  <span className="tabular-nums text-neutral-600">
+                    {n.cantidad} evento(s), {n.con_ventana} con ventana
+                  </span>
+                </span>
+              ))}
+            </div>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -186,45 +228,19 @@ export default async function PaginaMetricas({
           <CardContent className="px-4">
             <BarrasEventosPorDia datos={porDia} dias={dias} />
 
-            <div className="mt-4">
-              <p className="mb-1 text-[11px] font-medium text-neutral-500">
-                Por corredor
-              </p>
-              {porCorredor.length === 0 ? (
-                <p className="text-xs text-neutral-500">Sin datos todavía</p>
-              ) : (
-                <Table className="text-xs">
-                  <TableHeader>
-                    <TableRow className="bg-neutral-100">
-                      <TableHead className="h-7">Corredor</TableHead>
-                      <TableHead className="h-7 text-right">Eventos</TableHead>
-                      <TableHead className="h-7 text-right">Activos</TableHead>
-                      <TableHead className="h-7 text-right">
-                        Alta / crítica
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {porCorredor.map((c) => (
-                      <TableRow key={c.corredor}>
-                        <TableCell className="py-1 font-medium">
-                          {c.corredor}
-                        </TableCell>
-                        <TableCell className="py-1 text-right tabular-nums">
-                          {c.cantidad}
-                        </TableCell>
-                        <TableCell className="py-1 text-right tabular-nums">
-                          {c.activos}
-                        </TableCell>
-                        <TableCell className="py-1 text-right tabular-nums">
-                          {c.criticos}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <TablaEje
+                titulo="Por provincia"
+                encabezado="Provincia"
+                filas={porProvincia}
+              />
+              <TablaEje titulo="Por ruta" encabezado="Ruta" filas={porRuta} />
             </div>
+            <p className="mt-2 text-[11px] text-neutral-500">
+              El eje territorial es provincia y ruta, no corredor: los
+              corredores definidos cubren una fracción del país y la mayoría de
+              los eventos cae fuera de sus trazas.
+            </p>
           </CardContent>
         </Card>
 
@@ -302,6 +318,58 @@ export default async function PaginaMetricas({
           </Card>
         </div>
       </div>
+    </div>
+  );
+}
+
+function TablaEje({
+  titulo,
+  encabezado,
+  filas,
+}: {
+  titulo: string;
+  encabezado: string;
+  filas: EventosPorEje[];
+}) {
+  return (
+    <div>
+      <p className="mb-1 text-[11px] font-medium text-neutral-500">{titulo}</p>
+      {filas.length === 0 ? (
+        <p className="text-xs text-neutral-500">Sin datos todavía</p>
+      ) : (
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow className="bg-neutral-100">
+              <TableHead className="h-7">{encabezado}</TableHead>
+              <TableHead className="h-7 text-right">Eventos</TableHead>
+              <TableHead className="h-7 text-right">Activos</TableHead>
+              <TableHead className="h-7 text-right">Alta / crítica</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {filas.map((f) => (
+              <TableRow key={f.clave ?? "(sin dato)"}>
+                <TableCell className="py-1 font-medium">
+                  {f.clave ?? (
+                    <span className="font-normal text-neutral-500">
+                      sin dato
+                    </span>
+                  )}
+                </TableCell>
+                <TableCell className="py-1 text-right tabular-nums">
+                  {f.cantidad}
+                </TableCell>
+                <TableCell className="py-1 text-right tabular-nums">
+                  {f.activos}
+                </TableCell>
+                <TableCell className="py-1 text-right tabular-nums">
+                  {f.criticos}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
     </div>
   );
 }

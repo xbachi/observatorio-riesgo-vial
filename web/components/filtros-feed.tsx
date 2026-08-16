@@ -2,7 +2,14 @@ import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Corredor } from "@/lib/consultas";
-import { ESTADOS_EVENTO, SEVERIDADES, TIPOS_EVENTO, etiqueta } from "@/lib/formato";
+import {
+  ESTADOS_EVENTO,
+  NATURALEZAS,
+  SEVERIDADES,
+  TIPOS_EVENTO,
+  etiqueta,
+  glosaNaturaleza,
+} from "@/lib/formato";
 
 const CLASES_SELECT =
   "h-8 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-neutral-400";
@@ -86,6 +93,44 @@ export function FiltrosFeed({
       </label>
 
       <label className="flex flex-col gap-1 text-xs text-neutral-600">
+        Qué es
+        <select
+          name="naturaleza"
+          defaultValue={valores.naturaleza ?? ""}
+          className={CLASES_SELECT}
+        >
+          <option value="">Todo</option>
+          {NATURALEZAS.map((n) => (
+            <option key={n} value={n} title={glosaNaturaleza(n)}>
+              {etiqueta(n)}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+        Provincia
+        <Input
+          type="text"
+          name="provincia"
+          placeholder="Todas"
+          defaultValue={valores.provincia ?? ""}
+          className="h-8"
+        />
+      </label>
+
+      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+        Ruta
+        <Input
+          type="text"
+          name="ruta"
+          placeholder="Todas (ej. RN9)"
+          defaultValue={valores.ruta ?? ""}
+          className="h-8"
+        />
+      </label>
+
+      <label className="flex flex-col gap-1 text-xs text-neutral-600">
         Desde (actualización)
         <Input
           type="date"
@@ -128,7 +173,7 @@ export function FiltrosFeed({
             defaultChecked={valores.futuros === "1"}
             className="size-3.5 accent-neutral-900"
           />
-          Solo eventos futuros
+          Solo lo que todavía no pasó
         </label>
         <div className="flex gap-1.5">
           <button

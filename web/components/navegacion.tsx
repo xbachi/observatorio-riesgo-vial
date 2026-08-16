@@ -7,6 +7,10 @@ import { cn } from "@/lib/utils";
 const ENLACES = [
   { href: "/", etiqueta: "Feed" },
   { href: "/mapa", etiqueta: "Mapa" },
+  // Separada del feed a propósito: son inferencias nuestras, no hechos
+  // reportados. Ver la nota de la migración 030 y `app/amenazas/page.tsx`.
+  { href: "/amenazas", etiqueta: "Amenazas" },
+  { href: "/aparcaderos", etiqueta: "Playas" },
   { href: "/fuentes", etiqueta: "Fuentes" },
   { href: "/revision", etiqueta: "Revisión" },
   { href: "/metricas", etiqueta: "Métricas" },
