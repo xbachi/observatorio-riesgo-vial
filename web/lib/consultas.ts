@@ -811,6 +811,16 @@ export type FilaFuente = {
   run_items_repetidos: number | null;
   run_duracion_ms: number | null;
   run_error: string | null;
+  /** Pausa AUTOMÁTICA y TEMPORAL del cortacircuito (migración 082), distinta
+   * de `activa` (apagado humano/permanente): `true` sólo si `pausada_hasta`
+   * está seteada y todavía no venció. */
+  pausada: boolean;
+  pausada_hasta: Date | null;
+  pausada_motivo: string | null;
+  /** ¿Se puede usar este dato para vender un producto? (migración 085).
+   * `"desconocido"` es el DEFAULT y NO significa "permitido": significa "no
+   * relevado" — ver `docs/licencias_fuentes.md`. */
+  reuso_comercial: "permitido" | "prohibido" | "requiere_autorizacion" | "desconocido";
 };
 
 /** Una fila por fuente + su última corrida (LATERAL). */
@@ -833,7 +843,11 @@ export async function listarFuentes(): Promise<FilaFuente[]> {
       u.items_nuevos      AS run_items_nuevos,
       u.items_repetidos   AS run_items_repetidos,
       u.duracion_ms       AS run_duracion_ms,
-      u.error_mensaje     AS run_error
+      u.error_mensaje     AS run_error,
+      (s.pausada_hasta IS NOT NULL AND s.pausada_hasta > now()) AS pausada,
+      s.pausada_hasta,
+      s.pausada_motivo,
+      s.reuso_comercial
     FROM sources s
     LEFT JOIN LATERAL (
       SELECT r.iniciada_en, r.terminada_en, r.estado, r.items_encontrados,
@@ -919,6 +933,32 @@ export async function contadoresApiDelPeriodo(): Promise<ContadorApi[]> {
     SELECT source_clave, periodo, llamadas, tope
     FROM api_call_counters
     WHERE periodo = to_char(now() AT TIME ZONE 'America/Argentina/Buenos_Aires', 'YYYY-MM')
+  `;
+}
+
+export type FalloParseo = {
+  fuente: string;
+  fingerprint_forma: string;
+  version_parser: string;
+  documentos: number;
+  intentos: number;
+  desde: Date;
+  hasta: Date;
+};
+
+/**
+ * Fallos de parseo pendientes (DLQ, migración 079), agrupados por forma de
+ * payload igual que `incidentes_drift` (migración 084) — un cambio de forma
+ * que rompe el parser en 96 corridas por día tiene que verse como UNA fila
+ * acá, no como 96. `resuelto` no se trae: la vista ya filtra por eso.
+ */
+export async function listarFallosParseo(): Promise<FalloParseo[]> {
+  return sql<FalloParseo[]>`
+    SELECT fuente, fingerprint_forma, version_parser, documentos, intentos, desde, hasta
+    FROM incidentes_drift
+    WHERE NOT resuelto
+    ORDER BY hasta DESC
+    LIMIT 50
   `;
 }
 

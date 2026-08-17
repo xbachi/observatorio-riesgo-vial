@@ -4,14 +4,17 @@ import { EstadoVacio } from "@/components/estado-vacio";
 import { SparklineCorridas } from "@/components/sparkline-corridas";
 import {
   contadoresApiDelPeriodo,
+  listarFallosParseo,
   listarFuentes,
   metricasPorFuente,
   ultimasCorridas,
 } from "@/lib/consultas";
 import {
   clasesEstadoRun,
+  clasesReusoComercial,
   etiqueta,
   formatearFechaHora,
+  formatearHora,
   formatearNumero,
   formatearPorcentaje,
   formatearUsd,
@@ -20,13 +23,15 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function PaginaFuentes() {
-  const [fuentes, metricas, corridas, contadores] = await Promise.all([
+  const [fuentes, metricas, corridas, contadores, fallos] = await Promise.all([
     listarFuentes(),
     metricasPorFuente(),
     ultimasCorridas(),
     contadoresApiDelPeriodo(),
+    listarFallosParseo(),
   ]);
 
+  const pausadas = fuentes.filter((f) => f.pausada).length;
   const metricaPorId = new Map(metricas.map((m) => [m.source_id, m]));
   const corridasPorId = new Map<number, typeof corridas>();
   for (const c of corridas) {
@@ -54,10 +59,46 @@ export default async function PaginaFuentes() {
           Salud de fuentes
         </h1>
         <p className="text-xs text-neutral-500">
-          {fuentes.length} fuente(s) · costo y corridas del mes calendario
-          (ART) · falla = parcial, error o con mensaje de error
+          {fuentes.length} fuente(s)
+          {pausadas > 0 ? ` · ${pausadas} pausada(s) por el cortacircuito` : ""} ·
+          costo y corridas del mes calendario (ART) · falla = parcial, error o
+          con mensaje de error
         </p>
       </div>
+
+      {fallos.length > 0 ? (
+        <Card className="gap-2 border-amber-300 bg-amber-50 py-3">
+          <CardHeader className="px-4">
+            <CardTitle className="text-sm text-amber-900">
+              Fallos de parseo pendientes ({fallos.length})
+            </CardTitle>
+            <p className="text-[11px] text-amber-700">
+              Agrupados por forma de payload (DLQ, `parse_failures` /
+              `incidentes_drift`): un cambio de forma que rompe el parser
+              cuenta una vez, no una por documento.
+            </p>
+          </CardHeader>
+          <CardContent className="px-4 text-xs">
+            <ul className="space-y-1">
+              {fallos.map((f, i) => (
+                <li
+                  key={`${f.fuente}-${f.fingerprint_forma}-${f.version_parser}-${i}`}
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-t border-amber-200 pt-1 first:border-t-0 first:pt-0"
+                >
+                  <span>
+                    <code className="font-mono">{f.fuente}</code> · parser{" "}
+                    {f.version_parser} · {f.documentos} documento(s) ·{" "}
+                    {f.intentos} intento(s)
+                  </span>
+                  <span className="text-amber-700">
+                    último visto {formatearFechaHora(f.hasta)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {fuentes.map((f) => {
@@ -80,6 +121,13 @@ export default async function PaginaFuentes() {
                     <Badge variant="outline">{etiqueta(f.tipo)}</Badge>
                     <Badge
                       variant="outline"
+                      className={clasesReusoComercial(f.reuso_comercial)}
+                      title="Reuso comercial: ¿se puede usar este dato para vender un producto? (docs/licencias_fuentes.md)"
+                    >
+                      {etiqueta(f.reuso_comercial)}
+                    </Badge>
+                    <Badge
+                      variant="outline"
                       className={
                         f.activa
                           ? "border-emerald-300 bg-emerald-100 text-emerald-800"
@@ -88,6 +136,14 @@ export default async function PaginaFuentes() {
                     >
                       {f.activa ? "Activa" : "Inactiva"}
                     </Badge>
+                    {f.pausada ? (
+                      <Badge
+                        variant="outline"
+                        className="border-amber-300 bg-amber-100 text-amber-800"
+                      >
+                        Pausada
+                      </Badge>
+                    ) : null}
                   </span>
                 </CardTitle>
                 <p className="text-[11px] text-neutral-500">
@@ -99,6 +155,13 @@ export default async function PaginaFuentes() {
                 {!f.activa && f.motivo_desactivacion ? (
                   <p className="text-[11px] text-amber-700">
                     Motivo: {f.motivo_desactivacion}
+                  </p>
+                ) : null}
+                {f.pausada ? (
+                  <p className="text-[11px] text-amber-700">
+                    Pausada por el cortacircuito hasta{" "}
+                    {f.pausada_hasta ? formatearHora(f.pausada_hasta) : "—"}
+                    {f.pausada_motivo ? ` · ${f.pausada_motivo}` : ""}
                   </p>
                 ) : null}
               </CardHeader>

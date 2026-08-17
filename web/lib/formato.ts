@@ -212,12 +212,31 @@ export function etiqueta(valor: string | null | undefined) {
     ascendente: "Ascendente",
     descendente: "Descendente",
     desconocido: "Desconocido",
+    permitido: "Permitido",
+    prohibido: "Prohibido",
+    requiere_autorizacion: "Requiere autorización",
     observada: "Hecho",
     anunciada: "Anuncio",
     pronosticada: "Pronóstico",
     desconocida: "Sin declarar",
   };
   return conTildes[valor] ?? valor.replace(/_/g, " ");
+}
+
+/** Clases del badge de `reuso_comercial` (migración 085). `desconocido`
+ * (el default) se pinta neutro a propósito: no es ni un permiso ni una
+ * prohibición, es "no relevado" — ver `docs/licencias_fuentes.md`. */
+export function clasesReusoComercial(valor: string | null | undefined) {
+  switch (valor) {
+    case "permitido":
+      return "border-emerald-300 bg-emerald-100 text-emerald-800";
+    case "prohibido":
+      return "border-red-300 bg-red-100 text-red-800";
+    case "requiere_autorizacion":
+      return "border-amber-300 bg-amber-100 text-amber-900";
+    default:
+      return "border-neutral-300 bg-neutral-100 text-neutral-600";
+  }
 }
 
 /** Clases del badge según el estado de una corrida. */

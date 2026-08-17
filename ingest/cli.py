@@ -708,9 +708,12 @@ def cmd_cobertura(args) -> int:
 
 
 def cmd_sources_list(_args) -> int:
+    from zoneinfo import ZoneInfo
+
     from sources.tomtom.contador import CLAVE_FUENTE as CLAVE_TOMTOM
     from sources.tomtom.contador import periodo_actual, tope_mensual
 
+    tz_art = ZoneInfo("America/Argentina/Buenos_Aires")
     implementadas = set(fuentes_implementadas())
     periodo = periodo_actual()
     con = obtener_conexion()
@@ -721,7 +724,8 @@ def cmd_sources_list(_args) -> int:
                 SELECT clave, nombre, tipo::text AS tipo,
                        categoria_confianza::text AS categoria,
                        frecuencia_minutos, activa, corredores,
-                       licencia, requiere_atribucion
+                       licencia, requiere_atribucion,
+                       pausada_hasta, pausada_motivo
                   FROM sources ORDER BY clave
                 """
             )
@@ -740,9 +744,9 @@ def cmd_sources_list(_args) -> int:
 
     print(
         f"{'clave':<24}{'tipo':<10}{'categoria':<12}{'min':>5}  {'activa':<7}{'impl':<6}"
-        f"{f'llamadas {periodo}':<18}{'licencia':<19}corredores"
+        f"{f'llamadas {periodo}':<18}{'licencia':<19}{'corredores':<16}pausada hasta / motivo"
     )
-    print("-" * 133)
+    print("-" * 155)
     for f in filas:
         cont = contadores.get(f["clave"])
         uso = f"{cont['llamadas']}/{cont['tope'] or tope_mensual()}" if cont else "-"
@@ -752,11 +756,19 @@ def cmd_sources_list(_args) -> int:
             lic = lic[:16] + "…"
         if f["requiere_atribucion"]:
             lic += "*"
+        # Pausa AUTOMÁTICA y TEMPORAL del cortacircuito (migración 082),
+        # distinta de `activa`: una fuente puede estar activa y pausada a la
+        # vez. Vencida y sin limpiar todavía (el scheduler no corrió) no
+        # cuenta como pausada acá.
+        if f["pausada_hasta"] and f["pausada_hasta"] > datetime.now(timezone.utc):
+            pausada = f"{f['pausada_hasta'].astimezone(tz_art):%d/%m %H:%M} · {f['pausada_motivo'] or '-'}"
+        else:
+            pausada = "-"
         print(
             f"{f['clave']:<24}{f['tipo']:<10}{f['categoria']:<12}"
             f"{f['frecuencia_minutos']:>5}  {'sí' if f['activa'] else 'no':<7}"
             f"{'sí' if f['clave'] in implementadas else 'no':<6}{uso:<18}{lic:<19}"
-            f"{','.join(f['corredores'])}"
+            f"{','.join(f['corredores']):<16}{pausada}"
         )
     print("\nlicencia: '-' = no relevada (no significa libre) · '*' = exige atribución")
     return 0
@@ -904,7 +916,7 @@ def cmd_red_vial_cargar(args) -> int:
 
 def cmd_puentes_cargar(args) -> int:
     """Carga el listado de puentes limitados de la DNV (dato estructural)."""
-    from sources.vialidad_nacional.puentes import ErrorPuentes, cargar_puentes
+    from sources.vialidad_nacional.puentes import ErrorPuentes, cargar_puentes, completar_geom_wfs
 
     try:
         resultado = cargar_puentes(forzar=args.forzar, url=args.url)
@@ -917,14 +929,309 @@ def cmd_puentes_cargar(args) -> int:
             f"puentes_limitados ya tiene {resultado['existentes']} filas: no hago nada. "
             "Usá --forzar para volver a descargar (es idempotente, no duplica)."
         )
+    else:
+        print(
+            f"puentes: filas={resultado['filas']} validas={resultado['validas']} "
+            f"descartadas={resultado['descartadas']} insertadas={resultado['insertadas']} "
+            f"con_geometria={resultado['con_geometria']} total={resultado['total']} "
+            f"total_con_geometria={resultado['total_con_geometria']}"
+        )
+        print(f"pdf: {resultado['url']}")
+
+    if args.wfs:
+        wfs = completar_geom_wfs()
+        print(
+            f"wfs (dnv:Puentes_2024): sin_geom_antes={wfs['sin_geom_antes']} "
+            f"matcheados={wfs['matcheados']} sin_geom_despues={wfs['sin_geom_despues']} "
+            f"no_matcheados={wfs['no_matcheados']}"
+        )
+        if wfs["no_matcheados"]:
+            print("no matcheados: ver docs/puentes_sin_geom.md")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# volcanes
+# --------------------------------------------------------------------------
+
+
+def cmd_volcanes_cargar(args) -> int:
+    """Carga el inventario de volcanes de SEGEMAR (catálogo estático) y
+    recalcula `tramo_volcan` contra `red_vial`."""
+    from sources.segemar.carga import cargar_volcanes
+
+    resultado = cargar_volcanes(forzar=args.forzar)
+    if resultado["estado"] == "ya_cargada":
+        print(
+            f"volcanes ya tiene {resultado['existentes']} filas: no descargo de nuevo. "
+            "Usá --forzar para volver a bajar el WFS (es idempotente, no duplica). "
+            f"tramo_volcan igual se recalculó: {resultado['tramos_asociados']} pares "
+            f"({resultado['volcanes_con_tramo']} volcanes a menos de "
+            f"{resultado['radio_m'] / 1000:.0f} km de algún tramo)."
+        )
         return 0
     print(
-        f"puentes: filas={resultado['filas']} validas={resultado['validas']} "
-        f"descartadas={resultado['descartadas']} insertadas={resultado['insertadas']} "
-        f"con_geometria={resultado['con_geometria']} total={resultado['total']} "
-        f"total_con_geometria={resultado['total_con_geometria']}"
+        f"volcanes: descargados={resultado['descargados']} total={resultado['total']} "
+        f"tramo_volcan={resultado['tramos_asociados']} pares "
+        f"({resultado['volcanes_con_tramo']} volcanes a menos de "
+        f"{resultado['radio_m'] / 1000:.0f} km de algún tramo)"
     )
-    print(f"pdf: {resultado['url']}")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# pasos-ign
+# --------------------------------------------------------------------------
+#
+# NO es una `source` ni toca `config/pasos_fronterizos.yaml`: ese YAML es
+# config curada a mano (ver su cabecera) y esto sólo IMPRIME un diff para que
+# un humano decida. La comparación de coordenadas no tiene con qué cotejar
+# adentro del YAML (no declara lat/lon por paso): se usa como referencia la
+# última observación con geometría de punto real de `pasos_ar`/`pasos_gna`/
+# `pasos_cl` (las tres fuentes que sí reportan lat/lon), agrupada por el
+# mismo id canónico que usa la dedup (`normalizar_nombre_paso`). Un paso sin
+# esa referencia se reporta aparte como "sin_referencia", nunca se lo compara
+# contra nada inventado.
+
+UMBRAL_PASOS_IGN_KM = 2.0
+
+SQL_COORDS_CONOCIDAS_PASOS = """
+    SELECT DISTINCT ON (o.localidad) o.localidad,
+           ST_Y(o.geom::geometry) AS lat, ST_X(o.geom::geometry) AS lon
+      FROM observations o
+      JOIN raw_documents rd ON rd.id = o.raw_document_id
+      JOIN sources s ON s.id = rd.source_id
+     WHERE s.clave IN ('pasos_ar', 'pasos_gna', 'pasos_cl')
+       AND o.geom IS NOT NULL
+       AND o.localidad IS NOT NULL
+       AND ST_GeometryType(o.geom::geometry) = 'ST_Point'
+     ORDER BY o.localidad, o.creado_en DESC
+"""
+
+
+def _pasos_ign_filas(features) -> list[dict]:
+    """Features del IGN -> filas planas. Lógica pura, testeable."""
+    filas: list[dict] = []
+    for feature in features or []:
+        props = feature.get("properties") or {}
+        geometria = feature.get("geometry") or {}
+        if geometria.get("type") != "Point":
+            continue
+        coords = geometria.get("coordinates") or []
+        if len(coords) < 2:
+            continue
+        nombre = (props.get("nom_pfi") or "").strip()
+        if not nombre:
+            continue
+        cruce = (props.get("cruce_pfi") or "").strip().upper() or None
+        filas.append(
+            {
+                "gid": props.get("gid"),
+                "nombre": nombre,
+                "prov": props.get("prov"),
+                "lat": float(coords[1]),
+                "lon": float(coords[0]),
+                "cruce_pfi": cruce,
+            }
+        )
+    return filas
+
+
+def _pasos_ign_continuidad_de(cruce_pfi: str | None) -> str | None:
+    """`cruce_pfi` del IGN -> `continuidad_vial` de la migración 077.
+
+    Un caso combinado ("TERRESTRE, FLUVIAL") es ambiguo y no se traduce: no
+    hay forma de decidir cuál de las dos declara el IGN sin inventar.
+    """
+    if not cruce_pfi or "," in cruce_pfi:
+        return None
+    return {"TERRESTRE": "terrestre", "FLUVIAL": "fluvial", "LACUSTRE": "fluvial"}.get(cruce_pfi)
+
+
+def _pasos_ign_diff(filas_ign: list[dict], cfg: dict, coords_conocidas: dict,
+                     continuidad_conocida: dict) -> dict:
+    """El diff en sí. Lógica pura: no toca red ni base, sólo compara dicts."""
+    from sources.pasos.comun import normalizar_nombre_paso
+
+    conocidos = (
+        set(cfg.get("nombres") or {})
+        | set(cfg.get("alias") or {})
+        | set((cfg.get("alias") or {}).values())
+        | set(cfg.get("regimen") or {})
+    )
+
+    faltantes: list[dict] = []
+    coords_distintas: list[dict] = []
+    continuidad_distinta: list[dict] = []
+    sin_referencia: list[dict] = []
+
+    for fila in filas_ign:
+        canonico = normalizar_nombre_paso(fila["nombre"], cfg)
+        if canonico is None:
+            continue
+        base = {**fila, "canonico": canonico}
+
+        if canonico not in conocidos:
+            faltantes.append(base)
+            continue
+
+        ref = coords_conocidas.get(canonico)
+        if ref is None:
+            sin_referencia.append(base)
+        else:
+            from core.geo import haversine_km
+
+            dist_km = haversine_km(fila["lat"], fila["lon"], ref[0], ref[1])
+            if dist_km > UMBRAL_PASOS_IGN_KM:
+                coords_distintas.append(
+                    {**base, "lat_conocido": ref[0], "lon_conocido": ref[1],
+                     "distancia_km": round(dist_km, 2)}
+                )
+
+        continuidad_ign = _pasos_ign_continuidad_de(fila["cruce_pfi"])
+        continuidad_yaml = continuidad_conocida.get(canonico)
+        if continuidad_ign and continuidad_yaml and continuidad_ign != continuidad_yaml:
+            continuidad_distinta.append(
+                {**base, "continuidad_ign": continuidad_ign,
+                 "continuidad_catalogo": continuidad_yaml}
+            )
+
+    return {
+        "faltantes": faltantes,
+        "coordenadas_distintas": coords_distintas,
+        "continuidad_distinta": continuidad_distinta,
+        "sin_referencia": sin_referencia,
+    }
+
+
+def _pasos_ign_markdown(diff: dict, total_ign: int) -> str:
+    lineas = [
+        "# Diff pasos del IGN vs. catálogo propio",
+        "",
+        f"{total_ign} pasos en la capa IGN "
+        "`ign:pasos_de_fronteras_internacionales`. Generado por "
+        "`cli.py pasos-ign cargar` — NO modifica `config/pasos_fronterizos.yaml` "
+        "ni `paso_continuidad_vial`: es sólo para que un humano decida.",
+        "",
+        f"## Pasos del IGN que faltan en el YAML ({len(diff['faltantes'])})",
+        "",
+        "| nombre IGN | prov | canónico | lat | lon | cruce_pfi |",
+        "|---|---|---|---|---|---|",
+    ]
+    for f in diff["faltantes"]:
+        lineas.append(
+            f"| {f['nombre']} | {f['prov']} | {f['canonico']} | {f['lat']:.5f} | "
+            f"{f['lon']:.5f} | {f['cruce_pfi']} |"
+        )
+    lineas += [
+        "",
+        f"## Coordenadas que difieren > {UMBRAL_PASOS_IGN_KM:g} km "
+        f"({len(diff['coordenadas_distintas'])})",
+        "",
+        "Referencia: última observación con geometría de punto de "
+        "`pasos_ar`/`pasos_gna`/`pasos_cl` para el mismo paso canónico.",
+        "",
+        "| canónico | lat/lon IGN | lat/lon conocido | distancia (km) |",
+        "|---|---|---|---|",
+    ]
+    for f in diff["coordenadas_distintas"]:
+        lineas.append(
+            f"| {f['canonico']} | {f['lat']:.5f}, {f['lon']:.5f} | "
+            f"{f['lat_conocido']:.5f}, {f['lon_conocido']:.5f} | {f['distancia_km']:g} |"
+        )
+    lineas += [
+        "",
+        f"## Continuidad vial: IGN vs. `paso_continuidad_vial` "
+        f"({len(diff['continuidad_distinta'])})",
+        "",
+        "El IGN publica `cruce_pfi` (TERRESTRE/FLUVIAL/LACUSTRE) para cada paso: "
+        "es una fuente que la migración 077 no tenía cuando clasificó el catálogo "
+        "a mano. Estas filas son candidatas a revisar, no una corrección automática.",
+        "",
+        "| canónico | cruce_pfi (IGN) | continuidad (catálogo) |",
+        "|---|---|---|",
+    ]
+    for f in diff["continuidad_distinta"]:
+        lineas.append(
+            f"| {f['canonico']} | {f['cruce_pfi']} | {f['continuidad_catalogo']} |"
+        )
+    lineas += [
+        "",
+        f"## Sin referencia de coordenadas ({len(diff['sin_referencia'])})",
+        "",
+        "Pasos conocidos por el YAML para los que ninguna fuente con lat/lon "
+        "real (`pasos_ar`/`pasos_gna`/`pasos_cl`) tiene todavía una observación: "
+        "no se comparó ninguna coordenada contra la nada.",
+        "",
+        "| nombre IGN | canónico |",
+        "|---|---|",
+    ]
+    for f in diff["sin_referencia"]:
+        lineas.append(f"| {f['nombre']} | {f['canonico']} |")
+    lineas.append("")
+    return "\n".join(lineas)
+
+
+def cmd_pasos_ign_cargar(args) -> int:
+    """Diff de pasos del IGN contra `config/pasos_fronterizos.yaml` y
+    `paso_continuidad_vial`. Nunca escribe en ninguno de los dos: sólo
+    imprime (y, sin --dry-run, deja una muestra + un reporte en docs/)."""
+    from sources.pasos.comun import cargar_config
+    from sources.red_vial.ign import descargar_pasos
+
+    datos = descargar_pasos()
+    features = datos.get("features") or []
+    filas = _pasos_ign_filas(features)
+    cfg = cargar_config()
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(SQL_COORDS_CONOCIDAS_PASOS)
+            coords_por_localidad = {f["localidad"]: (f["lat"], f["lon"]) for f in cur.fetchall()}
+            cur.execute("SELECT paso, continuidad::text AS continuidad FROM paso_continuidad_vial")
+            continuidad_conocida = {f["paso"]: f["continuidad"] for f in cur.fetchall()}
+    finally:
+        con.close()
+
+    from sources.pasos.comun import normalizar_nombre_paso
+
+    coords_conocidas: dict[str, tuple[float, float]] = {}
+    for localidad, punto in coords_por_localidad.items():
+        canonico = normalizar_nombre_paso(localidad, cfg)
+        if canonico and canonico not in coords_conocidas:
+            coords_conocidas[canonico] = punto
+
+    diff = _pasos_ign_diff(filas, cfg, coords_conocidas, continuidad_conocida)
+
+    print(f"pasos-ign: {len(filas)} features con geometría de punto (de {len(features)} totales)")
+    print(f"  faltan en el YAML: {len(diff['faltantes'])}")
+    for f in diff["faltantes"][:10]:
+        print(f"    - {f['nombre']} ({f['prov']}) -> {f['canonico']}")
+    print(f"  coordenadas > {UMBRAL_PASOS_IGN_KM:g} km de la referencia: {len(diff['coordenadas_distintas'])}")
+    for f in diff["coordenadas_distintas"][:10]:
+        print(f"    - {f['canonico']}: {f['distancia_km']} km")
+    print(f"  continuidad IGN distinta del catálogo: {len(diff['continuidad_distinta'])}")
+    for f in diff["continuidad_distinta"][:10]:
+        print(f"    - {f['canonico']}: IGN={f['cruce_pfi']} catálogo={f['continuidad_catalogo']}")
+    print(f"  sin referencia de coordenadas: {len(diff['sin_referencia'])}")
+
+    if args.dry_run:
+        print("\n[dry-run] no se escribió ningún archivo.")
+        return 0
+
+    from core.db import RAIZ_REPO, DIR_INGEST
+
+    muestra = DIR_INGEST / "sources" / "red_vial" / "muestras" / "pasos_ign.geojson"
+    muestra.parent.mkdir(parents=True, exist_ok=True)
+    muestra.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    reporte = RAIZ_REPO / "docs" / "pasos_ign_diff.md"
+    reporte.parent.mkdir(parents=True, exist_ok=True)
+    reporte.write_text(_pasos_ign_markdown(diff, len(filas)), encoding="utf-8")
+
+    print(f"\nmuestra: {muestra}")
+    print(f"reporte: {reporte}")
     return 0
 
 
@@ -1656,6 +1963,83 @@ def cmd_sources_desactivar(args) -> int:
     return _cambiar_activa(args.clave, False, args.motivo)
 
 
+def cmd_sources_reanudar(args) -> int:
+    """Limpia a mano la pausa AUTOMÁTICA del cortacircuito (`sources.pausada_hasta`).
+
+    Distinto de `sources activar`: no toca `activa`. Sirve para el caso en
+    que ya se corrigió lo que causó la racha de errores (por ejemplo, se
+    actualizó la credencial en `.env` tras una pausa por AUTH) y no hace
+    falta esperar a que venza el cooldown para que la fuente vuelva a correr.
+    """
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                "UPDATE sources SET pausada_hasta = NULL, pausada_motivo = NULL WHERE clave = %s",
+                (args.clave,),
+            )
+            if cur.rowcount == 0:
+                print(f"error: no existe la fuente '{args.clave}'", file=sys.stderr)
+                return 1
+        con.commit()
+    finally:
+        con.close()
+    print(f"{args.clave}: pausa levantada")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# fallos (DLQ de parseo, migración 079/084)
+# --------------------------------------------------------------------------
+
+
+def cmd_fallos_listar(args) -> int:
+    from core.dlq import listar_pendientes
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            filas = listar_pendientes(cur, limite=args.limite)
+    finally:
+        con.close()
+    if not filas:
+        print("sin fallos de parseo pendientes")
+        return 0
+    print(f"{len(filas)} fallo(s) pendiente(s), más reciente primero")
+    for f in filas:
+        print(
+            f"  #{f['id']:<6} {f['fuente']:<18} parser={f['version_parser']:<6} "
+            f"intentos={f['intentos']:<3} {f['tipo_error']}"
+        )
+        print(f"         doc={f['raw_document_id']} url={f['url']}")
+        print(f"         {f['detalle_error'][:160]}")
+        print(f"         visto {f['primera_vez_visto']} → {f['ultima_vez_visto']}")
+    return 0
+
+
+def cmd_fallos_incidentes(args) -> int:
+    from core.dlq import listar_incidentes
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            filas = listar_incidentes(cur, solo_pendientes=not args.todos, limite=args.limite)
+    finally:
+        con.close()
+    if not filas:
+        print("sin incidentes de drift" + (" pendientes" if not args.todos else ""))
+        return 0
+    print(f"{len(filas)} incidente(s) de drift (forma de payload), más reciente primero")
+    for f in filas:
+        estado = "resuelto" if f["resuelto"] else "pendiente"
+        print(
+            f"  {f['fuente']:<18} parser={f['version_parser']:<6} "
+            f"documentos={f['documentos']:<4} intentos={f['intentos']:<4} [{estado}]"
+        )
+        print(f"         forma={f['fingerprint_forma'][:16]}… {f['desde']} → {f['hasta']}")
+    return 0
+
+
 # --------------------------------------------------------------------------
 
 
@@ -1705,6 +2089,11 @@ def construir_parser() -> argparse.ArgumentParser:
     p_des.add_argument("--clave", required=True)
     p_des.add_argument("--motivo")
     p_des.set_defaults(func=cmd_sources_desactivar)
+    p_rea = sub_src.add_parser(
+        "reanudar", help="limpiar a mano la pausa automática del cortacircuito"
+    )
+    p_rea.add_argument("--clave", required=True)
+    p_rea.set_defaults(func=cmd_sources_reanudar)
 
     p_moj = sub.add_parser("mojones", help="mojones km de rutas nacionales (dato estático)")
     sub_moj = p_moj.add_subparsers(dest="sub", required=True)
@@ -1743,7 +2132,38 @@ def construir_parser() -> argparse.ArgumentParser:
     p_pue_car.add_argument(
         "--url", help="URL del PDF (por defecto se descubre desde la página de la DNV)",
     )
+    p_pue_car.add_argument(
+        "--wfs", action="store_true",
+        help="además, completar geom de los puentes sin geometría con el WFS "
+             "dnv:Puentes_2024 (ruta + km, tolerancia 2 km)",
+    )
     p_pue_car.set_defaults(func=cmd_puentes_cargar)
+
+    p_vol = sub.add_parser("volcanes", help="inventario de volcanes de SEGEMAR (catálogo estático)")
+    sub_vol = p_vol.add_subparsers(dest="sub", required=True)
+    p_vol_car = sub_vol.add_parser(
+        "cargar", help="descargar el WFS de SEGEMAR y recalcular tramo_volcan"
+    )
+    p_vol_car.add_argument(
+        "--forzar", action="store_true",
+        help="volver a descargar aunque la tabla ya tenga datos (no duplica; "
+             "tramo_volcan se recalcula siempre)",
+    )
+    p_vol_car.set_defaults(func=cmd_volcanes_cargar)
+
+    p_pig = sub.add_parser(
+        "pasos-ign", help="diff de pasos fronterizos del IGN contra el catálogo propio"
+    )
+    sub_pig = p_pig.add_subparsers(dest="sub", required=True)
+    p_pig_car = sub_pig.add_parser(
+        "cargar",
+        help="bajar la capa del IGN e imprimir el diff (nunca escribe el YAML)",
+    )
+    p_pig_car.add_argument(
+        "--dry-run", action="store_true",
+        help="sólo imprimir el diff, no escribir muestra ni docs/pasos_ign_diff.md",
+    )
+    p_pig_car.set_defaults(func=cmd_pasos_ign_cargar)
 
     p_ame = sub.add_parser("amenazas", help="motor de probabilidad por tramo (inferencia propia)")
     sub_ame = p_ame.add_subparsers(dest="sub", required=True)
@@ -1962,6 +2382,20 @@ def construir_parser() -> argparse.ArgumentParser:
     p_desc = sub_sin.add_parser("descubrir", help="relevar app, webmaps, servicios y carpetas")
     p_desc.add_argument("--salida", help="ruta del markdown (default docs/siname_capas.md)")
     p_desc.set_defaults(func=cmd_siname_descubrir)
+
+    p_fal = sub.add_parser("fallos", help="DLQ de fallos de parseo (parse_failures)")
+    sub_fal = p_fal.add_subparsers(dest="sub", required=True)
+    p_fal_ls = sub_fal.add_parser("listar", help="fallos pendientes, documento por documento")
+    p_fal_ls.add_argument("--limite", type=int, default=50)
+    p_fal_ls.set_defaults(func=cmd_fallos_listar)
+    p_fal_inc = sub_fal.add_parser(
+        "incidentes", help="fallos agrupados por forma de payload (vista incidentes_drift)"
+    )
+    p_fal_inc.add_argument("--limite", type=int, default=50)
+    p_fal_inc.add_argument(
+        "--todos", action="store_true", help="incluir también los incidentes ya resueltos"
+    )
+    p_fal_inc.set_defaults(func=cmd_fallos_incidentes)
 
     return parser
 
