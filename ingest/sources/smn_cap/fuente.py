@@ -63,8 +63,8 @@ justificar partir el linaje por feed).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html import unescape
 from typing import Iterable
@@ -367,6 +367,78 @@ def parsear_cap(xml_texto: str) -> AlertaCap | None:
     )
 
 
+#: El feed de avisos a corto plazo rotula sus horas como `-03:00` **pero son
+#: UTC**. No es una interpretación: está probado por tres fuentes independientes
+#: para el aviso N° 33266 del 2026-08-17.
+#:
+#:   * el nombre del archivo del propio SMN: `2026_08_17_1449_cap_es.xml`
+#:   * su `<cap:sent>2026-08-17T14:49:00-03:00` y su `identifier`
+#:     `urn:oid:…2026.08.17.14.49.00`
+#:   * **el GeoRSS del mismo aviso**: `<dc:date>2026-08-17T11:49:00-03:00</dc:date>`
+#:   * **y el portal GIS** (`smn_acp`), que publica ese aviso como *"N° 33266 del
+#:     17/08/2026 a las 11:49"*, con un polígono de área idéntica al metro
+#:     cuadrado
+#:
+#: 14:49 UTC = 11:49 ART. El generador del feed escribe la hora UTC y le pega la
+#: etiqueta local. Se detectó porque tres observaciones quedaron con
+#: `publicado_en` **en el futuro** (17:42 cuando eran las 15:30), y eso sobre
+#: `publicado_en` no es cosmético: es uno de los cuatro ejes temporales, y toda
+#: la métrica de anticipación del observatorio se calcula sobre ellos.
+#:
+#: **El feed de alertas NO tiene el defecto y por eso no se toca.** Es otro
+#: generador (`xml_generados/CAP_20260817090948_…` contra
+#: `avisocortoplazo/2026_08_17_1449_…`) y su `expires` cae en `20:59:59-03:00`,
+#: un borde natural de hora local; si estuviera desfasado sería 17:59:59, que no
+#: lo es. Corregir el que está bien sería peor que no corregir nada.
+_PREFIJO_ACP = "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/"
+
+
+def es_documento_acp(url: str | None) -> bool:
+    """¿Este CAP vino del feed de avisos a corto plazo? (ver `_PREFIJO_ACP`)."""
+    return bool(url) and str(url).startswith(_PREFIJO_ACP)
+
+
+#: La etiqueta de zona que el generador del ACP escribe mal. Se usa un offset
+#: FIJO y no `ZoneInfo("America/Argentina/Buenos_Aires")` a propósito: lo que hay
+#: que deshacer es literalmente el string `-03:00` que el emisor pega, no la zona
+#: horaria del país (que además tuvo horario de verano en otras épocas).
+_ETIQUETA_ACP = timezone(timedelta(hours=-3))
+
+
+def _como_utc(fecha: datetime | None) -> datetime | None:
+    """La hora de reloj que ESCRIBIÓ el emisor, releída como UTC.
+
+    `parsear_fecha_smn` ya normaliza todo a UTC, así que para acá `14:49-03:00`
+    llega convertido en `17:49Z`. Para deshacer la etiqueta mal puesta hay que
+    volver primero al reloj original (`.astimezone(-03:00)` -> 14:49) y recién
+    entonces releerlo como UTC (14:49Z = 11:49 ART), que es la hora que coincide
+    con el nombre del archivo, con el `identifier` y con el GeoRSS.
+
+    Escribirlo como "restar 3 horas" daría el mismo número y ocultaría el
+    porqué: no estamos corrigiendo un reloj atrasado, estamos descartando una
+    etiqueta de zona equivocada.
+    """
+    if fecha is None:
+        return None
+    return fecha.astimezone(_ETIQUETA_ACP).replace(tzinfo=timezone.utc)
+
+
+def corregir_reloj_acp(alerta: AlertaCap) -> AlertaCap:
+    """Devuelve la alerta con `sent`/`onset`/`expires` releídos como UTC.
+
+    Se aplica SÓLO a los documentos del feed de corto plazo. Los tres campos
+    salen del mismo generador, así que arrastran el mismo defecto: medido, el
+    aviso 33266 trae `sent 14:49` y `expires 15:49` —una hora de validez— y la
+    hora real es 11:49 a 12:49.
+    """
+    return replace(
+        alerta,
+        sent=_como_utc(alerta.sent),
+        onset=_como_utc(alerta.onset),
+        expires=_como_utc(alerta.expires),
+    )
+
+
 def _descripcion(alerta: AlertaCap) -> str:
     cabecera = alerta.headline or alerta.event or "Alerta meteorológica"
     if alerta.sent is not None:
@@ -512,6 +584,14 @@ class FuenteSmnCap(FuenteBase):
         if alerta is None:
             log.warning("smn_cap: documento sin <info> útil (%s)", doc.url)
             return []
+        # El feed de corto plazo rotula sus horas UTC como `-03:00`. Ver
+        # `corregir_reloj_acp`: está probado contra el nombre del archivo, el
+        # GeoRSS del mismo aviso y el portal GIS. Se corrige acá, sobre el
+        # documento ya parseado, y no dentro de `parsear_cap`, para que esa
+        # función siga siendo un lector fiel del XML: lo que arreglamos es un
+        # defecto del emisor, no una ambigüedad del formato.
+        if es_documento_acp(doc.url):
+            alerta = corregir_reloj_acp(alerta)
 
         if (alerta.status or "").strip().upper() != "ACTUAL":
             self._no_actual += 1
