@@ -179,6 +179,28 @@ export function TarjetaAlerta({ a }: { a: FilaAlerta }) {
               Corroborada · {a.roles.map(etiquetaRol).join(" + ")}
             </Badge>
           ) : null}
+          {/* Vencida y sin-vencimiento son estados DISTINTOS y ninguno se
+              esconde: una vencida sigue siendo respondible (la verdad de campo
+              llega tarde muchas veces) y una sin vencimiento calculable no es ni
+              una cosa ni la otra. */}
+          {a.vigencia === "expirada" ? (
+            <Badge
+              variant="outline"
+              className="border-neutral-300 text-neutral-500"
+              title="La ventana de la amenaza terminó y pasó el margen de gracia. No se borra ni se cierra: se puede responder igual."
+            >
+              Vencida
+            </Badge>
+          ) : null}
+          {a.vigencia === "sin_vencimiento" ? (
+            <Badge
+              variant="outline"
+              className="border-amber-300 text-amber-800"
+              title="No se pudo calcular cuándo deja de importar. No es vigente para siempre ni está vencida: es un dato que falta."
+            >
+              Sin vencimiento calculable
+            </Badge>
+          ) : null}
           <span className="font-medium">{a.ruta}</span>
           <span className="text-neutral-600">
             {formatearKm(a.km_desde, a.km_hasta)}
@@ -206,6 +228,19 @@ export function TarjetaAlerta({ a }: { a: FilaAlerta }) {
           <span>emitida {formatearHace(a.emitida_en)}</span>
           <span>
             ventana {formatearFechaHora(a.desde)} → {formatearFechaHora(a.hasta)}
+          </span>
+          <span
+            title={
+              a.expira_en
+                ? "Fin de la ventana de la amenaza más el margen de gracia, calculado al emitir. Pasado ese instante la alerta sale del listado por defecto, pero no se borra ni deja de poder responderse."
+                : "No se pudo calcular el vencimiento de esta alerta."
+            }
+          >
+            {a.expira_en === null
+              ? "sin vencimiento calculable"
+              : a.vigencia === "expirada"
+                ? `venció ${formatearHace(a.expira_en)}`
+                : `vence ${formatearFechaHora(a.expira_en)}`}
           </span>
           <span>
             probabilidad máx.{" "}

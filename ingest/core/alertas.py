@@ -409,6 +409,51 @@ def silenciada(
     return horas < float((cfg or {}).get("silencio_horas", 6))
 
 
+def calcular_expiracion(
+    hasta: datetime | None,
+    emitida_en: datetime,
+    ventana_horas: int,
+    cfg: dict | None = None,
+) -> datetime:
+    """Cuando esta alerta deja de pedirle algo a alguien.
+
+        expira_en = max(hasta, emitida_en) + gracia_expiracion_horas
+
+    `hasta` es el fin de la ventana de la amenaza: sobre ese periodo la alerta
+    afirma algo, y nadie va a demorar un despacho por una nevada que termino
+    ayer. Sin esto la cola solo crece, y una cola que solo crece se deja de
+    mirar — o sea que deja de producir respuestas, que es la unica verdad de
+    campo que tiene el sistema.
+
+    POR QUE `max(hasta, emitida_en)` Y NO `hasta` A SECAS
+    Una corrida de `amenazas` se evalua hasta `frescura_maxima_horas` despues de
+    calculada (hoy 3 h). Con una ventana corta, el `hasta` ya puede haber pasado
+    en el instante de emitir, y la alerta naceria expirada: emitida y jamas
+    vista por nadie, que es peor que el problema original. Con el maximo, toda
+    alerta es visible al menos durante la gracia entera.
+
+    POR QUE HAY GRACIA (12 h por defecto, ver `config/alertas.yaml`)
+    El "que paso" SOLO se puede contestar DESPUES de que la ventana termine.
+    Expirar en el instante en que el dato se vuelve contestable seria tirar
+    justo el dato que falta.
+
+    SI NO HAY `hasta` UTILIZABLE
+    En la base no puede pasar (`alertas.hasta` es NOT NULL desde la migracion
+    060 y sale de `amenazas.hasta`), pero el calculo no se apoya en eso: si
+    llega None, se usa la duracion NOMINAL de la ventana de la inferencia
+    (`emitida_en + ventana_horas + gracia`), que es lo que la alerta afirma por
+    definicion. Lo que NO se hace es devolver None y dejarla viva para siempre
+    en silencio: una alerta sin vencimiento es la que nadie cierra nunca. El
+    NULL de la columna queda reservado para filas que no pasaron por aca.
+    """
+    gracia = timedelta(hours=float((cfg or {}).get("gracia_expiracion_horas", 12)))
+    if not isinstance(hasta, datetime):
+        return emitida_en + timedelta(hours=max(1, int(ventana_horas))) + gracia
+    if hasta.tzinfo is None:
+        hasta = hasta.replace(tzinfo=timezone.utc)
+    return max(hasta, emitida_en) + gracia
+
+
 def antiguedad_de_evidencia(detalle: dict, ahora: datetime) -> float | None:
     """Hace cuantas horas se midio/reporto lo que sostiene la alerta.
 
@@ -662,6 +707,10 @@ def cuerpo_de_alerta(
         "ventana_horas": ventana,
         "desde": lider.desde,
         "hasta": lider.hasta,
+        # Hasta cuando esto pide algo. Va en el cuerpo congelado y en el
+        # webhook: quien recibe el aviso tiene que poder saber cuando deja de
+        # ser relevante sin volver a consultarnos.
+        "expira_en": calcular_expiracion(lider.hasta, ahora, ventana, cfg),
         "ruta": g.ruta,
         "km_desde": g.km_desde,
         "km_hasta": g.km_hasta,
@@ -985,7 +1034,9 @@ def evaluar(
                 emitidas += 1
                 if dry_run:
                     continue
-                alerta_id = _insertar(cur, g, clave, ventana, calculado_en, cuerpo, ahora)
+                alerta_id = _insertar(
+                    cur, g, clave, ventana, calculado_en, cuerpo, ahora, cfg
+                )
                 if alerta_id is None:
                     continue
                 cuerpo["alerta_id"] = alerta_id
@@ -1053,19 +1104,27 @@ def _insertar(
     calculado_en: datetime,
     cuerpo: dict,
     ahora: datetime,
+    cfg: dict | None = None,
 ) -> int | None:
     lider = g.lider
+    # La columna tiene que decir LO MISMO que el mensaje congelado: si el aviso
+    # dijo "esto vence a las 20:00", el listado no puede opinar otra cosa. Por
+    # eso se lee del cuerpo y solo se recalcula si el cuerpo no lo trae (un
+    # llamador viejo); nunca se calcula dos veces en paralelo.
+    expira_en = cuerpo.get("expira_en") or calcular_expiracion(
+        lider.hasta, ahora, ventana, cfg
+    )
     cur.execute(
         """
         INSERT INTO alertas (clave, emitida_en, calculado_en, ventana_horas, estado,
                              estado_previo, motivo, ruta, km_desde, km_hasta,
                              provincias, fenomenos, roles, corroborada,
                              forzada_por_cierre, tramos, tramo_id, amenaza_id,
-                             probabilidad_max, riesgo_max, desde, hasta,
+                             probabilidad_max, riesgo_max, desde, hasta, expira_en,
                              version_reglas, cuerpo)
         VALUES (%s, %s, %s, %s, %s::estado_amenaza, %s::estado_amenaza,
                 %s::motivo_alerta, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s::jsonb)
+                %s, %s, %s, %s, %s, %s, %s::jsonb)
         ON CONFLICT (clave, calculado_en, km_desde) DO NOTHING
         RETURNING id
         """,
@@ -1092,6 +1151,7 @@ def _insertar(
             g.riesgo_max,
             lider.desde,
             lider.hasta,
+            expira_en,
             lider.version_reglas,
             json.dumps(cuerpo, default=str),
         ),
@@ -1307,16 +1367,38 @@ def _escribir_impacto_manual(
 # ---------------------------------------------------------------------------
 
 
-def listar(cur, limite: int = 20, solo_sin_responder: bool = False) -> list[dict]:
+def listar(
+    cur,
+    limite: int = 20,
+    solo_sin_responder: bool = False,
+    incluir_expiradas: bool = False,
+) -> list[dict]:
+    """Las alertas VIGENTES por defecto; el historico completo con el flag.
+
+    Que el default sea "vigentes" es el punto: una lista que solo crece se deja
+    de mirar. Pero el historico nunca se borra ni se esconde para siempre —
+    `incluir_expiradas=True` lo devuelve entero.
+
+    `vigencia = 'sin_vencimiento'` (expira_en NULL, o sea no calculable) NO se
+    filtra nunca: no es ni vigente ni expirada, y esconderla seria decidir por
+    ella. Se devuelve marcada para que el llamador la muestre aparte.
+    """
+    condiciones = []
+    if solo_sin_responder:
+        condiciones.append("NOT respondida")
+    if not incluir_expiradas:
+        condiciones.append("vigencia <> 'expirada'")
+    where = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
     cur.execute(
         f"""
         SELECT id, emitida_en, ruta, km_desde, km_hasta, estado::text AS estado,
                estado_previo::text AS estado_previo, motivo::text AS motivo,
                fenomenos, roles, corroborada, tramos, probabilidad_max,
                entrega::text AS entrega, respondida, con_verdad_de_campo,
-               decision::text AS decision, que_paso::text AS que_paso, impacto_id
+               decision::text AS decision, que_paso::text AS que_paso, impacto_id,
+               expira_en, vigencia
           FROM alertas_con_respuesta
-         {"WHERE NOT respondida" if solo_sin_responder else ""}
+         {where}
          ORDER BY emitida_en DESC, id DESC
          LIMIT %s
         """,
@@ -1328,3 +1410,15 @@ def listar(cur, limite: int = 20, solo_sin_responder: bool = False) -> list[dict
 def rendimiento(cur) -> dict:
     cur.execute("SELECT * FROM alertas_rendimiento")
     return cur.fetchone() or {}
+
+
+def expiradas_sin_responder(cur) -> dict:
+    """El costo de filtrar por vigencia, contado y no escondido.
+
+    Una alerta que vencio sin que nadie la contestara es verdad de campo que se
+    perdio. Si este numero crece, el problema no es el vencimiento: es que la
+    cola no se contesta, y hay que verlo al pie del listado y no descubrirlo
+    dentro de seis meses.
+    """
+    cur.execute("SELECT * FROM alertas_expiradas_sin_responder")
+    return cur.fetchone() or {"alertas": 0, "primera": None, "ultima": None}

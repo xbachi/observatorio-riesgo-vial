@@ -32,6 +32,7 @@ import {
   type ResumenRuta,
 } from "@/lib/amenazas";
 import {
+  alertasExpiradasSinResponder,
   coberturaExposicion,
   listarAlertas,
   listarAmenazas,
@@ -80,14 +81,22 @@ export default async function PaginaAmenazas({
   const cruda = Array.isArray(params.ventana) ? params.ventana[0] : params.ventana;
   const pedida = Number(cruda);
   const ventana = esVentanaValida(pedida) ? pedida : VENTANA_POR_DEFECTO;
+  // Por defecto sólo las alertas VIGENTES. El histórico está a un clic y nunca
+  // se borra: ver la nota del bloque de alertas más abajo.
+  const alertasCrudo = Array.isArray(params.alertas)
+    ? params.alertas[0]
+    : params.alertas;
+  const historicoAlertas = alertasCrudo === "historico";
 
-  const [filas, meta, cobertura, alertas, marcador] = await Promise.all([
-    listarAmenazas(ventana),
-    metaAmenazas(ventana),
-    coberturaExposicion(),
-    listarAlertas(15),
-    rendimientoAlertas(),
-  ]);
+  const [filas, meta, cobertura, alertas, marcador, vencidasSinResponder] =
+    await Promise.all([
+      listarAmenazas(ventana),
+      metaAmenazas(ventana),
+      coberturaExposicion(),
+      listarAlertas(15, false, historicoAlertas),
+      rendimientoAlertas(),
+      alertasExpiradasSinResponder(),
+    ]);
   const sinResponder = alertas.filter((a) => !a.respondida).length;
 
   const conteo = contarAmenazas(filas);
@@ -127,37 +136,93 @@ export default async function PaginaAmenazas({
           Va PRIMERO, antes de cualquier lista, y no es una preferencia de
           diseño: es lo único de esta pantalla que le pide algo a una persona.
           El resto se mira; esto se contesta, y de esas respuestas sale la única
-          verdad de campo que el sistema va a tener. */}
+          verdad de campo que el sistema va a tener.
+
+          Y por eso se muestran sólo las VIGENTES: una lista que sólo crece se
+          deja de mirar, y una lista que nadie mira no produce ninguna respuesta.
+          El histórico está a un clic —nunca se borra— y una alerta vencida se
+          puede seguir respondiendo. */}
       <Card className="gap-3 border-violet-400 py-4">
         <CardHeader className="px-4">
-          <CardTitle className="text-sm">
-            Alertas
+          <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+            <span>
+              Alertas{" "}
+              <span className="font-normal text-neutral-500">
+                {historicoAlertas ? "· histórico completo" : "· vigentes"}
+              </span>
+            </span>
             {sinResponder > 0 ? (
-              <span className="ml-2 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-normal text-violet-900">
+              <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-normal text-violet-900">
                 {sinResponder} sin responder
               </span>
             ) : null}
+            <Link
+              href={
+                historicoAlertas
+                  ? `/amenazas?ventana=${ventana}`
+                  : `/amenazas?ventana=${ventana}&alertas=historico`
+              }
+              className="ml-auto text-[11px] font-normal text-neutral-600 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-900"
+            >
+              {historicoAlertas ? "ver sólo las vigentes" : "ver el histórico"}
+            </Link>
           </CardTitle>
           <p className="text-[11px] leading-relaxed text-neutral-600">
             Una alerta es un <strong>cambio de estado</strong>, no un estado: se
             emite cuando un tramo <em>cruza</em> hacia arriba, y un tramo que se
             queda quieto no vuelve a avisar. Responderla acá mismo escribe la
             fila de verdad de campo en el catálogo de impactos —el número que
-            hasta ahora estaba en cero y que bloquea toda la calibración—.
+            hasta ahora estaba en cero y que bloquea toda la calibración—.{" "}
+            {historicoAlertas ? (
+              <>
+                Estás viendo <strong>todas</strong>, incluidas las vencidas: una
+                alerta vence cuando termina la ventana de la amenaza más el
+                margen de gracia, y vencida <em>no</em> es cerrada —se puede
+                responder igual—.
+              </>
+            ) : (
+              <>
+                Se listan las <strong>vigentes</strong>: las que ya vencieron
+                salen de acá para que la cola no crezca sola, pero no se borran
+                ni dejan de poder responderse.
+              </>
+            )}
           </p>
         </CardHeader>
         <CardContent className="space-y-3 px-4">
           <MarcadorAlertas r={marcador} />
           {alertas.length === 0 ? (
             <p className="text-xs text-neutral-500">
-              No hay alertas emitidas. Con el umbral de hoy sólo se avisa cuando
-              un tramo cruza a Atención con el fenómeno corroborado por más de un
-              rol, o cuando una autoridad confirma un cierre. Que no haya avisos
-              no significa que las rutas estén bien.
+              {historicoAlertas
+                ? "No hay alertas emitidas, ni vigentes ni vencidas."
+                : "No hay alertas vigentes. Con el umbral de hoy sólo se avisa cuando un tramo cruza a Atención con el fenómeno corroborado por más de un rol, o cuando una autoridad confirma un cierre."}{" "}
+              Que no haya avisos no significa que las rutas estén bien.
             </p>
           ) : (
             alertas.map((a) => <TarjetaAlerta key={a.id} a={a} />)
           )}
+          {/* El costo de filtrar por vigencia, dicho y no escondido: cada una
+              de éstas es verdad de campo que se perdió. Si el número crece, el
+              problema no es el vencimiento, es que la cola no se contesta. */}
+          {vencidasSinResponder > 0 ? (
+            <p className="text-[11px] text-amber-800">
+              {vencidasSinResponder}{" "}
+              {vencidasSinResponder === 1
+                ? "alerta venció sin que nadie la respondiera"
+                : "alertas vencieron sin que nadie las respondiera"}{" "}
+              — verdad de campo que se perdió.{" "}
+              {historicoAlertas ? (
+                "Están en esta lista y todavía se pueden responder."
+              ) : (
+                <Link
+                  href={`/amenazas?ventana=${ventana}&alertas=historico`}
+                  className="underline decoration-amber-400 underline-offset-2"
+                >
+                  Verlas en el histórico
+                </Link>
+              )}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 

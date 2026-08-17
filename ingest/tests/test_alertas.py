@@ -23,11 +23,13 @@ from core.alertas import (
     _fenomeno_para_impacto,
     agrupar,
     antiguedad_de_evidencia,
+    calcular_expiracion,
     clave_episodio,
     config_por_defecto,
     cuerpo_de_alerta,
     enviar_webhook,
     es_ascenso,
+    listar,
     orden_estado,
     pasa_exigencias,
     redactar,
@@ -444,18 +446,30 @@ def test_cuerpo_demasiado_grande_no_se_envia(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _alerta_de_prueba(cur) -> int:
-    """Inserta una amenaza y una alerta minimas sobre un tramo real."""
+def _alerta_de_prueba(cur, vencida: bool = False) -> int:
+    """Inserta una amenaza y una alerta minimas sobre un tramo real.
+
+    Con `vencida=True` la ventana de la amenaza ya termino hace dos dias y la
+    alerta se emitio en ese momento, con su `expira_en` calculado con el mismo
+    criterio que `calcular_expiracion` (fin de ventana + 12 h de gracia): o sea
+    una alerta que hoy esta VENCIDA, no una construida a mano para que el filtro
+    diga que si.
+    """
     cur.execute("SELECT id FROM red_vial ORDER BY id LIMIT 1")
     fila = cur.fetchone()
     if fila is None:
         pytest.skip("no hay red_vial cargada")
     tramo = fila["id"]
+    # Un solo desplazamiento para la amenaza, la alerta y su vencimiento: asi la
+    # fila vencida es coherente en sus tres ejes y no un Frankenstein.
+    corrimiento = "interval '3 days'" if vencida else "interval '0'"
     cur.execute(
-        """
+        f"""
         INSERT INTO amenazas (tramo_id, ventana_horas, calculado_en, desde, hasta,
                               probabilidad, estado, version_reglas)
-        VALUES (%s, 24, now(), now() - interval '2 hours', now() + interval '2 hours',
+        VALUES (%s, 24, now() - {corrimiento},
+                now() - interval '2 hours' - {corrimiento},
+                now() + interval '2 hours' - {corrimiento},
                 0.6, 'WATCH', 'test')
         RETURNING id
         """,
@@ -463,15 +477,19 @@ def _alerta_de_prueba(cur) -> int:
     )
     amenaza = cur.fetchone()["id"]
     cur.execute(
-        """
-        INSERT INTO alertas (clave, calculado_en, ventana_horas, estado, estado_previo,
-                             motivo, ruta, km_desde, km_hasta, fenomenos, roles,
-                             tramos, tramo_id, amenaza_id, probabilidad_max,
-                             desde, hasta, version_reglas, cuerpo)
-        VALUES ('test|RN9|lluvia', now(), 24, 'WATCH', 'INFO', 'ascenso', 'RN9',
+        f"""
+        INSERT INTO alertas (clave, emitida_en, calculado_en, ventana_horas, estado,
+                             estado_previo, motivo, ruta, km_desde, km_hasta,
+                             fenomenos, roles, tramos, tramo_id, amenaza_id,
+                             probabilidad_max, desde, hasta, expira_en,
+                             version_reglas, cuerpo)
+        VALUES ('test|RN9|lluvia', now() - {corrimiento}, now() - {corrimiento},
+                24, 'WATCH', 'INFO', 'ascenso', 'RN9',
                 0, 10, ARRAY['lluvia'], ARRAY['pronostico','observacion'], 1, %s, %s,
-                0.6, now() - interval '2 hours', now() + interval '2 hours', 'test',
-                '{}'::jsonb)
+                0.6, now() - interval '2 hours' - {corrimiento},
+                now() + interval '2 hours' - {corrimiento},
+                now() + interval '14 hours' - {corrimiento},
+                'test', '{{}}'::jsonb)
         RETURNING id
         """,
         (tramo, amenaza),
@@ -559,6 +577,101 @@ def test_enums_del_codigo_coinciden_con_los_de_postgres(cursor):
         "WHERE t.typname = 'consecuencia_impacto' ORDER BY e.enumsortorder"
     )
     assert tuple(f["enumlabel"] for f in cursor.fetchall()) == CONSECUENCIAS
+
+
+# ---------------------------------------------------------------------------
+# El vencimiento: cuando la alerta deja de pedir algo
+# ---------------------------------------------------------------------------
+
+
+def test_expira_al_terminar_la_ventana_mas_la_gracia():
+    """La alerta afirma algo sobre [desde, hasta]. Despues ya no pide nada."""
+    hasta = AHORA + timedelta(hours=24)
+    assert calcular_expiracion(hasta, AHORA, 24, CFG) == hasta + timedelta(hours=12)
+
+
+def test_la_gracia_no_es_cero_porque_el_que_paso_se_sabe_despues():
+    """Si venciera junto con la ventana se perderia justo la respuesta que vale:
+    el `que_paso` SOLO se puede contestar una vez terminada la ventana."""
+    assert float(CFG["gracia_expiracion_horas"]) > 0
+
+
+def test_la_gracia_sale_del_yaml():
+    hasta = AHORA + timedelta(hours=6)
+    expira = calcular_expiracion(hasta, AHORA, 6, {"gracia_expiracion_horas": 1})
+    assert expira == hasta + timedelta(hours=1)
+
+
+def test_una_ventana_ya_terminada_al_emitir_no_nace_expirada():
+    """Una corrida se evalua hasta `frescura_maxima_horas` despues de calculada:
+    con una ventana corta el `hasta` ya puede haber pasado. Sin el max(), esa
+    alerta nacia vencida y no la veia NADIE, que es peor que no tener plazo."""
+    hasta = AHORA - timedelta(hours=5)
+    expira = calcular_expiracion(hasta, AHORA, 6, CFG)
+    assert expira > AHORA
+    assert expira == AHORA + timedelta(hours=12)
+
+
+def test_sin_hasta_utilizable_igual_vence():
+    """La decision NO puede ser 'que viva para siempre en silencio'. Sin `hasta`
+    se usa la duracion nominal de la ventana, que es lo que la alerta afirma."""
+    expira = calcular_expiracion(None, AHORA, 24, CFG)
+    assert expira == AHORA + timedelta(hours=24) + timedelta(hours=12)
+
+
+def test_el_cuerpo_congela_el_vencimiento():
+    """Lo que dice el mensaje y lo que dice la columna tienen que ser lo mismo:
+    si el aviso prometio un plazo, el listado no puede opinar otro."""
+    g = agrupar([candidato()], CFG)[0]
+    cuerpo = cuerpo_de_alerta(g, 24, [], AHORA, CFG)
+    assert cuerpo["expira_en"] == calcular_expiracion(cuerpo["hasta"], AHORA, 24, CFG)
+
+
+# Toca Postgres (el fixture hace rollback). Es el test que define el punto: una
+# alerta vencida NO esta en el listado por defecto y SI en el historico.
+# `limite` alto a proposito: la tabla real tiene decenas de filas y lo que se
+# verifica es la PERTENENCIA de un id, no la posicion.
+LIMITE_AMPLIO = 1000
+
+
+def test_una_alerta_vencida_sale_del_listado_pero_no_del_historico(cursor):
+    vencida = _alerta_de_prueba(cursor, vencida=True)
+    cursor.execute("SELECT expira_en < now() AS paso FROM alertas WHERE id = %s", (vencida,))
+    assert cursor.fetchone()["paso"] is True
+
+    ids_por_defecto = {f["id"] for f in listar(cursor, limite=LIMITE_AMPLIO)}
+    assert vencida not in ids_por_defecto
+
+    historico = {f["id"]: f for f in listar(cursor, limite=LIMITE_AMPLIO, incluir_expiradas=True)}
+    # Nunca se borra ni se esconde para siempre: el historico la tiene, marcada.
+    assert vencida in historico
+    assert historico[vencida]["vigencia"] == "expirada"
+
+
+def test_una_alerta_vigente_si_esta_en_el_listado_por_defecto(cursor):
+    """La contracara: el filtro no puede vaciar la cola de lo que si pide algo."""
+    viva = _alerta_de_prueba(cursor)
+    filas = {f["id"]: f for f in listar(cursor, limite=LIMITE_AMPLIO)}
+    assert viva in filas
+    assert filas[viva]["vigencia"] == "vigente"
+
+
+def test_sin_vencimiento_no_es_ni_vigente_ni_expirada(cursor):
+    """`expira_en` NULL significa 'no se pudo calcular'. Esconderla seria
+    tratarla como expirada; contarla como vigente seria dejarla viva para
+    siempre. Se lista, marcada, y el llamador decide como mostrarla."""
+    alerta = _alerta_de_prueba(cursor)
+    cursor.execute("UPDATE alertas SET expira_en = NULL WHERE id = %s", (alerta,))
+    filas = {f["id"]: f for f in listar(cursor, limite=LIMITE_AMPLIO)}
+    assert filas[alerta]["vigencia"] == "sin_vencimiento"
+
+
+def test_una_alerta_vencida_se_puede_seguir_respondiendo(cursor):
+    """Expirar no es cerrar. La verdad de campo llega tarde muchas veces y
+    rechazarla seria tirar justo el dato que falta."""
+    vencida = _alerta_de_prueba(cursor, vencida=True)
+    salida = responder(cursor, vencida, "demora", "test", que_paso="corte_parcial")
+    assert salida["impacto_id"] is not None
 
 
 def test_el_viento_entra_al_catalogo_como_rafaga():

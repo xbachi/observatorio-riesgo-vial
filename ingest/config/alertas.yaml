@@ -118,6 +118,42 @@ silencio_horas: 6
 clave_incluye_km: false
 
 # ---------------------------------------------------------------------------
+# CUÁNDO LA ALERTA DEJA DE PEDIR ALGO (`alertas.expira_en`)
+# ---------------------------------------------------------------------------
+# La alerta afirma algo sobre la ventana [desde, hasta] de la amenaza que la
+# originó. Pasada esa ventana ya no le pide nada a nadie: nadie va a demorar un
+# despacho por una nevada que terminó ayer. Sin vencimiento, la lista sólo
+# crece; una lista que sólo crece se deja de mirar, y una lista que nadie mira
+# no produce respuestas, o sea ninguna verdad de campo — que es todo el punto.
+#
+#     expira_en = max(hasta, emitida_en) + gracia_expiracion_horas
+#
+# Y `max(hasta, emitida_en)` porque una corrida de `amenazas` se evalúa hasta
+# `frescura_maxima_horas` después: con una ventana corta el `hasta` ya podría
+# haber pasado en el momento de emitir, y la alerta nacería expirada sin que la
+# viera nadie. Con el máximo, toda alerta es visible al menos la gracia entera.
+#
+# 12 h, y no 0 ni 24:
+#   * 0 sería decir que la alerta muere junto con la ventana, y ahí se pierde
+#     justamente la respuesta que más vale: el "qué pasó" SÓLO se puede
+#     contestar DESPUÉS de que la ventana termine. Cerrarla en el instante en
+#     que el dato se vuelve contestable es tirar la única verdad de campo;
+#   * 12 h cubre un turno completo más el relevo: una alerta cuya ventana cierra
+#     a las 03:00 sigue en la lista por defecto cuando llega el turno mañana;
+#   * 24 h ya acumula dos días de avisos vencidos en la vista por defecto, que
+#     es el problema que esto viene a resolver.
+#
+# Se calcula EN LA EMISIÓN y se congela, igual que `cuerpo`. Cambiar este número
+# no reescribe las alertas ya emitidas: `expira_en` es una decisión tomada con
+# la información de ese momento, no una fórmula que se reevalúa.
+#
+# Expirar NO es borrar ni ocultar: la fila queda, el histórico se ve con
+# `cli.py alertas listar --incluir-expiradas` (y desde el tablero), y una alerta
+# expirada SE PUEDE SEGUIR RESPONDIENDO. La verdad de campo llega tarde muchas
+# veces y rechazarla sería tirar el dato que falta.
+gracia_expiracion_horas: 12
+
+# ---------------------------------------------------------------------------
 # AGRUPAMIENTO — veinte tramos contiguos son UN problema
 # ---------------------------------------------------------------------------
 # Los tramos de `red_vial` son de 10 km. Una nevada sobre 200 km de la RN40 son

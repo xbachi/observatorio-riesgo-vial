@@ -865,27 +865,49 @@ def cmd_alertas_evaluar(args) -> int:
 
 
 def cmd_alertas_listar(args) -> int:
-    from core.alertas import listar, rendimiento
+    """Por defecto, sólo las VIGENTES. El histórico sigue estando, con el flag.
+
+    Una alerta expirada no se borra ni se esconde para siempre: se saca del
+    listado por defecto porque una cola que sólo crece se deja de mirar, y una
+    cola que nadie mira no produce respuestas —o sea ninguna verdad de campo—.
+    """
+    from core.alertas import expiradas_sin_responder, listar, rendimiento
 
     con = obtener_conexion()
     try:
         with con.cursor() as cur:
-            filas = listar(cur, limite=args.limite, solo_sin_responder=args.pendientes)
+            filas = listar(
+                cur,
+                limite=args.limite,
+                solo_sin_responder=args.pendientes,
+                incluir_expiradas=args.incluir_expiradas,
+            )
             r = rendimiento(cur)
+            vencidas = expiradas_sin_responder(cur)
     finally:
         con.close()
 
     for f in filas:
         marca = "·" if not f["respondida"] else ("✓" if f["con_verdad_de_campo"] else "~")
+        # `sin_vencimiento` NO es "vigente para siempre" ni "expirada": es una
+        # fila cuyo vencimiento no se pudo calcular, y se dice con su propia
+        # marca en vez de fundirla con ninguno de los dos estados.
+        vigencia = {"expirada": " VENCIDA", "sin_vencimiento": " sin vencimiento"}.get(
+            f["vigencia"], ""
+        )
         print(
             f"{marca} #{f['id']:<5} {f['emitida_en']:%d/%m %H:%M} {f['ruta']:<8} "
             f"km {float(f['km_desde']):.0f}–{float(f['km_hasta']):.0f} "
             f"{f['estado']:<8} ({f['estado_previo'] or 'nuevo'}→{f['estado']}) "
             f"{f['tramos']}t p={float(f['probabilidad_max']):.2f} "
             f"[{','.join(f['fenomenos'] or []) or '-'}] entrega={f['entrega']}"
+            + (f" vence {f['expira_en']:%d/%m %H:%M}" if f["expira_en"] else "")
+            + vigencia
             + (f" decisión={f['decision']}" if f["decision"] else "")
             + (f" qué pasó={f['que_paso']}" if f["que_paso"] else "")
         )
+    if not args.incluir_expiradas:
+        print("(sólo alertas vigentes; el histórico completo con --incluir-expiradas)")
     # El número que mide si esta pieza sirve. No es cuántas alertas mandamos.
     print(
         f"emitidas={r.get('emitidas', 0)} respondidas={r.get('respondidas', 0)} "
@@ -894,6 +916,14 @@ def cmd_alertas_listar(args) -> int:
         f"entrega: entregadas={r.get('entregadas', 0)} fallidas={r.get('fallidas', 0)} "
         f"sin canal={r.get('sin_canal', 0)}"
     )
+    # El costo de filtrar por vigencia, dicho y no escondido: cada una de éstas
+    # es verdad de campo que se perdió. Se pueden seguir respondiendo.
+    if vencidas.get("alertas"):
+        print(
+            f"expiradas sin responder: {vencidas['alertas']} "
+            "(verdad de campo perdida; se ven con --incluir-expiradas y "
+            "todavía se pueden responder)"
+        )
     return 0
 
 
@@ -1412,10 +1442,16 @@ def construir_parser() -> argparse.ArgumentParser:
         help="registra las alertas pero no intenta entregarlas (el registro no depende del canal)",
     )
     p_ale_ev.set_defaults(func=cmd_alertas_evaluar)
-    p_ale_ls = sub_ale.add_parser("listar", help="últimas alertas y su respuesta")
+    p_ale_ls = sub_ale.add_parser(
+        "listar", help="alertas vigentes y su respuesta (histórico con --incluir-expiradas)"
+    )
     p_ale_ls.add_argument("--limite", type=int, default=20)
     p_ale_ls.add_argument(
         "--pendientes", action="store_true", help="solo las que nadie respondió"
+    )
+    p_ale_ls.add_argument(
+        "--incluir-expiradas", dest="incluir_expiradas", action="store_true",
+        help="también las vencidas (por defecto solo vigentes; nunca se borran)",
     )
     p_ale_ls.set_defaults(func=cmd_alertas_listar)
     p_ale_rs = sub_ale.add_parser(

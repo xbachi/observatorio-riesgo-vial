@@ -1815,6 +1815,82 @@ export async function coberturaFuentes(): Promise<CoberturaFuente[]> {
   `;
 }
 
+// ------------------------- Eventos que no caen en ningún tramo (abstención)
+
+export type EventoSinUbicacion = {
+  id: number;
+  tipo: string;
+  ruta: string | null;
+  resumen: string | null;
+  fuentes: string[];
+  ultima_actualizacion: Date;
+};
+
+export type CoberturaEventosSinUbicacion = {
+  /** Denominador: todos los eventos activos. */
+  activos: number;
+  /** Conteo exacto, sin el `LIMIT` del detalle. */
+  total: number;
+  /** El detalle, recortado a `limite`: sirve para ir a mirarlos, no para contar. */
+  eventos: EventoSinUbicacion[];
+};
+
+/**
+ * El hueco simétrico al de la red: eventos que **sí tenemos** y que no llegan
+ * a ningún tramo.
+ *
+ * `matchear_eventos_tramos` ubica un evento por geometría (camino principal) o
+ * por progresiva (refuerzo). Sin `geom` y sin `km_desde` no entra a ninguno de
+ * los dos índices: el evento existe, está sostenido por una fuente real y no
+ * aporta a ninguna amenaza. Hasta que existió este contador se caía en
+ * silencio — la única forma de verlo era restar a mano los eventos matcheados
+ * de los activos.
+ *
+ * Falta UNA sola de las dos cosas y el evento sigue matcheando: la condición
+ * es que falten **las dos**.
+ *
+ * No se le imputa ubicación (ni la ruta entera, ni el centroide de la
+ * provincia): se lo nombra y se lo cuenta, igual que la pantalla hace con las
+ * capas vacías. Es el mismo SQL que `cli.py cobertura`
+ * (`probabilidad.SQL_EVENTOS_SIN_UBICACION`) — no tocar uno sin el otro,
+ * porque los números tienen que coincidir.
+ */
+export async function coberturaEventosSinUbicacion(
+  limite = 40,
+): Promise<CoberturaEventosSinUbicacion> {
+  const [totales, eventos] = await Promise.all([
+    sql<{ activos: number; total: number }[]>`
+      SELECT COUNT(*)::int AS activos,
+             COUNT(*) FILTER (WHERE geom IS NULL AND km_desde IS NULL)::int AS total
+        FROM events
+       WHERE estado = 'activo'
+    `,
+    sql<EventoSinUbicacion[]>`
+      SELECT e.id::int          AS id,
+             e.tipo::text       AS tipo,
+             e.ruta,
+             e.resumen,
+             e.ultima_actualizacion,
+             COALESCE(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
+                      '{}') AS fuentes
+        FROM events e
+        LEFT JOIN observations o ON o.event_id = e.id
+        LEFT JOIN sources s      ON s.id = o.source_id
+       WHERE e.estado = 'activo'
+         AND e.geom IS NULL
+         AND e.km_desde IS NULL
+       GROUP BY e.id
+       ORDER BY e.ultima_actualizacion DESC, e.id
+       LIMIT ${limite}
+    `,
+  ]);
+  return {
+    activos: totales[0]?.activos ?? 0,
+    total: totales[0]?.total ?? 0,
+    eventos,
+  };
+}
+
 // ---------------------------------------- Cobertura fenómeno × rol (motor v4)
 
 /**
@@ -2099,6 +2175,14 @@ export type FilaAlerta = {
   riesgo_max: number | null;
   desde: Date;
   hasta: Date;
+  /**
+   * Cuándo la alerta deja de pedir algo: fin de la ventana de la amenaza más el
+   * margen de gracia, calculado en la emisión y congelado (migración 070).
+   * `null` = no se pudo calcular, y eso NO es "vigente para siempre".
+   */
+  expira_en: Date | null;
+  /** `vigente` | `expirada` | `sin_vencimiento`. Tres estados, no un booleano. */
+  vigencia: string;
   entrega: string;
   /** Lo que se le MOSTRÓ al operador, congelado en el momento de emitir. */
   senales: SenalDeAlerta[];
@@ -2113,15 +2197,24 @@ export type FilaAlerta = {
 };
 
 /**
- * Últimas alertas con su respuesta.
+ * Últimas alertas con su respuesta. Por defecto, sólo las VIGENTES.
  *
  * `senales` sale del jsonb CONGELADO (`alertas.cuerpo`) y no de recalcular la
  * evidencia viva: la pantalla tiene que mostrar lo mismo que se mostró cuando
  * se emitió, o la respuesta del operador deja de ser interpretable.
+ *
+ * El filtro por vigencia usa el MISMO criterio que `cli.py alertas listar`
+ * (ambos leen `alertas_con_respuesta.vigencia`, migración 070): una alerta
+ * cuya ventana terminó hace dos días ya no le pide nada a nadie, y una cola que
+ * sólo crece se deja de mirar. `incluirExpiradas` devuelve el histórico entero
+ * —nunca se borra ni se esconde para siempre— y las `sin_vencimiento` (el
+ * vencimiento no se pudo calcular) no se filtran nunca: no son ni vigentes ni
+ * expiradas y se muestran marcadas.
  */
 export async function listarAlertas(
   limite = 25,
   soloPendientes = false,
+  incluirExpiradas = false,
 ): Promise<FilaAlerta[]> {
   return sql<FilaAlerta[]>`
     SELECT
@@ -2146,6 +2239,8 @@ export async function listarAlertas(
       a.riesgo_max::float8        AS riesgo_max,
       a.desde,
       a.hasta,
+      a.expira_en,
+      a.vigencia,
       a.entrega::text             AS entrega,
       COALESCE(a.cuerpo -> 'senales', '[]'::jsonb) AS senales,
       a.respondida,
@@ -2158,9 +2253,26 @@ export async function listarAlertas(
       a.respuesta_nota
     FROM alertas_con_respuesta a
     WHERE ${soloPendientes ? sql`NOT a.respondida` : sql`true`}
+      AND ${incluirExpiradas ? sql`true` : sql`a.vigencia <> 'expirada'`}
     ORDER BY a.emitida_en DESC, a.id DESC
     LIMIT ${limite}
   `;
+}
+
+/**
+ * El costo de filtrar por vigencia, contado y no escondido.
+ *
+ * Una alerta que venció sin que nadie la contestara es verdad de campo que se
+ * perdió: exactamente lo que la migración 060 existe para capturar. Si este
+ * número crece, el problema no es el vencimiento —es que la cola no se
+ * contesta— y el tablero tiene que decirlo en vez de que se descubra dentro de
+ * seis meses. Siguen siendo respondibles desde el histórico.
+ */
+export async function alertasExpiradasSinResponder(): Promise<number> {
+  const [fila] = await sql<{ alertas: number }[]>`
+    SELECT alertas::int FROM alertas_expiradas_sin_responder
+  `;
+  return fila?.alertas ?? 0;
 }
 
 export type RendimientoAlertas = {
