@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 
 from .umbrales import cargar_zonas
 
@@ -200,11 +201,46 @@ def persistir_zonas(cur, coleccion: dict, forzar_cruce: bool = False) -> dict:
     return resumen
 
 
+# ------------------------------------------------- la copia congelada del repo
+
+#: Los 168 poligonos, congelados en el repo.
+#:
+#: **Por que estan acá y no sólo en la base.** Son la unica pieza que hacia
+#: `umbrales_smn.yaml` aplicable —sin ellos 20.282 tramos se quedan sin region y
+#: el motor levanta `SinUmbral`, que no es "verde" sino "no puedo afirmar"— y
+#: hasta hoy vivian en un solo lugar: la capa `Alertas_SMN` del portal del
+#: MinSeg, detras de la credencial. Un corte de esa credencial no borraba la
+#: tabla, pero la volvia **irreconstruible**, que es peor: no se nota hasta que
+#: alguien necesita rehacer la base.
+#:
+#: Medido el 2026-08-17 al congelarlos: el `areas.js` publico del SMN
+#: (`www.smn.gob.ar/sites/all/modules/custom/smn_alertas/js/areas.js`), que a la
+#: mañana devolvia los 168 poligonos, a la tarde ya respondia 403 con desafio de
+#: Cloudflare. Esa es exactamente la razon de tener la copia: la disponibilidad
+#: de un endpoint publico no es una propiedad de la que uno pueda depender.
+#:
+#: **No simplificar la geometria.** Mover un borde mueve que tramo cae en que
+#: zona, y con eso el umbral que se le aplica. Simplificar a 0,001 grados
+#: ahorraba 19 kB de 228: no vale ni de lejos.
+ARCHIVO_GEOMETRIA = Path(__file__).resolve().parents[2] / "config" / "zonas_smn_geom.geojson"
+
+
+def coleccion_congelada() -> dict:
+    """Los 168 poligonos del repo, en el mismo formato que devuelve la capa."""
+    with ARCHIVO_GEOMETRIA.open(encoding="utf-8") as fh:
+        return json.load(fh)
+
+
 # --------------------------------------------------------------- bootstrap CLI
 
 
 def descargar_coleccion() -> dict:
-    """Baja la capa por su cuenta (para cargar las zonas sin correr la fuente)."""
+    """Baja la capa del portal (requiere credencial SINAME).
+
+    Sirve para CONTRASTAR contra la copia congelada cuando se sospecha que el
+    SMN rezonifico, no para el arranque normal: `main()` carga del repo salvo
+    que se pida `--del-portal` explicito.
+    """
     from ..siname.cliente import ClienteSiname, consultar_geojson
     from .fuente import URL_CAPA
 
@@ -215,12 +251,34 @@ def descargar_coleccion() -> dict:
         cliente.cerrar()
 
 
-def main(argv: list[str] | None = None) -> int:
-    """`uv run python -m sources.smn.zonas [--forzar] [--desde-crudo <id>]`.
+def comparar_con_congelada(coleccion: dict) -> dict:
+    """Diferencias entre una coleccion recien bajada y la copia del repo.
 
-    Existe para poder cargar la geografia y recalcular el cruce sin esperar la
-    corrida de la fuente (que es lo que lo hace en produccion). `--desde-crudo`
-    reusa un `raw_documents` ya guardado en vez de volver a pegarle a la capa.
+    Devuelve `{altas, bajas, redibujadas, iguales}` por `id_smn`. `redibujadas`
+    compara el WKT, que es exacto: si el SMN mueve un borde un metro, aparece.
+    """
+    viva = {int(f["properties"]["id"]): f for f in (coleccion.get("features") or [])
+            if (f.get("properties") or {}).get("id") is not None}
+    congelada = {int(f["properties"]["id"]): f for f in coleccion_congelada()["features"]}
+    comunes = viva.keys() & congelada.keys()
+    redibujadas = sorted(
+        i for i in comunes if _wkt(viva[i].get("geometry")) != _wkt(congelada[i].get("geometry"))
+    )
+    return {
+        "altas": sorted(viva.keys() - congelada.keys()),
+        "bajas": sorted(congelada.keys() - viva.keys()),
+        "redibujadas": redibujadas,
+        "iguales": len(comunes) - len(redibujadas),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`uv run python -m sources.smn.zonas [--forzar] [--del-portal|--desde-crudo <id>]`.
+
+    Por defecto carga desde la **copia congelada del repo**, no desde el portal:
+    una base nueva tiene que poder levantarse sin credencial SINAME. El portal
+    queda para contrastar (`--del-portal`, que ademas imprime el diff contra la
+    copia antes de escribir) y `--desde-crudo` para releer un crudo guardado.
     """
     import argparse
 
@@ -229,6 +287,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Carga las zonas del SMN")
     parser.add_argument("--forzar", action="store_true",
                         help="recalcula tramo_zona_smn aunque la geografia no haya cambiado")
+    parser.add_argument("--del-portal", action="store_true",
+                        help="baja la capa del portal (necesita credencial) y muestra el "
+                             "diff contra la copia congelada antes de escribir")
     parser.add_argument("--desde-crudo", type=int, default=None,
                         help="id de raw_documents del que leer el GeoJSON")
     args = parser.parse_args(argv)
@@ -245,8 +306,21 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"raw_document {args.desde_crudo} no existe o esta vacio")
                     return 1
                 coleccion = json.loads(fila["contenido_texto"])
-            else:
+            elif args.del_portal:
                 coleccion = descargar_coleccion()
+                diff = comparar_con_congelada(coleccion)
+                print("diff contra la copia congelada del repo:")
+                for clave in ("altas", "bajas", "redibujadas"):
+                    print(f"  {clave}: {len(diff[clave])}"
+                          + (f" -> {diff[clave]}" if diff[clave] else ""))
+                print(f"  iguales: {diff['iguales']}")
+                if diff["altas"] or diff["bajas"] or diff["redibujadas"]:
+                    print("\n⚠️  El portal ya no coincide con el repo. Si el cambio es real "
+                          "(rezonificacion del SMN), regenerar zonas_smn_geom.geojson.")
+            else:
+                coleccion = coleccion_congelada()
+                print(f"cargando desde {ARCHIVO_GEOMETRIA.name} "
+                      f"({len(coleccion.get('features') or [])} zonas, sin credencial)")
             resumen = persistir_zonas(cur, coleccion, forzar_cruce=args.forzar)
             for clave, valor in resumen.items():
                 print(f"{clave}: {valor}")
