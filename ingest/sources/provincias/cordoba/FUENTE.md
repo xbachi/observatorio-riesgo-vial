@@ -79,7 +79,7 @@ Nota: el primer `<tr>` de ESTADO **no cierra el `<td>`** (HTML mal formado). Usa
 
 | Campo del modelo | Confiabilidad | Origen |
 |---|---|---|
-| `ruta` | **Alta** | `h3.panel-title`. Formato `NACIONAL - 36`, `PROVINCIAL - E-34`, `AUTOPISTA CORDOBA- ROSARIO - RUTA NACIONAL 9`. A veces trae `<FONT>/<U>/<I>` embebidos que hay que limpiar. Normalizar a RN/RP + número. |
+| `ruta` | **Alta** | `h3.panel-title`. Formato `NACIONAL - 36`, `PROVINCIAL - E-34`, `AUTOPISTA CORDOBA- ROSARIO - RUTA NACIONAL 9`. A veces trae `<FONT>/<U>/<I>` embebidos que hay que limpiar. Normalizar a RN/RP + número — ojo con la red letrada, ver "Nomenclatura letrada" abajo. |
 | `estado` | **Alta** | Fila `ESTADO`. Vocabulario cerrado observado: `CIRCULAR CON PRECAUCION`, `CORTE TOTAL`. Mapea limpio a `severidad`. |
 | `motivo`/`tipo_evento` | **Alta** | Fila `MOTIVO`. Ej. `NIEBLA`. |
 | `fecha` | **Media-alta** | Fila `FECHA`, `DD/MM/AAAA`. **Sólo fecha, sin hora**, aunque el texto diga "minuto a minuto". Sirve para `vigencia_desde` a nivel día, no para timestamp. |
@@ -88,6 +88,70 @@ Nota: el primer `<tr>` de ESTADO **no cierra el `<td>`** (HTML mal formado). Usa
 | `tramo` | **Baja** | No hay campo. Casi siempre dice "en varios tramos". Sólo a veces aparece en observaciones. |
 | `km` | **Nula** | No se publica. **No inferir.** |
 | `sentido` | Nula | No se publica. |
+
+## Nomenclatura letrada (E-nn, S-nn, C-nn, A-nn)
+
+Córdoba nombra su **red secundaria con letra + número** — `E-34`, `E-55`, `S-271`, `C-45` — y es una
+nomenclatura real de la provincia, no una errata de la Caminera. El problema es que cada capa la
+escribe distinto, y el nombre es el **único** puente entre esta fuente y `red_vial`: el parte no
+publica coordenadas ni progresivas, así que si el nombre no coincide **exacto** el evento no tiene
+por dónde llegar a un tramo.
+
+| Quién | Cómo escribe la E-55 | Sirve para el join |
+|---|---|---|
+| `h3.panel-title` de la Caminera | `PROVINCIAL - E-55` | crudo |
+| **`red_vial`** (canónico; lo arma `sources/red_vial/carga.ruta_provincial` = `RP` + código sin puntuación) | **`RPE55`** | ✅ es el objetivo |
+| este scraper, antes del arreglo | `RP E-55` → `core.geo.normalizar_ruta` → `RPE-55` | ❌ ese guion no existe en ningún nombre de `red_vial` |
+| `ruta0` (otra fuente, misma ruta) | `RP-E55` | ❌ tercer formato, tampoco cruza |
+
+El guion se colaba en dos pasos: el scraper devolvía `RP E-55`, y `normalizar_ruta` —cuyo regex exige
+dígitos pegados al prefijo— no lo reconocía y caía a su fallback "sacar espacios y pasar a
+mayúsculas". Resultado en `events.ruta`: `RPE-55`. Se normaliza **en esta fuente** (`normalizar_ruta_letrada`),
+no en `core.geo`: el guion es un formato de la Caminera, no del proyecto.
+
+Alcance de lo que estaba inalcanzable: `red_vial` tiene cargadas, en la provincia de Córdoba,
+**29 rutas `RPE*`, 216 `RPS*` y `RPC45`** (310 nombres de ruta en total) y ninguna era alcanzable
+desde esta fuente.
+
+### Tabla de mapeo
+
+| Título de la Caminera | Ruta que emite la fuente | En `red_vial` |
+|---|---|---|
+| `PROVINCIAL - E-55`, `... RUTA PCIAL. E-55` | `RPE55` | 7 tramos, Córdoba |
+| `PROVINCIAL - S-271` | `RPS271` | 9 tramos, Córdoba |
+| `PROVINCIAL - C-45` | `RPC45` | 12 tramos, Córdoba |
+| `PROVINCIAL . ALTAS CUMBRES - E-34`, `ALTAS CUMBRES - OBRAS E-34` | **`RP34`** (alias, ver abajo) | 12 tramos, Córdoba, 114,5 km |
+| `PROVINCIAL. CAMINO DEL CUADRADO - E-98` | `RPE98` | **no existe** (ver abajo) |
+
+### El caso `E-34`: el Camino de las Altas Cumbres está, pero se llama `RP34`
+
+`RPE34` **no existe en `red_vial`** (la familia E cargada va de E-50 a E-96). El camino sí está, con
+otro nombre: **`RP34`**, provincia Córdoba, 12 tramos, km 0–114,5, `origen = rutas_ra:IDECOR` — o sea
+que la propia IDE de Córdoba lo numera `34` pelado, sin la letra.
+
+Verificado **contra la geometría, no contra el nombre**: la traza de ese `RP34` pasa a 129 m de
+El Cóndor/Pampa de Achala, a 186 m del extremo de Cuesta Blanca y a 677 m de Mina Clavero, y es la
+**única** ruta de `red_vial` a menos de 800 m en cinco puntos repartidos por todo el corredor
+Mina Clavero – Cuesta Blanca. Los 114,5 km coinciden con el largo real del camino. Dentro de Córdoba
+no hay otra ruta numerada 34, así que el alias no colapsa dos caminos distintos.
+
+**Lo que el alias no consigue, y conviene no confundir:** el evento sigue **sin caer en ningún tramo**.
+`RP34` es un nombre que comparten Chaco, La Rioja, Neuquén y Salta, y —lo decisivo— **cero de los
+1.988 tramos de Córdoba tienen `km_oficial`** (cero de los 1.483 tramos letrados del país). El
+refuerzo por progresiva sólo corre sobre tramos con `km_oficial` (contención deliberada, ver
+`probabilidad.matchear_eventos_tramos`) y la vía geométrica no aplica porque el parte no publica
+coordenadas. Lo que cambia es la **causa**: deja de ser `ruta_desconocida` —una afirmación falsa,
+porque el camino sí está cargado— y pasa a `ruta_sin_km_oficial`, el mismo grupo que las otras 9
+provinciales ya documentadas.
+
+### Pendiente: `E-98` (Camino del Cuadrado)
+
+`RPE98` no existe en `red_vial` y **no se le puso alias a propósito**. Geométricamente el Camino del
+Cuadrado cae sobre `RPE57` (104 m en Río Ceballos; los km 0–30 de `RPE57` son el cruce
+Valle Hermoso – Río Ceballos), pero `RPE57` es una ruta de 117 km que **contiene** al Cuadrado y
+sigue hacia Villa Allende, y hay fuentes que publican `E-57` por separado (`ruta0` emite `RP-E57`).
+Aliasar `E-98 → RPE57` colapsaría dos rutas que las fuentes nombran distinto, que es exactamente lo
+que se descartó para el E-34. Queda como hueco de nombre de `red_vial`, no del scraper.
 
 El combo mezcla rutas reales con pseudo-rutas informativas (`SERVICIO METEOROLOGICO NACIONAL - ALERTA
 POR VIENTOS`, `INFORME DEL OBSERVATORIO HIDRO-METEOROLOGICO - ...`, `INFORMACION GENERAL - RESTRICCION

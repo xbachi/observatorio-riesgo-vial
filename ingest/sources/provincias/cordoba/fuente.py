@@ -48,6 +48,57 @@ REINTENTOS = 1
 
 PROVINCIA = "Córdoba"
 
+# --------------------------------------------------------------------------
+# Nomenclatura letrada de Cordoba (E-34, E-55, S-271, C-45, A-188...)
+# --------------------------------------------------------------------------
+#
+# Cordoba nombra su red secundaria con letra + numero, y la Caminera lo publica
+# con guion y espacios variables ("PROVINCIAL . ALTAS CUMBRES - E-34",
+# "PROVINCIAL - E-55"). `red_vial` guarda esas mismas rutas SIN puntuacion:
+# `RPE55`, `RPS271`, `RPC45` (las arma `sources/red_vial/carga.ruta_provincial`,
+# que hace `RP` + el codigo sin caracteres no alfanumericos). El scraper venia
+# devolviendo `RP E-34`, y `core.geo.normalizar_ruta` —cuyo regex exige digitos
+# pegados al prefijo— caia a su fallback "sacar espacios y pasar a mayusculas",
+# dejando `RPE-34` en `events.ruta`. Ese guion no aparece en NINGUN nombre de
+# `red_vial`, asi que el join `e.ruta = r.ruta` no podia funcionar nunca: en la
+# provincia hay 29 rutas `RPE*`, 216 `RPS*` y `RPC45` cargadas y ninguna era
+# alcanzable desde esta fuente. Por eso se normaliza acá, con la convencion de
+# `red_vial`, y no en `core.geo`: el guion es un formato de ESTA fuente.
+#
+# `ruta0` publica las mismas rutas con un tercer formato (`RP-E55`, `RP-E57`,
+# `RP-E64`), asi que hoy tampoco cruza con esta fuente. Queda anotado; el
+# arreglo va en ese scraper, no acá.
+RUTAS_LETRADAS_ALIAS = {
+    # El Camino de las Altas Cumbres. La Caminera lo llama E-34 y `red_vial` lo
+    # tiene como `RP34` (12 tramos, 114,5 km, provincia Córdoba, origen
+    # `rutas_ra:IDECOR` — o sea que la propia IDE de Córdoba lo numera 34 pelado).
+    # Verificado contra la geometria, no contra el nombre: la traza de ese `RP34`
+    # pasa a 129 m de El Cóndor/Pampa de Achala, a 186 m del extremo de Cuesta
+    # Blanca y a 677 m de Mina Clavero, y es la UNICA ruta de `red_vial` a menos
+    # de 800 m en cinco puntos repartidos por todo el corredor. Dentro de Córdoba
+    # no hay otra ruta numerada 34, asi que el alias no colapsa dos caminos.
+    #
+    # Ojo con lo que este alias NO consigue: `RP34` es un nombre que comparten
+    # Chaco, La Rioja, Neuquén y Salta, y ningun tramo suyo tiene `km_oficial`
+    # (cero de los 1.988 tramos de Córdoba lo tienen), asi que el refuerzo por
+    # progresiva sigue vedado y el evento sigue sin caer en un tramo. Lo que
+    # cambia es que deja de ser `ruta_desconocida` —una afirmacion falsa, porque
+    # el camino SI esta cargado— y pasa a la causa que le corresponde,
+    # `ruta_sin_km_oficial`.
+    "RPE34": "RP34",
+}
+
+
+def normalizar_ruta_letrada(letra: str, numero: str) -> str:
+    """`('E', '34')` -> `'RP34'`; `('E', '55')` -> `'RPE55'`.
+
+    Devuelve el nombre tal cual lo escribe `red_vial` para la red provincial
+    letrada: `RP` + letra + numero, sin guion ni espacios. Si esa ruta esta
+    cargada bajo otro nombre (ver `RUTAS_LETRADAS_ALIAS`), devuelve ese.
+    """
+    canonica = f"RP{letra.upper()}{int(numero)}"
+    return RUTAS_LETRADAS_ALIAS.get(canonica, canonica)
+
 # Estados sin novedad: el parte los trae igual (13 de 34 paneles el 2026-08-15)
 # y no son eventos. Se descartan antes de crear la observacion.
 ESTADOS_SIN_NOVEDAD = ("CIRCULACION NORMAL", "CIRCULACIÓN NORMAL", "HABILITADA", "TRANSITABLE")
@@ -162,7 +213,7 @@ def _fecha_art(valor: str | None, respaldo: datetime) -> datetime:
 
 
 def ruta_del_titulo(titulo: str) -> tuple[str | None, str | None]:
-    """'NACIONAL - 36' -> ('RN36', 'nacional'); 'PROVINCIAL - E-55' -> ('RP E-55', 'provincial').
+    """'NACIONAL - 36' -> ('RN36', 'nacional'); 'PROVINCIAL - E-55' -> ('RPE55', 'provincial').
 
     Si el titulo no permite decidir la ruta devuelve (None, None): son paneles
     informativos del combo (observatorio hidro-meteorologico, eventos) que no
@@ -175,10 +226,12 @@ def ruta_del_titulo(titulo: str) -> tuple[str | None, str | None]:
         return None, None
     mayus = limpio.upper()
 
-    # E-55, E-34, S-271: nomenclatura provincial de Cordoba.
+    # E-55, E-34, S-271: nomenclatura provincial de Cordoba. Se devuelve con la
+    # convencion de `red_vial` (`RPE55`), no con el guion de la Caminera: ver
+    # `normalizar_ruta_letrada`.
     letra = re.search(r"\b([A-Z])\s*-\s*(\d{1,3})\b", mayus)
     if letra:
-        return f"RP {letra.group(1)}-{letra.group(2)}", "provincial"
+        return normalizar_ruta_letrada(letra.group(1), letra.group(2)), "provincial"
 
     if "NACIONAL" in mayus:
         # A019 / A012: accesos de la red nacional, no llevan numero suelto.
