@@ -2902,6 +2902,45 @@ CAUSA_RUTA_DESCONOCIDA = "ruta_desconocida"
 # `matchear_eventos_tramos`): en la red provincial el km de un tramo es un
 # desplazamiento sobre la traza, no una progresiva oficial, y aceptarlo pondria
 # "RP13 km 4" en la RP13 de las siete provincias que tienen una RP13.
+#
+# MEDIDO, y el resultado cierra la puerta: el arreglo tentador es acotar el match
+# por `provincia` (los eventos la traen). No se puede, y no por falta de ganas.
+#
+#   * No hay con que validarlo: CERO mojones provinciales en `mojones_km`
+#     (27.140 puntos, 107 rutas, todas nacionales) y CERO en `anclas_km` (70.556
+#     de DNV). Tampoco hay un solo par (ruta provincial, km, coordenada) en
+#     `aparcaderos`, `puentes_limitados`, `observations` ni `events`. La capa de
+#     mojones de SINAME es de rutas nacionales por definicion.
+#   * Se midio igual, por el unico camino disponible: correr EL MISMO algoritmo
+#     provincial (`sources.red_vial.carga.tramos_provinciales`) sobre las rutas
+#     NACIONALES, que son las unicas con verdad de referencia, y comparar el km
+#     que ese eje le asigna a cada mojon contra el km oficial del mojon. Sobre
+#     26.316 mojones de 77 rutas: mediana 311 km de error, p90 1.479 km, max
+#     3.280 km. El 95,3 % de los mojones cae en OTRO tramo de 10 km. Aun en las
+#     26 rutas que quedan en una sola cadena continua (sin error de
+#     fragmentacion): mediana 127 km.
+#   * La traza no es el problema; el EJE lo es. Quitando offset y signo por
+#     cadena, el residual es de 0,29 km de mediana: 10 km de traza son 10 km de
+#     progresiva. Lo que esta mal es de donde arranca y para donde crece el eje
+#     — `_orientar` lo fuerza de oeste a este, y el 74 % de las cadenas corre AL
+#     REVES que la progresiva oficial. Corregir origen y sentido pide un ancla
+#     oficial, que es exactamente lo que no existe en provinciales.
+#   * En la red provincial de `red_vial` el eje ademas no es continuo: 10,5 % de
+#     los pares de tramos consecutivos saltan mas de 1 km en el terreno (maximo
+#     1.711 km) y 14.713 km del eje no tienen ningun tramo.
+#
+# Con `tolerancia_km_refuerzo = 0` y tramos de 10 km, la tolerancia del match es
+# de 10 km sin holgura: el error medido es uno o dos ordenes de magnitud mayor.
+# El arreglo no recuperaria los 9 eventos, los ubicaria mal — y ubicar mal es
+# peor que no ubicar (`CLAUDE.md`: **nunca inferir km**). De hecho ni siquiera
+# los recuperaria: el evento 18 pide RP13 km 4-5 y en la RP13 de Cordoba el
+# primer tramo es km 0-3,04 y el segundo km 10-11,7, asi que el km 4 cae en un
+# hueco de la grilla; el 23 pide RP1 km 50 y esa ruta llega al km 42; y el 13938
+# es RP2 de Buenos Aires, donde la traza la publica `DVP Buenos Aires`, que no
+# esta en `PROVINCIA_POR_FDC` y por lo tanto tiene `provincia` en NULL.
+#
+# Que lo desbloquearia: una fuente de progresiva provincial (mojones o anclas de
+# alguna DPV) que permita anclar origen y sentido por ruta y por provincia.
 CAUSA_RUTA_SIN_KM_OFICIAL = "ruta_sin_km_oficial"
 # La ruta tiene tramos con `km_oficial` y el km del evento cae fuera de todos.
 CAUSA_KM_FUERA_DE_RANGO = "km_fuera_de_rango"
