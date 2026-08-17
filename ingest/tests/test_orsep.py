@@ -189,13 +189,27 @@ def test_persistir_extra_es_idempotente(cursor):
     doc = _doc_medicion_sintetica()
 
     primero = fuente.persistir_extra(cursor, doc)
-    assert primero == {"encontrados": 1, "nuevos": 1}
+    assert primero == {"encontrados": 1, "nuevos": 1, "actualizados": 0, "sin_cambios": 0}
+
+    cursor.execute(
+        "SELECT capturado_en FROM niveles_presa WHERE presa_id = %s", (presa_id,)
+    )
+    capturado_primero = cursor.fetchone()["capturado_en"]
 
     segundo = fuente.persistir_extra(cursor, doc)
-    assert segundo == {"encontrados": 1, "nuevos": 0}
+    assert segundo == {"encontrados": 1, "nuevos": 0, "actualizados": 0, "sin_cambios": 1}
 
     cursor.execute("SELECT count(*) AS n FROM niveles_presa WHERE presa_id = %s", (presa_id,))
     assert cursor.fetchone()["n"] == 1
+
+    # Idempotente de verdad: la segunda corrida no toca NADA, ni siquiera
+    # `capturado_en`. El lote del ORSEP está congelado desde 2025-06 y la fuente
+    # pollea cada 24 h, así que sin esto "cuándo lo vimos por primera vez" se
+    # reescribiría todos los días.
+    cursor.execute(
+        "SELECT capturado_en FROM niveles_presa WHERE presa_id = %s", (presa_id,)
+    )
+    assert cursor.fetchone()["capturado_en"] == capturado_primero
 
 
 def test_persistir_extra_no_escribe_una_presa_desconocida(cursor):
@@ -213,7 +227,7 @@ def test_persistir_extra_no_escribe_una_presa_desconocida(cursor):
     doc = DocumentoCrudo(url="x", contenido_texto=json.dumps(crudas))
 
     resultado = fuente.persistir_extra(cursor, doc)
-    assert resultado == {"encontrados": 1, "nuevos": 0}
+    assert resultado == {"encontrados": 1, "nuevos": 0, "actualizados": 0, "sin_cambios": 0}
     assert fuente._sin_presa == 1
 
 

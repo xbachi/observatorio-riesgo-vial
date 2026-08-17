@@ -254,6 +254,14 @@ ON CONFLICT (serie_id, emitido_en, valido_en) DO UPDATE SET
     unidad       = EXCLUDED.unidad,
     cal_id       = EXCLUDED.cal_id,
     capturado_en = EXCLUDED.capturado_en
+    -- Mismo patrón que `sources/inpres/fuente.py`, y acá pesa más que en
+    -- ninguna: la fuente relee las series ENTERAS cada 6 h (ver la nota de la
+    -- migración 088), así que sin este WHERE las 610 filas se reescribirían
+    -- cuatro veces por día y `capturado_en` dejaría de significar "cuándo
+    -- vimos este valor por primera vez".
+    WHERE pronostico_nivel.valor  IS DISTINCT FROM EXCLUDED.valor
+       OR pronostico_nivel.unidad IS DISTINCT FROM EXCLUDED.unidad
+       OR pronostico_nivel.cal_id IS DISTINCT FROM EXCLUDED.cal_id
 RETURNING (xmax = 0) AS insertada
 """
 
@@ -388,16 +396,32 @@ class FuenteInaPronostico(FuenteBase):
             return {"encontrados": len(filas), "nuevos": 0}
 
         insertadas = 0
+        actualizadas = 0
         for fila in filas:
             cur.execute(SQL_UPSERT, fila)
-            if cur.fetchone()["insertada"]:
+            # `None` = el WHERE del DO UPDATE suprimió la escritura porque el
+            # valor no cambió. No es un error ni una fila perdida.
+            resultado = cur.fetchone()
+            if resultado is None:
+                continue
+            if resultado["insertada"]:
                 insertadas += 1
+            else:
+                actualizadas += 1
+        sin_cambios = len(filas) - insertadas - actualizadas
         meta = doc.metadatos or {}
         log.info(
-            "ina_pronostico serie %s (estacion %s) -> %d valores (%d nuevos)",
-            meta.get("serie_id"), meta.get("sitecode"), len(filas), insertadas,
+            "ina_pronostico serie %s (estacion %s) -> %d valores "
+            "(%d nuevos, %d actualizados, %d sin cambios)",
+            meta.get("serie_id"), meta.get("sitecode"),
+            len(filas), insertadas, actualizadas, sin_cambios,
         )
-        return {"encontrados": len(filas), "nuevos": insertadas}
+        return {
+            "encontrados": len(filas),
+            "nuevos": insertadas,
+            "actualizados": actualizadas,
+            "sin_cambios": sin_cambios,
+        }
 
     # ------------------------------------------------------------------ cierre
 

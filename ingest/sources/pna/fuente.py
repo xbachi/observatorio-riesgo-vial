@@ -130,6 +130,19 @@ ON CONFLICT (id_externo, medido_en) DO UPDATE SET
     horas_entre_lecturas  = EXCLUDED.horas_entre_lecturas,
     emitido_en            = EXCLUDED.emitido_en,
     capturado_en          = EXCLUDED.capturado_en
+    -- Mismo motivo que en `sources/orsep/fuente.py` y mismo patrón que
+    -- `sources/inpres/fuente.py`: sin este WHERE, cada corrida que vuelve a ver
+    -- la misma lectura le reescribe `capturado_en` y se pierde "cuándo la vimos
+    -- por primera vez". `emitido_en` entra en la comparación porque también se
+    -- escribe: un mismo `medido_en` re-emitido SÍ es un dato nuevo.
+    WHERE alturas_pna.registro             IS DISTINCT FROM EXCLUDED.registro
+       OR alturas_pna.registro_precedente  IS DISTINCT FROM EXCLUDED.registro_precedente
+       OR alturas_pna.variacion            IS DISTINCT FROM EXCLUDED.variacion
+       OR alturas_pna.alerta               IS DISTINCT FROM EXCLUDED.alerta
+       OR alturas_pna.evacuacion           IS DISTINCT FROM EXCLUDED.evacuacion
+       OR alturas_pna.estado_pna           IS DISTINCT FROM EXCLUDED.estado_pna
+       OR alturas_pna.horas_entre_lecturas IS DISTINCT FROM EXCLUDED.horas_entre_lecturas
+       OR alturas_pna.emitido_en           IS DISTINCT FROM EXCLUDED.emitido_en
 RETURNING (xmax = 0) AS insertada
 """
 
@@ -218,12 +231,29 @@ class FuentePna(FuenteBase):
             return {"encontrados": len(filas), "nuevos": 0}
 
         insertadas = 0
+        actualizadas = 0
         for fila in filas:
             cur.execute(SQL_UPSERT, fila)
-            if cur.fetchone()["insertada"]:
+            # `None` = el WHERE del DO UPDATE suprimió la escritura porque la
+            # lectura no cambió. No es un error ni una fila perdida.
+            resultado = cur.fetchone()
+            if resultado is None:
+                continue
+            if resultado["insertada"]:
                 insertadas += 1
-        log.info("pna: %d filas, %d nuevas", len(filas), insertadas)
-        return {"encontrados": len(filas), "nuevos": insertadas}
+            else:
+                actualizadas += 1
+        sin_cambios = len(filas) - insertadas - actualizadas
+        log.info(
+            "pna: %d filas, %d nuevas, %d actualizadas, %d sin cambios",
+            len(filas), insertadas, actualizadas, sin_cambios,
+        )
+        return {
+            "encontrados": len(filas),
+            "nuevos": insertadas,
+            "actualizados": actualizadas,
+            "sin_cambios": sin_cambios,
+        }
 
     def nota(self) -> str | None:
         if not self._filas:

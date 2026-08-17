@@ -61,6 +61,17 @@ ON CONFLICT (presa_id, medido_en) DO UPDATE SET
     nivel_embalse_m     = EXCLUDED.nivel_embalse_m,
     tendencia           = EXCLUDED.tendencia,
     capturado_en        = EXCLUDED.capturado_en
+    -- Sin este WHERE el upsert reescribe `capturado_en` en CADA corrida, y con
+    -- el lote de ORSEP congelado desde 2025-06 eso es todos los días: "cuándo
+    -- vimos esto por primera vez" deja de ser reconstruible, que es la misma
+    -- propiedad que el reproceso protege para `observations`. El upsert sigue
+    -- siendo idempotente; lo que cambia es que ahora también es INERTE cuando
+    -- el dato no cambió. Mismo patrón que `sources/inpres/fuente.py`.
+    WHERE niveles_presa.estado             IS DISTINCT FROM EXCLUDED.estado
+       OR niveles_presa.caudal_erogado_m3s IS DISTINCT FROM EXCLUDED.caudal_erogado_m3s
+       OR niveles_presa.caudal_aporte_m3s  IS DISTINCT FROM EXCLUDED.caudal_aporte_m3s
+       OR niveles_presa.nivel_embalse_m    IS DISTINCT FROM EXCLUDED.nivel_embalse_m
+       OR niveles_presa.tendencia          IS DISTINCT FROM EXCLUDED.tendencia
 RETURNING (xmax = 0) AS insertada
 """
 
@@ -147,6 +158,7 @@ class FuenteOrsep(FuenteBase):
         mapa = {fila["nombre"]: fila["id"] for fila in cur.fetchall()}
 
         insertadas = 0
+        actualizadas = 0
         sin_presa = 0
         for nombre, *resto in filas:
             presa_id = mapa.get(nombre)
@@ -154,8 +166,15 @@ class FuenteOrsep(FuenteBase):
                 sin_presa += 1
                 continue
             cur.execute(SQL_UPSERT, (presa_id, *resto))
-            if cur.fetchone()["insertada"]:
+            # `None` = el WHERE del DO UPDATE suprimió la escritura porque la
+            # medición no cambió. No es un error ni una fila perdida.
+            fila = cur.fetchone()
+            if fila is None:
+                continue
+            if fila["insertada"]:
                 insertadas += 1
+            else:
+                actualizadas += 1
         self._sin_presa = sin_presa
         if sin_presa:
             log.warning(
@@ -163,8 +182,17 @@ class FuenteOrsep(FuenteBase):
                 "(correr `uv run python -m sources.orsep.carga`)",
                 sin_presa,
             )
-        log.info("orsep: %d filas, %d nuevas, %d sin presa", len(filas), insertadas, sin_presa)
-        return {"encontrados": len(filas), "nuevos": insertadas}
+        sin_cambios = len(filas) - sin_presa - insertadas - actualizadas
+        log.info(
+            "orsep: %d filas, %d nuevas, %d actualizadas, %d sin cambios, %d sin presa",
+            len(filas), insertadas, actualizadas, sin_cambios, sin_presa,
+        )
+        return {
+            "encontrados": len(filas),
+            "nuevos": insertadas,
+            "actualizados": actualizadas,
+            "sin_cambios": sin_cambios,
+        }
 
     def nota(self) -> str | None:
         if not self._filas:

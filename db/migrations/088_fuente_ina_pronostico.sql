@@ -139,8 +139,11 @@ CREATE INDEX IF NOT EXISTS ix_pronostico_nivel_geom
 -- ===========================================================================
 -- ALTA DE LA FUENTE
 -- ===========================================================================
--- Reflejo de 010_seed_sources.sql: en una base nueva ya queda sembrada de allá
--- y acá no hace nada (mismo patrón que 016/017/026/042/045/047).
+-- `ON CONFLICT DO NOTHING` porque el alta tiene que ser re-ejecutable, NO
+-- porque esté reflejada en 010_seed_sources.sql: no lo está. Ese patrón
+-- (sembrar también en la 010) existe para 016/017/026/042/045/047 y se dejó de
+-- aplicar el 2026-08-16, así que `dnv_obras`, `ina_pluviometros` y las cinco
+-- altas de hoy tampoco figuran ahí. En una base nueva la fuente nace acá.
 --
 -- 360 min (6 h): el modelo semanal (`tabprono_central`) no cambia más rápido
 -- que eso y las calibraciones horarias (`regre_*`) igual se releen enteras en

@@ -183,14 +183,31 @@ def test_upsert_es_idempotente(cursor):
     fuente = FuentePna()
     doc = _doc_sintetico()
 
+    ids = [str(c["cod_puerto"] + 900_000) for c in _crudas()]
+
     primero = fuente.persistir_extra(cursor, doc)
-    assert primero == {"encontrados": 12, "nuevos": 12}
+    assert primero == {"encontrados": 12, "nuevos": 12, "actualizados": 0, "sin_cambios": 0}
+
+    cursor.execute(
+        "SELECT id_externo, capturado_en FROM alturas_pna WHERE id_externo = ANY(%s)",
+        (ids,),
+    )
+    capturado_primero = {f["id_externo"]: f["capturado_en"] for f in cursor.fetchall()}
 
     segundo = fuente.persistir_extra(cursor, doc)
-    assert segundo == {"encontrados": 12, "nuevos": 0}
+    assert segundo == {"encontrados": 12, "nuevos": 0, "actualizados": 0, "sin_cambios": 12}
 
     cursor.execute(
         "SELECT count(*) AS n FROM alturas_pna WHERE id_externo = ANY(%s)",
-        ([str(c["cod_puerto"] + 900_000) for c in _crudas()],),
+        (ids,),
     )
     assert cursor.fetchone()["n"] == 12
+
+    # Idempotente de verdad: la relectura de la misma medición no reescribe
+    # `capturado_en`, o "cuándo la vimos por primera vez" se perdería en cada
+    # corrida.
+    cursor.execute(
+        "SELECT id_externo, capturado_en FROM alturas_pna WHERE id_externo = ANY(%s)",
+        (ids,),
+    )
+    assert {f["id_externo"]: f["capturado_en"] for f in cursor.fetchall()} == capturado_primero
