@@ -375,6 +375,176 @@ def test_contradiccion_penaliza_la_confianza(cursor):
     assert all(len(f["contradicciones"]) == 1 for f in filas)
 
 
+# --- jerarquía de autoridad: el estado `dudoso` ----------------------------
+#
+# El enum `estado_evento` trae `dudoso` desde la migración 002 y no lo escribía
+# NADIE: la contradicción era simétrica y no miraba `categoria_confianza`, así
+# que un medio contradicho por Vialidad quedaba exactamente igual que Vialidad
+# contradicha por el medio. Ver `dedup.estado_por_contradiccion`.
+
+RUTA_TEST = "RNTEST7770"
+
+
+def _insertar_evento_ruta(cur, tipo: str, ruta: str = RUTA_TEST) -> int:
+    cur.execute(
+        """
+        INSERT INTO events (tipo, ruta, km_desde, km_hasta, estado,
+                            primera_vez_visto, ultima_actualizacion)
+        VALUES (%s::tipo_evento, %s, 100, 110, 'activo', now(), now())
+        RETURNING id
+        """,
+        (tipo, ruta),
+    )
+    return cur.fetchone()["id"]
+
+
+def _insertar_obs_ruta(cur, event_id: int, tipo: str, clave: str) -> int:
+    cur.execute("SELECT id FROM sources WHERE clave = %s", (clave,))
+    fila = cur.fetchone()
+    assert fila is not None, f"falta la fuente {clave} en `sources`"
+    cur.execute(
+        """
+        INSERT INTO observations (source_id, event_id, tipo, ruta, km_desde,
+                                  km_hasta, descripcion_original, creado_en)
+        VALUES (%s, %s, %s::tipo_evento, %s, 100, 110, 'test', now())
+        RETURNING id
+        """,
+        (fila["id"], event_id, tipo, RUTA_TEST),
+    )
+    return cur.fetchone()["id"]
+
+
+def _confianza(cur, event_id: int) -> float:
+    cur.execute("SELECT confianza FROM events WHERE id = %s", (event_id,))
+    return float(cur.fetchone()["confianza"])
+
+
+def _par_de_eventos_en_disputa(cur, clave_no_oficial: str = "medios") -> tuple[int, int]:
+    """Un medio dice `corte_total` y Vialidad Nacional `corte_parcial` del mismo
+    tramo: mismo hecho, tipos operacionalmente incompatibles, dos eventos porque
+    la dedup separa por `tipo`."""
+    del_medio = _insertar_evento_ruta(cur, "corte_total")
+    de_vialidad = _insertar_evento_ruta(cur, "corte_parcial")
+    _insertar_obs_ruta(cur, del_medio, "corte_total", clave_no_oficial)
+    _insertar_obs_ruta(cur, de_vialidad, "corte_parcial", "vialidad_nacional")
+    return del_medio, de_vialidad
+
+
+def test_el_lado_no_oficial_de_la_contradiccion_queda_dudoso(cursor):
+    """GOLDEN. El sistema ya sabía cuál de los dos merece más crédito
+    (`sources.categoria_confianza`) y no lo usaba. Ahora el evento del medio
+    queda `dudoso` y el de Vialidad sigue `activo`.
+
+    La PENALIDAD no cambia para nadie: los dos lados siguen con -0,30. Estar en
+    disputa con una fuente oficial degrada el reporte oficial también; lo único
+    que se agrega es el estado.
+    """
+    del_medio, de_vialidad = _par_de_eventos_en_disputa(cursor)
+
+    recalcular_evento(cursor, del_medio)  # propaga al otro lado
+
+    assert _estado(cursor, del_medio) == "dudoso"
+    assert _estado(cursor, de_vialidad) == "activo"
+    assert _confianza(cursor, del_medio) == 0.10  # medio 0.40 - 0.30
+    assert _confianza(cursor, de_vialidad) == 0.40  # oficial 0.70 - 0.30
+
+
+def test_el_dudoso_no_depende_de_cual_se_consolide_primero(cursor):
+    """La propagación tiene que dar el mismo resultado desde los dos lados: si
+    el estado dependiera de cuál fuente entró última, sería ruido y no señal."""
+    del_medio, de_vialidad = _par_de_eventos_en_disputa(cursor)
+
+    recalcular_evento(cursor, de_vialidad)  # ahora se consolida el lado oficial
+
+    assert _estado(cursor, del_medio) == "dudoso"
+    assert _estado(cursor, de_vialidad) == "activo"
+
+
+def test_dos_oficiales_que_se_contradicen_siguen_activas(cursor):
+    """GOLDEN de no-regresión, el más importante de los tres: dos AUTORIDADES
+    que discrepan no se arbitran solas.
+
+    Caso real de Pino Hachado (Gendarmería `frontera_cerrada` vs. Chile
+    `frontera_demora`): ninguna de las dos queda `dudoso`, las dos bajan a 0,40.
+    Elegir una sería inventar información que no tenemos.
+    """
+    cerrado = _insertar_evento_paso(cursor, "frontera_cerrada")
+    demora = _insertar_evento_paso(cursor, "frontera_demora")
+    _insertar_obs(cursor, cerrado, "frontera_cerrada", "pasos_gna")
+    _insertar_obs(cursor, demora, "frontera_demora", "pasos_cl")
+
+    recalcular_evento(cursor, cerrado)
+
+    assert _estado(cursor, cerrado) == "activo"
+    assert _estado(cursor, demora) == "activo"
+    assert _confianza(cursor, cerrado) == 0.40
+    assert _confianza(cursor, demora) == 0.40
+
+
+def test_dos_no_oficiales_que_se_contradicen_siguen_activas(cursor):
+    """Sin asimetría de autoridad no hay `dudoso`. `tomtom` (base 0,60) le gana
+    en confianza a `medios` (0,40) y aun así no es una autoridad vial: mide
+    tránsito, no cierra rutas. Sólo `oficial` arbitra."""
+    del_medio = _insertar_evento_ruta(cursor, "corte_total")
+    de_tomtom = _insertar_evento_ruta(cursor, "corte_parcial")
+    _insertar_obs_ruta(cursor, del_medio, "corte_total", "medios")
+    _insertar_obs_ruta(cursor, de_tomtom, "corte_parcial", "tomtom")
+
+    recalcular_evento(cursor, del_medio)
+
+    assert _estado(cursor, del_medio) == "activo"
+    assert _estado(cursor, de_tomtom) == "activo"
+
+
+def test_un_evento_que_tambien_sostiene_una_oficial_no_es_el_lado_no_oficial(cursor):
+    """El lado se juzga por TODAS sus fuentes en disputa, no par por par: si
+    Vialidad Santa Fe dice lo mismo que el medio, este evento no es "el lado no
+    oficial" aunque el medio aparezca en un par contra Vialidad Nacional."""
+    del_medio, de_vialidad = _par_de_eventos_en_disputa(cursor)
+    _insertar_obs_ruta(cursor, del_medio, "corte_total", "vialidad_santa_fe")
+
+    recalcular_evento(cursor, del_medio)
+
+    assert _estado(cursor, del_medio) == "activo"
+    assert _estado(cursor, de_vialidad) == "activo"
+
+
+def test_el_dudoso_vuelve_a_activo_cuando_se_resuelve_la_contradiccion(cursor):
+    """GOLDEN de la SALIDA. `dudoso` es derivado, no un veredicto: se recalcula
+    en cada `recalcular_evento` junto con `contradicciones` y `confianza`. Si la
+    contradicción asimétrica ya no está, el evento vuelve a `activo` y recupera
+    su confianza sin penalidad. Un estado que sólo entra sería una trampa.
+    """
+    del_medio, de_vialidad = _par_de_eventos_en_disputa(cursor)
+    recalcular_evento(cursor, del_medio)
+    assert _estado(cursor, del_medio) == "dudoso"
+
+    # la autoridad deja de sostener lo contrario (se venció su evento)
+    cursor.execute("UPDATE events SET estado = 'vencido' WHERE id = %s", (de_vialidad,))
+    recalcular_evento(cursor, del_medio)
+
+    assert _estado(cursor, del_medio) == "activo"
+    assert _confianza(cursor, del_medio) == 0.40  # medio 0.40, sin penalidad
+    cursor.execute("SELECT contradicciones FROM events WHERE id = %s", (del_medio,))
+    assert cursor.fetchone()["contradicciones"] == []
+
+
+def test_el_dudoso_no_reabre_un_vencido_ni_pisa_un_desmentido(cursor):
+    """`recalcular_evento` sólo mueve el estado entre `activo` y `dudoso`. Un
+    `desmentido` es veredicto humano y un `vencido` sólo se reabre por
+    `_evento_por_clave_estable`, que además mira si la evidencia lo sostiene."""
+    del_medio, de_vialidad = _par_de_eventos_en_disputa(cursor)
+    cursor.execute("UPDATE events SET estado = 'desmentido' WHERE id = %s", (del_medio,))
+
+    recalcular_evento(cursor, del_medio)
+    assert _estado(cursor, del_medio) == "desmentido"
+
+    cursor.execute("UPDATE events SET estado = 'vencido' WHERE id = %s", (del_medio,))
+    recalcular_evento(cursor, del_medio)
+    assert _estado(cursor, del_medio) == "vencido"
+    assert _estado(cursor, de_vialidad) == "activo"
+
+
 # --- probabilidad de ocurrencia --------------------------------------------
 
 
@@ -712,6 +882,18 @@ def test_la_regla_vieja_sigue_valiendo(cursor):
     _insertar_obs(cursor, sin_fin, "corte_total", "tomtom", horas_atras=8)
     marcar_vencidos(cursor)
     assert _estado(cursor, sin_fin) == "vencido"
+
+
+def test_un_dudoso_abandonado_tambien_se_cierra(cursor):
+    """La trampa que había que evitar: `marcar_vencidos` filtraba `estado =
+    'activo'`, así que un evento en `dudoso` no lo alcanzaba NINGUNA de las tres
+    reglas y se quedaba vivo para siempre. Un `dudoso` es un evento vivo (en
+    disputa con una autoridad), no uno cerrado: envejece como cualquier otro.
+    """
+    abandonado = _evento_con_fin_lejano(cursor, 50, "now() - interval '3 days'")
+    cursor.execute("UPDATE events SET estado = 'dudoso' WHERE id = %s", (abandonado,))
+    marcar_vencidos(cursor)
+    assert _estado(cursor, abandonado) == "vencido"
 
 
 # --- un espejo no es un testigo nuevo (migración 067) -----------------------

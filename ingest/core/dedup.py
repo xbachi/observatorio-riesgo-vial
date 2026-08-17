@@ -27,6 +27,11 @@ Decisiones documentadas:
     evento, porque toda la dedup exige mismo `tipo` (Pino Hachado: Gendarmeria
     lo da `frontera_cerrada` y Chile `frontera_demora` => dos eventos). Por eso
     la deteccion mira tambien los eventos hermanos que describen el mismo hecho.
+  - **`dudoso`**: ver `estado_por_contradiccion`. Es el estado del lado NO
+    oficial de una contradiccion contra una fuente `oficial`. Es DERIVADO, no
+    un veredicto humano (eso es `desmentido`): lo escribe `recalcular_evento`
+    junto con `contradicciones` y `confianza`, y sale solo cuando la
+    contradiccion asimetrica deja de existir.
   - **Eventos huerfanos**: ver `eliminar_eventos_huerfanos`.
   - **Identidad estable**: ver `clave_estable_de_observacion`. La dedup de
     arriba compara CAMPOS y por eso depende de que las observaciones existan;
@@ -457,11 +462,16 @@ def _ultima_por_fuente(cur, event_id: int) -> list[dict]:
     Una fuente por fila a proposito: dos observaciones de la misma fuente en
     momentos distintos son una ACTUALIZACION, no un desacuerdo, y compararlas
     entre si daria contradicciones fantasma.
+
+    Trae ademas `categoria` (`sources.categoria_confianza`): es lo que permite
+    saber si una contradiccion tiene asimetria de autoridad, o sea si de un lado
+    hay una autoridad vial y del otro no. Ver `estado_por_contradiccion`.
     """
     cur.execute(
         """
         SELECT DISTINCT ON (o.source_id)
-               o.source_id, s.clave, o.tipo::text AS tipo, o.creado_en
+               o.source_id, s.clave, s.categoria_confianza::text AS categoria,
+               o.tipo::text AS tipo, o.creado_en
           FROM observations o
           JOIN sources s ON s.id = o.source_id
          WHERE o.event_id = %s
@@ -511,6 +521,13 @@ def detectar_contradicciones(cur, event_id: int) -> list[dict]:
     Devuelve una lista ordenada y estable de pares, no un booleano: el dato
     interesante es QUIEN discrepa con QUIEN, y eso es lo que se guarda en
     `events.contradicciones` para el dashboard. Lista vacia = sin contradiccion.
+
+    Cada par lleva ademas la `categoria` de cada lado (`categoria` es la de la
+    fuente propia, `categoria_contraria` la de la ajena). La deteccion en si
+    sigue siendo SIMETRICA —los dos lados ven el mismo desacuerdo y los dos
+    reciben la misma penalidad de confianza— pero con las categorias a la vista
+    `estado_por_contradiccion` puede distinguir el caso en que uno de los dos es
+    una autoridad vial y el otro no.
     """
     cfg = config_por_defecto()
     tol = float(cfg.get("tolerancia_km", 15))
@@ -554,12 +571,70 @@ def detectar_contradicciones(cur, event_id: int) -> list[dict]:
                 {
                     "fuente": propia["clave"],
                     "tipo": propia["tipo"],
+                    "categoria": propia.get("categoria"),
                     "fuente_contraria": ajena["clave"],
                     "tipo_contrario": ajena["tipo"],
+                    "categoria_contraria": ajena.get("categoria"),
                     "evento_contrario": otro_id,
                 }
             )
     return sorted(pares, key=lambda p: (p["fuente"], p["fuente_contraria"], p["evento_contrario"]))
+
+
+def estado_por_contradiccion(pares: list[dict]) -> str:
+    """`dudoso` si el evento es el lado NO oficial de la contradiccion; si no, `activo`.
+
+    El enum `estado_evento` trae `dudoso` desde la migracion 002 y hasta ahora
+    no lo escribia nadie: la jerarquia de autoridad existia en `sources.
+    categoria_confianza` y la contradiccion la ignoraba. Cuando un medio dice
+    una cosa y Vialidad la contraria, los dos eventos quedaban exactamente
+    iguales, con la misma penalidad y el mismo estado, y el sistema tenia con
+    que saber cual de los dos merece mas credito.
+
+    QUE HACE Y QUE NO:
+      - **no toca la confianza.** Los dos lados siguen recibiendo
+        `penalidad_contradiccion` (-0.30), como siempre. Esa penalidad no habla
+        de autoridad sino de que el hecho esta en disputa, y estar en disputa
+        con una fuente oficial degrada el reporte oficial tambien. Lo unico que
+        se agrega es el estado.
+      - **solo actua ante asimetria de autoridad.** Oficial contra oficial (el
+        caso Pino Hachado, Gendarmeria vs. Chile) NO produce ningun `dudoso`:
+        dos autoridades que discrepan no se arbitran solas, y elegir una seria
+        inventar informacion. No-oficial contra no-oficial, lo mismo.
+      - **`oficial` es la unica categoria que da autoridad**, no la base
+        numerica de `confianza.yaml`. `tomtom` (0.60) le gana a `gremial`
+        (0.50) en confianza y aun asi no es una autoridad vial: no cierra rutas
+        ni publica partes, mide transito. Ordenar por base convertiria una
+        diferencia de peso en una jerarquia que no existe.
+      - **el lado propio se juzga por TODAS sus fuentes en disputa**, no par por
+        par. Un evento que sostienen un medio Y Vialidad no es "el lado no
+        oficial" aunque el medio aparezca en un par: la version oficial esta de
+        este lado tambien.
+
+    COMO SE SALE DE `dudoso`: por el mismo camino por el que se entra. Es un
+    campo DERIVADO, igual que `confianza` y `contradicciones`, y lo escribe
+    `recalcular_evento` con esos dos en el mismo UPDATE: si la contradiccion
+    asimetrica ya no esta, la funcion devuelve `activo` y el evento vuelve. No
+    hay ninguna transicion que solo entre. Nunca pisa `vencido` ni `desmentido`
+    (ese es el veredicto humano y no se deriva de nada).
+
+    El unico rezago posible es un evento que quedo `dudoso`, dejo de recibir
+    observaciones y cuyo contradictor se vencio: nadie vuelve a llamar a
+    `recalcular_evento` sobre el. Esta acotado y no es una trampa —
+    `marcar_vencidos` lo cierra a las `horas_abandono_sin_reporte` como a
+    cualquier evento vivo— y es el mismo rezago que ya tiene la penalidad de
+    confianza, que tampoco se revisa cuando el otro lado muere. Corregirlo
+    aparte obligaria a mover el estado sin mover `contradicciones` ni
+    `confianza`, y esas tres cosas se escriben juntas justamente para que la
+    fila nunca se contradiga a si misma.
+    """
+    if not pares:
+        return "activo"
+    mias = {p.get("categoria") for p in pares}
+    ajenas = {p.get("categoria_contraria") for p in pares}
+    if CATEGORIA_OFICIAL in ajenas and CATEGORIA_OFICIAL not in mias:
+        return "dudoso"
+    return "activo"
 
 
 def probabilidad_de_ocurrencia(filas: list[dict], config: dict | None = None) -> float | None:
@@ -725,9 +800,12 @@ def recalcular_confianzas_desactualizadas(cur, ahora: datetime | None = None) ->
     min desde el scheduler) en vez de crear un comando propio.
 
     Alcance deliberado:
-      - solo eventos `activo`. Un `vencido` ya no se cree ni se deja de creer:
-        su confianza es el registro historico de cuanto le creimos mientras
-        estaba vivo, y reescribirla despues solo agrega ruido.
+      - solo eventos vivos (`activo` y `dudoso`). Un `vencido` ya no se cree ni
+        se deja de creer: su confianza es el registro historico de cuanto le
+        creimos mientras estaba vivo, y reescribirla despues solo agrega ruido.
+        Un `dudoso` en cambio sigue vivo —esta en disputa con una autoridad,
+        no cerrado— y tiene que envejecer como cualquier otro; excluirlo lo
+        habria dejado congelado en la confianza del dia que se contradijo.
       - solo los que NO tienen ninguna observacion mas nueva que el umbral. Los
         demas ya tienen la confianza al dia (se recalculo al consolidar) y
         recalcularlos seria trabajo puro. Como el tiempo solo avanza, esto es
@@ -751,7 +829,7 @@ def recalcular_confianzas_desactualizadas(cur, ahora: datetime | None = None) ->
           FROM events e
           JOIN observations o ON o.event_id = e.id
           JOIN sources s ON s.id = o.source_id
-         WHERE e.estado = 'activo'
+         WHERE e.estado IN ('activo', 'dudoso')
            AND NOT EXISTS (
                 SELECT 1 FROM observations o2
                  WHERE o2.event_id = e.id AND o2.creado_en >= %s
@@ -1085,6 +1163,12 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
     `propagar=True` se recalcula tambien el evento del otro lado (una sola vez,
     sin recursion) para que ambos queden penalizados y no dependa de cual se
     haya consolidado ultimo.
+
+    De la misma deteccion sale `estado` (`activo` / `dudoso`, ver
+    `estado_por_contradiccion`): las tres cosas —contradicciones, confianza y
+    estado— se derivan de la misma lectura y se escriben en el mismo UPDATE,
+    asi que la fila nunca queda diciendo dos cosas distintas. La propagacion
+    tambien alcanza al estado: el lado oficial se recalcula y se queda `activo`.
     """
     cur.execute(
         """
@@ -1147,6 +1231,15 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
             -- chance de que el hecho ocurra, no cuanto le creemos al reporte.
             probabilidad_ocurrencia = %s,
             contradicciones = %s::jsonb,
+            -- Estado DERIVADO de la contradiccion (ver `estado_por_contradiccion`).
+            -- El CASE es la guarda: esto solo se mueve entre `activo` y
+            -- `dudoso`. Un `vencido` no se reabre desde aca (para eso esta
+            -- `_evento_por_clave_estable`, que ademas mira si la evidencia lo
+            -- sostiene) y un `desmentido` es veredicto humano: no se deriva.
+            estado = CASE
+                WHEN estado IN ('activo', 'dudoso') THEN %s::estado_evento
+                ELSE estado
+            END,
             cantidad_fuentes = %s,
             corredores = %s,
             -- Si ninguna observacion trae geometria, se conserva la que
@@ -1192,6 +1285,7 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
             confianza,
             probabilidad_consolidada(filas),
             json.dumps(contradicciones),
+            estado_por_contradiccion(contradicciones),
             len(source_ids),
             corredores,
             event_id,
@@ -1290,7 +1384,12 @@ def marcar_vencidos(cur, ahora: datetime | None = None) -> int:
         """
         UPDATE events
            SET estado = 'vencido'
-         WHERE estado = 'activo'
+         -- `dudoso` entra igual que `activo`: es un evento VIVO (con una
+         -- autoridad que lo contradice, ver `estado_por_contradiccion`), no un
+         -- evento cerrado. Dejarlo fuera lo volvia inmortal: ninguna de las
+         -- tres reglas de abajo lo alcanzaba y se quedaba en el dashboard para
+         -- siempre. Un estado del que no se puede salir es una trampa.
+         WHERE estado IN ('activo', 'dudoso')
            AND (
                 (vigencia_hasta IS NOT NULL AND vigencia_hasta < %(momento)s)
              OR (vigencia_hasta IS NULL AND ultima_actualizacion < %(corte)s)
