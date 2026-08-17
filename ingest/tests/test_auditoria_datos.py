@@ -171,3 +171,63 @@ def test_la_cobertura_de_tmda_es_la_medida_y_si_cambia_hay_que_saberlo(cursor):
     assert 3000 <= f["con_tmda"] <= 3618, f"cobertura fuera de lo medido: {f['con_tmda']}"
     pct = 100.0 * f["con_tmda"] / f["tramos"]
     assert 14.0 <= pct <= 18.0, f"cobertura {pct:.1f} % fuera de lo medido (16,7 %)"
+
+
+# --- backtest: qué tan lejos está de significar algo ------------------------
+
+
+def test_las_seis_metricas_del_backtest_siguen_bloqueadas_y_por_que(cursor):
+    """El estado del backtest HOY, con el motivo de cada bloqueo por escrito.
+
+    Es una auditoría y no un test: lo que se mide es cuánta historia hay y qué
+    firmó un humano, y las dos cosas cambian sin que nadie toque una línea de
+    código. El día que se ponga roja, la respuesta correcta probablemente no sea
+    arreglar nada sino leer los números por primera vez y actualizar esto.
+
+    Medido el 2026-08-17: 1,6 días de historia de amenazas (la tabla arranca el
+    2026-08-15) contra los 42 que pide `DIAS_MINIMOS`, `afirmaciones_completitud`
+    vacía, y de los 465 pares que el Brier logra resolver los 465 son unos y los
+    465 son circulares (forzados por un cierre confirmado). Con eso ninguna de
+    las seis puede publicar, y así tiene que ser.
+
+    Lo que hay que mirar cuando se ponga roja: si empezó a publicar, LEER el
+    número —es la primera vez que dice algo— y fijar acá el nuevo estado. Si
+    sigue bloqueada pero cambiaron los motivos, alguien movió un umbral.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from core.backtest import DIAS_MINIMOS, correr
+
+    cursor.execute("SELECT max(calculado_en) - min(calculado_en) AS lapso FROM amenazas")
+    lapso = cursor.fetchone()["lapso"] or timedelta(0)
+    dias = lapso.total_seconds() / 86400.0
+
+    # La ventana se pide ancha a propósito: pedir 90 días no crea historia
+    # (`_dias_de_historia` la mide sobre `amenazas`), pero sí evita que la
+    # auditoría dé "no calculable" por haber preguntado por dos días.
+    r = correr(cursor, desde=datetime.now(timezone.utc) - timedelta(days=90))
+    por_metrica = r["calculable_por_metrica"]
+
+    if dias < DIAS_MINIMOS:
+        assert not any(por_metrica.values()), (
+            f"con {dias:.1f} días de historia (< {DIAS_MINIMOS}) ninguna métrica "
+            f"puede publicar, y hay publicando: {por_metrica}"
+        )
+        assert "historia_insuficiente" in r["motivos"]
+
+    cursor.execute("SELECT count(*) AS n FROM afirmaciones_completitud")
+    if cursor.fetchone()["n"] == 0:
+        assert "completitud_del_corpus_no_afirmada" in r["motivos"], (
+            "sin nadie que firme la completitud no se puede distinguir 'no pasó' "
+            "de 'no lo registramos'"
+        )
+
+    # El Brier es el que tiene el problema más profundo, y no se arregla con
+    # tiempo: mientras el catálogo no tenga ceros OBSERVADOS, los pares que
+    # resuelve son casi todos unos y el puntaje premia predecir alto. Que además
+    # sean circulares (forzados por cierre) dice que ahí no hay predicción que
+    # calibrar, hay ingesta coincidiendo consigo misma.
+    br = r["brier"]
+    if br["negativos_observados"] == 0:
+        assert br["brier"] is None, "un Brier sin ceros observados no es calibración"
+        assert br["sesgo"] == "optimista"

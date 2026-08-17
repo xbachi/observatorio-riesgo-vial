@@ -1287,6 +1287,82 @@ def cmd_impactos_no_impactos(args) -> int:
     return 0
 
 
+def _dist(d: dict, unidad: str) -> str:
+    """Una distribución en una línea, o el n si está bloqueada."""
+    o = d.get("observado") or {}
+    if d.get("mediana") is None:
+        return (f"n={d.get('n', o.get('n', 0))} no calculable "
+                f"(observado p10={o.get('p10')} mediana={o.get('mediana')} "
+                f"p90={o.get('p90')} {unidad}, y no significa lo que parece)")
+    return (f"n={d['n']} p10={d['p10']} mediana={d['mediana']} p90={d['p90']} "
+            f"{unidad}")
+
+
+def _imprimir_metricas_de_calidad(r: dict) -> None:
+    """Lead time, error espacial y Brier: cuándo, dónde y con qué confianza.
+
+    Las tres se imprimen con su `n` adelante y sus motivos abajo. Una métrica
+    bloqueada no muestra el número como si fuera válido: muestra el observado
+    con la advertencia pegada, porque el bloqueo vive en el tipo de retorno
+    (`None`) y no en una nota al pie que se pierde al copiar.
+    """
+    lead = r.get("lead_time") or {}
+    esp = r.get("error_espacial") or {}
+    br = r.get("brier") or {}
+    if not lead and not esp and not br:
+        return
+
+    print(f"LEAD TIME  (¿cuánta anticipación real dio?): {_dist(lead, 'h')}")
+    lect = (lead.get("de_nuestra_lectura") or {}).get("observado") or {}
+    print(f"    ventanas declaradas por la fuente: "
+          f"{lead.get('episodios_con_inicio_declarado')} de "
+          f"{(r.get('prediccion') or {}).get('total')} episodios; "
+          f"sin aviso previo: {lead.get('episodios_sin_aviso_previo')}")
+    if lect.get("n"):
+        print(f"    NO es lead time (distancia a NUESTRA ingesta, ventana no "
+              f"declarada): n={lect['n']} mediana={lect['mediana']} h")
+    h = lead.get("horizonte") or {}
+    if h.get("censurado"):
+        print(f"    horizonte censurado: {h['horas_de_historia_de_amenazas']} h de "
+              f"historia contra ventanas de hasta "
+              f"{h['ventana_maxima_emitida_horas']} h")
+    for eje in ("por_fenomeno", "por_rol"):
+        datos = lead.get(eje) or {}
+        if datos:
+            print(f"    {eje[4:]}: " + " ".join(
+                f"{k}=n{v['n']}/{(v['observado'] or {}).get('mediana')}h"
+                for k, v in datos.items()))
+
+    print(f"ERROR ESPACIAL (¿le pegó al tramo?): {_dist(esp, 'km')}")
+    print(f"    exactos (0 km): {esp.get('exactos')}; sin aviso en "
+          f"{esp.get('radio_km')} km: {esp.get('sin_aviso_en_el_radio')}; "
+          f"tramos marcados por episodio: mediana="
+          f"{(esp.get('tramos_marcados') or {}).get('mediana')}")
+
+    puntaje = br.get("brier")
+    print(f"BRIER      (¿está calibrada la probabilidad?): "
+          + (f"{puntaje:.4f}" if puntaje is not None
+             else f"no calculable (observado {br.get('brier_sobre_pares_resueltos')}, "
+                  f"sesgo {br.get('sesgo')})"))
+    print(f"    pares resueltos: {br.get('pares_resueltos')} "
+          f"({br.get('positivos')} unos, {br.get('negativos_observados')} ceros "
+          f"observados), sin resolver: {br.get('sin_resolver')} "
+          f"(la ausencia de impacto NO es un cero)")
+    circ = br.get("circulares") or {}
+    print(f"    de los unos, circulares: {circ.get('total')} "
+          f"(forzados por cierre {circ.get('forzados_por_cierre')}, "
+          f"del mismo hecho de su evidencia {circ.get('del_mismo_hecho')})")
+    bins = br.get("por_bin") or {}
+    if bins:
+        print("    por bin de probabilidad: " + " ".join(
+            f"{k}=n{v['n']}/{v['positivos']}" for k, v in bins.items()))
+
+    for etiqueta, bloque in (("lead time", lead), ("error espacial", esp),
+                             ("brier", br)):
+        if bloque.get("motivos"):
+            print(f"    {etiqueta} no calculable: {','.join(bloque['motivos'])}")
+
+
 def cmd_backtest_correr(args) -> int:
     """Precisión y recall del motor contra el catálogo de impactos.
 
@@ -1347,6 +1423,8 @@ def cmd_backtest_correr(args) -> int:
                     f"{k}={d['aciertos']}/{d['total']}" for k, d in datos.items()
                 )
                 print(f"    {eje[4:]}: {detalle}")
+
+    _imprimir_metricas_de_calidad(r)
 
     if r["calculable"]:
         print("resultado CALCULABLE")

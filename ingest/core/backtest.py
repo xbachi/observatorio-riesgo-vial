@@ -84,12 +84,98 @@ tabla esta vacia y eso es lo correcto: nadie salio a verificar nada todavia.
 `calculable = false` con sus motivos es una salida legitima y se persiste igual
 en `backtest_corridas`: la serie de intentos fallidos es lo que despues muestra
 a partir de que semana los numeros empezaron a significar algo.
+
+TRES METRICAS DE CALIDAD: CUANDO, DONDE Y CON QUE CONFIANZA
+==========================================================
+Deteccion / prediccion / acierto contestan SI el motor dijo algo. Estas tres
+contestan si eso SIRVE. Las definiciones exactas, porque cada una tiene un borde
+donde es facil publicar un numero que no significa lo que parece:
+
+1. LEAD TIME (`lead_time`) — anticipacion real, en horas.
+   Para un episodio de verdad de campo: `impacto.desde − min(calculado_en)`
+   sobre las amenazas WATCH+ del MISMO tramo emitidas antes del inicio y con la
+   ventana cubriendolo (el primer cruce a WATCH+ que habria servido). Se publica
+   como DISTRIBUCION (p10, mediana, p90) y desglosada por fenomeno y por rol,
+   nunca como promedio: un pronostico de nieve a 48 h y un corte reportado 10
+   minutos antes no se promedian, y el promedio de los dos no describe a
+   ninguno.
+
+   El borde que decide si el numero vale algo: **de que eje temporal sale
+   `impacto.desde`**. `core/impactos.ventana_de_hecho` usa `ocurrido_desde` si la
+   fuente lo informo y si no cae a `primera_vez_visto`. En el segundo caso la
+   resta no mide anticipacion de nada: mide la distancia entre la corrida del
+   motor y NUESTRA propia ingesta, y sale positiva por el solo hecho de que el
+   motor corrio antes de que bajaramos el documento. Por eso el lead time se
+   parte en dos y solo la primera mitad es la metrica:
+     * `declarada`          — existe una revision NO backfill del hecho cuyo
+       `ocurrido_desde` es exactamente ese instante: la fuente declaro cuando
+       empezo el fenomeno (valid time). Es el unico lead time que es lead time.
+     * `de_nuestra_lectura` — el instante es `primera_vez_visto` (transaction
+       time). Se publica aparte, con su nombre, y NO se promedia con el otro.
+   La clasificacion se lee de `event_revisiones` (motivo <> 'backfill') y no de
+   `events`: el estado de hoy no puede decidir que significaba una ventana.
+
+2. ERROR ESPACIAL (`error_espacial`) — cuanto se equivoco de LUGAR, en km.
+   La amenaza es por tramo de `red_vial` (10 km fijos), asi que la unidad es la
+   distancia entre el tramo que el motor marco y el tramo donde el impacto
+   ocurrio. Definicion exacta:
+     * distancia entre los PUNTOS MEDIOS de los dos tramos. El punto medio y no
+       la geometria: dos tramos contiguos comparten un extremo, asi que
+       `ST_Distance` entre las lineas da 0 tanto para el acierto exacto como
+       para el vecino. Con puntos medios el acierto exacto es 0 y el vecino ~10
+       km, que es la resolucion real de la unidad.
+     * VARIOS TRAMOS MARCADOS: se toma el MAS CERCANO. Es la lectura piadosa y
+       por lo tanto una COTA INFERIOR del error. Para que una escopeta no pase
+       por puntería se publica al lado `tramos_marcados`: cuantos tramos
+       distintos dentro del radio llevaban un aviso que calificaba. Error 0 con
+       10 tramos marcados no es lo mismo que error 0 con 1.
+     * SOLO cuentan los avisos que, salvo por el lugar, habrian anticipado ese
+       impacto (emitidos antes del inicio, con la ventana cubriendolo). Comparar
+       contra un aviso de otro momento no mide un error de lugar.
+     * FUERA DEL RADIO (`RADIO_ERROR_ESPACIAL_KM`) no hay error espacial: hay
+       ausencia de aviso, que es asunto del recall. Se cuenta aparte
+       (`sin_aviso_en_el_radio`) en vez de inventar una distancia de 900 km.
+     * IMPACTO SIN TRAMO: no existe. `impactos.tramo_id` es NOT NULL, y un hecho
+       que no matcheo ningun tramo **no entra al catalogo** (migracion 043), asi
+       que es invisible para esta metrica. El sesgo es optimista y no se puede
+       corregir desde aca: los episodios sin tramo que si llegan a `impactos`
+       (ninguno hoy) salen excluidos con motivo `sin_tramo` y se cuentan en
+       `verdad_de_campo.excluidas`.
+
+3. BRIER (`brier`) — calibracion de `amenazas.probabilidad`.
+   `mean((p − y)^2)` sobre pares (probabilidad predicha, resultado 0/1). De
+   donde sale el resultado, que es toda la discusion:
+     * `y = 1` — hay un episodio admitido (restriccion o peor) en el mismo tramo
+       solapando la ventana de la amenaza. Misma regla que `acierto`.
+     * `y = 0` — hay un episodio `consecuencia = 'sin_impacto'` en el mismo
+       tramo solapando la ventana. Esas filas son la mitad negativa del catalogo
+       y solo se escriben donde una fuente VIAL estaba mirando de verdad
+       (`tramo_vigilancia` + `ingestion_runs`, migracion 057): un 0 significa
+       "alguien miraba y no paso nada".
+     * `None` — todo lo demas, y es la mayoria. **La AUSENCIA de una fila de
+       impacto NO es un 0.** Tratar "no sabemos" como negativo es el error
+       clasico que infla la calibracion: un negativo no observado no es un
+       negativo, es un punto ciego. Los pares sin resolver se cuentan
+       (`sin_resolver`) y quedan afuera del puntaje.
+   Con el corpus de hoy los resueltos son casi todos 1, y sobre un conjunto de
+   puros positivos el Brier premia predecir alto (un modelo que dice p=1 siempre
+   saca 0). Por eso el puntaje viaja como `brier_sobre_pares_resueltos` con
+   `sesgo = "optimista"` y la metrica afirmable es `None` hasta que haya ceros.
+   No es una cota matematica y no se la llama asi.
+
+Las tres usan un subconjunto MAS ESTRICTO de amenazas que las tres originales:
+tambien se descartan las que se apoyan en una revision cuyo `conocido_desde` es
+POSTERIOR al `calculado_en` de la amenaza (`del_futuro`). Ese caso deberia ser
+imposible y hoy es 0, pero si aparece fabrica anticipacion de la nada, que es
+exactamente lo que estas metricas miden. Las tres originales se dejaron como
+estaban para que su serie siga siendo comparable entre corridas.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger(__name__)
@@ -123,6 +209,30 @@ IMPACTOS_MINIMOS = 30
 # se reporta despues de ocurrir.
 GRACIA_HORAS = 6
 
+# Minimo de observaciones para publicar percentiles. No es el mismo piso que
+# `IMPACTOS_MINIMOS`: una proporcion necesita 30 para tener un intervalo mas
+# angosto que el efecto, pero un p10 y un p90 antes de 10 observaciones no
+# describen una cola, describen los dos extremos de la muestra (con 4 datos, p10
+# ES el minimo). Debajo de esto los percentiles salen en `None`.
+MUESTRA_MINIMA_DISTRIBUCION = 10
+
+# Pares (probabilidad, resultado) minimos para que un Brier signifique algo, y
+# minimo de CEROS entre ellos. El segundo es el que importa: 500 pares que son
+# todos 1 dan un Brier bajisimo para cualquier modelo que prediga alto, sin que
+# eso diga nada sobre la calibracion.
+PARES_MINIMOS_BRIER = 30
+NEGATIVOS_MINIMOS_BRIER = 5
+
+# Radio dentro del cual un aviso sobre OTRO tramo se lee como error de LUGAR.
+# 100 km = 10 tramos de `red_vial`. Mas lejos que eso no es que el motor apunto
+# mal: es que no aviso, y eso ya lo mide el recall.
+RADIO_ERROR_ESPACIAL_KM = 100.0
+
+# Bordes de los bins de la curva de calibracion. Fijos y no cuantiles de la
+# muestra: con cuantiles los bins se mueven en cada corrida y la serie de
+# calibracion deja de ser comparable con la de la semana anterior.
+BINS_PROBABILIDAD = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+
 # ---------------------------------------------------------------------------
 # VOCABULARIO CERRADO DE MOTIVOS
 # ---------------------------------------------------------------------------
@@ -136,6 +246,17 @@ MOTIVOS = (
     "completitud_del_corpus_no_afirmada",
     "completitud_del_corpus_negada",
     "sin_denominador",
+    # Los cinco de abajo bloquean SOLO a las tres metricas de calidad (lead
+    # time, error espacial, Brier). No entran al `motivos` global —y por lo
+    # tanto no tocan `calculable`— porque son huecos de otra naturaleza: se
+    # cierran juntando datos de otro tipo, no esperando mas dias. Cada bloque
+    # publica los suyos y `calculable_por_metrica` los resume.
+    "muestra_insuficiente",
+    "sin_ventana_declarada_por_la_fuente",
+    "horizonte_censurado_por_historia",
+    "negativos_observados_insuficientes",
+    "pares_resueltos_insuficientes",
+    "pares_resueltos_circulares",
 )
 
 GLOSA_MOTIVO = {
@@ -155,6 +276,27 @@ GLOSA_MOTIVO = {
         "para este periodo",
     "sin_denominador":
         "no hay denominador: la proporcion no existe",
+    "muestra_insuficiente":
+        "hay menos observaciones que el minimo para que un p10 y un p90 "
+        "describan una cola en vez de los extremos de la muestra",
+    "sin_ventana_declarada_por_la_fuente":
+        "ningun episodio tiene su inicio declarado por la fuente "
+        "(`ocurrido_desde`): la resta mide la distancia a nuestra propia "
+        "ingesta, no anticipacion del fenomeno",
+    "horizonte_censurado_por_historia":
+        "la historia de amenazas es mas corta que la ventana mas larga que el "
+        "motor emitio, asi que los lead times largos son inobservables por "
+        "construccion y la distribucion esta censurada por la derecha",
+    "negativos_observados_insuficientes":
+        "hay menos ceros observados que el minimo: sobre puros positivos el "
+        "Brier premia predecir siempre alto y no mide calibracion",
+    "pares_resueltos_insuficientes":
+        "hay menos pares (probabilidad, resultado) resueltos que el minimo; la "
+        "ausencia de una fila de impacto no cuenta como cero",
+    "pares_resueltos_circulares":
+        "la mayoria de los pares resueltos son amenazas forzadas por un cierre "
+        "confirmado, o resueltas por el MISMO hecho que las origino: el puntaje "
+        "mide el pipeline coincidiendo consigo mismo, no la calibracion",
 }
 
 # Motivos que excluyen una fila de verdad de campo del denominador. Salen CON la
@@ -250,7 +392,7 @@ def _leer_amenazas(cur, desde: datetime, hasta: datetime) -> list[dict]:
     cur.execute(
         """
         SELECT a.id, a.tramo_id, a.ventana_horas, a.calculado_en, a.desde, a.hasta,
-               a.estado::text AS estado, a.probabilidad
+               a.estado::text AS estado, a.probabilidad, a.forzada_por_cierre
           FROM amenazas a
          WHERE a.estado = ANY(%(estados)s::estado_amenaza[])
            AND a.calculado_en >= %(desde)s AND a.calculado_en < %(hasta)s
@@ -282,6 +424,19 @@ def _auditar_evidencia(cur, desde: datetime, hasta: datetime) -> dict[int, dict]
                count(*) FILTER (WHERE r.conocido_desde > a.calculado_en)   AS del_futuro,
                array_agg(DISTINCT ae.fenomeno)
                    FILTER (WHERE ae.fenomeno IS NOT NULL)                  AS fenomenos,
+               -- `rol` (migracion 046) es el otro eje del desglose: pronostico
+               -- (lo que va a pasar) / observacion (lo que se esta midiendo) /
+               -- reporte (lo que alguien dice que pasa). Un lead time de 30 h
+               -- solo puede venir de un pronostico; si aparece en un reporte, o
+               -- el reporte era un anuncio o hay algo mal.
+               array_agg(DISTINCT ae.rol)
+                   FILTER (WHERE ae.rol IS NOT NULL)                        AS roles,
+               -- Los hechos en los que se apoyo. Sirve para una pregunta sola y
+               -- es la mas incomoda del Brier: si el impacto que da el
+               -- resultado 1 se derivo de ESTE mismo hecho, el puntaje mide el
+               -- pipeline coincidiendo consigo mismo.
+               array_agg(DISTINCT ae.event_id)
+                   FILTER (WHERE ae.event_id IS NOT NULL)                    AS eventos,
                array_agg(DISTINCT ae.senal)                                AS senales
           FROM amenaza_evidencia ae
           JOIN amenazas a ON a.id = ae.amenaza_id
@@ -506,6 +661,101 @@ def _regiones_de_tramos(cur, tramos: list[int]) -> dict[int, str | None]:
     return {f["tramo_id"]: f["region"] for f in cur.fetchall()}
 
 
+def episodios_con_inicio_declarado(
+    cur, episodios: list[dict]
+) -> set[tuple[int, datetime]]:
+    """Que episodios tienen su `desde` DECLARADO POR LA FUENTE.
+
+    Es la pregunta que decide si el lead time es lead time. `impactos.desde` sale
+    de `core/impactos.ventana_de_hecho`: `ocurrido_desde` si la fuente lo
+    informo, y si no `primera_vez_visto`. En el segundo caso la resta
+    `impacto.desde − calculado_en` no mide anticipacion del fenomeno, mide la
+    distancia entre la corrida del motor y NUESTRA ingesta.
+
+    Se contesta contra `event_revisiones` y NO contra `events`: el estado de hoy
+    no puede decidir que significaba una ventana. Y se excluye `motivo =
+    'backfill'` porque su contenido son los valores de HOY proyectados hacia
+    atras: una revision backfill "declarando" un `ocurrido_desde` no es una
+    declaracion de la fuente, es una reconstruccion nuestra. `latido` y
+    `reproceso` si entran: su contenido salio de leer un documento de la fuente
+    (el filtro `motivo IN ('alta','cambio')` de CLAUDE.md es para contar CAMBIOS
+    del mundo, que es otra pregunta).
+
+    El sesgo de un evento cuya unica revision es `backfill` va en la direccion
+    segura: se clasifica como no declarado y su lead time no cuenta.
+    """
+    pares = [
+        (e["hecho_id"], e["desde"])
+        for e in episodios
+        if e.get("hecho_id") is not None and e.get("desde") is not None
+    ]
+    if not pares:
+        return set()
+    cur.execute(
+        """
+        SELECT DISTINCT p.hecho_id, p.desde
+          FROM unnest(%(ids)s::bigint[], %(desdes)s::timestamptz[])
+                    AS p(hecho_id, desde)
+          JOIN event_revisiones r
+            ON r.event_id = p.hecho_id
+           AND r.motivo <> 'backfill'
+           AND r.ocurrido_desde = p.desde
+        """,
+        {"ids": [p[0] for p in pares], "desdes": [p[1] for p in pares]},
+    )
+    return {(f["hecho_id"], f["desde"]) for f in cur.fetchall()}
+
+
+def distancias_entre_tramos(
+    cur,
+    tramos_impacto: list[int],
+    tramos_aviso: list[int],
+    radio_km: float = RADIO_ERROR_ESPACIAL_KM,
+) -> tuple[dict[int, list[tuple[int, float]]], set[int]]:
+    """Vecinos avisados de cada tramo con impacto, en km, y los tramos sin geometria.
+
+    Distancia entre PUNTOS MEDIOS y no entre las lineas: dos tramos contiguos
+    comparten un extremo, asi que `ST_Distance` sobre las geometrias daria 0
+    tanto para el acierto exacto como para el vecino de al lado, y el error
+    espacial no podria distinguirlos. Con puntos medios el acierto exacto es 0 y
+    el vecino ~10 km, que es la resolucion real de la unidad (`LARGO_TRAMO_KM`).
+
+    Un tramo sin `geom` no se puede medir y sale en el segundo elemento: es un
+    hueco contable y no un error de 0 km.
+    """
+    if not tramos_impacto or not tramos_aviso:
+        return {}, set()
+    cur.execute(
+        """
+        WITH imp AS (
+            SELECT rv.id, ST_LineInterpolatePoint(rv.geom::geometry, 0.5)::geography AS p
+              FROM red_vial rv
+             WHERE rv.id = ANY(%(imp)s) AND rv.geom IS NOT NULL
+        ), avi AS (
+            SELECT rv.id, ST_LineInterpolatePoint(rv.geom::geometry, 0.5)::geography AS p
+              FROM red_vial rv
+             WHERE rv.id = ANY(%(avi)s) AND rv.geom IS NOT NULL
+        )
+        SELECT i.id AS tramo_impacto, a.id AS tramo_aviso,
+               ST_Distance(i.p, a.p) / 1000.0 AS km
+          FROM imp i
+          JOIN avi a ON ST_DWithin(i.p, a.p, %(radio)s)
+         ORDER BY i.id, km
+        """,
+        {"imp": tramos_impacto, "avi": tramos_aviso, "radio": radio_km * 1000.0},
+    )
+    vecinos: dict[int, list[tuple[int, float]]] = {}
+    for f in cur.fetchall():
+        vecinos.setdefault(f["tramo_impacto"], []).append(
+            (f["tramo_aviso"], float(f["km"]))
+        )
+    cur.execute(
+        "SELECT id FROM red_vial WHERE id = ANY(%(ids)s) AND geom IS NULL",
+        {"ids": tramos_impacto},
+    )
+    return vecinos, {f["id"] for f in cur.fetchall()}
+
+
 # ---------------------------------------------------------------------------
 # Metricas
 # ---------------------------------------------------------------------------
@@ -554,6 +804,143 @@ class _Contador:
         }
 
 
+# ---------------------------------------------------------------------------
+# Distribuciones (lead time, error espacial)
+# ---------------------------------------------------------------------------
+
+
+def percentil(ordenados: list[float], q: float) -> float | None:
+    """`percentile_cont` de Postgres, en Python. Funcion pura.
+
+    Se replica la interpolacion lineal de Postgres a proposito: el mismo dato
+    consultado con SQL y con este modulo tiene que dar el mismo numero, o cada
+    tablero va a mostrar un percentil distinto y nadie va a saber cual creer.
+
+    `ordenados` tiene que venir ordenado; `None` si esta vacio.
+    """
+    if not ordenados:
+        return None
+    if len(ordenados) == 1:
+        return float(ordenados[0])
+    pos = (len(ordenados) - 1) * q
+    bajo = int(math.floor(pos))
+    alto = min(bajo + 1, len(ordenados) - 1)
+    return float(ordenados[bajo]) + (
+        float(ordenados[alto]) - float(ordenados[bajo])
+    ) * (pos - bajo)
+
+
+def resumen_distribucion(valores: list[float]) -> dict:
+    """`{n, minimo, p10, mediana, p90, maximo}`. Funcion pura.
+
+    Nunca un promedio. Un promedio de lead times mezcla un pronostico de nieve a
+    48 h con un corte reportado 10 minutos antes y no describe a ninguno de los
+    dos; la mediana con p10/p90 si.
+    """
+    orden = sorted(float(v) for v in valores)
+    if not orden:
+        return {"n": 0, "minimo": None, "p10": None, "mediana": None,
+                "p90": None, "maximo": None}
+    red = lambda x: None if x is None else round(x, 2)  # noqa: E731
+    return {
+        "n": len(orden),
+        "minimo": red(orden[0]),
+        "p10": red(percentil(orden, 0.10)),
+        "mediana": red(percentil(orden, 0.50)),
+        "p90": red(percentil(orden, 0.90)),
+        "maximo": red(orden[-1]),
+    }
+
+
+class _Distribucion:
+    """Acumulador de VALORES por clave, con su distribucion al final.
+
+    Hermano de `_Contador` y con la misma disciplina: cuando la metrica esta
+    bloqueada desaparecen los percentiles y sobreviven las cuentas crudas, que
+    son ciertas. Ademas cada celda del desglose se bloquea por su propio `n`:
+    una region con 3 observaciones no publica p10 aunque el resto de la corrida
+    sea calculable, porque ese p10 es el minimo de tres numeros.
+    """
+
+    def __init__(self) -> None:
+        self.datos: dict[str, list[float]] = {}
+
+    def sumar(self, clave: str | None, valor: float) -> None:
+        self.datos.setdefault(str(clave or "sin_clasificar"), []).append(float(valor))
+
+    def resultado(
+        self, bloqueado: bool = False, minimo: int = MUESTRA_MINIMA_DISTRIBUCION
+    ) -> dict[str, dict]:
+        salida: dict[str, dict] = {}
+        for clave, valores in sorted(self.datos.items()):
+            observado = resumen_distribucion(valores)
+            oculto = bloqueado or observado["n"] < minimo
+            salida[clave] = {
+                "n": observado["n"],
+                "p10": None if oculto else observado["p10"],
+                "mediana": None if oculto else observado["mediana"],
+                "p90": None if oculto else observado["p90"],
+                # La muestra cruda, siempre, con el nombre de lo que es.
+                "observado": observado,
+            }
+        return salida
+
+
+# ---------------------------------------------------------------------------
+# Calibracion (Brier)
+# ---------------------------------------------------------------------------
+
+
+def puntaje_brier(pares: list[tuple[float, int]]) -> float | None:
+    """`mean((p − y)^2)`. Funcion pura. `None` sin pares (no 0: 0 seria perfecto).
+
+    Solo entran pares RESUELTOS. La ausencia de una fila de impacto no es un
+    cero y no llega hasta aca: la decide `desenlace_de_amenaza`.
+    """
+    if not pares:
+        return None
+    return round(sum((float(p) - y) ** 2 for p, y in pares) / len(pares), 4)
+
+
+def bin_de_probabilidad(p: float) -> str:
+    """Etiqueta del bin de calibracion al que cae `p`. Funcion pura."""
+    valor = float(p)
+    for i in range(len(BINS_PROBABILIDAD) - 1):
+        bajo, alto = BINS_PROBABILIDAD[i], BINS_PROBABILIDAD[i + 1]
+        if valor < alto or i == len(BINS_PROBABILIDAD) - 2:
+            return f"{bajo:.1f}-{alto:.1f}"
+    return f"{BINS_PROBABILIDAD[-2]:.1f}-{BINS_PROBABILIDAD[-1]:.1f}"
+
+
+def _solapa(episodio: dict, ini: datetime, fin: datetime) -> bool:
+    """¿El episodio toca `[ini, fin]`? Misma regla que usa `acierto`."""
+    return episodio["desde"] < fin and episodio["hasta"] >= ini
+
+
+def desenlace_de_amenaza(
+    amenaza: dict,
+    positivos: list[dict],
+    negativos: list[dict],
+    gracia: timedelta,
+) -> int | None:
+    """`1` (paso), `0` (alguien miraba y no paso) o `None` (no sabemos). Pura.
+
+    El `None` es la mitad del valor de esta funcion. La tentacion es leer "no
+    hay fila de impacto" como "no hubo impacto" y con eso el denominador se
+    multiplica por cinco y la calibracion mejora sola. Pero un negativo no
+    observado no es un negativo: es un punto ciego, y la migracion 057 existe
+    justamente para poder escribir ceros solo donde alguien estaba mirando.
+
+    Si solapan las dos cosas gana el positivo: algo paso.
+    """
+    ini, fin = amenaza["desde"] - gracia, amenaza["hasta"] + gracia
+    if any(_solapa(e, ini, fin) for e in positivos):
+        return 1
+    if any(_solapa(e, ini, fin) for e in negativos):
+        return 0
+    return None
+
+
 def _motivos_de_bloqueo(
     total: int,
     dias_reales: float,
@@ -589,6 +976,369 @@ def _motivos_de_bloqueo(
     elif completitud.get("completo") is False:
         motivos.append("completitud_del_corpus_negada")
     return motivos
+
+
+def _avisos_que_habrian_anticipado(
+    episodio: dict, avisos: list[dict], gracia: timedelta
+) -> list[dict]:
+    """Los avisos que, SALVO POR EL LUGAR, habrian anticipado ese episodio.
+
+    Emitidos antes de que el impacto empiece y con la ventana cubriendo ese
+    inicio. Es exactamente el predicado `anticipo` del recall, extraido para que
+    el lead time y el error espacial no puedan usar otro por descuido: si el
+    error espacial admitiera avisos emitidos DESPUES del impacto, mediria la
+    puntería de un tiro hecho con el resultado a la vista.
+    """
+    return [
+        a
+        for a in avisos
+        if a["calculado_en"] <= episodio["desde"]
+        and a["hasta"] + gracia >= episodio["desde"]
+    ]
+
+
+def _ejes_de(ev: dict | None) -> tuple[list[str], list[str]]:
+    """(fenomenos, roles) de la evidencia de una amenaza, con su hueco nombrado.
+
+    `fenomeno` es NULL en las señales de evento (`evento_corte_total`,
+    `cierre_confirmado`): esas amenazas no nacieron de un fenomeno
+    meteorologico. Se agrupan como `sin_fenomeno` en vez de repartirlas, que
+    seria inventar la causa. Igual con `rol` en la evidencia anterior a la
+    migracion 046.
+    """
+    fenomenos = list(ev["fenomenos"]) if ev and ev.get("fenomenos") else ["sin_fenomeno"]
+    roles = list(ev["roles"]) if ev and ev.get("roles") else ["sin_rol"]
+    return fenomenos, roles
+
+
+def calcular_lead_time(
+    reales: list[dict],
+    avisos_por_tramo: dict[int, list[dict]],
+    evidencia: dict[int, dict],
+    declarados: set[tuple[int, datetime]],
+    *,
+    gracia: timedelta,
+    horas_de_historia: float,
+    ventana_maxima_horas: int | None,
+    motivos_base: list[str],
+    minimo: int = MUESTRA_MINIMA_DISTRIBUCION,
+) -> dict:
+    """Cuanta anticipacion REAL dio el sistema, en horas. Funcion pura.
+
+    Ver la definicion completa en el docstring del modulo. Lo que hay que tener
+    a mano al leer el resultado: la muestra esta partida en `declarada` (el
+    inicio del impacto lo declaro la fuente: es anticipacion del fenomeno) y
+    `de_nuestra_lectura` (el inicio es nuestro `primera_vez_visto`: la resta mide
+    la distancia a nuestra propia ingesta y no es anticipacion de nada). Las dos
+    NO se promedian.
+    """
+    horas_declaradas: list[float] = []
+    horas_de_lectura: list[float] = []
+    por_fenomeno, por_rol = _Distribucion(), _Distribucion()
+    sin_aviso_previo = 0
+    episodios_declarados = 0
+
+    for ep in reales:
+        declarada = (ep.get("hecho_id"), ep.get("desde")) in declarados
+        episodios_declarados += bool(declarada)
+        avisos = _avisos_que_habrian_anticipado(
+            ep, avisos_por_tramo.get(ep["tramo_id"], []), gracia
+        )
+        if not avisos:
+            sin_aviso_previo += 1
+            continue
+        horas = (ep["desde"] - min(a["calculado_en"] for a in avisos)).total_seconds() / 3600.0
+        if not declarada:
+            horas_de_lectura.append(horas)
+            continue
+        horas_declaradas.append(horas)
+        # El desglose no reparte el lead time del episodio entre los ejes: para
+        # CADA fenomeno (y cada rol) se mide el primer cruce sostenido por ese
+        # eje. Asi "la nieve nos dio 30 h y la crecida 4" es una afirmacion
+        # sobre cada señal y no un promedio de las dos.
+        for eje, acumulador in (
+            (0, por_fenomeno),
+            (1, por_rol),
+        ):
+            visto: dict[str, datetime] = {}
+            for a in avisos:
+                for clave in _ejes_de(evidencia.get(a["id"]))[eje]:
+                    anterior = visto.get(clave)
+                    if anterior is None or a["calculado_en"] < anterior:
+                        visto[clave] = a["calculado_en"]
+            for clave, primero in visto.items():
+                acumulador.sumar(
+                    clave, (ep["desde"] - primero).total_seconds() / 3600.0
+                )
+
+    observado = resumen_distribucion(horas_declaradas)
+    censurado = bool(
+        ventana_maxima_horas and horas_de_historia < float(ventana_maxima_horas)
+    )
+    motivos = list(motivos_base)
+    if not episodios_declarados:
+        motivos.append("sin_ventana_declarada_por_la_fuente")
+    if observado["n"] < minimo:
+        motivos.append("muestra_insuficiente")
+    if censurado:
+        motivos.append("horizonte_censurado_por_historia")
+    motivos = sorted(set(motivos), key=MOTIVOS.index)
+    bloqueado = bool(motivos)
+
+    return {
+        "definicion": "horas entre el PRIMER cruce a WATCH+ sobre el tramo (con la "
+                      "ventana cubriendo el inicio del impacto) y el inicio del "
+                      "impacto. Solo cuenta si ese inicio lo declaro la fuente "
+                      "(`ocurrido_desde` en una revision no backfill)",
+        "unidad": "horas",
+        "n": observado["n"],
+        "p10": None if bloqueado else observado["p10"],
+        "mediana": None if bloqueado else observado["mediana"],
+        "p90": None if bloqueado else observado["p90"],
+        "motivos": motivos,
+        "observado": observado,
+        "por_fenomeno": por_fenomeno.resultado(bloqueado, minimo),
+        "por_rol": por_rol.resultado(bloqueado, minimo),
+        "episodios_con_inicio_declarado": episodios_declarados,
+        "episodios_sin_aviso_previo": sin_aviso_previo,
+        # La otra mitad, con su nombre. No es lead time y no se promedia con el
+        # de arriba: mide la distancia entre la corrida del motor y nuestra
+        # propia ingesta, y sale positiva por el solo hecho de que el motor
+        # corrio antes de que bajaramos el documento.
+        "de_nuestra_lectura": {
+            "que_mide": "distancia entre la corrida del motor y NUESTRA ingesta "
+                        "del hecho (el impacto no tiene inicio declarado por la "
+                        "fuente): no es anticipacion del fenomeno",
+            "observado": resumen_distribucion(horas_de_lectura),
+        },
+        "horizonte": {
+            "horas_de_historia_de_amenazas": round(horas_de_historia, 2),
+            "ventana_maxima_emitida_horas": ventana_maxima_horas,
+            # Con 38 h de historia no se puede observar un lead time de 72 h ni
+            # aunque el motor lo haya dado: la distribucion esta censurada por la
+            # derecha y su p90 es un artefacto de cuando arranco el sistema.
+            "censurado": censurado,
+        },
+    }
+
+
+def calcular_error_espacial(
+    reales: list[dict],
+    avisos_por_tramo: dict[int, list[dict]],
+    evidencia: dict[int, dict],
+    vecinos: dict[int, list[tuple[int, float]]],
+    tramos_sin_geometria: set[int],
+    *,
+    gracia: timedelta,
+    radio_km: float = RADIO_ERROR_ESPACIAL_KM,
+    motivos_base: list[str] | None = None,
+    minimo: int = MUESTRA_MINIMA_DISTRIBUCION,
+) -> dict:
+    """Cuanto se equivoco el motor de LUGAR, en km. Funcion pura.
+
+    Definicion completa en el docstring del modulo. Los tres bordes:
+    varios tramos marcados ⇒ se toma el mas cercano (cota inferior del error) y
+    se publica `tramos_marcados` al lado; fuera del radio ⇒ no es error de lugar
+    sino ausencia de aviso; impacto sin tramo ⇒ no llega hasta aca (ver
+    `clasificar_verdad`).
+    """
+    kilometros: list[float] = []
+    marcados: list[float] = []
+    por_fenomeno, por_rol = _Distribucion(), _Distribucion()
+    exactos = 0
+    sin_aviso_en_el_radio = 0
+    sin_geometria = 0
+
+    for ep in reales:
+        tramo = ep["tramo_id"]
+        if tramo in tramos_sin_geometria:
+            sin_geometria += 1
+            continue
+        candidatos: list[tuple[float, dict]] = []
+        for tramo_aviso, km in vecinos.get(tramo, []):
+            avisos = _avisos_que_habrian_anticipado(
+                ep, avisos_por_tramo.get(tramo_aviso, []), gracia
+            )
+            if avisos:
+                candidatos.append((km, min(avisos, key=lambda a: a["calculado_en"])))
+        if not candidatos:
+            sin_aviso_en_el_radio += 1
+            continue
+        km_min, aviso = min(candidatos, key=lambda c: c[0])
+        kilometros.append(km_min)
+        marcados.append(len(candidatos))
+        exactos += km_min == 0.0
+        fenomenos, roles = _ejes_de(evidencia.get(aviso["id"]))
+        for f in fenomenos:
+            por_fenomeno.sumar(f, km_min)
+        for r in roles:
+            por_rol.sumar(r, km_min)
+
+    observado = resumen_distribucion(kilometros)
+    motivos = list(motivos_base or [])
+    if observado["n"] < minimo:
+        motivos.append("muestra_insuficiente")
+    motivos = sorted(set(motivos), key=MOTIVOS.index)
+    bloqueado = bool(motivos)
+
+    return {
+        "definicion": "km entre el punto medio del tramo donde ocurrio el impacto y "
+                      "el del tramo mas cercano que llevaba un aviso WATCH+ capaz "
+                      "de anticiparlo (emitido antes, ventana cubriendolo), "
+                      f"buscando solo dentro de {radio_km:.0f} km",
+        "unidad": "km",
+        "n": observado["n"],
+        "p10": None if bloqueado else observado["p10"],
+        "mediana": None if bloqueado else observado["mediana"],
+        "p90": None if bloqueado else observado["p90"],
+        "motivos": motivos,
+        "observado": observado,
+        "por_fenomeno": por_fenomeno.resultado(bloqueado, minimo),
+        "por_rol": por_rol.resultado(bloqueado, minimo),
+        "radio_km": radio_km,
+        # Error 0 sobre el tramo exacto. Coincide con `prediccion.anticipados`
+        # por construccion: son las dos caras del mismo acierto.
+        "exactos": exactos,
+        # Cuantos tramos distintos del radio llevaban un aviso que calificaba.
+        # Es el antidoto a la lectura piadosa del minimo: error 0 marcando 10
+        # tramos no es punteria, es una escopeta.
+        "tramos_marcados": resumen_distribucion(marcados),
+        # Ni error de lugar ni acierto: no hubo aviso cerca. Es asunto del
+        # recall y se cuenta aparte en vez de inventar una distancia.
+        "sin_aviso_en_el_radio": sin_aviso_en_el_radio,
+        "episodios_sin_geometria_de_tramo": sin_geometria,
+    }
+
+
+def calcular_brier(
+    amenazas: list[dict],
+    positivos_por_tramo: dict[int, list[dict]],
+    negativos_por_tramo: dict[int, list[dict]],
+    *,
+    gracia: timedelta,
+    eventos_por_amenaza: dict[int, set[int]] | None = None,
+    motivos_base: list[str] | None = None,
+    pares_minimos: int = PARES_MINIMOS_BRIER,
+    negativos_minimos: int = NEGATIVOS_MINIMOS_BRIER,
+) -> dict:
+    """Calibracion de `amenazas.probabilidad`. Funcion pura.
+
+    De donde sale el 0/1 y que se hace con los "no sabemos": ver el docstring
+    del modulo. En una linea: 1 = impacto admitido solapando; 0 = negativo
+    OBSERVADO (`sin_impacto`, que la migracion 057 solo escribe donde una fuente
+    vial estaba mirando) solapando; y la ausencia de fila **no es un 0**, es un
+    `None` que queda afuera del puntaje y se cuenta.
+
+    Se cuenta aparte cuantos pares son CIRCULARES, que es la otra mitad de "de
+    donde sale el resultado". Un par es circular cuando:
+      * la amenaza fue forzada por un cierre confirmado (`forzada_por_cierre`):
+        el motor no predijo, le dijeron. La regla no esta mal —un cierre
+        confirmado ES un cierre— pero puntuarla como prediccion mide la ingesta
+        coincidiendo consigo misma; o
+      * el impacto que la resuelve se derivo del MISMO hecho que figura en su
+        evidencia. `impactos` (mitad positiva) se deriva de `events`, y el motor
+        lee `events`: sin este control el Brier calibra el modelo contra su
+        propia entrada, que es lo que la migracion 043 pide no hacer.
+    """
+    pares: list[tuple[float, int]] = []
+    sin_resolver = 0
+    circulares = 0
+    forzados = 0
+    mismo_hecho = 0
+    bins: dict[str, dict] = {}
+    por_estado: dict[str, dict] = {}
+    eventos_por_amenaza = eventos_por_amenaza or {}
+
+    for a in amenazas:
+        positivos = positivos_por_tramo.get(a["tramo_id"], [])
+        y = desenlace_de_amenaza(
+            a, positivos, negativos_por_tramo.get(a["tramo_id"], []), gracia
+        )
+        if y is None:
+            sin_resolver += 1
+            continue
+        p = float(a["probabilidad"])
+        pares.append((p, y))
+        if y == 1:
+            ini, fin = a["desde"] - gracia, a["hasta"] + gracia
+            propios = eventos_por_amenaza.get(a["id"]) or set()
+            del_mismo_hecho = any(
+                _solapa(e, ini, fin) and e.get("hecho_id") in propios
+                for e in positivos
+            )
+            mismo_hecho += bool(del_mismo_hecho)
+            forzados += bool(a.get("forzada_por_cierre"))
+            circulares += bool(del_mismo_hecho or a.get("forzada_por_cierre"))
+        for clave, tabla in (
+            (bin_de_probabilidad(p), bins),
+            (a["estado"], por_estado),
+        ):
+            celda = tabla.setdefault(
+                str(clave), {"n": 0, "positivos": 0, "suma_probabilidad": 0.0}
+            )
+            celda["n"] += 1
+            celda["positivos"] += y
+            celda["suma_probabilidad"] += p
+
+    negativos = sum(1 for _, y in pares if y == 0)
+    motivos = list(motivos_base or [])
+    if len(pares) < pares_minimos:
+        motivos.append("pares_resueltos_insuficientes")
+    if negativos < negativos_minimos:
+        motivos.append("negativos_observados_insuficientes")
+    if pares and circulares > len(pares) / 2:
+        motivos.append("pares_resueltos_circulares")
+    motivos = sorted(set(motivos), key=MOTIVOS.index)
+    bloqueado = bool(motivos)
+    puntaje = puntaje_brier(pares)
+
+    def cerrar(tabla: dict[str, dict]) -> dict[str, dict]:
+        return {
+            k: {
+                "n": v["n"],
+                "positivos": v["positivos"],
+                "probabilidad_media": round(v["suma_probabilidad"] / v["n"], 4),
+                # La frecuencia observada ES la calibracion: publicarla con la
+                # muestra sesgada a positivos afirmaria que el motor acierta
+                # siempre. Las cuentas crudas quedan; la proporcion no.
+                "frecuencia_observada": None if bloqueado else _tasa(v["positivos"], v["n"]),
+            }
+            for k, v in sorted(tabla.items())
+        }
+
+    return {
+        "definicion": "mean((probabilidad − resultado)^2) sobre pares resueltos. "
+                      "resultado 1 = impacto de restriccion o peor solapando la "
+                      "ventana en el mismo tramo; 0 = negativo OBSERVADO "
+                      "(`sin_impacto`) solapando; la ausencia de fila no es un 0",
+        "pares_resueltos": len(pares),
+        "positivos": len(pares) - negativos,
+        "negativos_observados": negativos,
+        # La mayoria, y por eso va arriba: son las amenazas sobre las que el
+        # catalogo no dice nada. Contarlas como 0 duplicaria el denominador y
+        # mejoraria la calibracion sola, que es el error clasico.
+        "sin_resolver": sin_resolver,
+        # De donde sale el 1, dicho en numeros: cuantos de los aciertos son el
+        # motor prediciendo y cuantos son el pipeline coincidiendo consigo mismo.
+        "circulares": {
+            "que_mide": "pares con resultado 1 que no son una prediccion "
+                        "verificada: la amenaza fue forzada por un cierre "
+                        "confirmado, o el impacto se derivo del MISMO hecho que "
+                        "figura en su evidencia",
+            "total": circulares,
+            "forzados_por_cierre": forzados,
+            "del_mismo_hecho": mismo_hecho,
+        },
+        "brier": None if bloqueado else puntaje,
+        "motivos": motivos,
+        # El numero crudo, con su sesgo declarado. NO se lo llama cota: no es una
+        # cota matematica. Con los resueltos casi todos en 1, un modelo que
+        # prediga siempre alto saca un Brier bajo sin estar calibrado.
+        "brier_sobre_pares_resueltos": puntaje,
+        "sesgo": "optimista" if negativos < negativos_minimos else "sin_sesgo_conocido",
+        "por_bin": cerrar(bins),
+        "por_estado": cerrar(por_estado),
+    }
 
 
 def correr(
@@ -765,6 +1515,71 @@ def correr(
     m_prediccion = motivos_de(len(reales))
     m_deteccion = motivos_de(detectables)
 
+    # ------------------------------------------------------------------
+    # LEAD TIME / ERROR ESPACIAL / BRIER
+    # ------------------------------------------------------------------
+    # Estas tres usan un subconjunto MAS ESTRICTO: fuera tambien las amenazas
+    # que se apoyan en una revision posterior a su propio `calculado_en`. Hoy
+    # son 0; si aparecen, fabrican anticipacion de la nada, que es exactamente
+    # lo que estas tres miden. Las tres originales quedan como estaban para que
+    # su serie siga siendo comparable entre corridas.
+    estrictas = [
+        a for a in admisibles if not (evidencia.get(a["id"]) or {}).get("del_futuro")
+    ]
+    avisos_estrictos: dict[int, list[dict]] = {}
+    for a in estrictas:
+        avisos_estrictos.setdefault(a["tramo_id"], []).append(a)
+
+    negativos_por_tramo: dict[int, list[dict]] = {}
+    for i in negativos:
+        negativos_por_tramo.setdefault(i["tramo_id"], []).append(i)
+
+    horas_historia = dias_reales * 24.0
+    ventana_maxima = max((a["ventana_horas"] for a in estrictas), default=None)
+
+    lead = calcular_lead_time(
+        reales,
+        avisos_estrictos,
+        evidencia,
+        episodios_con_inicio_declarado(cur, reales),
+        gracia=gracia,
+        horas_de_historia=horas_historia,
+        ventana_maxima_horas=ventana_maxima,
+        motivos_base=motivos_de(len(reales)),
+    )
+
+    vecinos, sin_geometria = distancias_entre_tramos(
+        cur,
+        sorted({i["tramo_id"] for i in reales}),
+        sorted(avisos_estrictos),
+        radio_km=RADIO_ERROR_ESPACIAL_KM,
+    )
+    espacial = calcular_error_espacial(
+        reales,
+        avisos_estrictos,
+        evidencia,
+        vecinos,
+        sin_geometria,
+        gracia=gracia,
+        motivos_base=motivos_de(len(reales)),
+    )
+
+    calibracion = calcular_brier(
+        estrictas,
+        por_tramo,
+        negativos_por_tramo,
+        gracia=gracia,
+        eventos_por_amenaza={
+            k: set(v["eventos"] or ()) for k, v in evidencia.items()
+        },
+        motivos_base=motivos_de(len(estrictas)),
+    )
+    for bloque in (lead, espacial, calibracion):
+        bloque["amenazas_usadas"] = len(estrictas)
+        bloque["amenazas_descartadas_por_evidencia_del_futuro"] = (
+            len(admisibles) - len(estrictas)
+        )
+
     # `motivos` (enums) es lo que hay que consumir; `motivo_no_calculable` es la
     # frase para humanos y se conserva porque `cli.py backtest` la imprime.
     motivos = sorted(set(m_acierto) | set(m_prediccion) | set(m_deteccion),
@@ -775,7 +1590,22 @@ def correr(
         "ventana": [desde.isoformat(), hasta.isoformat()],
         "dias_ventana": round(dias, 2),
         "dias_historia_amenazas": round(dias_reales, 2),
+        # `calculable` habla de las TRES metricas originales (deteccion,
+        # prediccion, acierto). Las tres de calidad se bloquean por huecos de
+        # otra naturaleza —falta de ceros observados, falta de ventanas
+        # declaradas— que no se cierran esperando dias, y meterlas aca haria que
+        # una corrida con precision afirmable dijera "no calculable" y se
+        # descartara entera. Cada una publica sus motivos y el resumen
+        # machine-readable esta en `calculable_por_metrica`.
         "calculable": not motivos,
+        "calculable_por_metrica": {
+            "deteccion": not m_deteccion,
+            "prediccion": not m_prediccion,
+            "acierto": not m_acierto,
+            "lead_time": not lead["motivos"],
+            "error_espacial": not espacial["motivos"],
+            "brier": not calibracion["motivos"],
+        },
         # Enums, vocabulario cerrado (`MOTIVOS`). Es lo que permite ramificar sin
         # parsear castellano y lo que hace que el bloqueo sea del TIPO DE
         # RETORNO y no de un comentario.
@@ -792,6 +1622,10 @@ def correr(
             "incluir_backfill": incluir_backfill,
             "dias_minimos": dias_minimos,
             "impactos_minimos": impactos_minimos,
+            "muestra_minima_distribucion": MUESTRA_MINIMA_DISTRIBUCION,
+            "pares_minimos_brier": PARES_MINIMOS_BRIER,
+            "negativos_minimos_brier": NEGATIVOS_MINIMOS_BRIER,
+            "radio_error_espacial_km": RADIO_ERROR_ESPACIAL_KM,
         },
         "honestidad": honestidad,
         "verdad_de_campo": {
@@ -852,6 +1686,11 @@ def correr(
             "tasa_cota_superior": _tasa(detectados, detectables),
             "por_region": det_region.resultado(bool(m_deteccion)),
         },
+        # Las tres metricas de calidad: cuando aviso, donde aviso y con que
+        # confianza. Ver el docstring del modulo para las definiciones exactas.
+        "lead_time": lead,
+        "error_espacial": espacial,
+        "brier": calibracion,
     }
 
 
