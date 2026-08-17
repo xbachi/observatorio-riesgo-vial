@@ -7,6 +7,7 @@ que SIEMPRE hace rollback: no dejan filas escritas ni pisan el catalogo real.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import pytest
 
@@ -224,6 +225,17 @@ def _escenario(cur, con_corrida: bool = True, con_hecho: bool = False) -> dict:
     """Arma un tramo observable con una rafaga de 95 km/h en llanura.
 
     Todo dentro de la transaccion del fixture, que hace rollback.
+
+    La fuente vial del escenario es PROPIA (clave con sufijo unico) y viaja en
+    el `cfg_ni` que se devuelve. No es cosmetica: el job resuelve
+    `fuentes_viales` -> `sources.id` y con esos ids pregunta a `ingestion_runs`
+    (liveness) y a `observations`/`events` (silencio). Apuntando a una fuente
+    real, el escenario afirmaba sobre lo que el scheduler supervisado acababa de
+    ingerir: `test_sin_fuente_andando_no_hay_negativo` fallaba o pasaba segun la
+    hora del dia, porque el escenario no inserta ninguna corrida pero el
+    scheduler si, y las corridas reales de `ruta0` caian dentro de la ventana de
+    control. Con una fuente propia, el unico `ingestion_runs` y las unicas
+    observaciones que el job puede ver son los que este escenario escribio.
     """
     ahora = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     # Suficientemente atras como para que el episodio ya este CERRADO: su fin
@@ -268,11 +280,18 @@ def _escenario(cur, con_corrida: bool = True, con_hecho: bool = False) -> dict:
         (tramo, zona["id_smn"]),
     )
 
-    cur.execute("SELECT id FROM sources WHERE clave = 'ruta0'")
-    fuente = cur.fetchone()
-    if fuente is None:
-        pytest.skip("no esta la fuente ruta0")
-    fuente_id = fuente["id"]
+    clave_vial = f"vial_de_prueba_{uuid4().hex[:8]}"
+    cur.execute(
+        """
+        INSERT INTO sources (clave, nombre, tipo, categoria_confianza,
+                             frecuencia_minutos, activa)
+        VALUES (%s, 'Vialidad de prueba (no impactos)', 'scraper', 'oficial',
+                30, true)
+        RETURNING id
+        """,
+        (clave_vial,),
+    )
+    fuente_id = cur.fetchone()["id"]
     cur.execute(
         "INSERT INTO tramo_vigilancia (tramo_id, source_id, via, metros) "
         "VALUES (%s, %s, 'demostrada', 1000)",
@@ -318,13 +337,25 @@ def _escenario(cur, con_corrida: bool = True, con_hecho: bool = False) -> dict:
             (fuente_id, evento),
         )
 
-    return {"tramo": tramo, "celda": celda, "pico": pico, "fuente": fuente_id}
+    # `config_no_impactos` esta cacheada y devuelve SIEMPRE el mismo dict: se
+    # copia el nivel de arriba en vez de mutarlo, o el cambio se filtraria a los
+    # tests que leen la config real (`test_ninguna_fuente_de_clima_...`).
+    cfg_ni = dict(config_no_impactos()) | {"fuentes_viales": [clave_vial]}
+
+    return {
+        "tramo": tramo,
+        "celda": celda,
+        "pico": pico,
+        "fuente": fuente_id,
+        "cfg_ni": cfg_ni,
+    }
 
 
 def test_escribe_el_negativo_cuando_hay_umbral_observabilidad_y_silencio(cursor):
     esc = _escenario(cursor)
     resumen = registrar_no_impactos(
-        cursor, desde=esc["pico"] - timedelta(days=1), tramos=[esc["tramo"]]
+        cursor, desde=esc["pico"] - timedelta(days=1), tramos=[esc["tramo"]],
+        cfg_ni=esc["cfg_ni"],
     )
     cursor.execute(
         "SELECT * FROM impactos WHERE tramo_id = %s AND hecho_id IS NULL", (esc["tramo"],)
@@ -343,8 +374,12 @@ def test_escribe_el_negativo_cuando_hay_umbral_observabilidad_y_silencio(cursor)
 def test_es_idempotente_y_no_duplica(cursor):
     esc = _escenario(cursor)
     desde = esc["pico"] - timedelta(days=1)
-    primera = registrar_no_impactos(cursor, desde=desde, tramos=[esc["tramo"]])
-    segunda = registrar_no_impactos(cursor, desde=desde, tramos=[esc["tramo"]])
+    primera = registrar_no_impactos(
+        cursor, desde=desde, tramos=[esc["tramo"]], cfg_ni=esc["cfg_ni"]
+    )
+    segunda = registrar_no_impactos(
+        cursor, desde=desde, tramos=[esc["tramo"]], cfg_ni=esc["cfg_ni"]
+    )
     cursor.execute(
         "SELECT count(*) AS n FROM impactos WHERE tramo_id = %s AND hecho_id IS NULL",
         (esc["tramo"],),
@@ -359,7 +394,10 @@ def test_sin_fuente_andando_no_hay_negativo(cursor):
     que impide que el reanalisis (meses de clima sin ninguna corrida vial
     detras) fabrique negativos historicos."""
     esc = _escenario(cursor, con_corrida=False)
-    resumen = registrar_no_impactos(cursor, desde=esc["pico"] - timedelta(days=1), tramos=[esc["tramo"]])
+    resumen = registrar_no_impactos(
+        cursor, desde=esc["pico"] - timedelta(days=1), tramos=[esc["tramo"]],
+        cfg_ni=esc["cfg_ni"],
+    )
     cursor.execute(
         "SELECT count(*) AS n FROM impactos WHERE tramo_id = %s AND hecho_id IS NULL",
         (esc["tramo"],),
@@ -372,7 +410,10 @@ def test_un_hecho_reportado_descarta_el_negativo(cursor):
     """El corte se reporto DOS HORAS DESPUES del pico de viento: la gracia
     posterior de 6 h lo une al mismo episodio y el negativo no se escribe."""
     esc = _escenario(cursor, con_hecho=True)
-    resumen = registrar_no_impactos(cursor, desde=esc["pico"] - timedelta(days=1), tramos=[esc["tramo"]])
+    resumen = registrar_no_impactos(
+        cursor, desde=esc["pico"] - timedelta(days=1), tramos=[esc["tramo"]],
+        cfg_ni=esc["cfg_ni"],
+    )
     cursor.execute(
         "SELECT count(*) AS n FROM impactos WHERE tramo_id = %s AND hecho_id IS NULL",
         (esc["tramo"],),
@@ -384,7 +425,8 @@ def test_un_hecho_reportado_descarta_el_negativo(cursor):
 def test_dry_run_no_escribe(cursor):
     esc = _escenario(cursor)
     resumen = registrar_no_impactos(
-        cursor, desde=esc["pico"] - timedelta(days=1), dry_run=True, tramos=[esc["tramo"]]
+        cursor, desde=esc["pico"] - timedelta(days=1), dry_run=True,
+        tramos=[esc["tramo"]], cfg_ni=esc["cfg_ni"],
     )
     cursor.execute(
         "SELECT count(*) AS n FROM impactos WHERE tramo_id = %s AND hecho_id IS NULL",
@@ -398,7 +440,10 @@ def test_el_tramo_sin_vigilancia_no_es_observable(cursor):
     """El error mas caro posible: registrar 'no paso nada' donde nadie miraba."""
     esc = _escenario(cursor)
     cursor.execute("DELETE FROM tramo_vigilancia WHERE tramo_id = %s", (esc["tramo"],))
-    resumen = registrar_no_impactos(cursor, desde=esc["pico"] - timedelta(days=1), tramos=[esc["tramo"]])
+    resumen = registrar_no_impactos(
+        cursor, desde=esc["pico"] - timedelta(days=1), tramos=[esc["tramo"]],
+        cfg_ni=esc["cfg_ni"],
+    )
     cursor.execute(
         "SELECT count(*) AS n FROM impactos WHERE tramo_id = %s AND hecho_id IS NULL",
         (esc["tramo"],),

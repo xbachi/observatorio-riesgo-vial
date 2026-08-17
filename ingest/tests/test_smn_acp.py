@@ -498,7 +498,16 @@ def test_un_aviso_reemitido_con_la_ventana_extendida_actualiza_el_mismo_evento(c
 
 def test_un_aviso_que_desaparece_de_la_capa_cierra_su_evento(cursor):
     """El SMN no cancela un ACP: la única señal de que terminó es que ya no
-    está en la capa. Sin esto, un aviso de 1 h queda vivo hasta la cota de 3 h."""
+    está en la capa. Sin esto, un aviso de 1 h queda vivo hasta la cota de 3 h.
+
+    El cierre por ausencia barre TODOS los eventos activos de la fuente que no
+    estén en el snapshot, que es exactamente lo que tiene que hacer: si el
+    scheduler supervisado dejó un ACP real vivo, este snapshot sintético también
+    lo cierra (dentro de la transacción, que hace rollback). Por eso la aserción
+    se acota a los eventos que creó el test —el mismo filtrado por ids que usan
+    `test_el_snapshot_vacio_cierra_todo_lo_de_la_fuente` y
+    `test_el_cierre_no_toca_eventos_de_otras_fuentes`— en vez de comparar contra
+    la lista entera de cerrados, que depende de lo que haya vivo en la base."""
     datos = _cargar(SINTETICA)
     eventos = {o.id_externo: _consolidar(cursor, o) for o in _observaciones(datos)}
 
@@ -518,7 +527,7 @@ def test_un_aviso_que_desaparece_de_la_capa_cierra_su_evento(cursor):
     apagado, vigente = ids[0], ids[1]
     assert por_id[apagado]["estado"] == "vencido"
     assert por_id[vigente]["estado"] == "activo"
-    assert fuente._cerrados == [apagado]
+    assert [c for c in fuente._cerrados if c in set(ids)] == [apagado]
 
     # El fin queda en la cota MAS AJUSTADA de las dos que tenemos: la publicada
     # (emisión + 3 h) y el momento en que vimos que el aviso ya no estaba.
