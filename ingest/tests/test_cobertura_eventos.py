@@ -155,7 +155,7 @@ def test_el_detalle_dice_de_que_fuente_viene(cursor, cfg):
 
 
 def test_un_evento_vencido_sin_ubicacion_no_cuenta(cursor, cfg):
-    """El hueco es de lo que el motor DEBERÍA estar mirando: solo eventos activos."""
+    """El hueco es de lo que el motor DEBERÍA estar mirando, no de todo `events`."""
     antes = len(eventos_sin_ubicacion_utilizable(cursor))
     cursor.execute(
         """
@@ -169,3 +169,27 @@ def test_un_evento_vencido_sin_ubicacion_no_cuenta(cursor, cfg):
     ids = {f["id"] for f in eventos_sin_ubicacion_utilizable(cursor)}
     assert vencido not in ids
     assert len(ids) == antes
+
+
+def test_un_evento_dudoso_sin_ubicacion_si_cuenta(cursor, cfg):
+    """Un `dudoso` alimenta el motor (`ESTADOS_QUE_ALIMENTAN`): su hueco es el mismo.
+
+    El universo de esta consulta es el del motor, no el de "eventos vigentes".
+    Si el `dudoso` entra a la inferencia pero se cae por no tener dónde caer, es
+    exactamente el mismo hueco que el de un activo y tiene que verse igual.
+    """
+    antes = {f["id"] for f in eventos_sin_ubicacion_utilizable(cursor)}
+    cursor.execute(
+        """
+        INSERT INTO events (tipo, estado, resumen)
+        VALUES ('corte_total', 'dudoso', 'dudoso sin ubicación')
+        RETURNING id
+        """
+    )
+    dudoso = cursor.fetchone()["id"]
+
+    _, metricas = matchear_eventos_tramos(cursor, cfg)
+    ids = {f["id"] for f in eventos_sin_ubicacion_utilizable(cursor)}
+    assert dudoso in ids
+    assert len(ids) == len(antes) + 1
+    assert dudoso in {d["id"] for d in metricas["detalle_sin_ubicacion"]}

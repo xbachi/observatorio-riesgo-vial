@@ -1835,12 +1835,14 @@ export type EventoSinUbicacion = {
   tipo: string;
   ruta: string | null;
   resumen: string | null;
+  /** `activo` o `dudoso`: los dos alimentan el motor, y no es lo mismo cuál. */
+  estado: string;
   fuentes: string[];
   ultima_actualizacion: Date;
 };
 
 export type CoberturaEventosSinUbicacion = {
-  /** Denominador: todos los eventos activos. */
+  /** Denominador: los eventos que alimentan el motor (`activo` + `dudoso`). */
   activos: number;
   /** Conteo exacto, sin el `LIMIT` del detalle. */
   total: number;
@@ -1873,6 +1875,11 @@ export type CoberturaEventosSinUbicacion = {
  * capas vacías. Es el mismo SQL que `cli.py cobertura`
  * (`probabilidad.SQL_EVENTOS_SIN_UBICACION`) — no tocar uno sin el otro,
  * porque los números tienen que coincidir.
+ *
+ * El universo es el del motor (`probabilidad.ESTADOS_QUE_ALIMENTAN`: `activo`
+ * **y `dudoso`**), no el de "eventos vigentes" que cuentan los tableros. Un
+ * `dudoso` alimenta la inferencia con la confianza ya penalizada, así que un
+ * `dudoso` sin ubicación es exactamente el mismo hueco que uno activo.
  */
 export async function coberturaEventosSinUbicacion(
   limite = 40,
@@ -1884,20 +1891,21 @@ export async function coberturaEventosSinUbicacion(
              COUNT(*) FILTER (WHERE geom IS NULL AND km_desde IS NULL
                                 AND ruta IS NULL)::int                      AS sin_ruta
         FROM events
-       WHERE estado = 'activo'
+       WHERE estado IN ('activo', 'dudoso')
     `,
     sql<EventoSinUbicacion[]>`
       SELECT e.id::int          AS id,
              e.tipo::text       AS tipo,
              e.ruta,
              e.resumen,
+             e.estado::text     AS estado,
              e.ultima_actualizacion,
              COALESCE(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
                       '{}') AS fuentes
         FROM events e
         LEFT JOIN observations o ON o.event_id = e.id
         LEFT JOIN sources s      ON s.id = o.source_id
-       WHERE e.estado = 'activo'
+       WHERE e.estado IN ('activo', 'dudoso')
          AND e.geom IS NULL
          AND e.km_desde IS NULL
        GROUP BY e.id

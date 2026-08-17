@@ -26,6 +26,7 @@ import {
   FUENTE_POR_SENAL,
 } from "@/lib/amenazas";
 import {
+  clasesEstadoEvento,
   etiqueta,
   formatearFechaHora,
   formatearNumero,
@@ -574,7 +575,7 @@ function Metrica({
   );
 }
 
-// -------------------------------- Eventos activos sin ubicación utilizable
+// --------------------------------------- Eventos sin ubicación utilizable
 
 /**
  * El hueco simétrico al de las capas: no es que falte el dato de la red, es
@@ -584,6 +585,11 @@ function Metrica({
  * tramo y no aporta a ninguna amenaza. Antes de este contador se caía en
  * silencio: la única forma de verlo era restar a mano los eventos matcheados
  * de los activos.
+ *
+ * El universo son los eventos que **alimentan el motor**: `activo` y también
+ * `dudoso` (el lado no oficial de una contradicción, que entra con la
+ * confianza ya penalizada). Por eso la tabla muestra el estado: un `dudoso`
+ * pesa menos, pero cuando se cae del cálculo se cae igual que cualquiera.
  *
  * La pantalla los nombra, no los ubica. No se les asigna la ruta entera ni el
  * tramo más probable: inventar el kilómetro convertiría un hueco medible en un
@@ -602,7 +608,7 @@ function TarjetaEventosSinUbicacion({
     <Card className="gap-3 py-4">
       <CardHeader className="px-4">
         <CardTitle className="text-sm">
-          Eventos activos sin ubicación utilizable
+          Eventos sin ubicación utilizable
         </CardTitle>
         <p className="text-[11px] leading-relaxed text-neutral-500">
           El motor ubica un evento por <strong>geometría</strong> o, en su
@@ -621,10 +627,10 @@ function TarjetaEventosSinUbicacion({
           <Metrica
             titulo="Sin ubicación utilizable"
             valor={formatearNumero(total)}
-            detalle={`de ${formatearNumero(activos)} eventos activos`}
+            detalle={`de ${formatearNumero(activos)} que alimentan el motor`}
           />
           <Metrica
-            titulo="Proporción de los activos"
+            titulo="Proporción de los que alimentan"
             valor={formatearPorcentaje(porcentaje)}
             detalle="no llega a ningún tramo"
           />
@@ -635,7 +641,7 @@ function TarjetaEventosSinUbicacion({
           />
         </div>
         {total === 0 ? (
-          <EstadoVacio detalle="Todos los eventos activos tienen geometría o progresiva: ninguno se cae del cálculo." />
+          <EstadoVacio detalle="Todos los eventos que alimentan el motor tienen geometría o progresiva: ninguno se cae del cálculo." />
         ) : (
           <>
             <Table className="text-xs">
@@ -643,6 +649,7 @@ function TarjetaEventosSinUbicacion({
                 <TableRow>
                   <TableHead className="text-right">Evento</TableHead>
                   <TableHead>Tipo</TableHead>
+                  <TableHead>Estado</TableHead>
                   <TableHead>Ruta</TableHead>
                   <TableHead>Fuentes</TableHead>
                   <TableHead>Resumen</TableHead>
@@ -657,6 +664,19 @@ function TarjetaEventosSinUbicacion({
                     </TableCell>
                     <TableCell className="font-medium">
                       {etiqueta(e.tipo)}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] ${clasesEstadoEvento(e.estado)}`}
+                        title={
+                          e.estado === "dudoso"
+                            ? "Contradicho por una fuente oficial: alimenta el motor con la confianza ya penalizada."
+                            : undefined
+                        }
+                      >
+                        {etiqueta(e.estado)}
+                      </Badge>
                     </TableCell>
                     <TableCell className="text-neutral-600">
                       {e.ruta ?? (

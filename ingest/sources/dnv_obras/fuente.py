@@ -81,8 +81,11 @@ PREFIJO_CLAVE = f"{CLAVE}:"
 
 # --- SQL del ciclo de vida (ver docstring del módulo y FUENTE.md) -----------
 #
-# `desmentido` no se toca nunca: es veredicto humano. `dudoso` tampoco se
-# reabre ni se cierra desde acá: lo puso alguien y lo saca alguien.
+# `desmentido` no se toca nunca: es veredicto humano. `dudoso` no aparece por
+# acá: es el lado NO oficial de una contradicción (`dedup.estado_por_
+# contradiccion`) y la DNV es `oficial`, así que un evento sostenido por esta
+# fuente nunca cae de ese lado. Si alguna vez apareciera, el que lo cierra es
+# `dedup.marcar_vencidos`, que sí lo contempla.
 
 # La DNV volvió a publicar la obra: es una mención de la fuente, y
 # `ultima_actualizacion` es exactamente "última vez que alguna fuente lo

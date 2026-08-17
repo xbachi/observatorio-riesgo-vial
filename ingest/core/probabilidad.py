@@ -1074,6 +1074,19 @@ def aporte_evento(
         # la amenaza no esconda que hay fuentes discrepando.
         detalle["contradicha"] = True
 
+    # `contradicha` dice que HAY desacuerdo; `estado_evento` dice de que lado
+    # esta este evento. Un `dudoso` es el lado NO oficial de esa disputa (ver
+    # `ESTADOS_QUE_ALIMENTAN` y `dedup.estado_por_contradiccion`) y sigue
+    # alimentando el motor con la confianza ya penalizada: pesa poco, pero
+    # entra. Se anota EN EL DETALLE, congelado con el resto del aporte, y no se
+    # deja librado al `estado` que el evento tenga el dia que alguien mire la
+    # pantalla: la pregunta es con que lo calculamos, no como esta hoy. Solo se
+    # escribe cuando no es `activo`, para no ensuciar el desglose de los miles
+    # de aportes normales.
+    estado_evento = evento.get("estado")
+    if estado_evento and estado_evento != "activo":
+        detalle["estado_evento"] = estado_evento
+
     obs = evento.get("observaciones") or []
     if obs:
         detalle["observation_ids"] = obs
@@ -2730,13 +2743,44 @@ def evaluar_tramo(
 # Lectura de evidencia desde la base
 # ---------------------------------------------------------------------------
 
+# Los estados de `events` que ALIMENTAN la inferencia. No es lo mismo que
+# "cuantos hechos vigentes hay": los tableros que cuentan eventos vigentes
+# siguen contando solo `activo`, y esta constante no se usa ahi a proposito.
+#
+# `dudoso` entra (`dedup.estado_por_contradiccion`): es el lado NO oficial de
+# una contradiccion contra una autoridad vial. Sigue siendo un hecho VIVO que
+# alguien reporta, no un evento cerrado ni desmentido, y ya paga el precio de
+# estar en disputa dentro de su propia `confianza` (-0.30, `confianza.yaml`).
+# Como el aporte de un evento es proporcional a su confianza, un `dudoso` pesa
+# poco pero no desaparece — que es exactamente lo que se busca. Esconderlo
+# seria peor en las dos direcciones: si la autoridad tiene razon el aporte ya
+# es minusculo, y si la que esta desactualizada es la pagina oficial nos
+# quedariamos sin la unica advertencia que teniamos. Misma decision declarada
+# que `eventos_sin_ubicacion` y `cobertura_degradada`: se cuenta y se marca, no
+# se tapa (el detalle del aporte lleva `estado_evento`, ver `aporte_de_evento`).
+#
+# `vencido` y `desmentido` NO entran: uno ya termino y el otro es veredicto
+# humano de que el hecho era falso. El filtro se abre a `dudoso` y a nada mas.
+ESTADOS_QUE_ALIMENTAN = ("activo", "dudoso")
+
+# El mismo criterio como fragmento SQL, para interpolar en los `WHERE`. Se
+# interpola con f-string y no con parametro porque tiene que poder aparecer en
+# constantes de modulo (`SQL_EVENTOS_SIN_UBICACION`, que lee tambien `cli.py`).
+SQL_ESTADOS_QUE_ALIMENTAN = "('activo', 'dudoso')"
+
 
 def _leer_eventos_activos(cur) -> dict[int, dict]:
+    """Los eventos que alimentan la inferencia: `activo` y `dudoso`.
+
+    Ver `ESTADOS_QUE_ALIMENTAN`. Se trae `estado` en el SELECT porque el aporte
+    lo anota en su detalle: un `dudoso` no puede entrar de incognito.
+    """
     cur.execute(
         """
         SELECT e.id,
                e.tipo::text                AS tipo,
                e.severidad::text           AS severidad,
+               e.estado::text              AS estado,
                e.ruta,
                e.resumen,
                e.confianza,
@@ -2756,7 +2800,9 @@ def _leer_eventos_activos(cur) -> dict[int, dict]:
           FROM events e
           LEFT JOIN observations o ON o.event_id = e.id
           LEFT JOIN sources s      ON s.id = o.source_id
-         WHERE e.estado = 'activo'
+         WHERE e.estado IN """
+        + SQL_ESTADOS_QUE_ALIMENTAN
+        + """
          GROUP BY e.id
         """
     )
@@ -2771,10 +2817,14 @@ def _leer_eventos_activos(cur) -> dict[int, dict]:
     return eventos
 
 
-# Eventos activos que NO pueden entrar a ninguno de los dos indices de
+# Eventos que NO pueden entrar a ninguno de los dos indices de
 # `matchear_eventos_tramos`: sin `geom` no hay match espacial y sin `km_desde`
 # no hay match por progresiva. La condicion es que falten LAS DOS: con una sola
 # de las dos el evento sigue matcheando como siempre.
+#
+# Mismo universo que el motor (`ESTADOS_QUE_ALIMENTAN`): esto cuenta a los que
+# el motor QUISO usar y no pudo ubicar, asi que si un `dudoso` alimenta la
+# inferencia, un `dudoso` sin ubicacion tiene que aparecer en el hueco.
 SQL_EVENTOS_SIN_UBICACION = """
     SELECT e.id,
            e.tipo::text      AS tipo,
@@ -2788,7 +2838,7 @@ SQL_EVENTOS_SIN_UBICACION = """
       FROM events e
       LEFT JOIN observations o ON o.event_id = e.id
       LEFT JOIN sources s      ON s.id = o.source_id
-     WHERE e.estado = 'activo'
+     WHERE e.estado IN """ + SQL_ESTADOS_QUE_ALIMENTAN + """
        AND e.geom IS NULL
        AND e.km_desde IS NULL
      GROUP BY e.id
@@ -2797,7 +2847,7 @@ SQL_EVENTOS_SIN_UBICACION = """
 
 
 def eventos_sin_ubicacion_utilizable(cur) -> list[dict]:
-    """Los eventos activos que se caen del calculo por no tener donde caer.
+    """Los eventos vivos que se caen del calculo por no tener donde caer.
 
     ABSTENCION DECLARADA, no imputacion. Un evento sin `geom` y sin `km_desde`
     no entra al indice espacial ni al kilometrico de `matchear_eventos_tramos`:
@@ -2842,11 +2892,12 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
     tol = float(m.get("tolerancia_km_refuerzo", 0))
 
     cur.execute(
-        """
+        f"""
         SELECT r.id AS tramo_id, e.id AS event_id
           FROM events e
           JOIN red_vial r ON ST_DWithin(e.geom, r.geom, %s)
-         WHERE e.estado = 'activo' AND e.geom IS NOT NULL AND r.geom IS NOT NULL
+         WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
+           AND e.geom IS NOT NULL AND r.geom IS NOT NULL
         """,
         (radio,),
     )
@@ -2854,7 +2905,7 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
 
     # Refuerzo por progresiva: SOLO sobre tramos con km_oficial (red nacional).
     cur.execute(
-        """
+        f"""
         SELECT r.id AS tramo_id, e.id AS event_id
           FROM events e
           JOIN red_vial r
@@ -2862,7 +2913,8 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
            AND r.ruta = e.ruta
            AND coalesce(e.km_hasta, e.km_desde) >= r.km_desde - %s
            AND e.km_desde < r.km_hasta + %s
-         WHERE e.estado = 'activo' AND e.ruta IS NOT NULL AND e.km_desde IS NOT NULL
+         WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
+           AND e.ruta IS NOT NULL AND e.km_desde IS NOT NULL
         """,
         (tol, tol),
     )
@@ -2878,7 +2930,12 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
     for (tramo_id, event_id), metodo in pares.items():
         indice.setdefault(tramo_id, []).append((event_id, metodo))
 
-    cur.execute("SELECT count(*) AS n FROM events WHERE estado = 'activo'")
+    # Denominador de la cobertura: tiene que ser el MISMO universo que las dos
+    # consultas de arriba (`ESTADOS_QUE_ALIMENTAN`), o `eventos_matcheados`
+    # podria superar a `eventos_activos` y la resta dejaria de cerrar.
+    cur.execute(
+        f"SELECT count(*) AS n FROM events WHERE estado IN {SQL_ESTADOS_QUE_ALIMENTAN}"
+    )
     activos = cur.fetchone()["n"]
     # Los que no entraron a NINGUNA de las dos consultas de arriba. Se cuentan
     # y se nombran; no se les inventa tramo (ver `eventos_sin_ubicacion_utilizable`).
@@ -4132,18 +4189,23 @@ def _leer_tramos_con_puente(cur, cfg: dict) -> set[int]:
 def _leer_tasa_base(cur, cfg: dict) -> tuple[dict[int, int], float]:
     """Eventos historicos YA CERRADOS por tramo, y dias de historia disponibles.
 
-    Se cuentan solo los eventos que ya no estan activos: los activos ya aportan
-    por su propia senal y contarlos otra vez seria sumar dos veces la misma
-    evidencia. Con la historia actual esto da 0 para practicamente todos los
-    tramos; el `dias_minimos` del YAML corta antes de que eso importe.
+    Se cuentan solo los eventos que ya no alimentan la inferencia: los que si
+    la alimentan ya aportan por su propia senal y contarlos otra vez seria
+    sumar dos veces la misma evidencia. Por eso el filtro es exactamente el
+    COMPLEMENTO de `ESTADOS_QUE_ALIMENTAN` y no `<> 'activo'`: desde que
+    `dudoso` entra al motor, un `<> 'activo'` lo habria contado a la vez como
+    senal viva y como frecuencia historica del tramo. Con la historia actual
+    esto da 0 para practicamente todos los tramos; el `dias_minimos` del YAML
+    corta antes de que eso importe.
     """
     radio = int(cfg.get("matching", {}).get("radio_geom_m", 2000))
     cur.execute(
-        """
+        f"""
         SELECT r.id AS tramo_id, count(DISTINCT e.id) AS n
           FROM events e
           JOIN red_vial r ON ST_DWithin(e.geom, r.geom, %s)
-         WHERE e.estado <> 'activo' AND e.geom IS NOT NULL AND r.geom IS NOT NULL
+         WHERE e.estado NOT IN {SQL_ESTADOS_QUE_ALIMENTAN}
+           AND e.geom IS NOT NULL AND r.geom IS NOT NULL
          GROUP BY r.id
         """,
         (radio,),
@@ -4683,13 +4745,13 @@ def calcular_amenazas(
         eventos = _leer_eventos_activos(cur)
         indice, metricas = matchear_eventos_tramos(cur, cfg)
         resumen["matching"] = metricas
-        # Que un evento activo no llegue a ningun tramo es un dato del
+        # Que un evento vivo no llegue a ningun tramo es un dato del
         # observatorio, no un detalle de implementacion: se avisa en cada
         # corrida en vez de esperar a que alguien reste dos numeros a mano.
         if metricas["eventos_sin_ubicacion"]:
             log.warning(
-                "%s de %s eventos activos sin ubicacion utilizable (sin geom y sin "
-                "km_desde): no entran a ningun tramo. ids=%s",
+                "%s de %s eventos que alimentan el motor estan sin ubicacion utilizable "
+                "(sin geom y sin km_desde): no entran a ningun tramo. ids=%s",
                 metricas["eventos_sin_ubicacion"],
                 metricas["eventos_activos"],
                 [f["id"] for f in metricas["detalle_sin_ubicacion"]],

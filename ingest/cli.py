@@ -487,20 +487,28 @@ def cmd_cobertura(args) -> int:
             )
             _tabla("cobertura por fuente (atraso_ciclos = atraso / frecuencia)", cur.fetchall())
 
-            # Eventos activos que no llegan a NINGÚN tramo porque no tienen ni
+            # Eventos que no llegan a NINGÚN tramo porque no tienen ni
             # geometría ni progresiva: no entran al índice espacial ni al
             # kilométrico del motor y se caían del cálculo sin dejar rastro.
             # No se les inventa ubicación (nunca inferir km): se cuentan y se
             # listan, que es lo que permite ir a mirar cuáles son. Mismo número
             # que muestra /cobertura.
-            from core.probabilidad import eventos_sin_ubicacion_utilizable
+            # El universo es el del motor (`ESTADOS_QUE_ALIMENTAN`: `activo` y
+            # `dudoso`), no el de "eventos vigentes": lo que se mide acá es qué
+            # quiso usar el motor y no pudo ubicar.
+            from core.probabilidad import (
+                SQL_ESTADOS_QUE_ALIMENTAN,
+                eventos_sin_ubicacion_utilizable,
+            )
 
             sin_ubicacion = eventos_sin_ubicacion_utilizable(cur)
-            cur.execute("SELECT count(*) AS n FROM events WHERE estado = 'activo'")
+            cur.execute(
+                f"SELECT count(*) AS n FROM events WHERE estado IN {SQL_ESTADOS_QUE_ALIMENTAN}"
+            )
             activos = cur.fetchone()["n"]
             print(
-                f"\n== eventos activos sin ubicación utilizable: "
-                f"{len(sin_ubicacion)} de {activos} activos =="
+                f"\n== eventos sin ubicación utilizable: "
+                f"{len(sin_ubicacion)} de {activos} que alimentan el motor =="
             )
             print(
                 "Sin `geom` y sin `km_desde` no hay match posible: el evento existe, "
@@ -776,7 +784,8 @@ def cmd_amenazas_calcular(args) -> int:
 
     m = resumen["matching"]
     print(
-        f"matching evento->tramo: {m['eventos_matcheados']}/{m['eventos_activos']} eventos activos "
+        # `eventos_activos` es el universo del motor: `activo` + `dudoso`.
+        f"matching evento->tramo: {m['eventos_matcheados']}/{m['eventos_activos']} eventos vivos "
         f"({m['pares']} pares, {m['tramos_con_evento']} tramos); "
         f"por km {m['eventos_por_km']}"
     )

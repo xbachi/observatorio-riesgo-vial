@@ -639,6 +639,14 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
                   "rounded border px-1 py-0.5 text-[10px]",
                   clasesEstadoEvento(e.evento_estado),
                 )}
+                // Estado de HOY (viene del evento vivo). El estado que tenía
+                // cuando se calculó esta amenaza va congelado en el desglose,
+                // como `estado del evento al calcular`.
+                title={
+                  e.evento_estado === "dudoso"
+                    ? "Dudoso: una fuente oficial lo contradice. Sigue alimentando el motor, con la confianza ya penalizada (−0,30): pesa poco, pero no desaparece."
+                    : undefined
+                }
               >
                 {etiqueta(e.evento_estado)}
               </span>
@@ -749,6 +757,12 @@ const ETIQUETAS_CAMPO: Record<string, string> = {
   tipo: "tipo",
   fuentes: "fuentes",
   metodo_match: "cómo se asoció al tramo",
+  // `contradicha` dice que hubo desacuerdo; esto dice de qué lado quedó el
+  // evento CUANDO SE CALCULÓ. `dudoso` = el lado no oficial de una
+  // contradicción contra una autoridad vial: sigue alimentando el motor, con
+  // la confianza ya penalizada. Se muestra congelado y no se lee del evento
+  // vivo a propósito: la pregunta es con qué se calculó, no cómo está hoy.
+  estado_evento: "estado del evento al calcular",
   puente_sin_confirmacion: "atenuado por la trampa del puente",
   escalado_por_tope_puente: "escalado por el tope del puente",
   observation_ids: "observaciones",
