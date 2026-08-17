@@ -1,0 +1,492 @@
+"""Tests de `siname_eventos`: capa 1 (`fuente.py`, hecho reportado) y capa 2
+(`impactos.py`, verdad de campo -> `impactos`).
+
+Lo que se prueba no es "la fuente anda". Se prueba lo que rompería en
+silencio:
+
+1. **Que `ruta`/`km`/`sentido` nunca se inventen.** `normalizar_ruta` sobre un
+   párrafo entero sin mención de ruta cae a un fallback que devolvería el
+   párrafo completo como si fuera una ruta; `ruta_en_texto` tiene que evitarlo
+   siempre.
+2. **Que el intercambio verificado de `latitud`/`longitud` se compense** y no
+   al revés (que se "arregle" un dato que en realidad ya viene bien).
+3. **Que `status` no terminado sea el único filtro de descarga**, y que el
+   set de valores terminales sea exactamente el medido, no una lista inventada.
+4. **Que el importador de `impactos` nunca duplique** y nunca invente un
+   `tramo_id` cuando el punto no matchea ninguno.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from core.dedup import clave_estable_de_observacion
+from core.modelos import NaturalezaVentana, Severidad, TipoEvento
+from core.registro import FUENTES
+from core.runner import DocumentoCrudo
+from sources.siname_eventos.fuente import (
+    CAMPOS,
+    STATUS_TERMINALES,
+    FuenteSinameEventos,
+    descripcion_de,
+    punto_de,
+    ruta_en_texto,
+    severidad_de,
+    tipo_de,
+    where,
+)
+from sources.siname_eventos.impactos import consecuencia_de, importar_impactos_siname
+
+UTC = timezone.utc
+MUESTRA = Path(__file__).parent.parent / "sources" / "siname_eventos" / "muestras" / (
+    "eventos_transporte_20260817.json"
+)
+
+
+# --------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------
+
+
+def _props(**cambios) -> dict:
+    base = {
+        "globalid": "{ABC-123}",
+        "id_evento": None,
+        "codigo_evento": "Buenos Aires Campana - Transporte Accidente Vial (2026-06-01)",
+        "nivel1": "Transporte",
+        "nivel2": "Accidente Vial",
+        "provincia": "Buenos Aires",
+        "departamento": "Campana",
+        "lugar": "Campana",
+        "notalugar": None,
+        "status": "Terminado",
+        "fhinicio": 1780326000000,
+        "fhfin": 1780326000000,
+        "danio_transporte": None,
+        "observestado": None,
+        "description": None,
+        "notaafectacion": None,
+        "personas_heridas_total": None,
+        "personas_fallecidas_total": None,
+        "personas_aisladas_total": None,
+        "fuente": "DC Campana",
+        "created_date": 1780336636174,
+        "last_edited_date": 1780348640179,
+        "latitud": -58.90526427,   # invertido: es la LONGITUD real
+        "longitud": -34.25529429,  # invertido: es la LATITUD real
+    }
+    base.update(cambios)
+    return base
+
+
+def _rasgo(props: dict | None = None, geometria: dict | None = "sin dato") -> dict:
+    if geometria == "sin dato":
+        geometria = {"type": "Point", "coordinates": [-58.9052643, -34.2552943]}
+    return {"type": "Feature", "properties": props or _props(), "geometry": geometria}
+
+
+def _obs(**cambios):
+    return FuenteSinameEventos(cliente=object())._observacion(_rasgo(_props(**cambios)))
+
+
+def _doc(features: list[dict], **metadatos) -> DocumentoCrudo:
+    coleccion = {"type": "FeatureCollection", "features": features}
+    return DocumentoCrudo(
+        url="https://ejemplo/query",
+        contenido_texto=json.dumps(coleccion, ensure_ascii=False),
+        content_type="application/json",
+        metadatos=metadatos,
+    )
+
+
+# --------------------------------------------------------------------------
+# el filtro de descarga
+# --------------------------------------------------------------------------
+
+
+def test_where_filtra_transporte_o_danio_y_status_no_terminado():
+    clausula = where()
+    assert "nivel1 = 'Transporte'" in clausula
+    assert "danio_transporte IS NOT NULL" in clausula
+    assert "INTERVAL '30' DAY" in clausula
+    for terminal in STATUS_TERMINALES:
+        assert terminal in clausula
+    assert "status IS NULL OR status NOT IN" in clausula
+
+
+def test_status_terminales_es_exactamente_lo_medido():
+    """Extinguido/Terminado son los dos únicos valores del histórico (24
+    meses, cualquier nivel1) inequívocamente cerrados. Activo/Controlado/
+    Contenido NO entran a la lista: un valor ambiguo se trata como "no
+    terminado" antes que perder un evento en curso."""
+    assert set(STATUS_TERMINALES) == {"Extinguido", "Terminado"}
+
+
+def test_campos_pide_lo_que_se_usa_y_nada_mas():
+    assert "globalid" in CAMPOS
+    assert "danio_transporte" in CAMPOS
+    # Ningun campo de afectacion que no se use (evacuados, superficie...).
+    assert "sup_afectada_total_ha" not in CAMPOS
+    assert "personas_evacuadas_total" not in CAMPOS
+
+
+# --------------------------------------------------------------------------
+# ruta / km: nunca se inventan
+# --------------------------------------------------------------------------
+
+
+def test_ruta_en_texto_solo_si_hay_mencion_explicita():
+    assert ruta_en_texto("sobre RNN°9 km 660, Pilar") == "RN9"
+    assert ruta_en_texto("Ruta Panamericana, km 51,500, sentido provincia") is None
+    assert ruta_en_texto(None) is None
+    assert ruta_en_texto("un texto cualquiera sin ninguna ruta mencionada") is None
+
+
+def test_ruta_en_texto_no_cae_al_fallback_de_normalizar_ruta():
+    """Si esto rompiera, un párrafo largo sin mención de ruta se convertiría
+    en una "ruta" con el párrafo entero mayusculizado."""
+    parrafo = (
+        "Personal de la policía de la provincia de Buenos Aires informó de un "
+        "accidente vial en la Ruta Panamericana, con caída de un puente peatonal"
+    )
+    assert ruta_en_texto(parrafo) is None
+
+
+def test_km_y_ruta_del_caso_cipet_real():
+    """Caso real de la muestra (Río Segundo, Córdoba): 'RNN°9 km 660'."""
+    obs = _obs(
+        observestado=(
+            "CIPET informa que se registró un accidente sobre RNN°9 km 660 "
+            "cuando se produce el siniestro."
+        )
+    )
+    assert obs.ruta == "RN9"
+    assert obs.km_desde == 660.0 and obs.km_hasta == 660.0
+
+
+def test_km_se_lee_del_texto_sin_ruta_reconocida():
+    obs = _obs(observestado="ocurrido sobre la Ruta Panamericana, kilómetro 74 del Ramal Campana")
+    assert obs.ruta is None
+    assert obs.km_desde == 74.0 and obs.km_hasta == 74.0
+
+
+# --------------------------------------------------------------------------
+# el intercambio de latitud/longitud, compensado
+# --------------------------------------------------------------------------
+
+
+def test_punto_usa_la_geometria_cuando_esta():
+    rasgo = _rasgo()
+    lon, lat = punto_de(rasgo, rasgo["properties"])
+    assert (lon, lat) == (-58.9052643, -34.2552943)
+
+
+def test_punto_cae_a_columnas_compensando_el_intercambio_verificado():
+    """`properties.latitud` trae la LONGITUD real y viceversa (verificado en
+    vivo, 3 provincias distintas, ver FUENTE.md). Sin compensar, el punto
+    caería en el Atlántico o la Antártida."""
+    props = _props(latitud=-58.90526427, longitud=-34.25529429)
+    lon, lat = punto_de(_rasgo(props, geometria=None), props)
+    assert lon == pytest.approx(-58.90526427)
+    assert lat == pytest.approx(-34.25529429)
+
+
+def test_punto_sin_geometria_ni_columnas_da_none():
+    props = _props(latitud=None, longitud=None)
+    assert punto_de(_rasgo(props, geometria=None), props) == (None, None)
+
+
+# --------------------------------------------------------------------------
+# tipo / severidad: mapeo conservador, sin inventar
+# --------------------------------------------------------------------------
+
+
+def test_tipo_de_mapea_solo_los_dos_subtipos_inequivocos():
+    assert tipo_de("Colapso Sistema Vial") is TipoEvento.CORTE_TOTAL
+    assert tipo_de("Corte de Ruta") is TipoEvento.CORTE_TOTAL
+    assert tipo_de("Accidente Vial") is TipoEvento.ACCIDENTE
+    # Todo lo demas es `otro`: nunca se inventan valores nuevos del enum.
+    assert tipo_de("Tormenta Severa") is TipoEvento.OTRO
+    assert tipo_de("Avalancha") is TipoEvento.OTRO
+    assert tipo_de("Accidente Ferroviario") is TipoEvento.OTRO
+    assert tipo_de(None) is TipoEvento.OTRO
+
+
+def test_severidad_alta_solo_si_declara_dano_vial_no_ferroviario():
+    assert severidad_de(_props(danio_transporte="daño_interrupcióndelsistemavial")) is Severidad.ALTA
+    # El valor real observado para dano FERROVIARIO no cuenta como vial.
+    assert severidad_de(_props(danio_transporte="daño_interrupcióndesistemaferroviario")) is not Severidad.ALTA
+
+
+def test_severidad_media_por_heridos_o_fallecidos_sin_declaracion_de_dano():
+    assert severidad_de(_props(danio_transporte=None, personas_heridas_total=21)) is Severidad.MEDIA
+    assert severidad_de(_props(danio_transporte=None, personas_fallecidas_total=1)) is Severidad.MEDIA
+
+
+def test_severidad_no_se_deduce_del_texto_libre():
+    """Caso real (Belén de Escobar): el texto describe 'obstrucción total de
+    la traza' y un puente caído, pero `danio_transporte` es NULL y no hay
+    heridos/fallecidos declarados. Deducir severidad de la prosa sería
+    exactamente la inferencia que CLAUDE.md prohíbe."""
+    props = _props(
+        danio_transporte=None,
+        personas_heridas_total=None,
+        personas_fallecidas_total=None,
+        observestado="se constata la caída de un puente peatonal y la obstrucción total de la traza",
+    )
+    assert severidad_de(props) is Severidad.BAJA
+
+
+# --------------------------------------------------------------------------
+# identidad e id_externo
+# --------------------------------------------------------------------------
+
+
+def test_id_externo_es_globalid_no_id_evento():
+    """`id_evento` esta vacio en la practica (0 de >21.500 filas medidas);
+    `codigo_evento` falta en el 98% de las filas. `globalid` es el unico
+    identificador siempre presente."""
+    obs = _obs(id_evento=None, codigo_evento=None)
+    assert obs.id_externo == "{ABC-123}"
+    assert clave_estable_de_observacion(obs, fuente="siname_eventos") == "siname_eventos:{ABC-123}"
+
+
+def test_evento_sin_globalid_se_descarta():
+    fuente = FuenteSinameEventos(cliente=object())
+    assert fuente._observacion(_rasgo(_props(globalid=None))) is None
+    assert fuente._observacion(_rasgo(_props(globalid="   "))) is None
+
+
+# --------------------------------------------------------------------------
+# ejes temporales
+# --------------------------------------------------------------------------
+
+
+def test_ejes_temporales_y_naturaleza_observada():
+    obs = _obs()
+    assert obs.ocurrido_desde == datetime.fromtimestamp(1780326000000 / 1000, tz=UTC)
+    assert obs.ocurrido_hasta == datetime.fromtimestamp(1780326000000 / 1000, tz=UTC)
+    assert obs.publicado_en == datetime.fromtimestamp(1780336636174 / 1000, tz=UTC)
+    assert obs.naturaleza_ventana is NaturalezaVentana.OBSERVADA
+
+
+def test_hash_del_crudo_no_depende_de_la_hora_de_la_corrida():
+    rasgos = [_rasgo()]
+    a = _doc(rasgos, desde="2026-08-17T00:00:00+00:00")
+    b = _doc(rasgos, desde="2026-08-17T05:00:00+00:00")
+    assert a.hash() == b.hash()
+
+
+# --------------------------------------------------------------------------
+# descripcion
+# --------------------------------------------------------------------------
+
+
+def test_descripcion_no_pierde_lugar_ni_estado():
+    texto = descripcion_de(_props(observestado="siniestro vial múltiple"))
+    assert "Accidente Vial" in texto
+    assert "Campana" in texto
+    assert "estado: Terminado" in texto
+    assert "siniestro vial múltiple" in texto
+
+
+# --------------------------------------------------------------------------
+# parseo de la muestra real (>= 10 features)
+# --------------------------------------------------------------------------
+
+
+def test_parsea_la_muestra_real_completa():
+    if not MUESTRA.is_file():
+        pytest.skip(f"muestra ausente: {MUESTRA}")
+    datos = json.loads(MUESTRA.read_text(encoding="utf-8"))
+    rasgos = datos["features"]
+    assert len(rasgos) >= 10
+
+    fuente = FuenteSinameEventos(cliente=object())
+    observaciones = fuente.extraer(_doc(rasgos))
+    # Las 20 filas de la muestra tienen globalid: ninguna se descarta.
+    assert len(observaciones) == len(rasgos)
+    for obs in observaciones:
+        assert obs.id_externo
+        assert obs.naturaleza_ventana is NaturalezaVentana.OBSERVADA
+        assert obs.tipo in TipoEvento
+        # Nunca se inventa un km sin texto que lo respalde: si hay km, tiene
+        # que venir acompañado de que kms_en_texto lo haya podido leer (no se
+        # verifica el valor puntual acá, sólo que no reviente el pipeline).
+        if obs.km_desde is not None:
+            assert obs.km_hasta is not None
+
+
+# --------------------------------------------------------------------------
+# capa 2: consecuencia_de
+# --------------------------------------------------------------------------
+
+
+def test_consecuencia_corte_total_por_nivel2_o_por_dano_declarado():
+    assert consecuencia_de(_props(nivel2="Colapso Sistema Vial")) == "corte_total"
+    assert consecuencia_de(_props(nivel2="Corte de Ruta")) == "corte_total"
+    assert consecuencia_de(
+        _props(nivel2="Tormenta Severa", danio_transporte="daño_interrupcióndelsistemavial")
+    ) == "corte_total"
+
+
+def test_consecuencia_por_defecto_es_precaucion():
+    assert consecuencia_de(_props(nivel2="Accidente Vial", danio_transporte=None)) == "precaucion"
+
+
+# --------------------------------------------------------------------------
+# capa 2: importar_impactos_siname (SQL real, rollback siempre)
+# --------------------------------------------------------------------------
+
+
+def _crear_tramo_sintetico(cursor, ruta: str = "RN9-TEST-SINAME") -> tuple[int, float, float]:
+    """Un tramo de `red_vial` con geometria conocida; devuelve (id, lon, lat)
+    de un punto sobre la traza. Coordenada en pleno Atlantico Sur, medida a
+    mas de 1.000 km del tramo real mas cercano: sin esto, un punto sobre la
+    RN9 real (Campana) matchea el tramo sintetico Y EL REAL de la base de
+    dev, y el test cuenta 2 en vez de 1."""
+    lon, lat = -52.0, -52.0
+    cursor.execute(
+        """
+        INSERT INTO red_vial (ruta, km_desde, km_hasta, geom, origen, km_oficial)
+        VALUES (%(ruta)s, 0, 10,
+                ST_SetSRID(ST_MakeLine(
+                    ST_MakePoint(%(lon)s - 0.01, %(lat)s),
+                    ST_MakePoint(%(lon)s + 0.01, %(lat)s)
+                ), 4326)::geography,
+                'test', false)
+        RETURNING id
+        """,
+        {"ruta": ruta, "lon": lon, "lat": lat},
+    )
+    tramo_id = cursor.fetchone()["id"]
+    return tramo_id, lon, lat
+
+
+def test_importar_impactos_siname_matchea_inserta_y_no_duplica(cursor):
+    tramo_id, lon, lat = _crear_tramo_sintetico(cursor)
+
+    feature = {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [lon, lat]},
+        "properties": _props(
+            globalid="{SINTETICO-1}",
+            codigo_evento="Test Sintetico - Transporte Colapso Sistema Vial",
+            nivel2="Colapso Sistema Vial",
+            danio_transporte="daño_interrupcióndelsistemavial",
+            fhinicio=1780326000000,
+            fhfin=1780412400000,
+        ),
+    }
+
+    resumen = importar_impactos_siname(
+        cursor,
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 12, 31, tzinfo=UTC),
+        dry_run=False,
+        features=[feature],
+    )
+    assert resumen["vistos"] == 1
+    assert resumen["sin_tramo"] == 0
+    assert resumen["insertados"] == 1
+
+    cursor.execute(
+        "SELECT tramo_id, consecuencia, origen, hecho_id, magnitud_fuente, "
+        "detalle ->> 'id_evento' AS id_evento "
+        "FROM impactos WHERE tramo_id = %s", (tramo_id,),
+    )
+    fila = cursor.fetchone()
+    assert fila["tramo_id"] == tramo_id
+    assert fila["consecuencia"] == "corte_total"
+    assert fila["origen"] == "corroborado"
+    assert fila["hecho_id"] is None
+    assert fila["magnitud_fuente"] == "siname_formulario"
+    # `id_evento` esta siempre vacio en la practica: la clave de detalle cae a
+    # `codigo_evento` (poblado en este feature) antes que a `globalid`.
+    assert fila["id_evento"] == "Test Sintetico - Transporte Colapso Sistema Vial"
+
+    # Segunda pasada, mismo feature: no duplica.
+    resumen2 = importar_impactos_siname(
+        cursor,
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 12, 31, tzinfo=UTC),
+        dry_run=False,
+        features=[feature],
+    )
+    assert resumen2["insertados"] == 0
+    assert resumen2["duplicados"] == 1
+
+    cursor.execute("SELECT count(*) AS n FROM impactos WHERE tramo_id = %s", (tramo_id,))
+    assert cursor.fetchone()["n"] == 1
+
+
+def test_importar_impactos_siname_dry_run_no_escribe(cursor):
+    tramo_id, lon, lat = _crear_tramo_sintetico(cursor, ruta="RN9-TEST-DRYRUN")
+    feature = {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [lon, lat]},
+        "properties": _props(globalid="{SINTETICO-DRYRUN}", fhinicio=1780326000000, fhfin=1780412400000),
+    }
+    resumen = importar_impactos_siname(
+        cursor,
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 12, 31, tzinfo=UTC),
+        dry_run=True,
+        features=[feature],
+    )
+    assert resumen["a_insertar"] == 1
+    assert resumen["insertados"] == 0
+    cursor.execute("SELECT count(*) AS n FROM impactos WHERE tramo_id = %s", (tramo_id,))
+    assert cursor.fetchone()["n"] == 0
+
+
+def test_importar_impactos_siname_sin_tramo_cercano_no_inventa(cursor):
+    feature = {
+        "type": "Feature",
+        # En medio del Atlántico: no hay ningún tramo de red_vial cerca.
+        "geometry": {"type": "Point", "coordinates": [-40.0, -40.0]},
+        "properties": _props(globalid="{SINTETICO-MAR}", fhinicio=1780326000000, fhfin=1780412400000),
+    }
+    resumen = importar_impactos_siname(
+        cursor,
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 12, 31, tzinfo=UTC),
+        dry_run=False,
+        features=[feature],
+    )
+    assert resumen["sin_tramo"] == 1
+    assert resumen["insertados"] == 0
+
+
+def test_importar_impactos_siname_evento_abierto_se_saltea(cursor):
+    """`fhfin` ausente = evento todavia no cerrado: no tiene una consecuencia
+    asentada, y `impactos.hasta` es NOT NULL -- no hay valor honesto que
+    inventarle."""
+    tramo_id, lon, lat = _crear_tramo_sintetico(cursor, ruta="RN9-TEST-ABIERTO")
+    feature = {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [lon, lat]},
+        "properties": _props(globalid="{SINTETICO-ABIERTO}", fhinicio=1780326000000, fhfin=None),
+    }
+    resumen = importar_impactos_siname(
+        cursor,
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 12, 31, tzinfo=UTC),
+        dry_run=False,
+        features=[feature],
+    )
+    assert resumen["fechas_invalidas"] == 1
+    assert resumen["insertados"] == 0
+
+
+# --------------------------------------------------------------------------
+# registro
+# --------------------------------------------------------------------------
+
+
+def test_la_fuente_esta_registrada():
+    assert FUENTES["siname_eventos"] is FuenteSinameEventos

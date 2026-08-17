@@ -56,6 +56,26 @@ def test_las_reglas_reales_declaran_fuentes_que_no_aportan(cursor):
     assert isinstance(avisos, list)
 
 
+# --- reuso comercial (migración 085) ----------------------------------------
+
+
+def test_fuentes_activas_con_reuso_comercial_desconocido(cursor):
+    """No es una prueba de código: es la lista de qué falta relevar antes de
+    vender. `desconocido` es el DEFAULT de la columna (migración 085) y NO
+    significa "permitido" -- ver `docs/licencias_fuentes.md`, sección "Hay que
+    resolver antes de vender". Este test nunca falla: informa por log cuáles
+    de las fuentes que hoy están `activa` todavía no tienen `reuso_comercial`
+    relevado, para que la lista se pueda mirar sin tener que escribir el SQL
+    cada vez. Que la lista tenga filas HOY es esperado (32 fuentes relevadas
+    de 33 en el momento de escribir esta migración) y no es una regresión."""
+    cursor.execute(
+        "SELECT clave FROM sources WHERE activa AND reuso_comercial = 'desconocido' ORDER BY clave"
+    )
+    claves = [f["clave"] for f in cursor.fetchall()]
+    print(f"\nfuentes activas con reuso_comercial='desconocido' ({len(claves)}): {claves}")
+    assert isinstance(claves, list)
+
+
 # --- cobertura -------------------------------------------------------------
 
 

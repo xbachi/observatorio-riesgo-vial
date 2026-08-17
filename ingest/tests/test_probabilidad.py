@@ -33,6 +33,7 @@ from core.probabilidad import (
     aporte_caudal,
     aporte_evento,
     aporte_rio,
+    aporte_rio_pronostico,
     aporte_tasa_base,
     aportes_clima,
     cambio_significativo,
@@ -607,6 +608,103 @@ def test_el_umbral_es_una_observacion_del_fenomeno_crecida(cfg):
     ap = aporte_rio_umbral(nivel_ina(), cfg)
     assert ap.fenomeno == "crecida"
     assert ap.rol == "observacion"
+
+
+# ---------------------------------------------------------------------------
+# PRONOSTICO OFICIAL DE NIVEL (INA, señal `rio_pronostico`, migracion 088)
+# ---------------------------------------------------------------------------
+
+
+def pronostico_ina(**kwargs) -> dict:
+    """Lectura con la forma que devuelve `_leer_pronostico_nivel_por_tramo`.
+
+    San Nicolás (código 36): alerta 420 cm, evacuación 500 cm. El máximo
+    pronosticado dentro de la ventana está 20 cm sobre el nivel de alerta.
+    """
+    base = {
+        "estacion": "San Nicolás",
+        "codigo_estacion": "36",
+        "rio": "PARANÁ",
+        "serie_id": 3414,
+        "valor_cm": 440.0,
+        "nivel_alerta_cm": 420.0,
+        "nivel_evacuacion_cm": 500.0,
+        "sobre_alerta_cm": 20.0,
+        "cruza_alerta": True,
+        "cruza_evacuacion": False,
+        "valido_en": AHORA.isoformat(),
+        "emitido_en": AHORA.isoformat(),
+        "dist_ruta_km": 1.4,
+    }
+    return base | kwargs
+
+
+def _cfg_con_rio_pronostico_habilitado(cfg: dict) -> dict:
+    return cfg | {"rio_pronostico": dict(cfg["rio_pronostico"]) | {"habilitada": True}}
+
+
+def test_rio_pronostico_esta_apagada_por_defecto(cfg):
+    """La señal existe y el join esta implementado, pero `habilitada: false`
+    en `reglas_probabilidad.yaml` la mantiene sin efecto hasta que se valide
+    contra corridas reales (ver sources/ina_pronostico/FUENTE.md)."""
+    assert cfg["rio_pronostico"]["habilitada"] is False
+    assert aporte_rio_pronostico(pronostico_ina(), cfg) is None
+
+
+def test_rio_pronostico_sin_lectura_no_aporta(cfg):
+    cfg_on = _cfg_con_rio_pronostico_habilitado(cfg)
+    assert aporte_rio_pronostico(None, cfg_on) is None
+
+
+def test_rio_pronostico_usa_el_peso_de_alerta_o_de_evacuacion(cfg):
+    """Dos pesos DISCRETOS, no una rampa: el ensamble de la fuente ya se
+    colapso al maximo en el ingestor (ver FUENTE.md, "El ensamble")."""
+    cfg_on = _cfg_con_rio_pronostico_habilitado(cfg)
+    solo_alerta = aporte_rio_pronostico(pronostico_ina(cruza_evacuacion=False), cfg_on)
+    hasta_evacuacion = aporte_rio_pronostico(pronostico_ina(cruza_evacuacion=True), cfg_on)
+    assert solo_alerta.valor == pytest.approx(cfg_on["rio_pronostico"]["alerta"])
+    assert hasta_evacuacion.valor == pytest.approx(cfg_on["rio_pronostico"]["evacuacion"])
+    assert hasta_evacuacion.valor > solo_alerta.valor
+
+
+def test_rio_pronostico_pesa_menos_que_rio_umbral(cfg):
+    """Un PRONOSTICO, aunque sea del mismo organismo que pone el umbral,
+    merece menos credito por si solo que una lectura YA MEDIDA en el punto:
+    mismo principio que separa `rol: observacion` de `rol: pronostico` en
+    todo el archivo."""
+    cfg_on = _cfg_con_rio_pronostico_habilitado(cfg)
+    assert cfg_on["rio_pronostico"]["alerta"] < cfg_on["rio_umbral"]["peso_max"]
+    assert cfg_on["rio_pronostico"]["evacuacion"] < cfg_on["rio_umbral"]["peso_max"]
+
+
+def test_rio_pronostico_es_el_rol_pronostico_del_fenomeno_crecida(cfg):
+    cfg_on = _cfg_con_rio_pronostico_habilitado(cfg)
+    ap = aporte_rio_pronostico(pronostico_ina(), cfg_on)
+    assert ap.fenomeno == "crecida"
+    assert ap.rol == "pronostico"
+    assert ap.senal == "rio_pronostico"
+
+
+def test_rio_pronostico_declara_procedencia_aunque_este_apagada(cfg):
+    """`validar_procedencias` corre en cada `calcular_amenazas` sobre TODAS
+    las señales declarables, esten prendidas o no: si `rio_pronostico` no
+    declarara, activarla algun dia la dejaria sin procedencia en silencio."""
+    from core.probabilidad import NO_DECLARADA, procedencia_de_senal
+
+    proc = procedencia_de_senal("rio_pronostico", cfg, {"region": "nea"})
+    assert proc["clase"] != NO_DECLARADA
+
+
+def test_rio_pronostico_corrobora_con_rio_umbral_del_mismo_fenomeno(cfg):
+    """Las dos son INA, fenomeno `crecida`, roles distintos
+    (`observacion`/`pronostico`): es el caso que la v3 dice que quiere premiar."""
+    cfg_on = _cfg_con_rio_pronostico_habilitado(cfg)
+    solo_umbral = [aporte_rio_umbral(nivel_ina(sobre_alerta_cm=10.0), cfg_on)]
+    con_pronostico = solo_umbral + [aporte_rio_pronostico(pronostico_ina(), cfg_on)]
+    probabilidad_sola, _ = combinar_aportes(solo_umbral, cfg_on)
+    probabilidad_corroborada, desglose = combinar_aportes(con_pronostico, cfg_on)
+    assert probabilidad_corroborada > probabilidad_sola
+    assert desglose["crecida"]["corroborada"] is True
 
 
 def test_la_estacion_con_umbral_sospechoso_no_se_usa_para_nada(cfg):

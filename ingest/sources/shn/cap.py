@@ -41,6 +41,8 @@ from datetime import date, datetime
 from enum import StrEnum
 from xml.etree import ElementTree
 
+from core.cap import fecha_cap, poligono_cap_a_wkt
+
 log = logging.getLogger(__name__)
 
 
@@ -217,16 +219,18 @@ def parsear_fecha(valor: str | None) -> datetime | None:
 
     Devuelve None ante cualquier cosa que no parsee, en vez de reventar: un
     `sent` ilegible no puede tirar la corrida entera, y sin fecha el boletín
-    igual se guarda como crudo.
+    igual se guarda como crudo. El parseo en sí es `core.cap.fecha_cap`
+    (compartido con `smn_cap`); acá se agrega el log porque para el SHN un
+    `sent` ilegible SIEMPRE es una anomalía (no hay, como en `smn_cap`, un
+    segundo formato esperado detrás).
     """
     limpio = _limpiar(valor)
     if not limpio:
         return None
-    try:
-        return datetime.fromisoformat(limpio.replace("Z", "+00:00"))
-    except ValueError:
+    resultado = fecha_cap(limpio)
+    if resultado is None:
         log.warning("shn: fecha CAP ilegible %r", valor)
-        return None
+    return resultado
 
 
 # --------------------------------------------------------------------------
@@ -246,38 +250,17 @@ def polygon_a_wkt(polygon: str | None) -> str | None:
     CAP exige el anillo cerrado (primer punto == último). Los dos boletines
     reales lo cumplen. Si viene abierto se cierra acá en vez de descartarlo:
     cerrar un anillo es determinista y no inventa información.
+
+    El parseo (swap de ejes, cierre del anillo, fail-closed) es
+    `core.cap.poligono_cap_a_wkt`, compartido con `smn_cap`.
     """
     crudo = _limpiar(polygon)
     if not crudo:
         return None
-
-    puntos: list[tuple[float, float]] = []
-    for par in crudo.split():
-        trozos = par.split(",")
-        if len(trozos) != 2:
-            log.warning("shn: par de coordenadas ilegible %r", par)
-            return None
-        try:
-            lat, lon = float(trozos[0]), float(trozos[1])
-        except ValueError:
-            log.warning("shn: coordenada no numérica %r", par)
-            return None
-        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-            log.warning("shn: coordenada fuera de rango %r", par)
-            return None
-        puntos.append((lon, lat))
-
-    # Se cierra ANTES de contar. Un anillo necesita 3 vértices distintos más el
-    # cierre; contar primero rechazaría un triángulo abierto, que es válido y
-    # sólo le falta el punto de cierre que agregamos acá mismo.
-    if puntos and puntos[0] != puntos[-1]:
-        puntos.append(puntos[0])
-    if len(puntos) < 4:
-        log.warning("shn: polígono con %d punto(s), insuficiente para un anillo", len(puntos))
-        return None
-
-    interior = ", ".join(f"{lon:.6f} {lat:.6f}" for lon, lat in puntos)
-    return f"POLYGON(({interior}))"
+    resultado = poligono_cap_a_wkt(crudo)
+    if resultado is None:
+        log.warning("shn: polígono CAP ilegible %r", polygon)
+    return resultado
 
 
 # --------------------------------------------------------------------------

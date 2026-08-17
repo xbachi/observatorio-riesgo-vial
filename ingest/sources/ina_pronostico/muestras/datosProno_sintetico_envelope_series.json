@@ -1,0 +1,56 @@
+{
+  "_nota": "SINTÉTICO, no bajado en vivo. El contrato verificado el 2026-08-17 usa siempre la clave 'data' (ver datosProno_1540.json y datosProno_3414_442.json). Este archivo existe sólo para probar que el parser no se rompe si el INA publica algún día el envelope bajo otra clave ('series'), como hacen otros endpoints del mismo organismo (seriesProno usa 'data' también, pero el catálogo geoserver de sources/ina/wfs.py usa 'features'). No se referencia desde ningún comando real.",
+  "requestHeader": {
+    "request": "datosProno",
+    "timeStart": "2026-08-17",
+    "timeEnd": "2026-09-16",
+    "seriesId": "99999",
+    "format": "json",
+    "calId": "1"
+  },
+  "responseHeader": {
+    "request": "datosProno",
+    "estacion_abrev": "TEST",
+    "calid": 1,
+    "lon": -60.0,
+    "creationTime": "2026-08-17T15:00:00-03:00",
+    "proc_name": "pronóstico",
+    "red_nombre": "sintetico",
+    "estacion_id": 999,
+    "queryUrl": "request=datosProno",
+    "varid": 2,
+    "estacion_nombre": "Estacion Sintetica",
+    "cal_name": "sintetico",
+    "timeEnd": "20260916T000000",
+    "unitid": 11,
+    "forecastdate": "2026-08-17T09:00:00",
+    "corid": 1,
+    "unit_abrev": "m",
+    "model_name": "sintetico",
+    "responseTimestamp": "2026-08-17T15:00:00",
+    "id": 99999,
+    "lat": -33.0,
+    "var_abrev": "altura",
+    "timeStart": "20260817T000000"
+  },
+  "series": [
+    {
+      "prono_id": 1,
+      "timestart": "2026-08-18T00:00:00",
+      "timeend": "2026-08-18T00:00:00",
+      "valor": 4.1
+    },
+    {
+      "prono_id": 2,
+      "timestart": "2026-08-18T00:00:00",
+      "timeend": "2026-08-18T00:00:00",
+      "valor": 4.5
+    },
+    {
+      "prono_id": 3,
+      "timestart": "2026-08-19T00:00:00",
+      "timeend": "2026-08-19T00:00:00",
+      "valor": 4.3
+    }
+  ]
+}

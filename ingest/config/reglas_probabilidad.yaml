@@ -406,6 +406,10 @@ correlacion:
     rio_umbral: crecida
     prior_crecida: crecida
     caudal: crecida
+    # Apagada por defecto (`rio_pronostico.habilitada`), pero declara igual:
+    # una señal apagada tiene que poder resolver su fenomeno/rol/procedencia
+    # el dia que se prenda sin que nadie tenga que acordarse de agregarlos.
+    rio_pronostico: crecida
     # Las dos señales de fuego que NO son eventos. La tercera (el incendio
     # reportado por `snmf`) entra por `fenomeno_por_fuente_evento`, mas abajo.
     indice_fuego: fuego
@@ -453,6 +457,9 @@ correlacion:
     rio: observacion
     rio_umbral: observacion
     caudal: pronostico
+    # Apagada por defecto, declara igual (ver el comentario de
+    # `fenomeno_por_senal.rio_pronostico`, arriba).
+    rio_pronostico: pronostico
     # `fuego` es el primer fenomeno del sistema con los TRES roles cubiertos por
     # fuentes independientes: el indice del SNMF pronostica, VIIRS observa y el
     # formulario del SNMF reporta. Ver el bloque `fuego`.
@@ -550,6 +557,9 @@ correlacion:
     #   crecida     -> `rio_umbral` (nivel del INA medido en el punto, contra el
   #                  umbral oficial) y `rio` (medicion de ANA aguas arriba),
   #                  los dos `observacion`, contra el pronostico de `caudal`
+  #                  (GloFAS, relativo) y de `rio_pronostico` (INA, mismo
+  #                  umbral que `rio_umbral`; APAGADA por defecto, ver el
+  #                  bloque `rio_pronostico` mas abajo)
     #   fuego       -> `foco_calor` (VIIRS, observacion) y el incendio reportado
     #                  por `snmf`, los dos contra el indice de peligro del SNMF.
     #                  Es el unico fenomeno con los TRES roles disponibles.
@@ -735,6 +745,15 @@ procedencia:
       organismo: ina
       clase: umbral_oficial_operativo
       referencia: "30 anios de serie del INA contra el mismo umbral oficial"
+    rio_pronostico:
+      organismo: ina
+      clase: umbral_oficial_operativo
+      referencia: "nivel_alerta / nivel_evacuacion del catalogo del INA, aplicado al pronostico del propio INA (datosProno)"
+      nota: >-
+        Apagada por defecto (`rio_pronostico.habilitada`). El UMBRAL es
+        oficial (el mismo de `rio_umbral`); los dos pesos discretos
+        (`alerta`/`evacuacion`) son nuestros y sin calibrar, igual que en
+        `rio_umbral`.
     indice_fuego:
       organismo: snmf
       clase: umbral_oficial_operativo
@@ -1268,22 +1287,23 @@ rio:
 # ---------------------------------------------------------------------------
 # EL TERCER ROL QUE VIENE, Y POR QUE ESTE BLOQUE NO SE LLAMA `ina:`
 # ---------------------------------------------------------------------------
-# `crecida` esta a punto de ser el UNICO fenomeno del sistema con los tres roles
-# de la v3 cubiertos por fuentes independientes:
-#   observacion EN EL PUNTO      -> `rio_umbral` (esta senal, INA)
-#   observacion AGUAS ARRIBA     -> `rio`        (ANA, Brasil, con propagacion)
-#   pronostico                   -> `caudal`     (GloFAS via Open-Meteo)
-#   pronostico OFICIAL ARGENTINO -> el INA publica ademas modelos hidrologicos
-#     corridos (`/pub/gui/seriesProno`, `/datosProno`, `/apibase`, con `calId`,
-#     `corId` y percentiles del ensamble). **NO esta implementado** y no entra
-#     en el alcance de este cableado, pero va a llegar y va a ser otra senal con
-#     `fenomeno: crecida` y `rol: pronostico`.
+# `crecida` es el fenomeno del sistema con los TRES roles de la v3 cubiertos
+# por fuentes independientes (1.7f, migracion 088):
+#   observacion EN EL PUNTO      -> `rio_umbral`     (esta senal, INA)
+#   observacion AGUAS ARRIBA     -> `rio`            (ANA, Brasil, con propagacion)
+#   pronostico (relativo)        -> `caudal`         (GloFAS via Open-Meteo)
+#   pronostico OFICIAL ARGENTINO -> `rio_pronostico` (INA, `/pub/datos/seriesProno`
+#     + `/datosProno`; bloque propio, mas abajo, junto a `caudal`). YA ESTA
+#     IMPLEMENTADO pero queda APAGADO por defecto (`rio_pronostico.habilitada:
+#     false`): es una fuente nueva sin corridas reales todavia y se prefiere
+#     reportarla lista y apagada a dejar que una primera lectura sin validar
+#     mueva una probabilidad. Ver sources/ina_pronostico/FUENTE.md.
 # Por eso el bloque se llama `rio_umbral` y no `ina`: lo que lo define es COMO
-# se mide (nivel absoluto contra umbral oficial), no quien lo publica. Cuando
-# llegue el pronostico del INA es un bloque nuevo con su propio peso, no una
-# clave mas aca dentro: mezclar observado y pronosticado del mismo organismo en
-# una sola senal borraria justamente el rol, que es el eje que hace que la
-# corroboracion signifique algo.
+# se mide (nivel absoluto contra umbral oficial), no quien lo publica. El
+# pronostico del INA es un bloque nuevo con su propio peso (`rio_pronostico`),
+# no una clave mas aca dentro: mezclar observado y pronosticado del mismo
+# organismo en una sola senal borraria justamente el rol, que es el eje que
+# hace que la corroboracion signifique algo.
 rio_umbral:
   # Que operador de `estaciones_hidro` publica umbral oficial. Hoy solo `ina`;
   # ANA (Brasil) no publica umbral y por eso sigue entrando por `rio`.
@@ -1407,6 +1427,53 @@ rio_umbral:
     # ademas lo chequea al escribir), pero el motor no puede depender de que un
     # CHECK de otra tabla siga existiendo.
     excluir_umbral_sospechoso: true
+
+# ---------------------------------------------------------------------------
+# PRONOSTICO OFICIAL DE NIVEL (pronostico_nivel, INA seriesProno/datosProno)
+# ---------------------------------------------------------------------------
+# Hermano de `rio_umbral` (mismo organismo, mismo umbral, mismo criterio
+# geometrico) pero mirando lo que el INA dice que va a pasar, no lo que midio
+# hoy. Migracion 088, `sources/ina_pronostico/FUENTE.md`.
+#
+# ⚠️ APAGADA POR DEFECTO. El join estacion-tramo EXISTE y esta implementado
+# (`core/probabilidad._leer_pronostico_nivel_por_tramo`): se verifico en vivo
+# el 2026-08-17 que `estaciones_hidro.codigo` (no `.serie_id`, que es de OTRO
+# catalogo del INA) coincide con el `sitecode`/`estacion_id` del catalogo de
+# pronostico. Lo que falta no es el enganche: es tiempo de ver la fuente
+# corriendo contra clima real antes de dejar que una primera lectura sin
+# validar mueva una probabilidad. `rio_pronostico.habilitada: true` la prende
+# sin tocar codigo.
+rio_pronostico:
+  habilitada: false
+  # Igual que `rio_umbral`: hoy solo el INA publica pronostico en la misma
+  # unidad que su propio umbral.
+  operador: ina
+  # Cuanto puede tener de antigüedad la CORRIDA del modelo (`emitido_en`), NO
+  # la lectura pronosticada (`valido_en`). Verificado en vivo: una de las dos
+  # calibraciones de San Nicolas/Ramallo llevaba casi 2 meses sin correr
+  # (ultima corrida 2026-06-26) y sus valores futuros habrian caido igual
+  # dentro de cualquier ventana [ahora, ahora+72h] si no se corta por edad de
+  # la corrida. 168 h = 7 dias: mas que eso el modelo no se puede llamar
+  # "pronostico reciente", aunque sus fechas de validez sigan siendo futuras.
+  antiguedad_emision_max_horas: 168
+  # PESOS DISCRETOS, no una rampa como `rio_umbral`. El ensamble que trae
+  # `datosProno` no viene con percentiles con nombre (verificado: Corrientes
+  # trae 3 valores por semana pronosticada sin etiqueta de cual es cual) y el
+  # ingestor ya lo colapso al MAXIMO (`sources/ina_pronostico/fuente.py`,
+  # mismo criterio conservador que el pico de `caudal` dentro de la ventana).
+  # Construir una rampa lineal encima de un maximo sin metadatos de dispersion
+  # seria una segunda interpolacion sin base: se usa el peor cruce dentro de
+  # la ventana.
+  #
+  # Los dos valores son menores que el 0,55 de `rio_umbral` a proposito: un
+  # PRONOSTICO, aunque venga del mismo organismo que pone el umbral, merece
+  # menos credito por si solo que una lectura YA MEDIDA en el punto -- es el
+  # mismo principio que separa `rol: observacion` de `rol: pronostico` en todo
+  # el archivo. Corroborado por `rio_umbral` (las dos son INA, fenomeno
+  # `crecida`, roles distintos) el conjunto sube por `factor_por_rol_extra`,
+  # que es exactamente el caso que la v3 quiere premiar.
+  alerta: 0.35
+  evacuacion: 0.50
 
 # ---------------------------------------------------------------------------
 # PRONOSTICO DE CAUDAL (pronostico_caudal, GloFAS v4 via Open-Meteo)

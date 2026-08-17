@@ -1,11 +1,60 @@
-# Fuente `orsep` — NO IMPLEMENTADA. El dato no existe en la web.
+# Fuente `orsep` — presas: existe como capa SINAME, con estado operativo real
 
-**Veredicto: no hay ninguna forma HTTP de obtener el caudal erogado de las
-presas argentinas.** Verificado el 2026-08-16. La fuente queda dada de alta en
-`sources` con `activa = false` (migración 051) para que el motivo esté en la
-base y nadie lo vuelva a investigar desde cero.
+**ACTUALIZACIÓN 2026-08-17 — corrige el veredicto de abajo.** Todo lo que
+sigue (hasta "Estado en la base") es la investigación original del
+2026-08-16 sobre la **web pública**, y su conclusión sigue siendo cierta
+*para ese canal*: no hay, ni hubo, un endpoint HTTP público con el caudal
+erogado de las presas. Lo que cambia es que **el portal SINAME (canal
+protegido, no la web pública) sí tiene ese dato**: la capa
+`Hosted/ORSEP_Presas/FeatureServer/0` trae, por presa,
+`caudal_erogado_total__qe_`, `caudal_de_aporte__qa_`, `nivel_de_embalse`,
+`tendencia` y `estado`, con valores DISTINTOS por presa (no es un catálogo de
+nombres: Futaleufú trae `"220,26"` m³/s y `"normal"`; Florentino Ameghino
+trae `"S/D"` y `"N/C"`). Es exactamente el dato que la investigación de abajo
+buscó sin encontrar — sólo que estaba detrás de la credencial institucional
+del Ministerio de Seguridad, no en `orsep.gob.ar` ni en `argentina.gob.ar`.
 
-No hay scraper y no se dejó nada preparado.
+**Matiz que no hay que perder**: las 21 filas de la capa comparten
+EXACTAMENTE la misma `fecha` (2025-06-01) y `ultima_fecha` (2025-06-02) — un
+solo lote, no 21 lecturas independientes. Medido hoy (2026-08-17), ese lote
+tiene **más de un año**. No es un semáforo operativo en vivo: es un valor
+real que alguien carga a mano de tanto en tanto (la copia hermana
+`Hosted/ORSEPpresas/FeatureServer/0` tiene un lote todavía más viejo,
+`fecha` 2022-07-27 con `last_edited_date` 2023-11-13 — confirma el patrón de
+"recarga manual esporádica", no de stream muerto). La fuente reabierta
+(`sources/orsep/fuente.py`) sondea la capa **diariamente**
+(`frecuencia_minutos = 1440`) y, mientras ORSEP no publique un lote nuevo,
+cada corrida hace upsert sin insertar ninguna fila nueva en `niveles_presa`
+(mismo `medido_en`) — comportamiento correcto, no una falla.
+
+**Tampoco son las 31 presas fiscalizadas** que lista este mismo documento más
+abajo. La capa trae 21, con al menos dos fusiones evidentes
+("Barreales - Loma de la Lata" junta dos nombres del registro;
+"Mari Menuco - P. Banderita" junta otros dos) y tres nombres que NO están en
+el registro de 31 (`Cabra Corral`, `El Tunal`, `El Cadillal`). No se investiga
+esa discrepancia acá — se deja anotada porque cualquier conteo "21 de 31"
+sería falso sin resolverla. **Salto Grande y Yacyretá siguen sin aparecer**:
+confirma lo que ya se sabía, son binacionales, no fiscalizadas por ORSEP —
+la corrección de abajo ("La corrección que importa más que la caída") sigue
+en pie.
+
+Implementación: migración `090_presas.sql` (catálogo `presas` + `tramo_presa`
+a 20 km sin dirección de flujo, y tabla de medición `niveles_presa`),
+`sources/orsep/carga.py::cargar_presas(cur)` (catálogo, una vez — sin
+subcomando CLI, `uv run python -m sources.orsep.carga`) y
+`sources/orsep/fuente.py::FuenteOrsep` (medición periódica, registrada en
+`core/registro.py`). `sources.activa` pasó a `true`.
+
+---
+
+# (original, 2026-08-16) — investigación sobre la web pública
+
+**Veredicto original: no hay ninguna forma HTTP PÚBLICA de obtener el caudal
+erogado de las presas argentinas.** Verificado el 2026-08-16. La fuente había
+quedado dada de alta en `sources` con `activa = false` (migración 051); la
+actualización de arriba la reabre.
+
+No había scraper ni nada preparado hasta la actualización de arriba.
 
 ## Por qué se buscó
 
@@ -224,7 +273,7 @@ Por orden de probabilidad de dar resultado:
    expectativa: aunque `orsep.gob.ar` vuelva, el Wayback dice que **ahí nunca
    hubo un endpoint de datos**. Lo que volvería es el CMS de noticias.
 
-## Estado en la base
+## Estado en la base (histórico, hasta 2026-08-17)
 
 ```sql
 SELECT clave, activa, notas FROM sources WHERE clave = 'orsep';
@@ -232,7 +281,12 @@ SELECT clave, activa, notas FROM sources WHERE clave = 'orsep';
 ```
 
 Mismo criterio que `vialidad_santa_fe` y `vialidad_buenos_aires` (ver
-`db/migrations/010_seed_sources.sql`): la fila existe para que el motivo esté
-en la base, no porque haya algo que correr. `core/registro.py` **no** la
-registra, así que `cli.py run --source orsep` falla con `FuenteNoImplementada`,
-que es la respuesta correcta.
+`db/migrations/010_seed_sources.sql`): la fila existía para que el motivo
+quedara en la base, no porque hubiera algo que correr. `core/registro.py`
+**no** la registraba, así que `cli.py run --source orsep` fallaba con
+`FuenteNoImplementada`.
+
+**Esto es historia.** Ver "ACTUALIZACIÓN 2026-08-17" al principio del
+documento: la migración `090_presas.sql` puso `activa = true` y
+`core/registro.py` ahora registra `FuenteOrsep`. `cli.py run --source orsep`
+corre igual que cualquier otra fuente del portal SINAME.

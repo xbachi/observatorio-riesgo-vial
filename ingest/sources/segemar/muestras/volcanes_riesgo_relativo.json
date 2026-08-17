@@ -1,0 +1,1900 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5852",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -58.383,
+          -62.425
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 48,
+        "numero_posicion": 65,
+        "nombre": "Orca",
+        "indice_peligrosidad": null,
+        "nivel_de_peligrosidad": "No evaluado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5853",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -55.957,
+          -61.985
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 51,
+        "numero_posicion": 64,
+        "nombre": "Spanish Rise ",
+        "indice_peligrosidad": null,
+        "nivel_de_peligrosidad": "No evaluado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5854",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.0867,
+          -57.6533
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 58,
+        "numero_posicion": 63,
+        "nombre": "Cadena de montes subarinos N de Saunders",
+        "indice_peligrosidad": null,
+        "nivel_de_peligrosidad": "No evaluado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5855",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -55.43,
+          -61.823
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 52,
+        "numero_posicion": 62,
+        "nombre": "Edificio H",
+        "indice_peligrosidad": null,
+        "nivel_de_peligrosidad": "No evaluado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5856",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -56.469,
+          -62.097
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 50,
+        "numero_posicion": 61,
+        "nombre": "Edificio G ",
+        "indice_peligrosidad": null,
+        "nivel_de_peligrosidad": "No evaluado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5857",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.0015,
+          -58.09
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 60,
+        "numero_posicion": 60,
+        "nombre": "Cadena de montes subarinos S de Saunders",
+        "indice_peligrosidad": null,
+        "nivel_de_peligrosidad": "No evaluado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5858",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -59,
+          -62.643
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 47,
+        "numero_posicion": 59,
+        "nombre": "Edificio D",
+        "indice_peligrosidad": null,
+        "nivel_de_peligrosidad": "No evaluado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5859",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -57.25,
+          -62.19
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 49,
+        "numero_posicion": 58,
+        "nombre": "Edificio F",
+        "indice_peligrosidad": null,
+        "nivel_de_peligrosidad": "No evaluado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_585a",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -60.05,
+          -65.03
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 45,
+        "numero_posicion": 57,
+        "nombre": "Nunataks Foca  ",
+        "indice_peligrosidad": 1,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_585b",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -28.209,
+          -60.327
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 65,
+        "numero_posicion": 56,
+        "nombre": "Montes Submarinos Nelson",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_585c",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -55.78,
+          -63.579
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 44,
+        "numero_posicion": 55,
+        "nombre": "Isla Paulet",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_585d",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -59.841,
+          -62.85
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 46,
+        "numero_posicion": 54,
+        "nombre": "Edificio A",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_585e",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -57.67,
+          -62.02
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 42,
+        "numero_posicion": 53,
+        "nombre": "Pico Melville",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_585f",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -56.713,
+          -62.063
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 40,
+        "numero_posicion": 52,
+        "nombre": "Isla Bridgeman",
+        "indice_peligrosidad": 4,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5860",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -28.1,
+          -56.672
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 55,
+        "numero_posicion": 51,
+        "nombre": "Isla Leskov",
+        "indice_peligrosidad": 4,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5861",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -57.75,
+          -64.15
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 43,
+        "numero_posicion": 50,
+        "nombre": "Monte Haddington (Isla Ross)",
+        "indice_peligrosidad": 4,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5862",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -28.334,
+          -59.699
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 64,
+        "numero_posicion": 49,
+        "nombre": "Banco Vysokaya",
+        "indice_peligrosidad": 4,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5863",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -28.1,
+          -55.939
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 53,
+        "numero_posicion": 48,
+        "nombre": "Montes submarinos Protector",
+        "indice_peligrosidad": 6,
+        "nivel_de_peligrosidad": "Moderado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5864",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -57.93,
+          -62.1
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 41,
+        "numero_posicion": 47,
+        "nombre": "Isla Pingüino",
+        "indice_peligrosidad": 7,
+        "nivel_de_peligrosidad": "Moderado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5865",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.215,
+          -56.707
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 56,
+        "numero_posicion": 46,
+        "nombre": "Isla Visokoi (Monte Hodson)",
+        "indice_peligrosidad": 7,
+        "nivel_de_peligrosidad": "Moderado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5866",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -26.385,
+          -58.434
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 61,
+        "numero_posicion": 45,
+        "nombre": "Isla Jorge (Monte Belinda)",
+        "indice_peligrosidad": 7,
+        "nivel_de_peligrosidad": "Moderado",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5867",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -26.491,
+          -57.804
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 59,
+        "numero_posicion": 44,
+        "nombre": "Isla Saunders (Monte Miguel)",
+        "indice_peligrosidad": 8,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5868",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.59,
+          -56.298
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 54,
+        "numero_posicion": 43,
+        "nombre": "Isla Zavodoski (Mte. Curry)",
+        "indice_peligrosidad": 8,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5869",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.225,
+          -59.442
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 63,
+        "numero_posicion": 42,
+        "nombre": "Grupo Thule del Sur (Islas Bellingshausen, Cook y Morrel o Thule)",
+        "indice_peligrosidad": 8,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_586a",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -26.716,
+          -57.088
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 57,
+        "numero_posicion": 41,
+        "nombre": "Islas Candelaria",
+        "indice_peligrosidad": 8,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_586b",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -26.543,
+          -59.013
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 62,
+        "numero_posicion": 40,
+        "nombre": "Isla Blanco (Monte Sourabaya)",
+        "indice_peligrosidad": 9,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_586c",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -60.652,
+          -63.001
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 39,
+        "numero_posicion": 39,
+        "nombre": "Isla Decepción",
+        "indice_peligrosidad": 18,
+        "nivel_de_peligrosidad": "Muy alto",
+        "indice_exposicion": null,
+        "nivel_de_exposicion": "No evaluado",
+        "riesgo_relativo": null,
+        "nivel_de_riesgo": "No evaluado",
+        "orden_rvr": null,
+        "riesgo_relativo_aviacion": null,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_586d",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.093,
+          -24.872
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 5,
+        "numero_posicion": 38,
+        "nombre": "Salar de Arizaro",
+        "indice_peligrosidad": 1,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 2.301,
+        "nivel_de_exposicion": "Muy bajo",
+        "riesgo_relativo": 2.301,
+        "nivel_de_riesgo": "Muy bajo",
+        "orden_rvr": 38,
+        "riesgo_relativo_aviacion": 0.0,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_586e",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.713,
+          -27.104
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 20,
+        "numero_posicion": 37,
+        "nombre": "El Solo",
+        "indice_peligrosidad": 1,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 5.2,
+        "nivel_de_exposicion": "Muy bajo",
+        "riesgo_relativo": 5.2,
+        "nivel_de_riesgo": "Muy bajo",
+        "orden_rvr": 37,
+        "riesgo_relativo_aviacion": 3.598,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_586f",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.367,
+          -25.082
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 6,
+        "numero_posicion": 36,
+        "nombre": "Escorial",
+        "indice_peligrosidad": 1,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 8.353,
+        "nivel_de_exposicion": "Moderado",
+        "riesgo_relativo": 8.353,
+        "nivel_de_riesgo": "Muy bajo",
+        "orden_rvr": 36,
+        "riesgo_relativo_aviacion": 5.876,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5870",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.296,
+          -27.034
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 17,
+        "numero_posicion": 35,
+        "nombre": "Incahuasi",
+        "indice_peligrosidad": 1,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 8.473,
+        "nivel_de_exposicion": "Moderado",
+        "riesgo_relativo": 8.473,
+        "nivel_de_riesgo": "Muy bajo",
+        "orden_rvr": 35,
+        "riesgo_relativo_aviacion": 4.616,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5871",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.586,
+          -26.493
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 11,
+        "numero_posicion": 34,
+        "nombre": "Sierra Nevada",
+        "indice_peligrosidad": 2,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 4.374,
+        "nivel_de_exposicion": "Muy bajo",
+        "riesgo_relativo": 8.748,
+        "nivel_de_riesgo": "Muy bajo",
+        "orden_rvr": 34,
+        "riesgo_relativo_aviacion": 3.596,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5872",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -67.385,
+          -26.148
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 10,
+        "numero_posicion": 33,
+        "nombre": "Antofagasta ",
+        "indice_peligrosidad": 2,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 5.913,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 11.827,
+        "nivel_de_riesgo": "Muy bajo",
+        "orden_rvr": 33,
+        "riesgo_relativo_aviacion": 0.0,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5873",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.559,
+          -27.193
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 22,
+        "numero_posicion": 32,
+        "nombre": "Tipas",
+        "indice_peligrosidad": 2,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 6.518,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 13.036,
+        "nivel_de_riesgo": "Muy bajo",
+        "orden_rvr": 32,
+        "riesgo_relativo_aviacion": 4.615,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5874",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -67.784,
+          -24.289
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 2,
+        "numero_posicion": 31,
+        "nombre": "Aracar",
+        "indice_peligrosidad": 2,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 6.976,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 13.952,
+        "nivel_de_riesgo": "Muy bajo",
+        "orden_rvr": 31,
+        "riesgo_relativo_aviacion": 5.976,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5875",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.115,
+          -26.623
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 13,
+        "numero_posicion": 30,
+        "nombre": "Peinado",
+        "indice_peligrosidad": 2,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 7.256,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 14.511,
+        "nivel_de_riesgo": "Muy bajo",
+        "orden_rvr": 30,
+        "riesgo_relativo_aviacion": 3.612,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5876",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.373,
+          -39.021
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 34,
+        "numero_posicion": 29,
+        "nombre": "Laguna Blanca",
+        "indice_peligrosidad": 2,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 8.19,
+        "nivel_de_exposicion": "Moderado",
+        "riesgo_relativo": 16.381,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 29,
+        "riesgo_relativo_aviacion": 0.0,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5877",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.589,
+          -25.414
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 9,
+        "numero_posicion": 28,
+        "nombre": "Bayo Gorbea",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 6.292,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 18.875,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 28,
+        "riesgo_relativo_aviacion": 5.593,
+        "unrest": 1,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5878",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.361,
+          -26.804
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 16,
+        "numero_posicion": 27,
+        "nombre": "Falso Azufre",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 6.411,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 19.233,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 27,
+        "riesgo_relativo_aviacion": 3.598,
+        "unrest": 1,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5879",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.521,
+          -25.336
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 8,
+        "numero_posicion": 26,
+        "nombre": "Cordón del Azufre",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 6.416,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 19.248,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 26,
+        "riesgo_relativo_aviacion": 5.638,
+        "unrest": 1,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_587a",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.7898,
+          -35.1639
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 27,
+        "numero_posicion": 25,
+        "nombre": "Infiernillo",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 6.682,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 20.046,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 25,
+        "riesgo_relativo_aviacion": 0.0,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_587b",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.778,
+          -27.099
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 21,
+        "numero_posicion": 24,
+        "nombre": "Tres Cruces",
+        "indice_peligrosidad": 4,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": 5.193,
+        "nivel_de_exposicion": "Muy bajo",
+        "riesgo_relativo": 20.771,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 24,
+        "riesgo_relativo_aviacion": 7.181,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_587c",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.361,
+          -26.632
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 14,
+        "numero_posicion": 23,
+        "nombre": "El Cóndor",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 7.431,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 22.292,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 23,
+        "riesgo_relativo_aviacion": 3.598,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_587d",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.379,
+          -27.049
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 18,
+        "numero_posicion": 22,
+        "nombre": "El Fraile",
+        "indice_peligrosidad": 4,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": 6.461,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 25.845,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 22,
+        "riesgo_relativo_aviacion": 7.232,
+        "unrest": null,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_587e",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.541,
+          -27.11
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 19,
+        "numero_posicion": 21,
+        "nombre": "Ojos del Salado",
+        "indice_peligrosidad": 5,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": 5.443,
+        "nivel_de_exposicion": "Muy bajo",
+        "riesgo_relativo": 27.216,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 21,
+        "riesgo_relativo_aviacion": 7.196,
+        "unrest": 1,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_587f",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -67.821,
+          -26.553
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 12,
+        "numero_posicion": 20,
+        "nombre": "Cueros de Purulla",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 9.098,
+        "nivel_de_exposicion": "Moderado",
+        "riesgo_relativo": 27.295,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 20,
+        "riesgo_relativo_aviacion": 5.934,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5880",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -73.316,
+          -49.366
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 37,
+        "numero_posicion": 19,
+        "nombre": "Viedma",
+        "indice_peligrosidad": 3,
+        "nivel_de_peligrosidad": "Muy bajo",
+        "indice_exposicion": 9.454,
+        "nivel_de_exposicion": "Moderado",
+        "riesgo_relativo": 28.361,
+        "nivel_de_riesgo": "Bajo",
+        "orden_rvr": 19,
+        "riesgo_relativo_aviacion": 5.281,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5881",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.537,
+          -24.719
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 4,
+        "numero_posicion": 18,
+        "nombre": "Llullaillaco",
+        "indice_peligrosidad": 6,
+        "nivel_de_peligrosidad": "Moderado",
+        "indice_exposicion": 6.676,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 40.055,
+        "nivel_de_riesgo": "Moderado",
+        "orden_rvr": 18,
+        "riesgo_relativo_aviacion": 17.027,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5882",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -71.565,
+          -39.864
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 36,
+        "numero_posicion": 17,
+        "nombre": "Huanquihue",
+        "indice_peligrosidad": 5,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": 9.301,
+        "nivel_de_exposicion": "Moderado",
+        "riesgo_relativo": 46.504,
+        "nivel_de_riesgo": "Moderado",
+        "orden_rvr": 17,
+        "riesgo_relativo_aviacion": 18.508,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5883",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.019,
+          -34.567
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 26,
+        "numero_posicion": 16,
+        "nombre": "Overo",
+        "indice_peligrosidad": 5,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": 10.164,
+        "nivel_de_exposicion": "Alto",
+        "riesgo_relativo": 50.819,
+        "nivel_de_riesgo": "Moderado",
+        "orden_rvr": 16,
+        "riesgo_relativo_aviacion": 12.041,
+        "unrest": 1,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5884",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.238,
+          -36.423
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 30,
+        "numero_posicion": 15,
+        "nombre": "Payún Matrú",
+        "indice_peligrosidad": 5,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": 10.799,
+        "nivel_de_exposicion": "Alto",
+        "riesgo_relativo": 53.997,
+        "nivel_de_riesgo": "Moderado",
+        "orden_rvr": 15,
+        "riesgo_relativo_aviacion": 16.548,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5885",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.696,
+          -52.082
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 38,
+        "numero_posicion": 14,
+        "nombre": "Pali Aike",
+        "indice_peligrosidad": 5,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": 11.803,
+        "nivel_de_exposicion": "Muy alto",
+        "riesgo_relativo": 59.017,
+        "nivel_de_riesgo": "Moderado",
+        "orden_rvr": 14,
+        "riesgo_relativo_aviacion": 11.304,
+        "unrest": 0,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5886",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -66.479,
+          -24.056
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 1,
+        "numero_posicion": 13,
+        "nombre": "Tuzgle",
+        "indice_peligrosidad": 5,
+        "nivel_de_peligrosidad": "Bajo",
+        "indice_exposicion": 12.728,
+        "nivel_de_exposicion": "Muy alto",
+        "riesgo_relativo": 63.642,
+        "nivel_de_riesgo": "Moderado",
+        "orden_rvr": 13,
+        "riesgo_relativo_aviacion": 12.02,
+        "unrest": 1,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5887",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.432,
+          -36.637
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 31,
+        "numero_posicion": 12,
+        "nombre": "Domuyo",
+        "indice_peligrosidad": 6,
+        "nivel_de_peligrosidad": "Moderado",
+        "indice_exposicion": 10.809,
+        "nivel_de_exposicion": "Alto",
+        "riesgo_relativo": 64.853,
+        "nivel_de_riesgo": "Moderado",
+        "orden_rvr": 12,
+        "riesgo_relativo_aviacion": 9.711,
+        "unrest": 3,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5888",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.507,
+          -25.169
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 7,
+        "numero_posicion": 11,
+        "nombre": "Lastarria",
+        "indice_peligrosidad": 9,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": 7.278,
+        "nivel_de_exposicion": "Bajo",
+        "riesgo_relativo": 65.501,
+        "nivel_de_riesgo": "Moderado",
+        "orden_rvr": 11,
+        "riesgo_relativo_aviacion": 17.027,
+        "unrest": 3,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5889",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.049,
+          -37.14
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 32,
+        "numero_posicion": 10,
+        "nombre": "Tromen",
+        "indice_peligrosidad": 7,
+        "nivel_de_peligrosidad": "Moderado",
+        "indice_exposicion": 12.131,
+        "nivel_de_exposicion": "Muy alto",
+        "riesgo_relativo": 84.918,
+        "nivel_de_riesgo": "Alto",
+        "orden_rvr": 10,
+        "riesgo_relativo_aviacion": 16.474,
+        "unrest": 1,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_588a",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.245,
+          -24.396
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 3,
+        "numero_posicion": 9,
+        "nombre": "Socompa",
+        "indice_peligrosidad": 10,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": 8.899,
+        "nivel_de_exposicion": "Moderado",
+        "riesgo_relativo": 88.988,
+        "nivel_de_riesgo": "Alto",
+        "orden_rvr": 9,
+        "riesgo_relativo_aviacion": 23.595,
+        "unrest": 2,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_588b",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.894,
+          -33.789
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 24,
+        "numero_posicion": 8,
+        "nombre": "San José",
+        "indice_peligrosidad": 9,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": 10.135,
+        "nivel_de_exposicion": "Alto",
+        "riesgo_relativo": 91.214,
+        "nivel_de_riesgo": "Alto",
+        "orden_rvr": 8,
+        "riesgo_relativo_aviacion": 12.069,
+        "unrest": 2,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_588c",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.831,
+          -34.162
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 25,
+        "numero_posicion": 7,
+        "nombre": "Maipo",
+        "indice_peligrosidad": 9,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": 11.124,
+        "nivel_de_exposicion": "Alto",
+        "riesgo_relativo": 100.113,
+        "nivel_de_riesgo": "Alto",
+        "orden_rvr": 7,
+        "riesgo_relativo_aviacion": 12.026,
+        "unrest": 1,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_588d",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.8158,
+          -33.3912
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 23,
+        "numero_posicion": 6,
+        "nombre": "Tupungatito",
+        "indice_peligrosidad": 12,
+        "nivel_de_peligrosidad": "Muy alto",
+        "indice_exposicion": 10.411,
+        "nivel_de_exposicion": "Alto",
+        "riesgo_relativo": 124.933,
+        "nivel_de_riesgo": "Muy alto",
+        "orden_rvr": 6,
+        "riesgo_relativo_aviacion": 24.138,
+        "unrest": 2,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_588e",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -67.758,
+          -26.782
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 15,
+        "numero_posicion": 5,
+        "nombre": "Cerro Blanco",
+        "indice_peligrosidad": 13,
+        "nivel_de_peligrosidad": "Muy alto",
+        "indice_exposicion": 10.089,
+        "nivel_de_exposicion": "Alto",
+        "riesgo_relativo": 131.159,
+        "nivel_de_riesgo": "Muy alto",
+        "orden_rvr": 5,
+        "riesgo_relativo_aviacion": 34.835,
+        "unrest": 3,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_588f",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.5636,
+          -36.0906
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 29,
+        "numero_posicion": 4,
+        "nombre": "Laguna del Maule",
+        "indice_peligrosidad": 14,
+        "nivel_de_peligrosidad": "Muy alto",
+        "indice_exposicion": 9.5,
+        "nivel_de_exposicion": "Moderado",
+        "riesgo_relativo": 132.998,
+        "nivel_de_riesgo": "Muy alto",
+        "orden_rvr": 4,
+        "riesgo_relativo_aviacion": 35.051,
+        "unrest": 3,
+        "observaciones": "La ubicación corresponde al área de mayor probabilidad de apertura de un nuevo centro de emisión (Gho et al. 2019)",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5890",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -71.502,
+          -39.638
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 35,
+        "numero_posicion": 3,
+        "nombre": "Lanín",
+        "indice_peligrosidad": 11,
+        "nivel_de_peligrosidad": "Alto",
+        "indice_exposicion": 12.095,
+        "nivel_de_exposicion": "Muy alto",
+        "riesgo_relativo": 133.046,
+        "nivel_de_riesgo": "Muy alto",
+        "orden_rvr": 3,
+        "riesgo_relativo_aviacion": 29.039,
+        "unrest": 1,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5891",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.5732,
+          -35.2418
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 28,
+        "numero_posicion": 2,
+        "nombre": "Planchón-Peteroa",
+        "indice_peligrosidad": 15,
+        "nivel_de_peligrosidad": "Muy alto",
+        "indice_exposicion": 9.749,
+        "nivel_de_exposicion": "Alto",
+        "riesgo_relativo": 146.232,
+        "nivel_de_riesgo": "Muy alto",
+        "orden_rvr": 2,
+        "riesgo_relativo_aviacion": 34.947,
+        "unrest": 2,
+        "observaciones": "La ubicación corresponde al área cratérica",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesRiesgoRelativo.fid-60e8e40d_1a01063a93d_5892",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -71.183,
+          -37.862
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 33,
+        "numero_posicion": 1,
+        "nombre": "Copahue",
+        "indice_peligrosidad": 13,
+        "nivel_de_peligrosidad": "Muy alto",
+        "indice_exposicion": 12.365,
+        "nivel_de_exposicion": "Muy alto",
+        "riesgo_relativo": 160.747,
+        "nivel_de_riesgo": "Muy alto",
+        "orden_rvr": 1,
+        "riesgo_relativo_aviacion": 21.965,
+        "unrest": 3,
+        "observaciones": "",
+        "fecha": "03-04-2024",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    }
+  ],
+  "totalFeatures": 65,
+  "numberMatched": 65,
+  "numberReturned": 65,
+  "timeStamp": "2026-08-17T17:57:47.654Z",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4326"
+    }
+  }
+}

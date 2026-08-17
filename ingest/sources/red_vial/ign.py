@@ -28,11 +28,25 @@ import httpx
 
 from core.db import obtener_conexion
 from core.geo import normalizar_ruta
+from core.geoservicios import wfs_getfeature
 
 log = logging.getLogger(__name__)
 
 URL_WFS = "https://wms.ign.gob.ar/geoserver/ows"
 CAPA_NACIONAL = "ign:vial_nacional"
+
+# Pasos de frontera internacionales del IGN (verificado 2026-08-17): 158
+# features, `gid`/`cod_pfi`/`nom_pfi`/`prov`/`lat_pfi`/`lon_pfi`/`cruce_pfi`
+# (TERRESTRE|FLUVIAL|LACUSTRE, y un caso combinado "TERRESTRE, FLUVIAL"),
+# geometría Point. Usada por `cli.py pasos-ign cargar` (ver ese comando para
+# el diff contra `config/pasos_fronterizos.yaml`).
+CAPA_PASOS = "ign:pasos_de_fronteras_internacionales"
+
+# GeoServer exige orden explicito para paginar una capa sin clave primaria
+# declarada (misma trampa que sigvial): `gid` es el id que ya usa
+# `filas_de_features` para deduplicar, asi que sirve de sortBy.
+CAMPO_ID = "gid"
+PAGINA = 10_000
 
 # --------------------------------------------------------------------------
 # Umbrales del relleno. Los tres se aplican juntos: el primero acota cuanto se
@@ -77,22 +91,35 @@ def descargar_capa(capa: str = CAPA_NACIONAL, timeout: float = 300.0) -> dict:
     """Baja la capa entera del WFS del IGN como GeoJSON en EPSG:4326.
 
     El servicio es publico (no requiere credenciales) y soporta
-    `outputFormat=application/json`, verificado en el GetCapabilities.
+    `outputFormat=application/json`, verificado en el GetCapabilities. La
+    paginacion (WFS 2.0.0, `typeNames`/`count`/`startIndex`/`sortBy`) es
+    `core.geoservicios.wfs_getfeature`, compartida con `sigvial`: antes esta
+    funcion pedia todo en una sola llamada sin `count`, confiando en que el
+    servidor no recortara la respuesta; con el helper se pagina de forma
+    explicita y segura si la capa alguna vez supera una pagina.
     """
-    parametros = {
-        "service": "WFS",
-        "version": "2.0.0",
-        "request": "GetFeature",
-        "typeNames": capa,
-        "outputFormat": "application/json",
-        "srsName": "EPSG:4326",
-    }
     with httpx.Client(timeout=timeout, follow_redirects=True) as cliente:
-        respuesta = cliente.get(URL_WFS, params=parametros)
-        respuesta.raise_for_status()
-        datos = respuesta.json()
+        datos = wfs_getfeature(
+            cliente,
+            URL_WFS,
+            capa,
+            version="2.0.0",
+            pagina=PAGINA,
+            sort_by=CAMPO_ID,
+            srsName="EPSG:4326",
+        )
     log.info("ign: %d features en %s", len(datos.get("features") or []), capa)
     return datos
+
+
+def descargar_pasos(timeout: float = 60.0) -> dict:
+    """Baja `ign:pasos_de_fronteras_internacionales` (158 features, sin paginar).
+
+    Reusa `descargar_capa`: misma paginación WFS 2.0.0, otra capa. No hace
+    falta `sort_by` (menos de una página) pero `descargar_capa` lo sigue
+    pidiendo con `CAMPO_ID`, que también existe en esta capa (`gid`).
+    """
+    return descargar_capa(CAPA_PASOS, timeout=timeout)
 
 
 # --------------------------------------------------------------------------

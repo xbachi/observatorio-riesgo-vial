@@ -1,0 +1,2030 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21df",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -66.479,
+          -24.056
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 1,
+        "nombre": "Tuzgle",
+        "sigla": "TUZ",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Jujuy",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "5486",
+        "tipo": "Estratovolcán",
+        "composicion": "Andesita, Dacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355150",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21de",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.093,
+          -24.872
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 5,
+        "nombre": "Salar de Arizaro",
+        "sigla": "ARIZ",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Salta",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "4100",
+        "tipo": "Grupo volcánico",
+        "composicion": "Andesita basáltica, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21dd",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.367,
+          -25.082
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 6,
+        "nombre": "Escorial",
+        "sigla": "ESC",
+        "otros_nombres": "Corrida de Cori",
+        "pais": "Argentina, Chile",
+        "provincia": "Salta",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "5451",
+        "tipo": "Estratovolcán",
+        "composicion": "Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355112",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21dc",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.521,
+          -25.336
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 8,
+        "nombre": "Cordón del Azufre",
+        "sigla": "CDAZ",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "5463",
+        "tipo": "Complejo volcánico",
+        "composicion": "Dacita, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355121",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21db",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.589,
+          -25.414
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 9,
+        "nombre": "Bayo Gorbea",
+        "sigla": "BAYO",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "5413",
+        "tipo": "Complejo volcánico",
+        "composicion": "Dacita, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355122",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21da",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -67.385,
+          -26.148
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 10,
+        "nombre": "Antofagasta ",
+        "sigla": "ANTO",
+        "otros_nombres": "Antofagasta de la Sierra",
+        "pais": "Argentina",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "3604",
+        "tipo": "Campo volcánico",
+        "composicion": "Andesita basáltica, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355180",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d9",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.586,
+          -26.493
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 11,
+        "nombre": "Sierra Nevada",
+        "sigla": "SNEV",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6173",
+        "tipo": "Complejo volcánico",
+        "composicion": "Dacita, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355123",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d8",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -67.821,
+          -26.553
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 12,
+        "nombre": "Cueros de Purulla",
+        "sigla": "PURU",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "4912",
+        "tipo": "Complejo de domos",
+        "composicion": "Riolita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d7",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.115,
+          -26.623
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 13,
+        "nombre": "Peinado",
+        "sigla": "PEI",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "5741",
+        "tipo": "Estratovolcán",
+        "composicion": "Andesita basáltica, Andesita, Dacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355200",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d6",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.361,
+          -26.632
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 14,
+        "nombre": "El Cóndor",
+        "sigla": "COND",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6373",
+        "tipo": "Complejo volcánico",
+        "composicion": "Andesita, Dacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355190",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.361,
+          -26.804
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 16,
+        "nombre": "Falso Azufre",
+        "sigla": "FAZ",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "5906",
+        "tipo": "Complejo volcánico",
+        "composicion": "Dacita, Andesita, Traquiandesita",
+        "edad_superior": "Plioceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355124",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d4",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.296,
+          -27.034
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 17,
+        "nombre": "Incahuasi",
+        "sigla": "INCA",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6635",
+        "tipo": "Estratovolcán",
+        "composicion": "Traquiandesita basáltica, Dacita, Andesita, Traquiandesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355125",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d3",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.379,
+          -27.049
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 18,
+        "nombre": "El Fraile",
+        "sigla": "FRA",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6068",
+        "tipo": "Complejo de domos ",
+        "composicion": "Dacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d2",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.713,
+          -27.104
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 20,
+        "nombre": "El Solo",
+        "sigla": "SOLO",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6205",
+        "tipo": "Complejo de domos",
+        "composicion": "Dacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355131",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.778,
+          -27.099
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 21,
+        "nombre": "Tres Cruces",
+        "sigla": "TCRU",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6749",
+        "tipo": "Complejo volcánico",
+        "composicion": "Andesita, Traquiandesita, Dacita, Riolita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355862",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21d0",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.559,
+          -27.193
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 22,
+        "nombre": "Tipas",
+        "sigla": "TIP",
+        "otros_nombres": "Walter Penck, cerro Cazadero",
+        "pais": "Argentina",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6658",
+        "tipo": "Complejo volcánico",
+        "composicion": "Dacita, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355220",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21cf",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.019,
+          -34.567
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 26,
+        "nombre": "Overo",
+        "sigla": "OVE",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Mendoza",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "4619",
+        "tipo": "Estratovolcán",
+        "composicion": "Andesita, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21ce",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.373,
+          -39.021
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 34,
+        "nombre": "Laguna Blanca",
+        "sigla": "LBL",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Neuquén",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "1459",
+        "tipo": "Campo volcánico",
+        "composicion": "Tb, Traquiandesita basáltica, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357102",
+        "observaciones": "Pertenece al campo volcánico Zapala",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21cd",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -73.316,
+          -49.366
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 37,
+        "nombre": "Viedma",
+        "sigla": "VIE",
+        "otros_nombres": "",
+        "pais": "Información no disponible",
+        "provincia": "Santa Cruz",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA AUSTRAL (ZVA)",
+        "elevacion": "1100",
+        "tipo": "Volcán subglacial",
+        "composicion": "Dacita",
+        "edad_superior": "Información no disponible",
+        "edad_inferior": "Información no disponible",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=358061",
+        "observaciones": "No existe certeza sobre su existencia y ubicación. Zona del límite argentino-chileno pendiente de demarcación (Ley 25.110/1999)",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21cc",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -57.67,
+          -62.02
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 42,
+        "nombre": "Pico Melville",
+        "sigla": "MEL",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Islas Shetland del Sur, isla 25 de Mayo ",
+        "elevacion": "549",
+        "tipo": "Estratovolcán",
+        "composicion": "Basalto, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390847",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21cb",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -57.75,
+          -64.15
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 43,
+        "nombre": "Monte Haddington (Isla Ross)",
+        "sigla": "ROSS",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Península Antática",
+        "elevacion": "1628",
+        "tipo": "Campo volcánico",
+        "composicion": "Hawaita, Basalto",
+        "edad_superior": "Mioceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390829",
+        "observaciones": "Forma parte del Campo Volcánico Monte Haddington, perteneciente al Grupo Volcánico Isla James Ross",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21ca",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -55.78,
+          -63.579
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 44,
+        "nombre": "Isla Paulet",
+        "sigla": "PAU",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Península Antática",
+        "elevacion": "353",
+        "tipo": "Escudo",
+        "composicion": "Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390041",
+        "observaciones": "Forma parte del Campo Volcánico Monte Haddington, perteneciente al Grupo Volcánico Isla James Ross",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c9",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -60.05,
+          -65.03
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 45,
+        "nombre": "Nunataks Foca  ",
+        "sigla": "FOCA",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Península Antática",
+        "elevacion": "368",
+        "tipo": "Grupo volcánico",
+        "composicion": "Andesita basáltica, Basalto",
+        "edad_superior": "Plioceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390050",
+        "observaciones": "Pertenece al Grupo Volcánico Isla James Ross",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c8",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -56.469,
+          -62.097
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 50,
+        "nombre": "Edificio G ",
+        "sigla": "EG",
+        "otros_nombres": "G Ridge ",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Mar de la Flota",
+        "elevacion": "-900",
+        "tipo": "Monte submarino",
+        "composicion": "Basalto, Dacita, Andesita basáltica, Basalto alcalino",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c7",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -55.957,
+          -61.985
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 51,
+        "nombre": "Spanish Rise ",
+        "sigla": "SR",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Mar de la Flota",
+        "elevacion": "-1800",
+        "tipo": "Campo volcánico ",
+        "composicion": "Basalto alcalino, Tefrita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c6",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.0867,
+          -57.6533
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 58,
+        "nombre": "Cadena de montes subarinos N de Saunders",
+        "sigla": "SMNS",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": null,
+        "elevacion": "-75",
+        "tipo": "Monte submarino",
+        "composicion": "Información no disponible",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "Montes submarinos: Humpback, Orca, Minkie y West Minkie",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.0015,
+          -58.09
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 60,
+        "nombre": "Cadena de montes subarinos S de Saunders",
+        "sigla": "SMSS",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": null,
+        "elevacion": null,
+        "tipo": "Monte submarino",
+        "composicion": "Información no disponible",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "Montes submarinos Fin y Southern Right",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c4",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -28.209,
+          -60.327
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 65,
+        "nombre": "Montes Submarinos Nelson",
+        "sigla": "NEL",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": null,
+        "elevacion": "-194",
+        "tipo": "Grupo volcánico",
+        "composicion": "Dacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c3",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -67.784,
+          -24.289
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 2,
+        "nombre": "Aracar",
+        "sigla": "ARAC",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Salta",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6095",
+        "tipo": "Estratovolcán",
+        "composicion": "Dacita, Andesita, Andesita basáltica",
+        "edad_superior": "Plioceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Potencialmente Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355160",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c2",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -55.43,
+          -61.823
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 52,
+        "nombre": "Edificio H",
+        "sigla": "EH",
+        "otros_nombres": "Gibbs Rise, Wordie Seamount?",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Mar de la Flota",
+        "elevacion": "-750",
+        "tipo": "Monte submarino",
+        "composicion": "Andesita, Andesita basáltica",
+        "edad_superior": "Información no disponible",
+        "edad_inferior": "Información no disponible",
+        "estado": "Nd",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "No existe certeza sobre su origen volcánico o tectónico. Equivalente al monte submarino Wordie? ",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.59,
+          -56.298
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 54,
+        "nombre": "Isla Zavodoski (Mte. Curry)",
+        "sigla": "ZAVO",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": "Islas Traverse",
+        "elevacion": "551",
+        "tipo": "Estratovolcán",
+        "composicion": "Basalto, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo ",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390130",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21c0",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -71.183,
+          -37.862
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 33,
+        "nombre": "Copahue",
+        "sigla": "COP",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Neuquén",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "2937",
+        "tipo": "Estratovolcán",
+        "composicion": "Basalto, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357090",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21bf",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -28.1,
+          -56.672
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 55,
+        "nombre": "Isla Leskov",
+        "sigla": "LESK",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": "Islas Traverse",
+        "elevacion": "190",
+        "tipo": "Monte submarino",
+        "composicion": "Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390120",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21be",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -71.502,
+          -39.638
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 35,
+        "nombre": "Lanín",
+        "sigla": "LAN",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Neuquén",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "3728",
+        "tipo": "Estratovolcán",
+        "composicion": "Andesita, Dacita, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357122",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21bd",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -71.565,
+          -39.864
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 36,
+        "nombre": "Huanquihue",
+        "sigla": "HUAN",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Neuquén",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "1585",
+        "tipo": "Grupo volcánico",
+        "composicion": "Andesita basáltica, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357123",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21bc",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.215,
+          -56.707
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 56,
+        "nombre": "Isla Visokoi (Monte Hodson)",
+        "sigla": "VISO",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": "Islas Traverse",
+        "elevacion": "915",
+        "tipo": "Estratovolcán",
+        "composicion": "Basalto, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390110",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21bb",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.696,
+          -52.082
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 38,
+        "nombre": "Pali Aike",
+        "sigla": "PALI",
+        "otros_nombres": "Palei-Aike",
+        "pais": "Argentina, Chile",
+        "provincia": "Santa Cruz",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA AUSTRAL (ZVA)",
+        "elevacion": "292",
+        "tipo": "Campo volcánico",
+        "composicion": "Basalto alcalino",
+        "edad_superior": "Plioceno superior",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=358080",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21ba",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.245,
+          -24.396
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 3,
+        "nombre": "Socompa",
+        "sigla": "SOC",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Salta",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6049",
+        "tipo": "Estratovolcán",
+        "composicion": "Dacita, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355109",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b9",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.537,
+          -24.719
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 4,
+        "nombre": "Llullaillaco",
+        "sigla": "LLU",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Salta",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6739",
+        "tipo": "Estratovolcán",
+        "composicion": "Dacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355110",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b8",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -60.652,
+          -63.001
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 39,
+        "nombre": "Isla Decepción",
+        "sigla": "DEC",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Mar de la Flota",
+        "elevacion": "602",
+        "tipo": "Caldera",
+        "composicion": "Basalto, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390030",
+        "observaciones": "Base Decepción, evacuación 1967",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b7",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -56.713,
+          -62.063
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 40,
+        "nombre": "Isla Bridgeman",
+        "sigla": "BRID",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Mar de la Flota",
+        "elevacion": "240",
+        "tipo": "Estratovolcán",
+        "composicion": "Basalto, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390040",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b6",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.507,
+          -25.169
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 7,
+        "nombre": "Lastarria",
+        "sigla": "LAST",
+        "otros_nombres": "Azufre",
+        "pais": "Argentina, Chile",
+        "provincia": "Salta, Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "5706",
+        "tipo": "Estratovolcán",
+        "composicion": "Andesita, Dacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355120",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -57.93,
+          -62.1
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 41,
+        "nombre": "Isla Pingüino",
+        "sigla": "PIN",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Islas Shetland del Sur",
+        "elevacion": "180",
+        "tipo": "Escudo ",
+        "composicion": "Basalto",
+        "edad_superior": "Plioceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390031",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b4",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -26.716,
+          -57.088
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 57,
+        "nombre": "Islas Candelaria",
+        "sigla": "CAND",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": null,
+        "elevacion": "550",
+        "tipo": "Estratovolcán",
+        "composicion": "Dacita, Andesita basáltica, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390100",
+        "observaciones": "Islas Candelaria y Vindicación",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b3",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -27.225,
+          -59.442
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 63,
+        "nombre": "Grupo Thule del Sur (Islas Bellingshausen, Cook y Morrel o Thule)",
+        "sigla": "TUS",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": null,
+        "elevacion": "1067",
+        "tipo": "Complejo volcánico",
+        "composicion": "Dacita, Andesita basáltica, Basalto, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390070",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b2",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -26.491,
+          -57.804
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 59,
+        "nombre": "Isla Saunders (Monte Miguel)",
+        "sigla": "SAUN",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": null,
+        "elevacion": "990",
+        "tipo": "Estratovolcán",
+        "composicion": "Andesita basáltica, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390090",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -28.334,
+          -59.699
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 64,
+        "nombre": "Banco Vysokaya",
+        "sigla": "VYS",
+        "otros_nombres": "Grupo Kemp y Adventure",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": null,
+        "elevacion": "-89",
+        "tipo": "Complejo volcánico",
+        "composicion": "Dacita, Basalto, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21b0",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -59.841,
+          -62.85
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 46,
+        "nombre": "Edificio A",
+        "sigla": "EA",
+        "otros_nombres": "Humpback, The Axe ",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Mar de la Flota",
+        "elevacion": "350",
+        "tipo": "Monte submarino",
+        "composicion": "Riolita, Andesita, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21af",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -59,
+          -62.643
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 47,
+        "nombre": "Edificio D",
+        "sigla": "ED",
+        "otros_nombres": "Three Sisters",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Mar de la Flota",
+        "elevacion": "-1150",
+        "tipo": "Monte submarino",
+        "composicion": "Riolita, Andesita, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21ae",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -67.758,
+          -26.782
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 15,
+        "nombre": "Cerro Blanco",
+        "sigla": "CBL",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "4670",
+        "tipo": "Caldera",
+        "composicion": "Riodacita, Riolita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355210",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21ad",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -58.383,
+          -62.425
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 48,
+        "nombre": "Orca",
+        "sigla": "ORCA",
+        "otros_nombres": "Edificio E",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Mar de la Flota",
+        "elevacion": "-650",
+        "tipo": "Monte submarino",
+        "composicion": "Andesita, Andesita basáltica, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21ac",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -57.25,
+          -62.19
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 49,
+        "nombre": "Edificio F",
+        "sigla": "EF",
+        "otros_nombres": "Hook",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Antártida",
+        "region2": "Mar de la Flota",
+        "elevacion": "-1075",
+        "tipo": "Monte submarino",
+        "composicion": "Riolita, Dacita, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "Información no disponible",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21ab",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -26.385,
+          -58.434
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 61,
+        "nombre": "Isla Jorge (Monte Belinda)",
+        "sigla": "JOR",
+        "otros_nombres": "Montagu",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": null,
+        "elevacion": "1370",
+        "tipo": "Estratovolcán",
+        "composicion": "Andesita basáltica, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390081",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21aa",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -68.541,
+          -27.11
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 19,
+        "nombre": "Ojos del Salado",
+        "sigla": "OJOS",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Catamarca",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA CENTRAL (ZVC)",
+        "elevacion": "6879",
+        "tipo": "Complejo volcánico",
+        "composicion": "Dacita, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=355130",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a9",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -26.543,
+          -59.013
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 62,
+        "nombre": "Isla Blanco (Monte Sourabaya)",
+        "sigla": "IBL",
+        "otros_nombres": "Bristol",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": null,
+        "elevacion": "1100",
+        "tipo": "Estratovolcán",
+        "composicion": "Basalto, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390080",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a8",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -28.1,
+          -55.939
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 53,
+        "nombre": "Montes submarinos Protector",
+        "sigla": "PROT",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+        "region1": "Islas Sandwich del Sur",
+        "region2": "Islas Sandwich del Sur",
+        "elevacion": "-55",
+        "tipo": "Grupo volcánico",
+        "composicion": "Dacita, Riolita, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=390140",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a7",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.8158,
+          -33.3912
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 23,
+        "nombre": "Tupungatito",
+        "sigla": "TUP",
+        "otros_nombres": "Bravard",
+        "pais": "Argentina, Chile",
+        "provincia": "Mendoza",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "5603",
+        "tipo": "Estratovolcán",
+        "composicion": "Andesita basáltica, Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357010",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a6",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.894,
+          -33.789
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 24,
+        "nombre": "San José",
+        "sigla": "JOSE",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Mendoza",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "5837",
+        "tipo": "Complejo volcánico",
+        "composicion": "Andesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357020",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.831,
+          -34.162
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 25,
+        "nombre": "Maipo",
+        "sigla": "MAI",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Mendoza",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "5318",
+        "tipo": "Estratovolcán",
+        "composicion": "Dacita, Andesita, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357021",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a4",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.7898,
+          -35.1639
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 27,
+        "nombre": "Infiernillo",
+        "sigla": "INF",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Mendoza",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "2048",
+        "tipo": "Grupo volcánico",
+        "composicion": "Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357041",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a3",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.5665,
+          -35.2457
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 28,
+        "nombre": "Planchón-Peteroa",
+        "sigla": "PP",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Mendoza",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "3512",
+        "tipo": "Complejo volcánico",
+        "composicion": "Dacita, Andesita, Andesita basáltica",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357040",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a2",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.4472,
+          -36.1716
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 29,
+        "nombre": "Laguna del Maule",
+        "sigla": "LDM",
+        "otros_nombres": "",
+        "pais": "Argentina, Chile",
+        "provincia": "Neuquén, Mendoza",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "2500",
+        "tipo": "Complejo volcánico",
+        "composicion": "Basalto, Andesita, Dacita, Riolita, Riodacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357061",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.432,
+          -36.637
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 31,
+        "nombre": "Domuyo",
+        "sigla": "DOM",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Neuquén",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "4698",
+        "tipo": "Complejo de domos",
+        "composicion": "Riolita, Dacita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357067",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-21a0",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -69.238,
+          -36.423
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 30,
+        "nombre": "Payún Matrú",
+        "sigla": "PAYU",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Mendoza",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "3715",
+        "tipo": "Campo volcánico",
+        "composicion": "Andesita, Basalto alcalino, Traquiandesita",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357066",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "e2.5M.VolcanesInventario.fid--7b413852_1a010ad7433_-219f",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -70.049,
+          -37.14
+        ]
+      },
+      "geometry_name": "shape",
+      "properties": {
+        "codigo": 32,
+        "nombre": "Tromen",
+        "sigla": "TROM",
+        "otros_nombres": "",
+        "pais": "Argentina",
+        "provincia": "Neuquén",
+        "region1": "Andes",
+        "region2": "ZONA VOLCÁNICA SUR (ZVS)",
+        "elevacion": "3980",
+        "tipo": "Estratovolcán ",
+        "composicion": "Andesita, Andesita basáltica, Basalto",
+        "edad_superior": "Pleistoceno",
+        "edad_inferior": "Holoceno",
+        "estado": "Activo",
+        "global_volcan_program": "https://volcano.si.edu/volcano.cfm?vn=357072",
+        "observaciones": "",
+        "referencia": "https://repositorio.segemar.gov.ar/handle/308849217/4417"
+      }
+    }
+  ],
+  "totalFeatures": 65,
+  "numberMatched": 65,
+  "numberReturned": 65,
+  "timeStamp": "2026-08-17T17:57:48.629Z",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4326"
+    }
+  }
+}

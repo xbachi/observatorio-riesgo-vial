@@ -1352,6 +1352,10 @@ SENALES_FIJAS = (
     "rio_umbral",
     "prior_crecida",
     "caudal",
+    # Apagada por defecto (`rio_pronostico.habilitada = false`), pero
+    # DECLARABLE: tiene que poder validar su procedencia aunque nunca se
+    # emita, para que activarla algun dia no la deje sin declarar.
+    "rio_pronostico",
     "indice_fuego",
     "foco_calor",
     "cierre_confirmado",
@@ -2226,6 +2230,60 @@ def aporte_rio_umbral(nivel: dict | None, cfg: dict) -> Aporte | None:
     )
 
 
+def aporte_rio_pronostico(pronostico: dict | None, cfg: dict) -> Aporte | None:
+    """Nivel PRONOSTICADO por el INA contra su propio umbral oficial, dentro
+    de la ventana de la amenaza.
+
+    `pronostico` viene de `_leer_pronostico_nivel_por_tramo`: {estacion,
+    codigo_estacion, rio, serie_id, valor_cm, nivel_alerta_cm,
+    nivel_evacuacion_cm, sobre_alerta_cm, cruza_alerta, cruza_evacuacion,
+    valido_en, emitido_en, dist_ruta_km}.
+
+    Es el rol `pronostico OFICIAL ARGENTINO` de `crecida` que
+    `reglas_probabilidad.yaml` dejaba anotado como pendiente en el bloque
+    `rio_umbral` ("Cuando llegue el pronostico del INA es un bloque nuevo con
+    su propio peso"): MISMO umbral oficial que `rio_umbral`, pero mirando lo
+    que el propio organismo dice que va a pasar en vez de lo que midio hoy.
+    Hermanas geometricamente (mismo radio estacion-tramo) y por fuente (las
+    dos son INA), pero con ROLES distintos: `rio_umbral` es `observacion` y
+    esta es `pronostico`, asi que las dos pueden corroborarse entre si dentro
+    del mismo fenomeno `crecida` -- exactamente el caso que la v3 dice que
+    quiere premiar.
+
+    SEÑAL DESHABILITADA POR DEFECTO (`rio_pronostico.habilitada` en el YAML,
+    `false`). El join estacion-tramo EXISTE y esta implementado (verificado en
+    vivo el 2026-08-17 contra `estaciones_hidro.codigo`, no `.serie_id` como
+    se habia asumido al principio: ver `sources/ina_pronostico/FUENTE.md`).
+    Queda apagada porque es una fuente nueva sin corridas reales todavia: se
+    prefiere reportarla lista y apagada a dejar que una primera lectura sin
+    validar mueva una probabilidad.
+
+    DOS PESOS DISCRETOS, no una rampa como `rio_umbral`: el ensamble que trae
+    `datosProno` no viene con percentiles con nombre (ver FUENTE.md, "El
+    ensamble") y el ingestor ya lo colapso al MAXIMO; construir una rampa
+    lineal encima de un maximo sin metadatos de dispersion seria una segunda
+    interpolacion sin base. Se usa el peor cruce dentro de la ventana:
+    `evacuacion` si el maximo pronosticado llega al nivel de evacuacion de esa
+    estacion, `alerta` si solo llega al de alerta.
+    """
+    if not pronostico:
+        return None
+    r = cfg.get("rio_pronostico", {})
+    if not r.get("habilitada", False):
+        return None
+    peso = float(r.get("evacuacion", 0.50)) if pronostico.get("cruza_evacuacion") \
+        else float(r.get("alerta", 0.35))
+    if peso <= 0:
+        return None
+    return Aporte(
+        "rio_pronostico",
+        peso,
+        dict(pronostico),
+        fenomeno=fenomeno_de_senal("rio_pronostico", cfg),
+        rol=rol_de_senal("rio_pronostico", cfg, "pronostico"),
+    )
+
+
 def aporte_prior_crecida(
     prior: dict | None,
     ventana_horas: int,
@@ -2546,6 +2604,7 @@ def evaluar_tramo(
     visibilidad: dict | None = None,
     nivel_umbral: dict | None = None,
     prior_crecida: dict | None = None,
+    pronostico_nivel: dict | None = None,
     indice_fuego: dict | None = None,
     foco_calor: dict | None = None,
     exposicion: float | None = None,
@@ -2564,6 +2623,12 @@ def evaluar_tramo(
     v4: `viento_obs` y `lluvia_obs` son el segundo ojo (observacion) de viento y
     lluvia; `antecedente` y `humo` alimentan MODULADORES, que no aportan por si
     solos (ver `resolver_moduladores`).
+
+    `pronostico_nivel` es el rol `pronostico OFICIAL ARGENTINO` de `crecida`
+    que `reglas_probabilidad.yaml` dejaba anotado como pendiente en el bloque
+    `rio_umbral`: nivel PRONOSTICADO por el propio INA contra su mismo umbral
+    oficial (`aporte_rio_pronostico`, señal `rio_pronostico`, apagada por
+    defecto — ver `sources/ina_pronostico/FUENTE.md`).
     """
     ahora = ahora or desde
     hasta = desde + timedelta(hours=ventana_horas)
@@ -2662,6 +2727,9 @@ def evaluar_tramo(
     ap_caudal = aporte_caudal(crecida_caudal, cfg)
     if ap_caudal is not None:
         aportes.append(ap_caudal)
+    ap_pronostico = aporte_rio_pronostico(pronostico_nivel, cfg)
+    if ap_pronostico is not None:
+        aportes.append(ap_pronostico)
     # Los dos roles de `fuego` que no son eventos. El tercero (el incendio
     # reportado por `snmf`) ya entro arriba por `aporte_evento`, y los tres
     # comparten fenomeno: se combinan por MAXIMO y no por noisy-OR, que es lo
@@ -4571,6 +4639,117 @@ def _leer_prior_crecida(cur, cfg: dict, prior: dict | None = None) -> dict[int, 
     return salida
 
 
+def _leer_pronostico_nivel_por_tramo(
+    cur, cfg: dict, desde: datetime, hasta: datetime
+) -> dict[int, dict]:
+    """Tramos con una estacion del INA cuyo PRONOSTICO de nivel cruza su
+    propio umbral oficial dentro de `[desde, hasta]`.
+
+    Devuelve `{tramo_id -> {...}}`. Vacio si la señal esta apagada
+    (`rio_pronostico.habilitada`, `false` por defecto) o si `pronostico_nivel`
+    todavia no existe (enganche opcional, mismo criterio que ANA y GloFAS).
+
+    JOIN CORREGIDO CONTRA LO ASUMIDO AL PRINCIPIO: no es por
+    `estaciones_hidro.serie_id` -- ese es el id de la serie OBSERVADA del
+    catalogo `a5` (migracion 047), un espacio de ids DISTINTO del catalogo de
+    pronostico. Verificado en vivo el 2026-08-17 (estacion 19, Corrientes:
+    `serie_id` observado = 19, `seriesid` de pronostico = 1540): lo que
+    coincide entre los dos catalogos del INA es el CODIGO DE ESTACION
+    (`estaciones_hidro.codigo` = `sitecode`/`estacion_id` del catalogo de
+    pronostico), que es lo que guarda `pronostico_nivel.estacion`. Ver
+    `sources/ina_pronostico/FUENTE.md`.
+
+    Mismo criterio geometrico que `_leer_niveles_sobre_umbral`: `ST_DWithin`
+    contra TODA `red_vial` con el radio de `rio_umbral` (no `tramo_id`, que
+    es solo el tramo mas cercano), y mismo criterio de "una corrida de modelo
+    por serie": se usa la emision MAS RECIENTE de cada `serie_id` que no sea
+    mas vieja que `antiguedad_emision_max_horas` (verificado en vivo: una de
+    las calibraciones de San Nicolas/Ramallo llevaba casi 2 meses sin correr,
+    y sus valores futuros igual habrian caido dentro de cualquier ventana si
+    no se corta por edad de la CORRIDA, no de la lectura pronosticada).
+    """
+    r = cfg.get("rio_pronostico", {})
+    if not r.get("habilitada", False):
+        return {}
+    cur.execute("SELECT to_regclass('public.pronostico_nivel') AS t")
+    if cur.fetchone()["t"] is None:
+        log.info("pronostico_nivel no existe: se omite la senal rio_pronostico")
+        return {}
+
+    radio = int((cfg.get("rio_umbral") or {}).get("radio_m", 15000))
+    antiguedad_max = int(r.get("antiguedad_emision_max_horas", 168))
+    cur.execute(
+        """
+        WITH ultima_emision AS (
+            SELECT DISTINCT ON (serie_id) serie_id, emitido_en
+              FROM pronostico_nivel
+             WHERE emitido_en >= now() - make_interval(hours => %(antiguedad_max)s)
+             ORDER BY serie_id, emitido_en DESC
+        ),
+        en_ventana AS (
+            SELECT p.serie_id, p.estacion, p.valor, p.unidad, p.valido_en, p.emitido_en
+              FROM pronostico_nivel p
+              JOIN ultima_emision u
+                ON u.serie_id = p.serie_id AND u.emitido_en = p.emitido_en
+             WHERE p.valido_en BETWEEN %(desde)s AND %(hasta)s
+        ),
+        pico AS (
+            SELECT DISTINCT ON (serie_id)
+                   serie_id, estacion, valor, unidad, valido_en, emitido_en
+              FROM en_ventana
+             ORDER BY serie_id, valor DESC
+        )
+        SELECT r.id AS tramo_id, pico.serie_id, e.codigo, e.nombre, e.rio,
+               pico.valor, pico.unidad, pico.valido_en, pico.emitido_en,
+               e.nivel_alerta_cm, e.nivel_evacuacion_cm,
+               ST_Distance(r.geom, e.geom) AS metros
+          FROM pico
+          JOIN estaciones_hidro e
+            ON e.operador = %(operador)s AND e.codigo = pico.estacion
+          JOIN red_vial r ON ST_DWithin(r.geom, e.geom, %(radio)s)
+         WHERE e.activa AND e.nivel_alerta_cm IS NOT NULL AND r.geom IS NOT NULL
+        """,
+        {
+            "operador": r.get("operador", "ina"),
+            "radio": radio,
+            "antiguedad_max": antiguedad_max,
+            "desde": desde,
+            "hasta": hasta,
+        },
+    )
+    salida: dict[int, dict] = {}
+    for f in cur.fetchall():
+        unidad = (f["unidad"] or "m").strip().lower()
+        if unidad not in ("m", "metros", "meter", "meters"):
+            # Unidad que no sabemos convertir sin inventar un factor: se
+            # descarta esta fila en vez de comparar cm contra otra cosa.
+            continue
+        alerta = float(f["nivel_alerta_cm"])
+        evac = f["nivel_evacuacion_cm"]
+        valor_cm = float(f["valor"]) * 100.0
+        if valor_cm < alerta:
+            continue
+        fila = {
+            "estacion": f["nombre"],
+            "codigo_estacion": f["codigo"],
+            "rio": f["rio"],
+            "serie_id": f["serie_id"],
+            "valor_cm": round(valor_cm, 1),
+            "nivel_alerta_cm": alerta,
+            "nivel_evacuacion_cm": float(evac) if evac is not None else None,
+            "sobre_alerta_cm": round(valor_cm - alerta, 1),
+            "cruza_alerta": True,
+            "cruza_evacuacion": evac is not None and valor_cm >= float(evac),
+            "valido_en": f["valido_en"].isoformat() if f["valido_en"] else None,
+            "emitido_en": f["emitido_en"].isoformat() if f["emitido_en"] else None,
+            "dist_ruta_km": round(float(f["metros"]) / 1000.0, 2),
+        }
+        actual = salida.get(f["tramo_id"])
+        if actual is None or fila["sobre_alerta_cm"] > actual["sobre_alerta_cm"]:
+            salida[f["tramo_id"]] = fila
+    return salida
+
+
 def _leer_crecidas_pronosticadas(
     cur, cfg: dict, desde: datetime, hasta: datetime
 ) -> dict[int, dict]:
@@ -4985,6 +5164,11 @@ FUENTE_POR_SENAL = {
     "rio_umbral": "ina",
     "prior_crecida": "ina",
     "caudal": "glofas",
+    # Apagada por defecto (ver `rio_pronostico.habilitada` en el YAML): la
+    # entrada queda igual para que la tabla no le mienta a nadie el dia que se
+    # active. ⚠️ web/lib/amenazas.ts todavia NO tiene esta clave (fuera de
+    # alcance de esta entrega): agregarla es parte de habilitar la señal.
+    "rio_pronostico": "ina",
     "indice_fuego": "snmf",
     "foco_calor": "viirs-firms",
 }
@@ -5037,6 +5221,7 @@ CLAVE_FUENTE_POR_SENAL: dict[str, tuple[str, ...]] = {
     "rio_umbral": ("ina", "ina_wfs"),
     "prior_crecida": ("ina", "ina_wfs"),
     "caudal": ("inundacion",),
+    "rio_pronostico": ("ina_pronostico",),
     "indice_fuego": ("fwi",),
     "foco_calor": ("focos_viirs",),
 }
@@ -5460,6 +5645,11 @@ def calcular_amenazas(
             hasta = ahora + timedelta(hours=ventana)
             clima = _leer_clima_por_tramo(cur, cfg, ahora, hasta)
             crecidas = _leer_crecidas_pronosticadas(cur, cfg, ahora, hasta)
+            # rio_pronostico SI depende de la ventana (el pronostico del INA
+            # se mira dentro de [ahora, ahora+ventana], igual que crecidas de
+            # GloFAS). Apagada por defecto: devuelve {} sin tocar la base mas
+            # que un `to_regclass`. Ver `_leer_pronostico_nivel_por_tramo`.
+            pronosticos_nivel = _leer_pronostico_nivel_por_tramo(cur, cfg, ahora, hasta)
             # El indice de peligro SI depende de la ventana: publica hoy + 3
             # dias y la ventana decide cuales de esos dias entran.
             indices_fuego = _leer_indice_fuego_por_tramo(cur, cfg, ahora, hasta)
@@ -5473,7 +5663,7 @@ def calcular_amenazas(
 
             candidatos = (
                 set(indice) | set(clima) | set(base_por_tramo) | set(crecidas)
-                | set(niveles_umbral) | set(prior_por_tramo)
+                | set(niveles_umbral) | set(prior_por_tramo) | set(pronosticos_nivel)
                 | set(indices_fuego) | set(focos)
                 # v4: una observacion de viento fuerte o de lluvia intensa
                 # tiene que poder crear la amenaza aunque el modelo no la haya
@@ -5516,6 +5706,7 @@ def calcular_amenazas(
                     visibilidad=visibilidad.get(tramo_id),
                     nivel_umbral=niveles_umbral.get(tramo_id),
                     prior_crecida=prior_por_tramo.get(tramo_id),
+                    pronostico_nivel=pronosticos_nivel.get(tramo_id),
                     indice_fuego=indices_fuego.get(tramo_id),
                     foco_calor=focos.get(tramo_id),
                     # `.get(...)` sin default: un tramo sin TMDA recibe None y
@@ -5543,6 +5734,9 @@ def calcular_amenazas(
                 "forzadas_por_cierre": sum(1 for a in amenazas if a.forzada_por_cierre),
                 "maxima": max((a.probabilidad for a in amenazas), default=0.0),
                 "tramos_con_crecida": len(crecidas),
+                # `rio_pronostico`, apagada por defecto: 0 mientras
+                # `rio_pronostico.habilitada` sea `false` en el YAML.
+                "tramos_con_pronostico_nivel": len(pronosticos_nivel),
                 # Cuantas amenazas tienen el fenomeno `crecida` visto desde MAS
                 # DE UN ROL (el nivel medido del INA o de ANA, y el pronostico de
                 # GloFAS). Es el unico camino de la v3 donde la corroboracion

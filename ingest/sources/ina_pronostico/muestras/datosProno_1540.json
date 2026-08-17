@@ -1,0 +1,73 @@
+{
+  "requestHeader": {
+    "request": "datosProno",
+    "timeStart": "2026-08-17",
+    "timeEnd": "2026-09-16",
+    "seriesId": "1540",
+    "format": "json",
+    "calId": "289"
+  },
+  "responseHeader": {
+    "request": "datosProno",
+    "estacion_abrev": "CORR",
+    "calid": 289,
+    "lon": -58.8388696,
+    "creationTime": "2026-08-17T14:55:13-03:00",
+    "proc_name": "pronóstico",
+    "red_nombre": "alturas_prefe",
+    "estacion_id": 19,
+    "queryUrl": "request=datosProno",
+    "varid": 2,
+    "estacion_nombre": "Corrientes",
+    "cal_name": "tabprono_central",
+    "timeEnd": "20260916T000000",
+    "unitid": 11,
+    "forecastdate": "2026-08-14T00:00:00",
+    "corid": 1203475,
+    "unit_abrev": "m",
+    "model_name": "tabprono",
+    "responseTimestamp": "2026-08-17T14:55:13",
+    "id": 1540,
+    "lat": -27.46364349,
+    "var_abrev": "altura",
+    "timeStart": "20260817T000000"
+  },
+  "data": [
+    {
+      "prono_id": 1417611281,
+      "timestart": "2026-08-18T00:00:00",
+      "timeend": "2026-08-18T00:00:00",
+      "valor": 2.6
+    },
+    {
+      "prono_id": 1417611282,
+      "timestart": "2026-08-18T00:00:00",
+      "timeend": "2026-08-18T00:00:00",
+      "valor": 2.9
+    },
+    {
+      "prono_id": 1417611283,
+      "timestart": "2026-08-18T00:00:00",
+      "timeend": "2026-08-18T00:00:00",
+      "valor": 3.3
+    },
+    {
+      "prono_id": 1417611284,
+      "timestart": "2026-08-25T00:00:00",
+      "timeend": "2026-08-25T00:00:00",
+      "valor": 2.5
+    },
+    {
+      "prono_id": 1417611285,
+      "timestart": "2026-08-25T00:00:00",
+      "timeend": "2026-08-25T00:00:00",
+      "valor": 2.81
+    },
+    {
+      "prono_id": 1417611286,
+      "timestart": "2026-08-25T00:00:00",
+      "timeend": "2026-08-25T00:00:00",
+      "valor": 3.3
+    }
+  ]
+}

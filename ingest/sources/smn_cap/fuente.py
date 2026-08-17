@@ -72,6 +72,7 @@ from xml.etree import ElementTree
 
 import httpx
 
+from core.cap import fecha_cap, poligono_cap_a_wkt
 from core.db import obtener_conexion
 from core.modelos import ExtraidoPor, NaturalezaVentana, Observacion, Severidad, TipoEvento
 from core.runner import DocumentoCrudo, FuenteBase
@@ -200,13 +201,17 @@ def parsear_fecha_smn(valor: str | None) -> datetime | None:
     zona acá ya es un dato anómalo, no una convención documentada del
     organismo, así que el `None`->UTC de abajo es sólo una red de seguridad,
     no una interpretación de zona horaria como la que hace `smn_acp`.
+
+    El intento ISO 8601 es `core.cap.fecha_cap` (compartido con `shn`); el
+    `pubDate` del RSS nunca es ISO, así que cae siempre al RFC 822 de abajo
+    -- por eso `fecha_cap` no loguea sobre este caso, que acá es la ruta
+    normal y no una anomalía.
     """
     if not valor:
         return None
     texto = str(valor).strip()
-    try:
-        parsed = datetime.fromisoformat(texto)
-    except ValueError:
+    parsed = fecha_cap(texto)
+    if parsed is None:
         try:
             parsed = parsedate_to_datetime(texto)
         except (TypeError, ValueError, IndexError):
@@ -240,27 +245,10 @@ def poligono_wkt(texto: str | None) -> str | None:
     observación queda sin `geom`, así que el motor no la matchea a ningún
     tramo en vez de matchearla mal.
 
-    CAP publica "lat,lon" (al revés de WKT, que es lon/lat): el swap está en
-    la tupla `(lon, lat)` de abajo.
+    CAP publica "lat,lon" (al revés de WKT, que es lon/lat): el swap y el
+    parseo son `core.cap.poligono_cap_a_wkt`, compartido con `shn`.
     """
-    if not texto:
-        return None
-    puntos: list[tuple[float, float]] = []
-    for par in texto.split():
-        try:
-            lat_str, lon_str = par.split(",", 1)
-            lat, lon = float(lat_str), float(lon_str)
-        except (ValueError, TypeError):
-            return None
-        if not -90 <= lat <= 90 or not -180 <= lon <= 180:
-            return None
-        puntos.append((lon, lat))
-    if len(puntos) < 3:
-        return None
-    if puntos[0] != puntos[-1]:
-        puntos.append(puntos[0])
-    anillo = ", ".join(f"{lon:.6f} {lat:.6f}" for lon, lat in puntos)
-    return f"POLYGON(({anillo}))"
+    return poligono_cap_a_wkt(texto)
 
 
 def severidad_de_cap(valor: str | None) -> Severidad | None:

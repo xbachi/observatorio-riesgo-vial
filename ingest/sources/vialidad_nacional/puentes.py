@@ -337,6 +337,146 @@ def _a_registro(fila: list) -> dict | None:
 # --------------------------------------------------------------------------
 
 
+# --------------------------------------------------------------------------
+# Geolocalizacion contra el WFS de DNV (dnv:Puentes_2024)
+# --------------------------------------------------------------------------
+#
+# El PDF de puentes limitados nunca publico coordenadas: `geom` se completaba
+# solo interpolando entre `mojones_km` (ver `geom_por_ruta_km`), y eso deja
+# afuera cualquier ruta o tramo sin mojones cerca. `dnv:Puentes_2024` (el mismo
+# WFS de `sources/red_vial/sigvial.py`) trae 5.400 puentes reales con punto y
+# progresiva, pero SOLO identificacion (nombre generico, tipo de estructura,
+# distrito, año de construccion): verificado contra `DescribeFeatureType` el
+# 2026-08-17, no hay ninguna columna de limite de carga, galibo ni ancho. No
+# reemplaza al PDF como fuente de LIMITES, pero sirve para geolocalizar lo que
+# el PDF ya declara: se cruzan por ruta + km.
+
+TOLERANCIA_KM_WFS = 2.0
+FUENTE_GEOM_WFS = "dnv_wfs_puentes_2024"
+FUENTE_GEOM_MOJONES = "mojones_km"
+
+
+def mejor_ancla_wfs(
+    anclas: list[tuple], ruta: str, km: float, tolerancia_km: float = TOLERANCIA_KM_WFS
+) -> tuple[str, str, float] | None:
+    """La ancla WFS mas cercana a `(ruta, km)`, o None si no hay ninguna a tiro.
+
+    `anclas` son tuplas `(ruta, km, lon, lat, capa, categoria, id_externo)`
+    como las devuelve `sigvial.anclas_puentes()` — misma normalizacion de ruta
+    que usa `normalizar_cod_ruta` en este modulo, asi que la comparacion es
+    exacta, no de texto libre. Entre las anclas de la MISMA ruta se elige la de
+    menor distancia en km; si esa distancia supera `tolerancia_km` (default
+    2 km, el mismo criterio que usa la dedup de eventos por tramo) no hay
+    match: preferimos un puente sin geometria a uno mal ubicado.
+
+    Devuelve `(wkt_point, id_externo, distancia_km)`. Logica pura: sin red ni
+    base, testeable con listas armadas a mano.
+    """
+    mejor: tuple[str, str, float] | None = None
+    for a_ruta, a_km, lon, lat, _capa, _categoria, id_externo in anclas:
+        if a_ruta != ruta:
+            continue
+        distancia = abs(float(a_km) - km)
+        if mejor is None or distancia < mejor[2]:
+            mejor = (f"POINT({lon} {lat})", id_externo, distancia)
+    if mejor is None or mejor[2] > tolerancia_km:
+        return None
+    return mejor
+
+
+def completar_geom_wfs(anclas: list[tuple] | None = None) -> dict:
+    """Rellena `geom` de los puentes de `puentes_limitados` que no la tienen.
+
+    Solo toca filas con `geom IS NULL` (no pisa las que ya vinieron de
+    `mojones_km`): el WFS geolocaliza lo que el PDF no puede, no reemplaza una
+    posicion que ya funciona. `anclas` es para los tests (evita salir a la
+    red); en produccion se baja con `sigvial.anclas_puentes()`.
+
+    Los puentes que no matchean (ruta sin puentes en el WFS, o el mas cercano
+    a mas de `TOLERANCIA_KM_WFS`) se documentan en
+    `docs/puentes_sin_geom.md`.
+    """
+    from sources.red_vial.sigvial import anclas_puentes
+
+    con = obtener_conexion()
+    try:
+        anclas = anclas_puentes() if anclas is None else anclas
+        with con.cursor() as cur:
+            cur.execute(
+                "SELECT id, ruta, km, nombre FROM puentes_limitados "
+                "WHERE geom IS NULL ORDER BY ruta, km"
+            )
+            faltantes = cur.fetchall()
+
+            matcheados = 0
+            no_matcheados: list[dict] = []
+            for fila in faltantes:
+                if fila["km"] is None:
+                    no_matcheados.append({**fila, "motivo": "sin km en el PDF"})
+                    continue
+                candidato = mejor_ancla_wfs(anclas, fila["ruta"], float(fila["km"]))
+                if candidato is None:
+                    no_matcheados.append({**fila, "motivo": "sin ancla WFS a <= 2 km en su ruta"})
+                    continue
+                wkt, id_externo, distancia = candidato
+                cur.execute(
+                    """
+                    UPDATE puentes_limitados
+                       SET geom = ST_GeogFromText('SRID=4326;' || %s::text),
+                           geom_derivada = true,
+                           geom_fuente = %s
+                     WHERE id = %s
+                    """,
+                    (wkt, FUENTE_GEOM_WFS, fila["id"]),
+                )
+                matcheados += 1
+                log.info(
+                    "puentes wfs: %s km %.2f -> id_externo=%s a %.2f km", fila["ruta"],
+                    fila["km"], id_externo, distancia,
+                )
+
+            cur.execute("SELECT count(*) AS n FROM puentes_limitados WHERE geom IS NULL")
+            sin_geom_despues = cur.fetchone()["n"]
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+    _escribir_reporte_sin_geom(no_matcheados)
+    return {
+        "sin_geom_antes": len(faltantes),
+        "matcheados": matcheados,
+        "sin_geom_despues": sin_geom_despues,
+        "no_matcheados": len(no_matcheados),
+    }
+
+
+def _escribir_reporte_sin_geom(no_matcheados: list[dict]) -> None:
+    """`docs/puentes_sin_geom.md`: los puentes que ni el WFS pudo ubicar."""
+    from pathlib import Path
+
+    ruta_doc = Path(__file__).resolve().parents[3] / "docs" / "puentes_sin_geom.md"
+    lineas = [
+        "# Puentes de `puentes_limitados` sin geometria",
+        "",
+        "Generado por `completar_geom_wfs()` (`uv run cli.py puentes cargar --wfs`). "
+        "No tienen `geom` ni por interpolacion de `mojones_km` ni por match contra "
+        f"`dnv:Puentes_2024` (tolerancia {TOLERANCIA_KM_WFS:g} km).",
+        "",
+    ]
+    if not no_matcheados:
+        lineas.append("Ninguno: todos los puentes de `puentes_limitados` tienen geometria.")
+    else:
+        lineas.append("| ruta | km | nombre | motivo |")
+        lineas.append("|---|---:|---|---|")
+        for f in no_matcheados:
+            km = "" if f["km"] is None else f"{f['km']:g}"
+            lineas.append(f"| {f['ruta']} | {km} | {f['nombre']} | {f['motivo']} |")
+    ruta_doc.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+
+
 def cargar_puentes(forzar: bool = False, url: str | None = None) -> dict:
     """Descubre el PDF, lo parsea y lo inserta en `puentes_limitados`.
 

@@ -1,0 +1,73 @@
+{
+  "requestHeader": {
+    "request": "datosProno",
+    "timeStart": "2026-08-17",
+    "timeEnd": "2026-09-16",
+    "seriesId": "3414",
+    "format": "json",
+    "calId": "442"
+  },
+  "responseHeader": {
+    "forecastdate": "2026-08-17T12:00:00",
+    "calid": 442,
+    "queryUrl": "request=datosProno",
+    "timeStart": "20260817T000000",
+    "corid": 1203484,
+    "lon": -60.1895279977149,
+    "cal_name": "regre_delta_vcons_snico",
+    "unitid": 11,
+    "estacion_id": 36,
+    "timeEnd": "20260916T000000",
+    "id": 3414,
+    "estacion_nombre": "San Nicolás",
+    "red_nombre": "alturas_prefe",
+    "proc_name": "pronóstico",
+    "lat": -33.3420008188866,
+    "request": "datosProno",
+    "varid": 2,
+    "estacion_abrev": "SNICO",
+    "unit_abrev": "m",
+    "var_abrev": "altura",
+    "model_name": null,
+    "responseTimestamp": "2026-08-17T14:55:44",
+    "creationTime": "2026-08-17T14:55:44-03:00"
+  },
+  "data": [
+    {
+      "prono_id": 1417620142,
+      "timestart": "2026-08-17T00:00:00",
+      "timeend": "2026-08-17T00:00:00",
+      "valor": 1.99
+    },
+    {
+      "prono_id": 1417620143,
+      "timestart": "2026-08-17T00:00:00",
+      "timeend": "2026-08-17T00:00:00",
+      "valor": 1.97011
+    },
+    {
+      "prono_id": 1417620144,
+      "timestart": "2026-08-17T00:00:00",
+      "timeend": "2026-08-17T00:00:00",
+      "valor": 2.06978
+    },
+    {
+      "prono_id": 1417620145,
+      "timestart": "2026-08-17T01:00:00",
+      "timeend": "2026-08-17T01:00:00",
+      "valor": 1.98
+    },
+    {
+      "prono_id": 1417620146,
+      "timestart": "2026-08-17T01:00:00",
+      "timeend": "2026-08-17T01:00:00",
+      "valor": 1.96011
+    },
+    {
+      "prono_id": 1417620147,
+      "timestart": "2026-08-17T01:00:00",
+      "timeend": "2026-08-17T01:00:00",
+      "valor": 2.05978
+    }
+  ]
+}

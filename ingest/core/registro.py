@@ -17,15 +17,20 @@ from sources.fwi.fuente import FuenteFwi
 from sources.ina.fuente import FuenteIna
 from sources.ina.pluviometros import FuenteInaPluviometros
 from sources.ina.wfs import FuenteInaWfs
+from sources.ina_pronostico.fuente import FuenteInaPronostico
+from sources.inpres.fuente import FuenteInpres
 from sources.inundacion.fuente import FuenteInundacion
 from sources.medios.fuente import FuenteMedios
+from sources.orsep.fuente import FuenteOrsep
 from sources.pasos.ar import FuentePasosAr
 from sources.pasos.cl import FuentePasosCl
 from sources.pasos.gna import FuentePasosGna
+from sources.pna.fuente import FuentePna
 from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
 from sources.ruta0.fuente import FuenteRuta0
 from sources.rutas_ra.fuente import FuenteRutasRA
 from sources.shn.fuente import FuenteShn
+from sources.siname_eventos.fuente import FuenteSinameEventos
 from sources.smn.fuente import FuenteSmnAlertas
 from sources.smn_acp.fuente import FuenteSmnAcp
 from sources.smn_cap.fuente import FuenteSmnCap
@@ -76,16 +81,55 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # `observacion` de `lluvia`), -3h y -diario: no genera observations ni
     # events. La vista horaria retiene 24 h y no tiene backfill.
     "ina_pluviometros": FuenteInaPluviometros,
+    # Pronostico OFICIAL de nivel del INA (/pub/datos/seriesProno + datosProno),
+    # en las MISMAS unidades que el umbral oficial de `estaciones_hidro`: a
+    # diferencia de `inundacion` (GloFAS, caudal sin umbral), esta serie se
+    # compara directo contra nivel_alerta/evacuacion. Escribe en
+    # `pronostico_nivel` (medicion, no hecho reportado): no genera observations
+    # ni events. Alimenta la señal `rio_pronostico` del motor (hoy apagada por
+    # defecto en el YAML). Ver sources/ina_pronostico/FUENTE.md.
+    "ina_pronostico": FuenteInaPronostico,
+    # MEDICION, no hecho reportado: ultimos sismos determinados por el INPRES,
+    # via su XML propio (no el RSS que se habia supuesto, ver FUENTE.md).
+    # Escribe en `sismos`, no genera observations ni events; la senal "sismo
+    # cerca de un tramo" para el motor es trabajo posterior.
+    "inpres": FuenteInpres,
     "inundacion": FuenteInundacion,
     "medios": FuenteMedios,
+    # Reabierta 2026-08-17 (migración 090): la capa ORSEP_Presas del portal
+    # SINAME SÍ trae valores operativos por presa (caudal erogado, nivel de
+    # embalse, tendencia), algo que sources/orsep/FUENTE.md había concluido
+    # que no existía por ningún canal HTTP público -- existe, pero por el
+    # canal protegido, y con un lote entero congelado en una sola fecha
+    # (>1 año de antigüedad medida el 2026-08-17): la fuente re-poll-ea a
+    # diario, pero `niveles_presa` va a quedarse sin filas nuevas hasta que
+    # ORSEP vuelva a tocar el lote. MEDICION pura: no genera observations ni
+    # events. Ver sources/orsep/FUENTE.md.
+    "orsep": FuenteOrsep,
     "pasos_ar": FuentePasosAr,
     "pasos_cl": FuentePasosCl,
     "pasos_gna": FuentePasosGna,
+    # Alturas de rio de la Prefectura Naval, capa DSIG_Altura_Rios del portal
+    # SINAME. MEDICION pura (como `ana`/`fwi`): escribe en `alturas_pna`, no
+    # genera observations ni events. El umbral alerta/evacuacion viene
+    # embebido por puerto y se clasifica en sources/pna/umbrales.py, no acá.
+    "pna": FuentePna,
     "ruta0": FuenteRuta0,
     "rutas_ra": FuenteRutasRA,
     # Unica fuente que CANCELA sus propias alertas: el CESE de CAP cierra el
     # evento en vez de dejarlo vencer por silencio (ver sources/shn/FUENTE.md).
     "shn": FuenteShn,
+    # Complemento vial del mismo formulario que consume `snmf`: MISMA capa
+    # (`service_acc7554b29a44efb81ebb5425155bd8f`), `nivel1 = 'Transporte' OR
+    # danio_transporte IS NOT NULL` en vez de `nivel1 = 'Incendio'`, filtrada
+    # ademas a `status` NO terminado -- en la practica devuelve casi siempre 0
+    # filas (medido: 0 de 34 eventos de Transporte del ultimo año estaban
+    # activos), y esa es la decision correcta: el valor esta en agarrar un
+    # corte vial EN CURSO, no en el caudal. Genera observations/events (hecho
+    # reportado); el backfill de verdad de campo hacia `impactos` vive aparte
+    # en sources/siname_eventos/impactos.py y no corre con el scheduler. Ver
+    # sources/siname_eventos/FUENTE.md.
+    "siname_eventos": FuenteSinameEventos,
     "smn_alertas": FuenteSmnAlertas,
     # La UNICA anticipacion de 1 a 3 HORAS del observatorio: los avisos a muy
     # corto plazo del SMN (nowcasting). El resto del clima llega a 24 h.
