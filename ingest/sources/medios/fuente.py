@@ -594,9 +594,16 @@ class FuenteMedios(FuenteBase):
     ) -> None:
         """Deja el JSON invalido en `extraction_failures`.
 
-        `raw_document_id` va en null a proposito: el runner recien inserta el
-        crudo despues de `extraer`, asi que todavia no existe. La URL queda en
-        el mensaje de error para poder encontrarlo.
+        `raw_document_id` va en null porque `extraer(doc)` no recibe el id del
+        crudo — ni un cursor: es una funcion pura sobre el documento, y
+        `_anotar_fallo` abre su propia conexion. La URL queda en el mensaje de
+        error para poder encontrarlo.
+
+        OJO, el motivo cambio: hasta la migracion 079 el crudo NO EXISTIA todavia
+        en este punto (el runner lo insertaba despues de `extraer`). Desde
+        entonces ya esta persistido, asi que la columna se podria llenar; lo que
+        falta es pasarle el id a `extraer`. Queda anotado como pendiente y no
+        como imposibilidad.
         """
         if self.llm.dry_run:
             return

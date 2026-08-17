@@ -553,9 +553,13 @@ class FuenteVialidadNacional(FuenteBase):
         unica huella era un `log.warning`. Mismo patron que
         `sources/medios/fuente.py`.
 
-        `raw_document_id` va en null a proposito: el runner inserta el crudo
-        recien despues de `extraer`, asi que todavia no tiene id. La referencia
-        del tramo (provincia | ruta | tramo) queda en el mensaje de error.
+        `raw_document_id` va en null porque `extraer(doc)` no recibe el id del
+        crudo. La referencia del tramo (provincia | ruta | tramo) queda en el
+        mensaje de error.
+
+        OJO, el motivo cambio: hasta la migracion 079 el crudo no existia todavia
+        acá; desde entonces si, asi que la columna se podria llenar pasandole el
+        id a `extraer`. Pendiente, no imposibilidad.
 
         Nunca tira la corrida: si no se puede anotar, se loguea y se sigue.
         """

@@ -429,9 +429,13 @@ class FuenteDvba(FuenteBase):
         cerraba en `ok` sin dejar rastro: la unica huella era un `log.warning`
         que nadie mira. Mismo patron que `sources/medios/fuente.py`.
 
-        `raw_document_id` va en null a proposito: el runner inserta el crudo
-        recien despues de `extraer`, asi que todavia no tiene id. El id de la
-        noticia y la URL quedan en el mensaje de error para poder encontrarlo.
+        `raw_document_id` va en null porque `extraer(doc)` no recibe el id del
+        crudo. El id de la noticia y la URL quedan en el mensaje de error para
+        poder encontrarlo.
+
+        OJO, el motivo cambio: hasta la migracion 079 el crudo no existia todavia
+        acá; desde entonces si, asi que la columna se podria llenar pasandole el
+        id a `extraer`. Pendiente, no imposibilidad.
 
         Nunca tira la corrida: si no se puede anotar, se loguea y se sigue.
         """

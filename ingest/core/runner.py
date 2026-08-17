@@ -13,6 +13,12 @@ from typing import Iterable
 
 from core.db import DIR_INGEST, obtener_conexion
 from core.dedup import consolidar_observacion
+from core.dlq import (
+    fingerprint_forma_payload,
+    registrar_fallo_parseo,
+    resolver_fallos_parseo,
+    tiene_fallo_pendiente,
+)
 from core.modelos import Observacion
 from core.revisiones import marcar_contexto
 
@@ -99,6 +105,16 @@ class FuenteBase:
     # cerraria hoy lo que ese dia no estaba, y `reprocess` no cambia el estado
     # de ningun evento.
     persistir_extra_en_reproceso: bool = True
+
+    # Versión del PARSER de esta fuente (no del código en general). Se sube a
+    # mano cuando alguien arregla `extraer()` tras un cambio de forma en el
+    # HTML/JSON de la fuente. Sirve como parte de la clave única de
+    # `parse_failures` (migración 079): una fila vieja con la forma que YA se
+    # arregló no se confunde con una fila nueva de una versión sin arreglar
+    # sobre el mismo crudo, y queda auditable qué versión falló contra qué
+    # forma. No tiene relación con `raw_documents` (que no tiene esta
+    # columna): vive en el código porque el parser es código.
+    version_parser: str = "1"
 
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
         raise NotImplementedError
@@ -319,6 +335,245 @@ def _registrar_dry_run_con_costo(
         log.exception("No se pudo registrar el gasto del dry-run de %s", clave)
 
 
+def _extraer_y_persistir(
+    cur,
+    fuente: FuenteBase,
+    source: dict,
+    run_id: int | None,
+    doc: DocumentoCrudo,
+    raw_id: int | None,
+    dry_run: bool,
+    capturado_en: datetime | None = None,
+) -> dict:
+    """Intenta `extraer()` sobre `doc` y, si funciona, persiste. No hace
+    commit ni rollback: eso lo decide `ejecutar_fuente`, que es dueña de la
+    conexión (mismo criterio que `_reprocesar_crudo`, para poder probar esto
+    dentro de una transacción que se revierte).
+
+    `raw_id` es `None` sólo en un dry-run de un documento nuevo (que nunca
+    persiste el crudo). Si `extraer()` revienta y `raw_id` no es `None`, el
+    fallo cae en `parse_failures` (DLQ, ver `core/dlq.py`): el crudo ya está
+    guardado, así que no se pierde nada aunque el parseo falle.
+
+    **`capturado_en` distingue las dos maneras de llegar acá, y no es un
+    detalle.** `None` es un documento nuevo: la llegada del documento SÍ es la
+    novedad, así que se marca contexto de corrida normal y las observaciones se
+    insertan con `creado_en = now()`. Un valor es un REINTENTO del DLQ sobre un
+    crudo viejo: el hash coincidió, el documento es el de hace días y lo único
+    que cambió es que alguien arregló `extraer()`.
+
+    En ese segundo caso vale palabra por palabra lo que `CLAUDE.md` dice de
+    `reprocess`: **relee un documento; no es un hecho nuevo en el mundo**, con
+    las tres consecuencias que el proyecto ya midió. Si el reintento entrara
+    como ingesta normal: (a) reabriría un evento `vencido` sin pasar por
+    `dedup.evidencia_sostiene_el_evento` —el caso del `raw_document` 25, que
+    resucitaba los eventos 182, 439 y 441—; (b) `creado_en = now()` le
+    devolvería la frescura al evento y con ella **+0,2 de confianza** al perder
+    la penalidad por desactualización; y (c) la revisión quedaría con `motivo`
+    en `alta`/`cambio`, o sea contada como cambio del mundo por un backtest que
+    filtra justamente por eso. Por eso el reintento marca
+    `motivo="reproceso"` y `capturado_en` igual que `_reprocesar_crudo`.
+
+    Devuelve un dict con `resultado` (`'nuevo'` o `'fallo_parseo'`),
+    `raw_document_id`, `observaciones` (lista, vacía si falló) y `extra` (lo
+    que devolvió `persistir_extra`, o `None`). En `fallo_parseo` además trae
+    `error`, la excepción original, para que el llamador arme el mensaje.
+    """
+    es_reintento = capturado_en is not None
+    try:
+        observaciones = fuente.extraer(doc)
+    except Exception as exc:
+        if raw_id is not None:
+            registrar_fallo_parseo(
+                cur,
+                source_id=source["id"],
+                raw_document_id=raw_id,
+                ingestion_run_id=run_id,
+                version_parser=fuente.version_parser,
+                fingerprint_forma=fingerprint_forma_payload(doc),
+                error=exc,
+            )
+        return {
+            "resultado": "fallo_parseo",
+            "raw_document_id": raw_id,
+            "observaciones": [],
+            "extra": None,
+            "error": exc,
+        }
+
+    if raw_id is not None and not dry_run:
+        # Si esto es un reintento sobre un crudo que antes fallaba, o
+        # simplemente un crudo nuevo con fallos previos de otra versión del
+        # parser, ya no aplican: acaba de andar.
+        resolver_fallos_parseo(cur, raw_document_id=raw_id)
+
+    # El contexto se marca ANTES de `persistir_extra`, igual que en
+    # `_reprocesar_crudo` y por el mismo motivo: las series que escriba el hook
+    # tienen que caer bajo el mismo contexto que las observaciones.
+    if not dry_run:
+        if es_reintento:
+            marcar_contexto(cur, run_id=run_id, motivo="reproceso")
+            _marcar_capturado_en(cur, capturado_en)
+        else:
+            # Contexto para el trigger de `event_revisiones` (migración 053): qué
+            # corrida provocó cada revisión. Es GUC local, se muere con esta
+            # transacción y no contamina el documento siguiente.
+            marcar_contexto(cur, run_id=run_id)
+
+    # `persistir_extra` va DENTRO del DLQ, con savepoint, y esto no es simetría
+    # decorativa: para ocho fuentes es el único lugar donde se parsea.
+    #
+    # `clima`, `conae`, `ina`, `ana`, `tiepre`, `fwi`, `inundacion` y `snmf`
+    # tienen `extraer()` que devuelve `[]` por contrato —no producen
+    # observaciones, producen series— y todo su parseo vive en este hook. Sin
+    # esto, la promesa de la migración 079 ("un crudo inmutable que sobrevive a un
+    # fallo de parseo") es falsa justo para la mitad de las fuentes, y para la
+    # mitad que más lo necesita: si Open-Meteo, ANA o GloFAS cambian de forma, la
+    # excepción sale de acá, el `except` por documento de `ejecutar_fuente` hace
+    # rollback y se lleva el INSERT del crudo, que es exactamente la pérdida que
+    # el DLQ existe para evitar. Y `tiepre` **no tiene backfill posible**
+    # (CLAUDE.md): lo que se pierde ahí no se recupera nunca.
+    #
+    # El SAVEPOINT es obligatorio y no una precaución: a diferencia de
+    # `extraer(doc)`, que no recibe cursor, `persistir_extra` escribe. Una
+    # excepción después de su primer `execute` deja la transacción ABORTADA, así
+    # que `registrar_fallo_parseo` fallaría también y no quedaría ni el rastro del
+    # fallo. Volver al savepoint devuelve la transacción a un estado usable con el
+    # INSERT del crudo todavía dentro.
+    if dry_run:
+        extra = fuente.persistir_extra(None, doc)
+        return {
+            "resultado": "nuevo", "raw_document_id": raw_id,
+            "observaciones": observaciones, "extra": extra,
+        }
+
+    cur.execute("SAVEPOINT antes_de_persistir_extra")
+    try:
+        extra = fuente.persistir_extra(cur, doc)
+    except Exception as exc:
+        cur.execute("ROLLBACK TO SAVEPOINT antes_de_persistir_extra")
+        if raw_id is not None:
+            registrar_fallo_parseo(
+                cur,
+                source_id=source["id"],
+                raw_document_id=raw_id,
+                ingestion_run_id=run_id,
+                version_parser=fuente.version_parser,
+                fingerprint_forma=fingerprint_forma_payload(doc),
+                error=exc,
+            )
+        return {
+            "resultado": "fallo_parseo",
+            "raw_document_id": raw_id,
+            "observaciones": [],
+            "extra": None,
+            "error": exc,
+        }
+    cur.execute("RELEASE SAVEPOINT antes_de_persistir_extra")
+
+    for obs in observaciones:
+        # En un reintento, `creado_en` es cuando bajamos el documento y no
+        # cuando lo volvimos a parsear. Ver el docstring: sin esto el evento
+        # recupera la frescura y con ella +0,2 de confianza.
+        obs_id = _insertar_observacion(
+            cur, obs, raw_id, source["id"], creado_en=capturado_en
+        )
+        consolidar_observacion(cur, obs_id)
+
+    return {
+        "resultado": "nuevo", "raw_document_id": raw_id,
+        "observaciones": observaciones, "extra": extra,
+    }
+
+
+def _procesar_documento(
+    cur,
+    fuente: FuenteBase,
+    source: dict,
+    run_id: int | None,
+    doc: DocumentoCrudo,
+    dry_run: bool,
+) -> dict:
+    """Procesa UN documento ya bajado: dedup por hash, extracción (con DLQ
+    ante fallo) y persistencia. No hace commit ni rollback (ver
+    `_extraer_y_persistir`).
+
+    **El crudo se persiste ANTES de intentar `extraer()`**, a diferencia del
+    pipeline anterior a la migración 079: es la pieza central del DLQ, un
+    `raw_document` inmutable que sobrevive a un fallo de parseo en vez de
+    perderse en un log que rota.
+
+    **Gancho de reintento**: si el hash ya existe y ese `raw_document` tiene un
+    fallo de parseo SIN RESOLVER (`dlq.tiene_fallo_pendiente`), se reintenta la
+    normalización sobre el `doc` recién descargado — mismo contenido, el hash
+    coincide — en vez de resignarse a perderlo. Si el reintento funciona, la fila
+    de `parse_failures` queda resuelta.
+
+    La condición es el fallo pendiente y **no** "el crudo no tiene
+    observaciones", que parece equivalente y no lo es: medido, 5.336 de 5.519
+    crudos (96,7 %) no tienen ninguna observación, y casi todos porque ése es el
+    resultado correcto — 5.042 son de `medios`, donde el clasificador leyó el
+    artículo y decidió que no era relevante. Con la otra condición, cada vez que
+    el RSS vuelve a listar el mismo artículo se pagaría otra clasificación de
+    LLM por algo ya decidido. Ver `dlq.tiene_fallo_pendiente`.
+
+    **El reintento NO es una ingesta nueva**, y por eso pasa el `capturado_en`
+    del crudo a `_extraer_y_persistir`: ahí está la explicación completa, con las
+    tres consecuencias medidas de tratar una relectura como un hecho nuevo.
+
+    El dry-run SÍ ejercita el reintento (llama a `extraer()` y no escribe nada),
+    porque el flujo natural después de arreglar un parser es
+    `run --source X --dry-run` para ver si anda. Si acá se saliera por "repetido",
+    ese comando imprimiría "repetido" sin haber probado el arreglo ni una vez, que
+    es lo contrario de para qué existe el dry-run.
+
+    Devuelve el dict de `_extraer_y_persistir`, o
+    `{"resultado": "repetido", ...}` si no había nada que hacer.
+    """
+    hash_hex = doc.hash()
+    cur.execute(
+        "SELECT id, capturado_en FROM raw_documents WHERE contenido_hash = %s",
+        (hash_hex,),
+    )
+    existente = cur.fetchone()
+
+    if existente is not None:
+        raw_id = existente["id"]
+        if not tiene_fallo_pendiente(cur, raw_document_id=raw_id):
+            return {"resultado": "repetido", "raw_document_id": raw_id, "observaciones": [], "extra": None}
+        return _extraer_y_persistir(
+            cur, fuente, source, run_id, doc, raw_id, dry_run,
+            capturado_en=existente["capturado_en"],
+        )
+
+    if dry_run:
+        # El dry-run nunca persiste el crudo: es la única excepción real a
+        # "el crudo se guarda antes de extraer" (ver docstring de la clase),
+        # y es la misma invariante de siempre: dry-run no escribe hechos.
+        return _extraer_y_persistir(cur, fuente, source, run_id, doc, None, dry_run)
+
+    binario_path = None
+    if doc.contenido_bytes is not None:
+        binario_path = _guardar_binario(fuente.clave, hash_hex, doc.contenido_bytes, doc.content_type)
+
+    cur.execute(
+        """
+        INSERT INTO raw_documents (
+            source_id, ingestion_run_id, url, contenido_hash,
+            contenido_texto, contenido_binario_path, content_type, metadatos
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            source["id"], run_id, doc.url, hash_hex,
+            doc.contenido_texto, binario_path, doc.content_type,
+            json.dumps(doc.metadatos or {}),
+        ),
+    )
+    raw_id = cur.fetchone()["id"]
+    return _extraer_y_persistir(cur, fuente, source, run_id, doc, raw_id, dry_run)
+
+
 def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bool = False) -> dict:
     """Corre una fuente completa. Devuelve el resumen de la corrida."""
     inicio = time.monotonic()
@@ -353,64 +608,55 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
 
         for doc in fuente.descargar(corredor):
             contadores["encontrados"] += 1
-            hash_hex = doc.hash()
             try:
                 with con.cursor() as cur:
-                    cur.execute(
-                        "SELECT id FROM raw_documents WHERE contenido_hash = %s", (hash_hex,)
-                    )
-                    if cur.fetchone() is not None:
+                    resultado = _procesar_documento(cur, fuente, source, run_id, doc, dry_run)
+
+                    if resultado["resultado"] == "repetido":
                         contadores["repetidos"] += 1
                         con.commit()
                         continue
 
-                    observaciones = fuente.extraer(doc)
+                    if resultado["resultado"] == "fallo_parseo":
+                        # No cuenta como nuevo ni como repetido, igual que
+                        # antes de la 079: `encontrados` queda por encima de
+                        # `nuevos + repetidos` para los documentos que
+                        # fallaron, y así se sabe que faltó algo sin inventar
+                        # una categoría en `ingestion_runs`. La diferencia es
+                        # que ahora el crudo y el detalle del fallo NO se
+                        # pierden: quedan en `raw_documents`/`parse_failures`.
+                        estado = "parcial"
+                        exc = resultado["error"]
+                        error_mensaje = (
+                            f"{type(exc).__name__}: {exc} "
+                            f"(raw_document {resultado['raw_document_id']}, ver parse_failures)"
+                            if resultado["raw_document_id"] is not None
+                            else f"{type(exc).__name__}: {exc}"
+                        )
+                        if dry_run:
+                            con.rollback()
+                        else:
+                            con.commit()
+                        log.warning(
+                            "Fallo el parseo de %s (raw_document %s): %s",
+                            fuente.clave, resultado["raw_document_id"], exc,
+                        )
+                        continue
 
-                    extra = fuente.persistir_extra(None if dry_run else cur, doc)
+                    # resultado == "nuevo"
+                    extra = resultado["extra"]
                     if extra:
                         for nombre, valor in extra.items():
                             contadores_extra[nombre] = contadores_extra.get(nombre, 0) + valor
 
                     if dry_run:
-                        for obs in observaciones:
+                        for obs in resultado["observaciones"]:
                             resumen_dry.append(
                                 (doc.url, str(obs.tipo), obs.ruta, obs.descripcion_original)
                             )
                         contadores["nuevos"] += 1
                         con.rollback()
                         continue
-
-                    binario_path = None
-                    if doc.contenido_bytes is not None:
-                        binario_path = _guardar_binario(
-                            fuente.clave, hash_hex, doc.contenido_bytes, doc.content_type
-                        )
-
-                    cur.execute(
-                        """
-                        INSERT INTO raw_documents (
-                            source_id, ingestion_run_id, url, contenido_hash,
-                            contenido_texto, contenido_binario_path, content_type, metadatos
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                        RETURNING id
-                        """,
-                        (
-                            source["id"], run_id, doc.url, hash_hex,
-                            doc.contenido_texto, binario_path, doc.content_type,
-                            json.dumps(doc.metadatos or {}),
-                        ),
-                    )
-                    raw_id = cur.fetchone()["id"]
-
-                    # Contexto para el trigger de `event_revisiones` (migración
-                    # 053): qué corrida provocó cada revisión. Es GUC local, se
-                    # muere con esta transacción y no contamina el documento
-                    # siguiente.
-                    marcar_contexto(cur, run_id=run_id)
-
-                    for obs in observaciones:
-                        obs_id = _insertar_observacion(cur, obs, raw_id, source["id"])
-                        consolidar_observacion(cur, obs_id)
 
                     contadores["nuevos"] += 1
                 con.commit()
@@ -678,6 +924,17 @@ def _reprocesar_crudo(cur, crudo: dict, dry_run: bool = False) -> dict:
             [(crudo["url"], str(o.tipo), o.ruta, o.descripcion_original) for o in observaciones],
         )
         return resultado
+
+    # El reproceso ANDUVO, así que los fallos de parseo pendientes de este crudo
+    # dejan de aplicar. No es cosmético: si la fila queda `pendiente`, la próxima
+    # vez que la fuente republique el mismo documento el gancho de reintento de
+    # `_procesar_documento` se dispara e inserta OTRA copia de estas mismas
+    # observaciones —el camino de reintento no borra, sólo el de reproceso— y
+    # `observations` no tiene ningún índice único que lo frene. Se duplicarían en
+    # silencio, inflando `observacion_match`, la cobertura por tramo y el
+    # `max(creado_en)` con el que `dedup.recalcular_evento` fija
+    # `ultima_actualizacion`.
+    resolver_fallos_parseo(cur, raw_document_id=raw_document_id)
 
     cur.execute(
         "SELECT DISTINCT event_id FROM observations WHERE raw_document_id = %s AND event_id IS NOT NULL",
