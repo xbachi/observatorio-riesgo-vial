@@ -635,8 +635,24 @@ def media_diagonal_celda_km(lat: float, paso: float = PASO_GRILLA_CLIMA) -> floa
 
 
 def refrescar_grilla_clima(cur, paso: float = PASO_GRILLA_CLIMA) -> dict:
-    """Reconstruye `celdas_clima` y `tramo_celda_clima` (ver migracion 040)."""
-    cur.execute("SELECT * FROM refrescar_grilla_clima(%s)", (paso,))
+    """Reconstruye `celdas_clima` y `tramo_celda_clima` (ver migracion 040).
+
+    El `::numeric` NO es decorativo. La funcion se declaro
+    `refrescar_grilla_clima(p_paso numeric)` (migracion 040) y `paso` es un float
+    de Python, que psycopg manda como `double precision`. Postgres no resuelve
+    float8 -> numeric en el despacho de funciones (el cast existe pero es de
+    asignacion, no implicito), asi que la llamada moria con
+    `UndefinedFunction: function refrescar_grilla_clima(double precision) does
+    not exist`.
+
+    Era un bug LATENTE y por eso pasó desapercibido: `celdas_de_red` solo llama
+    aca cuando la grilla quedo desfasada de `red_vial`. Cuando eso paso —20.282
+    tramos con geometria contra 19.834 mapeados— la fuente `clima` (Open-Meteo,
+    que sostiene toda la rama meteorologica) quedo cayendo en cada corrida
+    durante 35 h, y nada lo marco porque `cobertura_fuentes.atraso_ciclos` medía
+    que el PROCESO habia corrido, no que hubiera traido datos (migracion 078).
+    """
+    cur.execute("SELECT * FROM refrescar_grilla_clima(%s::numeric)", (paso,))
     fila = cur.fetchone() or {}
     return {
         "celdas_nuevas": int(fila.get("celdas_nuevas") or 0),

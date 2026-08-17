@@ -1818,6 +1818,13 @@ export type CoberturaFuente = {
   fallidas_24h: number;
   atraso_min: number | null;
   atraso_ciclos: number | null;
+  /** Última corrida que TRAJO DATOS (migración 078). */
+  ultima_corrida_ok: Date | null;
+  /** El atraso que decide la marca del motor: datos, no proceso. */
+  atraso_ciclos_ok: number | null;
+  corridas_ok: number;
+  /** Corridas que arrancaron y nunca cerraron (`estado IS NULL`). */
+  corridas_sin_cerrar: number;
   observaciones: number;
   observaciones_con_geom: number;
   observaciones_en_tramo: number;
@@ -1830,10 +1837,19 @@ export type CoberturaFuente = {
  * catorce ciclos perdidos. Normalizar por frecuencia es lo único que permite
  * comparar una fuente cada 30 min con una cada 12 h en la misma tabla.
  *
+ * DOS ATRASOS Y NO UNO (migración 078). `atraso_ciclos` mide que el PROCESO se
+ * ejecutó; `atraso_ciclos_ok` que entró un DATO. Hasta esa migración había sólo
+ * el primero, y una corrida que terminaba en error lo refrescaba igual que una
+ * que traía datos: `tomtom` con 12 errores `401` seguidos se veía en 2,02 ciclos
+ * —sana— cuando llevaba 9,45 sin un dato, y `clima` (Open-Meteo) en 0,88 cuando
+ * llevaba 4,39. **La alarma de esta tabla usa el de DATOS**, que es el mismo que
+ * usa `probabilidad.fuentes_degradadas`: si la pantalla alarmara sobre el otro,
+ * diría "sana" sobre una fuente que el motor está marcando como ciega.
+ *
  * Orden: primero las activas (una fuente apagada a mano no es una falla), y
- * dentro de ellas por atraso. `NULLS FIRST` deja arriba a las activas que
- * **nunca corrieron** (atraso NULL porque no hay última corrida): son el peor
- * caso, no el mejor, y ordenarlas al final las escondería.
+ * dentro de ellas por el atraso de datos. `NULLS FIRST` deja arriba a las activas
+ * que **nunca trajeron nada**: son el peor caso, no el mejor, y ordenarlas al
+ * final las escondería.
  */
 export async function coberturaFuentes(): Promise<CoberturaFuente[]> {
   return sql<CoberturaFuente[]>`
@@ -1851,11 +1867,15 @@ export async function coberturaFuentes(): Promise<CoberturaFuente[]> {
       fallidas_24h::int           AS fallidas_24h,
       atraso_min,
       atraso_ciclos::float8       AS atraso_ciclos,
+      ultima_corrida_ok,
+      atraso_ciclos_ok::float8    AS atraso_ciclos_ok,
+      corridas_ok::int            AS corridas_ok,
+      corridas_sin_cerrar::int    AS corridas_sin_cerrar,
       observaciones::int          AS observaciones,
       observaciones_con_geom::int AS observaciones_con_geom,
       observaciones_en_tramo::int AS observaciones_en_tramo
     FROM cobertura_fuentes
-    ORDER BY activa DESC, atraso_ciclos DESC NULLS FIRST, nombre
+    ORDER BY activa DESC, atraso_ciclos_ok DESC NULLS FIRST, nombre
   `;
 }
 

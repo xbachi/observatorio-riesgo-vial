@@ -332,9 +332,12 @@ export default async function PaginaCobertura() {
         <CardHeader className="px-4">
           <CardTitle className="text-sm">Fuentes: atraso y aterrizaje</CardTitle>
           <p className="text-[11px] text-neutral-500">
-            <strong>Atraso</strong> = minutos desde la última corrida dividido la
+            <strong>Atraso</strong> = minutos desde el último dato dividido la
             frecuencia declarada: 1,0 es a tiempo, {CICLOS_ALARMA} son{" "}
-            {CICLOS_ALARMA} ciclos perdidos. <strong>Aterrizaje</strong> = qué
+            {CICLOS_ALARMA} ciclos perdidos. Se mide desde la última corrida que{" "}
+            <strong>trajo datos</strong> y no desde la última que se ejecutó: una
+            corrida que termina en error no es un dato, y contarla como tal hacía
+            que una fuente rota se viera sana. <strong>Aterrizaje</strong> = qué
             proporción de las observaciones trae geometría y cuánta de esa cae
             sobre un tramo de la red (a menos de 2 km): una fuente puede correr
             perfecto y no aportar nada al mapa.
@@ -350,7 +353,7 @@ export default async function PaginaCobertura() {
                   <TableHead>Fuente</TableHead>
                   <TableHead>Categoría</TableHead>
                   <TableHead className="text-right">Frecuencia</TableHead>
-                  <TableHead>Última corrida</TableHead>
+                  <TableHead>Último dato</TableHead>
                   <TableHead className="text-right">Atraso</TableHead>
                   <TableHead className="text-right">Corridas</TableHead>
                   <TableHead className="text-right">Fallidas</TableHead>
@@ -452,15 +455,27 @@ function CeldaCapa({
 }
 
 /**
- * Fila de fuente. Dos casos se resaltan porque son distintos entre sí:
+ * Fila de fuente. Tres casos se resaltan porque son distintos entre sí:
  *   - activa y con `corridas = 0` ⇒ nunca corrió; el atraso es NULL, así que
  *     sin este caso especial se vería como la fuente más sana de la tabla.
- *   - atraso alto ⇒ corre, pero hace ciclos que no trae nada.
+ *   - activa, corrió y `corridas_ok = 0` ⇒ **corre y nunca funcionó**. Es un
+ *     problema distinto del anterior: uno manda a mirar el scheduler, el otro una
+ *     credencial o un formato.
+ *   - atraso de DATOS alto ⇒ corre, pero hace ciclos que no trae nada.
  * Una fuente inactiva no se resalta: está apagada a propósito.
+ *
+ * La alarma se decide sobre `atraso_ciclos_ok` y no sobre `atraso_ciclos`
+ * (migración 078). Con el segundo, `tomtom` con 12 errores `401` seguidos se veía
+ * en 2,02 ciclos —debajo de cualquier umbral— llevando 46 h sin un dato, y
+ * `clima` en 0,88 llevando 35 h. Es además el mismo número que usa
+ * `probabilidad.fuentes_degradadas`, y los dos tienen que coincidir siempre: una
+ * pantalla que dice "sana" sobre lo que el motor marca como ciego es peor que no
+ * tener pantalla.
  */
 function FilaFuente({ f }: { f: CoberturaFuente }) {
   const nuncaCorrio = f.activa && f.corridas === 0;
-  const ciclos = f.atraso_ciclos;
+  const nuncaOk = f.activa && f.corridas > 0 && f.corridas_ok === 0;
+  const ciclos = f.atraso_ciclos_ok;
   const alarma = f.activa && ciclos !== null && ciclos >= CICLOS_ALARMA;
   const atencion =
     f.activa &&
@@ -468,7 +483,7 @@ function FilaFuente({ f }: { f: CoberturaFuente }) {
     ciclos >= CICLOS_ATENCION &&
     ciclos < CICLOS_ALARMA;
 
-  const clasesFila = nuncaCorrio || alarma
+  const clasesFila = nuncaCorrio || nuncaOk || alarma
     ? "bg-red-50"
     : atencion
       ? "bg-amber-50"
@@ -505,9 +520,25 @@ function FilaFuente({ f }: { f: CoberturaFuente }) {
       <TableCell className="text-right tabular-nums">
         {f.frecuencia_minutos !== null ? `${f.frecuencia_minutos} min` : "—"}
       </TableCell>
+      {/* La columna muestra el último DATO, no la última ejecución: es la
+          pregunta que le importa al que mira («¿de cuándo es lo que sé?»). La
+          última ejecución va abajo en chico cuando difieren, que es justamente el
+          caso de una fuente que corre y falla. */}
       <TableCell className="text-neutral-600">
-        {f.ultima_corrida ? (
-          formatearFechaHora(f.ultima_corrida)
+        {f.ultima_corrida_ok ? (
+          <>
+            {formatearFechaHora(f.ultima_corrida_ok)}
+            {f.ultima_corrida &&
+            f.ultima_corrida.getTime() !== f.ultima_corrida_ok.getTime() ? (
+              <span className="block text-[11px] text-amber-700">
+                corrió {formatearFechaHora(f.ultima_corrida)} y falló
+              </span>
+            ) : null}
+          </>
+        ) : f.ultima_corrida ? (
+          <span className={f.activa ? "text-red-700" : "text-neutral-400"}>
+            corrió y nunca trajo datos
+          </span>
         ) : (
           <span className={f.activa ? "text-red-700" : "text-neutral-400"}>
             nunca corrió
@@ -522,15 +553,38 @@ function FilaFuente({ f }: { f: CoberturaFuente }) {
               ? "text-right font-medium tabular-nums text-amber-700"
               : "text-right tabular-nums text-neutral-700"
         }
-        title={f.atraso_min !== null ? `${f.atraso_min} min de atraso` : undefined}
+        title={
+          // Los dos atrasos en el tooltip, porque la columna muestra el de datos
+          // y sin el de proceso al lado no se puede distinguir "nadie la llama"
+          // de "la llaman y revienta".
+          [
+            f.atraso_ciclos_ok !== null
+              ? `${f.atraso_ciclos_ok.toFixed(2)}× sin traer datos`
+              : "nunca trajo datos",
+            f.atraso_ciclos !== null
+              ? `el proceso corrió hace ${f.atraso_ciclos.toFixed(2)}×`
+              : "el proceso nunca corrió",
+            f.atraso_min !== null ? `${f.atraso_min} min de reloj` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        }
       >
         {ciclos !== null ? `${ciclos.toFixed(2)}×` : "—"}
       </TableCell>
       <TableCell
         className={
-          nuncaCorrio
+          nuncaCorrio || nuncaOk
             ? "text-right font-medium tabular-nums text-red-700"
             : "text-right tabular-nums"
+        }
+        title={
+          nuncaOk
+            ? `corrió ${f.corridas} veces y ninguna trajo datos`
+            : `${f.corridas_ok} de ${f.corridas} trajeron datos` +
+              (f.corridas_sin_cerrar > 0
+                ? ` · ${f.corridas_sin_cerrar} arrancaron y nunca cerraron`
+                : "")
         }
       >
         {formatearNumero(f.corridas)}

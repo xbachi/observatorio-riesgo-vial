@@ -5064,10 +5064,24 @@ def fuentes_degradadas(
 ) -> dict[str, dict]:
     """De `claves`, las que estan ciegas segun `cobertura.atraso_maximo_ciclos`.
 
-    Tres casos y los tres importan:
+    **Se decide sobre `atraso_ciclos_ok`, no sobre `atraso_ciclos`** (migracion
+    078). La diferencia no es un detalle: hasta esa migracion se miraba cuando
+    habia corrido el PROCESO, y una corrida que termina en error refrescaba ese
+    numero igual que una que trae datos. Dos fuentes vivian de ese agujero —
+    `tomtom` con 12 errores `401` seguidos y `clima` (Open-Meteo, que sostiene
+    toda la rama meteorologica) cayendo desde hacia 35 h— y las dos se veian
+    sanas: `atraso_ciclos` 2,02 y 0,88 contra un tope de 3, mientras
+    `atraso_ciclos_ok` daba 9,45 y 4,39.
 
-    * atraso > tope ⇒ degradada. Estricto: el tope es "hasta aca es normal".
-    * `ultima_corrida IS NULL` (nunca corrio) ⇒ degradada si
+    Cuatro casos, y el segundo es nuevo:
+
+    * atraso de DATOS > tope ⇒ degradada. Estricto: el tope es "hasta aca es
+      normal".
+    * corrio y NUNCA trajo datos ⇒ degradada con motivo `nunca_ok`. Se separa de
+      `sin_corridas` porque para el que la tiene que arreglar son dos problemas
+      distintos: uno es un scheduler o un registro que falta, el otro es una
+      credencial o un formato que cambio.
+    * nunca corrio (`ultima_corrida IS NULL`) ⇒ degradada si
       `sin_corridas_es_degradada`. Es el caso `dvba`: activa, nombrada en las
       reglas, cero corridas. Tratarla como sana seria la lectura al reves.
     * `frecuencia_minutos = 0` o fuente inexistente ⇒ NO degradada. Una fuente
@@ -5082,9 +5096,13 @@ def fuentes_degradadas(
         info = atrasos.get(clave)
         if info is None or not info.get("frecuencia_minutos"):
             continue
-        ciclos = info.get("atraso_ciclos")
+        ciclos = info.get("atraso_ciclos_ok")
         if ciclos is None:
-            if sin_corridas and info.get("ultima_corrida") is None:
+            # No hay atraso de datos que medir: o nunca corrio, o corrio y nunca
+            # salio bien. Las dos son ceguera, pero se nombran distinto.
+            if info.get("ultima_corrida") is not None:
+                ciegas[clave] = dict(info) | {"motivo": "nunca_ok"}
+            elif sin_corridas:
                 ciegas[clave] = dict(info) | {"motivo": "sin_corridas"}
             continue
         if float(ciclos) > tope:
@@ -5117,11 +5135,20 @@ def cobertura_de_aportes(
         {
             "clave": clave,
             "motivo": info.get("motivo"),
+            # El atraso que DECIDIO la marca (migracion 078): datos, no proceso.
+            "atraso_ciclos_ok": (
+                float(info["atraso_ciclos_ok"])
+                if info.get("atraso_ciclos_ok") is not None else None
+            ),
+            "ultima_corrida_ok": info.get("ultima_corrida_ok"),
+            # Y el de proceso al lado, porque es lo que separa "no corre" de
+            # "corre y falla", que se arreglan en lugares distintos.
             "atraso_ciclos": (
                 float(info["atraso_ciclos"]) if info.get("atraso_ciclos") is not None else None
             ),
             "frecuencia_minutos": info.get("frecuencia_minutos"),
             "ultima_corrida": info.get("ultima_corrida"),
+            "corridas_fallidas": info.get("corridas_fallidas"),
             "senales": sorted(por_clave[clave]["senales"]),
             "fenomenos": sorted(por_clave[clave]["fenomenos"]),
         }
@@ -5157,17 +5184,26 @@ def anotar_cobertura(amenaza: Amenaza, atrasos: dict[str, dict], cfg: dict) -> A
 
 
 def _leer_atraso_fuentes(cur) -> dict[str, dict]:
-    """`{clave: {atraso_ciclos, frecuencia_minutos, ultima_corrida, activa}}`.
+    """`{clave: {atraso_ciclos_ok, frecuencia_minutos, ultima_corrida_ok, ...}}`.
 
     Sale de `cobertura_fuentes` (migracion 039) y no de una consulta propia a
     proposito: el numero que el motor usa para marcar tiene que ser EL MISMO que
     muestran `cli.py cobertura` y `/cobertura`. Dos definiciones del atraso
     divergirian el dia que alguien cambie el criterio de `dry_run` en una sola.
+
+    Se traen las DOS familias de columnas, y no es redundancia: `ultima_corrida` /
+    `atraso_ciclos` dicen que el PROCESO corrio, `ultima_corrida_ok` /
+    `atraso_ciclos_ok` que entro un DATO (migracion 078). El motor decide sobre
+    las segundas; las primeras viajan igual porque son las que permiten explicar
+    la marca en la pantalla ("corrio hace 20 min y falla desde hace 35 h" es un
+    diagnostico distinto de "no corre desde hace 35 h").
     """
     cur.execute(
         """
-        SELECT clave, activa, frecuencia_minutos, ultima_corrida,
-               atraso_min, atraso_ciclos
+        SELECT clave, activa, frecuencia_minutos,
+               ultima_corrida, atraso_min, atraso_ciclos,
+               ultima_corrida_ok, atraso_ciclos_ok,
+               corridas, corridas_ok, corridas_fallidas
           FROM cobertura_fuentes
         """
     )
@@ -5376,6 +5412,14 @@ def calcular_amenazas(
             "detalle": {
                 clave: {
                     "motivo": info.get("motivo"),
+                    # El que decidio la marca, y el de proceso al lado: ver
+                    # `cobertura_de_aportes` y la migracion 078.
+                    "atraso_ciclos_ok": (
+                        float(info["atraso_ciclos_ok"])
+                        if info.get("atraso_ciclos_ok") is not None
+                        else None
+                    ),
+                    "ultima_corrida_ok": info.get("ultima_corrida_ok"),
                     "atraso_ciclos": (
                         float(info["atraso_ciclos"])
                         if info.get("atraso_ciclos") is not None
@@ -5383,6 +5427,7 @@ def calcular_amenazas(
                     ),
                     "frecuencia_minutos": info.get("frecuencia_minutos"),
                     "ultima_corrida": info.get("ultima_corrida"),
+                    "corridas_fallidas": info.get("corridas_fallidas"),
                 }
                 for clave, info in sorted(ciegas_ahora.items())
             },
@@ -5391,15 +5436,24 @@ def calcular_amenazas(
         # de implementacion: se avisa en cada corrida (mismo criterio que
         # `eventos_sin_ubicacion`), aunque ninguna amenaza termine marcada.
         for clave, info in sorted(ciegas_ahora.items()):
+            # El log dice "sin traer DATOS" y no "sin correr", y muestra los dos
+            # atrasos: desde la migracion 078 la marca la decide el de datos, y
+            # una fuente que corre cada 20 min y falla desde hace 35 h se veia
+            # sana con el viejo. Sin los dos numeros al lado, el que lee el log no
+            # puede distinguir "el scheduler no la llama" de "la llama y revienta".
             log.warning(
-                "cobertura degradada: la fuente '%s' lleva %s ciclos sin correr "
-                "(frecuencia %s min, ultima corrida %s, motivo %s); las amenazas "
-                "que alimenta se calculan a ciegas",
+                "cobertura degradada: la fuente '%s' lleva %s ciclos sin traer datos "
+                "(frecuencia %s min, ultimo dato %s, motivo %s; el proceso corrio "
+                "hace %s ciclos, ultima corrida %s, %s fallidas); las amenazas que "
+                "alimenta se calculan a ciegas",
                 clave,
-                info.get("atraso_ciclos"),
+                info.get("atraso_ciclos_ok"),
                 info.get("frecuencia_minutos"),
-                info.get("ultima_corrida"),
+                info.get("ultima_corrida_ok"),
                 info.get("motivo"),
+                info.get("atraso_ciclos"),
+                info.get("ultima_corrida"),
+                info.get("corridas_fallidas"),
             )
 
         for ventana in ventanas:

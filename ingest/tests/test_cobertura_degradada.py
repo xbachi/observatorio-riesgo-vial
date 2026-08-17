@@ -75,6 +75,14 @@ def _aporte_evento(fuente: str, tipo: str = "corte_total") -> Aporte:
 
 
 def _atraso(clave: str, ciclos: float | None, frecuencia: int = 30) -> dict:
+    """Una fuente que corre Y trae datos: los dos atrasos son el mismo.
+
+    Modela lo que devuelve `cobertura_fuentes`, que desde la migración 078 trae
+    DOS familias de columnas: las de proceso (`ultima_corrida`, `atraso_ciclos`) y
+    las de datos (`ultima_corrida_ok`, `atraso_ciclos_ok`). Para una fuente sana
+    coinciden, y por eso los tests viejos siguen diciendo lo mismo que decían.
+    Para una que corre y falla, no — y eso lo modela `_atraso_fallando`.
+    """
     return {
         clave: {
             "clave": clave,
@@ -82,6 +90,36 @@ def _atraso(clave: str, ciclos: float | None, frecuencia: int = 30) -> dict:
             "frecuencia_minutos": frecuencia,
             "ultima_corrida": None if ciclos is None else AHORA,
             "atraso_ciclos": ciclos,
+            "ultima_corrida_ok": None if ciclos is None else AHORA,
+            "atraso_ciclos_ok": ciclos,
+            "corridas_fallidas": 0,
+        }
+    }
+
+
+def _atraso_fallando(
+    clave: str,
+    ciclos_proceso: float,
+    ciclos_datos: float | None,
+    frecuencia: int = 30,
+    fallidas: int = 12,
+) -> dict:
+    """Una fuente que CORRE al día y no trae nada: el caso `tomtom`/`clima`.
+
+    `ciclos_datos = None` es "corrió muchas veces y nunca salió bien"; un número
+    es "salió bien alguna vez, hace tanto". Los dos son ceguera y se nombran
+    distinto, porque se arreglan en lugares distintos.
+    """
+    return {
+        clave: {
+            "clave": clave,
+            "activa": True,
+            "frecuencia_minutos": frecuencia,
+            "ultima_corrida": AHORA,
+            "atraso_ciclos": ciclos_proceso,
+            "ultima_corrida_ok": None if ciclos_datos is None else AHORA,
+            "atraso_ciclos_ok": ciclos_datos,
+            "corridas_fallidas": fallidas,
         }
     }
 
@@ -138,6 +176,64 @@ def test_una_fuente_que_nunca_corrio_cuenta_como_ciega(cfg):
     """El caso `dvba`: activa, nombrada en las reglas, cero corridas."""
     ciegas = fuentes_degradadas(_atraso("dvba", None, frecuencia=720), {"dvba"}, cfg)
     assert ciegas["dvba"]["motivo"] == "sin_corridas"
+
+
+# ---------------------------------------------------------------------------
+# CORRER NO ES TRAER DATOS (migración 078)
+# ---------------------------------------------------------------------------
+
+
+def test_una_fuente_que_corre_al_dia_y_no_trae_datos_esta_ciega(cfg):
+    """El caso `tomtom`, y es el que motivó la migración 078.
+
+    Medido el 2026-08-17: 12 errores `401 Unauthorized` seguidos, último dato el
+    15/08 15:26. `cobertura_fuentes` decía `atraso_ciclos = 2,02` contra un tope
+    de 3 —o sea **sana**— porque medía que el PROCESO había corrido; el 401
+    refrescaba `ultima_corrida` igual que un éxito. `atraso_ciclos_ok` daba 9,45.
+
+    La aserción que importa es la segunda: con el criterio viejo esto NO se
+    marcaba. Si algún día alguien vuelve a decidir sobre `atraso_ciclos`, este
+    test se pone rojo.
+    """
+    tope = float(cfg["cobertura"]["atraso_maximo_ciclos"])
+    atrasos = _atraso_fallando("tomtom", ciclos_proceso=2.02, ciclos_datos=9.45,
+                               frecuencia=180, fallidas=13)
+    ciegas = fuentes_degradadas(atrasos, {"tomtom"}, cfg)
+    assert ciegas["tomtom"]["motivo"] == "atrasada"
+    assert atrasos["tomtom"]["atraso_ciclos"] <= tope, (
+        "el atraso de PROCESO estaba por debajo del tope: es lo que la hacía "
+        "pasar por sana"
+    )
+
+
+def test_una_fuente_que_corrio_y_nunca_salio_bien_se_llama_distinto(cfg):
+    """`nunca_ok` no es `sin_corridas`, y la diferencia es accionable.
+
+    "No corre" manda a mirar el scheduler o el registro; "corre y siempre falla"
+    manda a mirar una credencial o un formato. Llamarlos igual haría que el
+    operador busque en el lugar equivocado.
+    """
+    atrasos = _atraso_fallando("x", ciclos_proceso=0.5, ciclos_datos=None)
+    ciegas = fuentes_degradadas(atrasos, {"x"}, cfg)
+    assert ciegas["x"]["motivo"] == "nunca_ok"
+    assert ciegas["x"]["corridas_fallidas"] == 12
+
+
+def test_el_detalle_publica_los_dos_atrasos_y_no_solo_el_que_decidio(cfg):
+    """Sin el de proceso al lado, la marca no se puede diagnosticar.
+
+    "9,47 ciclos sin datos" no distingue una fuente que nadie llama de una que se
+    llama cada 3 horas y revienta. Los dos números juntos sí.
+    """
+    from core.probabilidad import cobertura_de_aportes
+
+    atrasos = _atraso_fallando("vialidad_nacional", ciclos_proceso=1.0,
+                              ciclos_datos=9.45, fallidas=13)
+    cob = cobertura_de_aportes([_aporte_evento("vialidad_nacional")], [], atrasos, cfg)
+    fila = next(f for f in cob["fuentes"] if f["clave"] == "vialidad_nacional")
+    assert fila["atraso_ciclos_ok"] == 9.45
+    assert fila["atraso_ciclos"] == 1.0
+    assert fila["corridas_fallidas"] == 13
 
 
 def test_una_fuente_sin_frecuencia_declarada_no_puede_atrasarse(cfg):
@@ -307,6 +403,94 @@ def test_una_fuente_vial_atrasada_marca_la_amenaza_y_la_nombra(cursor, cfg):
     claves = [f["clave"] for f in amenaza.procedencia["cobertura"]["fuentes"]]
     assert claves == ["vialidad_de_prueba"]
     assert amenaza.estado == "WATCH", "la marca no puede tocar el estado"
+
+
+def test_la_vista_no_confunde_una_corrida_fallida_con_un_dato(cursor, cfg):
+    """GOLDEN DEL SQL, que es donde estaba el bug (migración 078).
+
+    Se fabrica exactamente la forma de `tomtom`: una corrida OK vieja y varias
+    fallidas recientes. Con la definición de la 039 —`max(iniciada_en)` sin filtrar
+    por `estado`— la fuente salía **sana**, porque cada error refrescaba
+    `ultima_corrida` igual que un éxito.
+
+    Las tres aserciones importan por separado: que el atraso de proceso siga
+    diciendo la verdad (el proceso corrió hace 5 min), que el de datos cuente
+    desde el último éxito, y que la marca la decida el segundo. Y la cuarta es la
+    que fija que esto era un bug y no una preferencia: con el criterio viejo, el
+    atraso quedaba POR DEBAJO del tope.
+    """
+    tope = float(cfg["cobertura"]["atraso_maximo_ciclos"])
+    cursor.execute(
+        """
+        INSERT INTO sources (clave, nombre, tipo, categoria_confianza,
+                             frecuencia_minutos, activa)
+        VALUES ('fuente_que_revienta', 'Fuente que revienta', 'api', 'tomtom',
+                180, true)
+        RETURNING id
+        """
+    )
+    source_id = cursor.fetchone()["id"]
+    # Un éxito hace 40 horas y cuatro errores, el último hace 5 minutos.
+    cursor.execute(
+        """
+        INSERT INTO ingestion_runs (source_id, iniciada_en, estado, error_mensaje, dry_run)
+        VALUES (%(s)s, now() - interval '40 hours', 'ok',    NULL,          false),
+               (%(s)s, now() - interval '9 hours',  'error', 'HTTP 401',    false),
+               (%(s)s, now() - interval '6 hours',  'error', 'HTTP 401',    false),
+               (%(s)s, now() - interval '3 hours',  'error', 'HTTP 401',    false),
+               (%(s)s, now() - interval '5 minutes','error', 'HTTP 401',    false)
+        """,
+        {"s": source_id},
+    )
+
+    atrasos = _leer_atraso_fuentes(cursor)
+    info = atrasos["fuente_que_revienta"]
+
+    # El proceso corrió hace 5 minutos, y eso sigue siendo cierto.
+    assert float(info["atraso_ciclos"]) < 0.1
+    # Los datos, en cambio, tienen 40 h: más de 13 ciclos de 180 min.
+    assert float(info["atraso_ciclos_ok"]) > 13
+    assert info["corridas_ok"] == 1 and info["corridas_fallidas"] == 4
+
+    # Y ésta es la que dice que era un bug: con el criterio viejo, sana.
+    assert float(info["atraso_ciclos"]) <= tope < float(info["atraso_ciclos_ok"])
+
+    amenaza = _amenaza([_aporte_evento("fuente_que_revienta")])
+    anotar_cobertura(amenaza, atrasos, cfg)
+    assert amenaza.cobertura_degradada is True
+    (fuente,) = amenaza.procedencia["cobertura"]["fuentes"]
+    assert fuente["motivo"] == "atrasada"
+
+
+def test_la_vista_separa_nunca_corrio_de_corrio_y_nunca_funciono(cursor, cfg):
+    """`nunca_ok` contra `sin_corridas`: dos problemas, dos lugares donde mirar."""
+    cursor.execute(
+        """
+        INSERT INTO sources (clave, nombre, tipo, categoria_confianza,
+                             frecuencia_minutos, activa)
+        VALUES ('fuente_siempre_rota', 'Fuente siempre rota', 'api', 'tomtom',
+                60, true)
+        RETURNING id
+        """
+    )
+    source_id = cursor.fetchone()["id"]
+    cursor.execute(
+        """
+        INSERT INTO ingestion_runs (source_id, iniciada_en, estado, error_mensaje, dry_run)
+        VALUES (%(s)s, now() - interval '2 hours',  'error', 'credencial', false),
+               (%(s)s, now() - interval '1 hour',   'error', 'credencial', false)
+        """,
+        {"s": source_id},
+    )
+
+    atrasos = _leer_atraso_fuentes(cursor)
+    info = atrasos["fuente_siempre_rota"]
+    assert info["ultima_corrida"] is not None, "corrió: eso no está en discusión"
+    assert info["ultima_corrida_ok"] is None, "y nunca trajo nada"
+    assert info["corridas_ok"] == 0
+
+    ciegas = fuentes_degradadas(atrasos, {"fuente_siempre_rota"}, cfg)
+    assert ciegas["fuente_siempre_rota"]["motivo"] == "nunca_ok"
 
 
 def test_la_misma_fuente_al_dia_no_marca_nada(cursor, cfg):
