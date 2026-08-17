@@ -757,6 +757,17 @@ def refrescar_vigilancia(cur, cfg_ni: dict | None = None) -> dict:
     )
     escritas = cur.rowcount or 0
 
+    # `fuentes` se cuenta por `source_id` A PROPOSITO, no por
+    # `sources.linaje_raiz` (migracion 067). El linaje colapsa TESTIGOS: sirve
+    # para no pagar corroboracion dos veces por la misma noticia
+    # (`core/dedup.confianza_de_filas`). Aca la pregunta es otra y es de
+    # COBERTURA: cuantas fuentes viales quedaron cubriendo algo, o sea cuantos
+    # scrapers hay que tener andando y contra cuantos se cuenta `pares (tramo,
+    # fuente)` en la linea de al lado. Un espejo tiene su propio scraper, su
+    # propia latencia y sus propias corridas (`_corridas_por_fuente` mira
+    # `ingestion_runs` por `source_id`), asi que para observabilidad cuenta
+    # aparte aunque su testimonio sea el mismo. Colapsar aca desalinearia este
+    # numero de las filas de `tramo_vigilancia` que resume.
     cur.execute(
         """
         SELECT count(DISTINCT tramo_id) AS tramos,
@@ -1174,6 +1185,14 @@ def _hechos_viales_por_tramo(
     Se toman los hechos de CUALQUIER estado, incluidos `desmentido` y `dudoso`:
     para descartar un negativo alcanza con que alguien haya dicho algo. Un
     "quiza paso" no es un "no paso nada".
+
+    `fuentes` se agrega por `source_id` y NO por `sources.linaje_raiz`
+    (migracion 067): no es un conteo de testigos independientes sino la lista de
+    QUIEN publico el hecho, y se usa como clave para cruzarla contra
+    `tramo_vigilancia` (que es por `source_id`). Colapsar por linaje aca no
+    ahorraria una corroboracion mal pagada —esta consulta no calcula
+    confianza—, romperia el cruce y ademas achicaria el area bloqueada: el
+    espejo cubre los tramos que cubre el espejo.
     """
     if not fuentes:
         return {}, {}, {}

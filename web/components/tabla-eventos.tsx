@@ -115,9 +115,22 @@ export function TablaEventos({
               >
                 Confianza
               </TableHead>
+              {/*
+                `cantidad_fuentes` es una columna de `events` que cuenta
+                `source_id` distintos: cuántas fuentes PUBLICARON el hecho. No
+                se recalcula acá por `linaje_raiz` (migración 067) a propósito:
+                es el mismo número que guarda `event_revisiones` y que imprime
+                `cli.py`, y hacerlo divergir sólo en la UI haría imposible leer
+                el historial. Lo que se corrigió es la etiqueta: decía
+                "independientes", y desde la 067 eso significa otra cosa —dos
+                fuentes del mismo linaje son un solo testigo y no suman
+                confianza—, así que la columna prometía una corroboración que
+                el número no respalda. La corroboración se lee en la barra de
+                confianza de al lado, que sí colapsa por linaje.
+              */}
               <TableHead
                 className="h-8 text-right"
-                title="Cuántas fuentes independientes reportaron el mismo hecho"
+                title="Cuántas fuentes publicaron el mismo hecho. No es corroboración: dos fuentes del mismo linaje (una republica a la otra) son un solo testigo y no suben la confianza"
               >
                 Fuentes
               </TableHead>
@@ -177,7 +190,7 @@ export function TablaEventos({
                 </TableCell>
                 <TableCell
                   className="py-1.5 text-right tabular-nums"
-                  title={`${formatearFuentes(e.cantidad_fuentes)} independiente(s) reportaron este hecho`}
+                  title={`${formatearFuentes(e.cantidad_fuentes)} publicaron este hecho`}
                 >
                   {e.cantidad_fuentes}
                 </TableCell>
@@ -299,7 +312,10 @@ export function TablaEventos({
                   <Dato titulo="Confianza">
                     <BarraConfianza valor={detalle.evento.confianza} />
                   </Dato>
-                  <Dato titulo="Fuentes independientes">
+                  {/* Ver el comentario de la columna "Fuentes": el número
+                      cuenta `source_id`, o sea quién lo publicó. Quiénes son
+                      está abajo, en la lista de observaciones. */}
+                  <Dato titulo="Fuentes que lo publicaron">
                     {formatearFuentes(detalle.evento.cantidad_fuentes)}
                   </Dato>
                   <Dato titulo="Primera vez visto">
