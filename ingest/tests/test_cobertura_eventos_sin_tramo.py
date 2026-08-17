@@ -40,6 +40,7 @@ from core.probabilidad import (
     CAUSA_KM_SIN_RUTA,
     CAUSA_RUTA_DESCONOCIDA,
     CAUSA_RUTA_SIN_KM_OFICIAL,
+    CAUSA_SIN_CONTINUIDAD_VIAL,
     CAUSAS_SIN_TRAMO,
     TOPE_DISTANCIA_DIAGNOSTICO_M,
     cargar_reglas,
@@ -186,6 +187,88 @@ def test_la_resta_sigue_cerrando_con_un_evento_de_cada_causa(cursor, cfg):
 # --------------------------------------------- un golden test por cada causa
 
 
+def _catalogar_paso(cur, localidad: str, continuidad: str) -> None:
+    """Da de alta una fila mínima de `paso_continuidad_vial` (migración 077)."""
+    cur.execute(
+        "INSERT INTO paso_continuidad_vial (localidad, paso, nombre, continuidad, motivo) "
+        "VALUES (%s, %s, %s, %s, 'fixture de test')",
+        (localidad, localidad.replace(" ", "_"), localidad.title(), continuidad),
+    )
+
+
+def _punto_entre(cur, dist_min: float, dist_max: float) -> dict:
+    """Un punto REAL cuya distancia al tramo más cercano cae en (dist_min, dist_max].
+
+    Mismo criterio que `test_geom_apenas_afuera_del_radio_trae_la_distancia`: se
+    prueban puntos reales proyectados desde tramos existentes, nunca
+    coordenadas hardcodeadas, para no caer sobre otra ruta en una red de
+    20.345 tramos.
+    """
+    cur.execute(
+        """
+        WITH tramos AS (
+            SELECT geom FROM red_vial WHERE geom IS NOT NULL ORDER BY id LIMIT 15
+        ), candidatos AS (
+            SELECT ST_Project(ST_Centroid(t.geom::geometry)::geography, dist, radians(rumbo)) AS punto
+              FROM tramos t, unnest(%(distancias)s::float8[]) AS dist,
+                   generate_series(0, 300, 60) AS rumbo
+        ), medidos AS (
+            SELECT c.punto,
+                   (SELECT min(ST_Distance(c.punto, r.geom)) FROM red_vial r
+                     WHERE r.geom IS NOT NULL AND ST_DWithin(c.punto, r.geom, %(tope)s)) AS d
+              FROM candidatos c
+        )
+        SELECT punto, d FROM medidos
+         WHERE d IS NOT NULL AND d > %(dist_min)s AND d <= %(dist_max)s
+         LIMIT 1
+        """,
+        {
+            "distancias": [dist_min + (dist_max - dist_min) * f for f in (0.25, 0.5, 0.75)],
+            "tope": TOPE_DISTANCIA_DIAGNOSTICO_M,
+            "dist_min": dist_min,
+            "dist_max": dist_max,
+        },
+    )
+    fila = cur.fetchone()
+    if fila is None:
+        pytest.skip(f"no se encontró un punto entre {dist_min} y {dist_max} m")
+    return fila
+
+
+def test_causa_sin_continuidad_vial(cursor, cfg):
+    """Paso fluvial catalogado: causa `sin_continuidad_vial`, NO `geom_lejos`.
+
+    La abstención es DECISIÓN, no imposibilidad: el punto elegido está a una
+    distancia intermedia (más que el radio estricto, no más que el de
+    frontera) donde un paso TERRESTRE sí recuperaría el match — la distancia
+    se sigue midiendo justamente para mostrar eso.
+    """
+    m = cfg.get("matching", {})
+    radio = int(m.get("radio_geom_m", 2000))
+    frontera = int(m.get("radio_frontera_m", radio))
+    punto = _punto_entre(cursor, radio, frontera)
+
+    localidad = "puerto test causa fluvial 3d9a"
+    _catalogar_paso(cursor, localidad, "fluvial")
+    evento = _insertar(
+        cursor,
+        "INSERT INTO events (tipo, estado, resumen, localidad, geom) VALUES "
+        "('corte_total', 'activo', 'cruce fluvial catalogado', "
+        "'  Puerto Test Causa Fluvial 3D9A  ', %s)",
+        (punto["punto"],),
+    )
+
+    indice, metricas = matchear_eventos_tramos(cursor, cfg)
+    filas = eventos_con_ubicacion_sin_tramo(cursor, cfg, ids_matcheados=_matcheados(indice))
+
+    assert evento not in _matcheados(indice)
+    assert _causa_de(filas, evento) == CAUSA_SIN_CONTINUIDAD_VIAL
+    fila = next(f for f in filas if f["id"] == evento)
+    assert fila["distancia_m"] is not None
+    assert radio < fila["distancia_m"] <= frontera
+    assert metricas["sin_tramo_por_causa"][CAUSA_SIN_CONTINUIDAD_VIAL] >= 1
+
+
 def test_causa_geom_lejos(cursor, cfg):
     """Geometría a más del radio: se cuenta como `geom_lejos`, no como "sin ubicación".
 
@@ -263,6 +346,49 @@ def test_geom_apenas_afuera_del_radio_trae_la_distancia(cursor, cfg):
     assert fila["causa"] == CAUSA_GEOM_LEJOS
     assert fila["distancia_m"] is not None
     assert radio < fila["distancia_m"] <= TOPE_DISTANCIA_DIAGNOSTICO_M
+
+
+def test_causa_geom_lejos_sin_catalogar_o_desconocida(cursor, cfg):
+    """Sin fila en el catálogo (o `desconocida`) no hay trato especial.
+
+    A la MISMA distancia a la que `test_causa_sin_continuidad_vial` recupera
+    un paso terrestre, un evento sin clasificar y uno clasificado
+    `desconocida` siguen cayendo en `geom_lejos`. La ausencia de fila —o una
+    fila que dice explícitamente "no se pudo decidir"— no habilita ningún
+    radio ampliado: es la falla segura de la migración 077.
+    """
+    m = cfg.get("matching", {})
+    radio = int(m.get("radio_geom_m", 2000))
+    frontera = int(m.get("radio_frontera_m", radio))
+    punto = _punto_entre(cursor, radio, frontera)
+
+    sin_fila = _insertar(
+        cursor,
+        "INSERT INTO events (tipo, estado, resumen, localidad, geom) VALUES "
+        "('corte_total', 'activo', 'sin clasificar', "
+        "'localidad que no esta en el catalogo 9k2p', %s)",
+        (punto["punto"],),
+    )
+    localidad_desconocida = "paso test desconocido 4h7q"
+    _catalogar_paso(cursor, localidad_desconocida, "desconocida")
+    desconocido = _insertar(
+        cursor,
+        "INSERT INTO events (tipo, estado, resumen, localidad, geom) VALUES "
+        "('corte_total', 'activo', 'clasificado desconocida', "
+        "'  Paso Test Desconocido 4H7Q  ', %s)",
+        (punto["punto"],),
+    )
+
+    indice, metricas = matchear_eventos_tramos(cursor, cfg)
+    filas = eventos_con_ubicacion_sin_tramo(cursor, cfg, ids_matcheados=_matcheados(indice))
+
+    for evento in (sin_fila, desconocido):
+        assert evento not in _matcheados(indice)
+        assert _causa_de(filas, evento) == CAUSA_GEOM_LEJOS
+        fila = next(f for f in filas if f["id"] == evento)
+        assert fila["distancia_m"] is not None
+        assert radio < fila["distancia_m"] <= frontera
+    assert metricas["sin_tramo_por_causa"][CAUSA_GEOM_LEJOS] >= 2
 
 
 def test_causa_ruta_sin_km_oficial(cursor, cfg):

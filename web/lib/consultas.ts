@@ -1982,8 +1982,15 @@ const TOLERANCIA_KM_REFUERZO = 0;
  */
 export const TOPE_DISTANCIA_M = 25000;
 
-/** Las cinco causas, en el orden fijo de `probabilidad.CAUSAS_SIN_TRAMO`. */
+/**
+ * Las seis causas, en el orden fijo de `probabilidad.CAUSAS_SIN_TRAMO`.
+ * `sin_continuidad_vial` va primera a propósito: es la única de la lista que
+ * NO es una falla del matcheo sino una abstención declarada (migración 077,
+ * catálogo `paso_continuidad_vial`), y leerla al lado de las cinco que sí lo
+ * son invita a "arreglarla".
+ */
 export const CAUSAS_SIN_TRAMO = [
+  "sin_continuidad_vial",
   "geom_lejos",
   "ruta_sin_km_oficial",
   "ruta_desconocida",
@@ -2024,6 +2031,13 @@ export type ProcedenciaMatch = {
   /** Radio con el que se construyó lo persistido. `null` = sin construir. */
   radio_m: number | null;
   tope_m: number | null;
+  /**
+   * Radio de RECUPERO (migración 077): sólo para un paso clasificado
+   * `terrestre` que no matcheó nada con `radio_m`. Espejo de
+   * `matching.radio_frontera_m` del YAML, igual que `radio_m` lo es de
+   * `matching.radio_geom_m`.
+   */
+  radio_frontera_m: number | null;
   /** Última reconstrucción COMPLETA. Desde ahí lo mantiene el trigger. */
   reconstruido_en: Date | null;
   /** Alguien tocó la traza de la red después de esa reconstrucción. */
@@ -2040,7 +2054,7 @@ export type CoberturaEventosSinTramo = {
   matcheados: number;
   /** Conteo exacto, sin el `LIMIT` del detalle. */
   total: number;
-  /** Las cinco causas siempre presentes, las que están en cero incluidas. */
+  /** Las seis causas siempre presentes, las que están en cero incluidas. */
   por_causa: Record<CausaSinTramo, number>;
   eventos: EventoConUbicacionSinTramo[];
   /** Con qué radio y desde cuándo está construido el match que se leyó. */
@@ -2088,6 +2102,10 @@ export async function coberturaEventosSinTramo(
     WITH vivos AS (
       SELECT e.id, e.tipo::text AS tipo, e.estado::text AS estado,
              e.ruta, e.provincia, e.km_desde, e.km_hasta, e.resumen,
+             -- Sólo para resolver la causa sin_continuidad_vial contra el
+             -- catálogo de pasos (join más abajo, por paso_localidad_clave);
+             -- no viaja al resultado final.
+             e.localidad,
              e.geom IS NOT NULL AS tiene_geom, e.ultima_actualizacion
         FROM events e
        WHERE e.estado IN ('activo', 'dudoso')
@@ -2140,6 +2158,14 @@ export async function coberturaEventosSinTramo(
                  THEN 'ruta_sin_km_oficial'
                WHEN h.km_desde IS NOT NULL
                  THEN 'km_fuera_de_rango'
+               -- Abstención declarada (migración 077), no una falla: el evento
+               -- es de un paso que el catálogo clasificó como cruce por AGUA.
+               -- Va DESPUÉS de la vía del km y no antes: si un evento de paso
+               -- trajera ruta y kilómetro, el problema concreto es ese km, y
+               -- taparlo con la abstención escondería un bug del scraper.
+               -- Mismo orden que probabilidad._causa_sin_tramo.
+               WHEN c.continuidad = 'fluvial'
+                 THEN 'sin_continuidad_vial'
                ELSE 'geom_lejos'
              END AS causa,
              -- Ya medida por el trigger cuando el evento no llegó a ningún
@@ -2149,6 +2175,12 @@ export async function coberturaEventosSinTramo(
              em.distancia_m::float8 AS distancia_m
         FROM huerfanos h
         LEFT JOIN evento_match em ON em.event_id = h.id
+        -- Mismo catálogo y misma llave que probabilidad.SQL_EVENTOS_CON_UBICACION:
+        -- localidad normalizada del evento contra paso_continuidad_vial. Un
+        -- paso sin fila (o continuidad distinta de fluvial) no cambia de
+        -- causa: cae en geom_lejos igual que antes, que es la falla segura.
+        LEFT JOIN paso_continuidad_vial c
+               ON c.localidad = paso_localidad_clave(h.localidad)
     ),
     -- Los denominadores en su propio CTE, y no como subconsultas escalares en
     -- el SELECT de abajo: ahí Postgres las re-evaluaba por grupo y la consulta
@@ -2173,17 +2205,19 @@ export async function coberturaEventosSinTramo(
       {
         radio_m: number | null;
         tope_m: number | null;
+        radio_frontera_m: number | null;
         reconstruido_en: Date | null;
         red_vial_tocada_en: Date | null;
       }[]
     >`
       SELECT radio_m::int AS radio_m, tope_m::int AS tope_m,
+             radio_frontera_m::int AS radio_frontera_m,
              reconstruido_en, red_vial_tocada_en
         FROM match_geo_meta WHERE unica
     `,
   ]);
 
-  // Las cinco claves siempre presentes: un tablero que sólo muestra las causas
+  // Las seis claves siempre presentes: un tablero que sólo muestra las causas
   // con filas no deja ver que una causa APARECIÓ.
   const por_causa = Object.fromEntries(
     CAUSAS_SIN_TRAMO.map((c) => [c, 0]),
@@ -2232,12 +2266,60 @@ export async function coberturaEventosSinTramo(
     procedencia: {
       radio_m: m?.radio_m ?? null,
       tope_m: m?.tope_m ?? null,
+      radio_frontera_m: m?.radio_frontera_m ?? null,
       reconstruido_en: m?.reconstruido_en ?? null,
       red_vial_tocada_en: m?.red_vial_tocada_en ?? null,
       motivo,
       desactualizado: motivo !== null,
     },
   };
+}
+
+/**
+ * El contrapeso obligado de `sin_continuidad_vial` (migración 077): los
+ * eventos que llegaron a un tramo SÓLO porque se les aplicó el radio de
+ * frontera (`evento_match.radio_aplicado_m > match_geo_meta.radio_m`), no el
+ * radio estricto. Misma semántica que `probabilidad.eventos_recuperados_por_frontera`.
+ *
+ * Sin este número, la causa `sin_continuidad_vial` de arriba se leería como
+ * una mejora sin costo: la migración 077 tomó UNA decisión partida en dos
+ * mitades —a quién se deja afuera y a quién se mete adentro— y publicar sólo
+ * la abstención esconde la segunda.
+ *
+ * Se pregunta al match PERSISTIDO (no se recalcula la condición geométrica):
+ * es la única forma de que el número corresponda exactamente a los tramos que
+ * el motor está usando ahora, no a una condición evaluada aparte.
+ */
+export type EventoRecuperadoPorFrontera = {
+  id: number;
+  tipo: string;
+  localidad: string | null;
+  tramos: number;
+  radio_aplicado_m: number;
+  fuentes: string[];
+};
+
+export async function eventosRecuperadosPorFrontera(): Promise<
+  EventoRecuperadoPorFrontera[]
+> {
+  return sql<EventoRecuperadoPorFrontera[]>`
+    SELECT e.id::int          AS id,
+           e.tipo::text       AS tipo,
+           e.localidad,
+           m.tramos,
+           m.radio_aplicado_m,
+           COALESCE(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
+                    '{}') AS fuentes
+      FROM events e
+      JOIN evento_match m   ON m.event_id = e.id
+      JOIN match_geo_meta g ON g.unica
+      LEFT JOIN observations o ON o.event_id = e.id
+      LEFT JOIN sources s      ON s.id = o.source_id
+     WHERE e.estado IN ('activo', 'dudoso')
+       AND m.radio_aplicado_m > g.radio_m
+     GROUP BY e.id, e.tipo, e.localidad, m.tramos, m.radio_aplicado_m
+     ORDER BY e.id
+  `;
 }
 
 // ---------------------------------------- Cobertura fenómeno × rol (motor v4)

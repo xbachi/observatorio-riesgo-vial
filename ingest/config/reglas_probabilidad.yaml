@@ -106,6 +106,32 @@ matching:
   # el hecho con precision de cuadra a manzana. Menos deja afuera eventos
   # legitimos; mas empieza a agarrar la ruta paralela.
   radio_geom_m: 2000
+  # Radio de RECUPERO para eventos de un paso fronterizo con continuidad vial
+  # TERRESTRE (migracion 077, catalogo `paso_continuidad_vial`). No reemplaza al
+  # radio de arriba: se aplica como SEGUNDO intento y solo si el estricto no
+  # matcheo nada, asi que un evento que ya llegaba a un tramo no ensancha su
+  # footprint.
+  #
+  # Por que existe: los pasos y puertos fronterizos que quedaron sin tramo tienen
+  # geometria BUENA y estan a 2,4-13,5 km del tramo mas cercano. El camino
+  # simplemente termina antes del hito. Pero eso vale solo donde HAY camino: un
+  # cruce en lancha sobre el Parana no se recupera nunca, porque arrastrarlo 5 km
+  # hasta la RN12 inventaria un corte de la RN12 porque no sale una lancha
+  # (medido: esos puertos agarrarian 2 y 3 tramos, sobre RN12 y una provincial).
+  # De ahi que la condicion sea el catalogo y no el tipo de evento.
+  #
+  # Por que 5 km: es lo que hace falta para el unico terrestre recuperable
+  # (Paso del Agua Negra, a 2.574 m del tramo RN150 km 370-380) con margen, y ahi
+  # NO existe la ruta paralela que justifica el radio de 2 — hay un solo tramo en
+  # 8 km a la redonda. Mas arriba de 5 km ya no se corrige "la traza termina antes
+  # del hito" sino que se tapa que faltan los ultimos tramos de la ruta, que es
+  # hueco de red_vial y tiene que seguir viendose como tal: los otros dos pasos
+  # terrestres del hueco (San Francisco, Pehuenche) estan a mas de 25 km y quedan
+  # afuera a proposito.
+  #
+  # Cambiarlo obliga a reconstruir el match persistido; lo detecta
+  # `probabilidad.estado_match` contra `match_geo_meta` y lo hace el motor.
+  radio_frontera_m: 5000
   # Tolerancia al asociar por progresiva. 0 = contencion estricta
   # [km_desde, km_hasta), que es la semantica documentada de red_vial. El km
   # SOLO se usa sobre tramos con km_oficial = true (red nacional).

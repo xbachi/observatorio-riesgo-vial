@@ -18,10 +18,12 @@ import {
   coberturaEventosSinUbicacion,
   coberturaFenomenoRol,
   coberturaFuentes,
+  eventosRecuperadosPorFrontera,
   type CausaSinTramo,
   type CoberturaEventosSinTramo,
   type CoberturaEventosSinUbicacion,
   type CoberturaFuente,
+  type EventoRecuperadoPorFrontera,
   type FilaCoberturaFenomenoRol,
 } from "@/lib/consultas";
 import {
@@ -77,16 +79,21 @@ const FENOMENOS_COBERTURA = [
 const ROLES_COBERTURA = ["pronostico", "observacion", "reporte"] as const;
 
 export default async function PaginaCobertura() {
-  const [red, fuentes, fenomenoRol, sinUbicacion, sinTramo] = await Promise.all([
-    // Los tres cortes de `cobertura_red` van en UNA consulta: la vista son cinco
-    // agregaciones sobre 20.345 tramos y pedirla tres veces la calculaba tres
-    // veces, además de poner las tres copias a competir por la misma CPU.
-    coberturaDeLaRed(12),
-    coberturaFuentes(),
-    coberturaFenomenoRol(24),
-    coberturaEventosSinUbicacion(40),
-    coberturaEventosSinTramo(40),
-  ]);
+  const [red, fuentes, fenomenoRol, sinUbicacion, sinTramo, recuperadosFrontera] =
+    await Promise.all([
+      // Los tres cortes de `cobertura_red` van en UNA consulta: la vista son cinco
+      // agregaciones sobre 20.345 tramos y pedirla tres veces la calculaba tres
+      // veces, además de poner las tres copias a competir por la misma CPU.
+      coberturaDeLaRed(12),
+      coberturaFuentes(),
+      coberturaFenomenoRol(24),
+      coberturaEventosSinUbicacion(40),
+      coberturaEventosSinTramo(40),
+      // El contrapeso de `sin_continuidad_vial` (migración 077): a quién se
+      // metió adentro con el radio de frontera, la otra mitad de la misma
+      // decisión que la causa de arriba deja afuera.
+      eventosRecuperadosPorFrontera(),
+    ]);
   const { resumen, peoresRutas, porProvincia } = red;
 
   if (!resumen || resumen.tramos === 0) {
@@ -205,7 +212,7 @@ export default async function PaginaCobertura() {
       {/* (a-bis) Eventos que no caen en ningún tramo, en sus dos mitades: los
           que no tenían dónde caer y los que sí lo tenían y no llegaron. */}
       <TarjetaEventosSinUbicacion datos={sinUbicacion} />
-      <TarjetaEventosSinTramo datos={sinTramo} />
+      <TarjetaEventosSinTramo datos={sinTramo} recuperados={recuperadosFrontera} />
 
       {/* (a-ter) Fenómeno × rol */}
       <TarjetaFenomenoRol filas={fenomenoRol} />
@@ -740,6 +747,18 @@ function TarjetaEventosSinUbicacion({
  * el mismo texto que imprime `cli.py cobertura`.
  */
 const GLOSA_CAUSA: Record<CausaSinTramo, React.ReactNode> = {
+  sin_continuidad_vial: (
+    <>
+      <strong>No es una falla que haya que arreglar: es una abstención
+      declarada</strong> (migración 077). El evento es de un paso fronterizo
+      que el catálogo <code className="font-mono">paso_continuidad_vial</code>{" "}
+      clasificó como cruce por <strong>agua</strong>: no hay ruta que cruce, así
+      que no hay tramo al que llegar. Arrastrar un cruce en lancha sobre el
+      Paraná hasta la RN12 que pasa a 5 km inventaría un corte de la RN12
+      porque no sale una lancha. Su contrapeso —a quién sí se recuperó
+      ampliando el radio— está en la tabla de abajo.
+    </>
+  ),
   geom_lejos: (
     <>
       La geometría está a más de {RADIO_GEOM_M / 1000} km del tramo más cercano.
@@ -806,7 +825,13 @@ function distanciaTexto(metros: number | null, tieneGeom: boolean): string {
  * de esas cosas cambiaría qué eventos entran a la inferencia, y eso se decide,
  * no se cuela para que un número baje.
  */
-function TarjetaEventosSinTramo({ datos }: { datos: CoberturaEventosSinTramo }) {
+function TarjetaEventosSinTramo({
+  datos,
+  recuperados,
+}: {
+  datos: CoberturaEventosSinTramo;
+  recuperados: EventoRecuperadoPorFrontera[];
+}) {
   const {
     activos,
     matcheados,
@@ -883,7 +908,7 @@ function TarjetaEventosSinTramo({ datos }: { datos: CoberturaEventosSinTramo }) 
           />
         </div>
 
-        {/* Las cinco causas siempre, las que están en cero incluidas: si sólo
+        {/* Las seis causas siempre, las que están en cero incluidas: si sólo
             se mostraran las que tienen filas, no se podría ver que una causa
             apareció. */}
         <Table className="text-xs">
@@ -913,6 +938,81 @@ function TarjetaEventosSinTramo({ datos }: { datos: CoberturaEventosSinTramo }) 
             ))}
           </TableBody>
         </Table>
+
+        {/* El contrapeso obligado, pegado a la tabla de arriba a propósito: la
+            migración 077 tomó UNA decisión partida en dos mitades —a quién se
+            deja afuera (`sin_continuidad_vial`) y a quién se mete adentro con
+            el radio de frontera— y publicar sólo la abstención se leería como
+            una mejora sin costo. Si no hay ninguno, se dice explícito en vez
+            de no mostrar nada. */}
+        <div className="rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2.5">
+          <p className="text-[11px] font-medium text-neutral-700">
+            Recuperados por el radio de frontera (
+            {procedencia.radio_frontera_m !== null
+              ? `${formatearNumero(procedencia.radio_frontera_m)} m`
+              : "—"}
+            , paso terrestre que no matcheó con{" "}
+            {procedencia.radio_m !== null
+              ? `${formatearNumero(procedencia.radio_m)} m`
+              : "—"}
+            )
+          </p>
+          {recuperados.length === 0 ? (
+            <p className="mt-1 text-[11px] text-neutral-500">
+              Ningún evento entró por el radio de frontera hoy: el recupero de
+              la migración 077 no está aportando nada.
+            </p>
+          ) : (
+            <Table className="mt-2 text-xs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="text-right">Evento</TableHead>
+                  <TableHead>Tipo</TableHead>
+                  <TableHead>Localidad</TableHead>
+                  <TableHead className="text-right">Tramos</TableHead>
+                  <TableHead className="text-right">Radio aplicado</TableHead>
+                  <TableHead>Fuentes</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {recuperados.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="text-right font-mono tabular-nums text-neutral-500">
+                      #{r.id}
+                    </TableCell>
+                    <TableCell className="font-medium">{etiqueta(r.tipo)}</TableCell>
+                    <TableCell className="text-neutral-600">
+                      {r.localidad ?? "—"}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {formatearNumero(r.tramos)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {formatearNumero(r.radio_aplicado_m)} m
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1">
+                        {r.fuentes.length === 0 ? (
+                          <span className="text-neutral-400">—</span>
+                        ) : (
+                          r.fuentes.map((f) => (
+                            <Badge
+                              key={f}
+                              variant="outline"
+                              className="border-neutral-200 bg-neutral-50 text-[10px] text-neutral-600"
+                            >
+                              {f}
+                            </Badge>
+                          ))
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </div>
 
         {total === 0 ? (
           <EstadoVacio detalle="Todo evento con geometría o progresiva llega a algún tramo: este hueco está en cero." />

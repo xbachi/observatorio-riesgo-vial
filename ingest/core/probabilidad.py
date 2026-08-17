@@ -2946,14 +2946,40 @@ CAUSA_RUTA_SIN_KM_OFICIAL = "ruta_sin_km_oficial"
 CAUSA_KM_FUERA_DE_RANGO = "km_fuera_de_rango"
 # Tiene geometria y el tramo mas cercano esta a mas de `radio_geom_m`.
 CAUSA_GEOM_LEJOS = "geom_lejos"
+# ABSTENCION DECLARADA, no una falla del matcheo (migracion 077). El evento es de
+# un paso fronterizo que el catalogo `paso_continuidad_vial` clasifico como cruce
+# por AGUA: no hay ruta que cruce, asi que no hay tramo al que llegar.
+#
+# Es la mitad de la decision que introdujo el radio de frontera. La otra mitad
+# —un paso terrestre cuya traza termina antes del hito— se recupera ampliando el
+# radio; este NO, y no por falta de radio: los mismos 5 km que rescatan a Agua
+# Negra le colgarian a "Puerto Candelaria - Campichuelo" 3 tramos sobre la RN12 y
+# una provincial. Eso no seria recuperar un hecho sino afirmar que la RN12 esta
+# cortada porque no sale una lancha sobre el Parana.
+#
+# Se separa de `geom_lejos` porque dice algo distinto: `geom_lejos` es "el radio
+# no alcanzo" (y quiza haya que revisarlo), esto es "decidimos no llegar". Mismo
+# patron que `sin_umbral` y `cobertura_degradada`: la abstencion se declara y se
+# cuenta, no se disfraza de dato faltante.
+CAUSA_SIN_CONTINUIDAD_VIAL = "sin_continuidad_vial"
 
 CAUSAS_SIN_TRAMO = (
+    # La abstencion declarada va primera: es la unica de la lista que no es una
+    # falla, y leerla al lado de las cuatro que si lo son invita a "arreglarla".
+    CAUSA_SIN_CONTINUIDAD_VIAL,
     CAUSA_GEOM_LEJOS,
     CAUSA_RUTA_SIN_KM_OFICIAL,
     CAUSA_RUTA_DESCONOCIDA,
     CAUSA_KM_FUERA_DE_RANGO,
     CAUSA_KM_SIN_RUTA,
 )
+
+# Los valores del enum `continuidad_vial` (migracion 077). `terrestre` es el unico
+# que habilita el radio de recupero; `fluvial` es el unico que cambia la causa. Un
+# paso `desconocida` —o sin fila en el catalogo— no recibe ningun trato especial,
+# que es la falla segura: en la duda, el radio estricto y la causa `geom_lejos`.
+CONTINUIDAD_TERRESTRE = "terrestre"
+CONTINUIDAD_FLUVIAL = "fluvial"
 
 # Tope para medir a que distancia quedo un evento del tramo mas cercano. NO es
 # un umbral de negocio: es un limite de COSTO. La distancia exacta a la red
@@ -2992,11 +3018,12 @@ def estado_match(cur, cfg: dict) -> dict:
     """
     m = cfg.get("matching", {})
     radio = int(m.get("radio_geom_m", 2000))
+    frontera = int(m.get("radio_frontera_m", radio))
     tope = int(TOPE_DISTANCIA_DIAGNOSTICO_M)
 
     cur.execute(
         """
-        SELECT radio_m, tope_m, reconstruido_en, red_vial_tocada_en
+        SELECT radio_m, tope_m, radio_frontera_m, reconstruido_en, red_vial_tocada_en
           FROM match_geo_meta WHERE unica
         """
     )
@@ -3005,16 +3032,25 @@ def estado_match(cur, cfg: dict) -> dict:
         return {
             "radio_m": None,
             "tope_m": None,
+            "radio_frontera_m": None,
             "reconstruido_en": None,
             "red_vial_tocada_en": None,
             "radio_esperado": radio,
             "tope_esperado": tope,
+            "radio_frontera_esperado": frontera,
             "desactualizado": True,
             "motivo": "sin_meta",
         }
 
     motivo = None
-    if int(fila["radio_m"]) != radio or int(fila["tope_m"]) != tope:
+    # El radio de frontera entra a la comparacion por el mismo motivo que el
+    # radio general: un match construido con otro radio de recupero no es este
+    # match, y la diferencia se ve justamente en los eventos que estan al borde.
+    if (
+        int(fila["radio_m"]) != radio
+        or int(fila["tope_m"]) != tope
+        or int(fila["radio_frontera_m"]) != frontera
+    ):
         motivo = "config_cambiada"
     elif (
         fila["red_vial_tocada_en"] is not None
@@ -3025,27 +3061,43 @@ def estado_match(cur, cfg: dict) -> dict:
     return {
         "radio_m": int(fila["radio_m"]),
         "tope_m": int(fila["tope_m"]),
+        "radio_frontera_m": int(fila["radio_frontera_m"]),
         "reconstruido_en": fila["reconstruido_en"],
         "red_vial_tocada_en": fila["red_vial_tocada_en"],
         "radio_esperado": radio,
         "tope_esperado": tope,
+        "radio_frontera_esperado": frontera,
         "desactualizado": motivo is not None,
         "motivo": motivo,
     }
 
 
 def reconstruir_match(cur, cfg: dict) -> int:
-    """Reconstruye el match completo con el radio y el tope de la config.
+    """Reconstruye el match completo con el radio, el tope y el radio de frontera.
 
     Escribe: sirve desde el motor y desde `red-vial cargar`, no desde una
     lectura. Cuesta ~15 s sobre 471 eventos con geometria.
     """
     m = cfg.get("matching", {})
+    radio = int(m.get("radio_geom_m", 2000))
+    frontera = int(m.get("radio_frontera_m", radio))
+    # El mismo invariante que el CHECK de `match_geo_meta`, chequeado acá para
+    # que el error diga QUE hay que arreglar en el YAML. El radio de frontera
+    # puede ampliar y nunca angostar: mas chico que el general haria que un paso
+    # clasificado terrestre matchee MENOS que un evento cualquiera, o sea lo
+    # contrario de lo que ese radio existe para hacer.
+    if frontera < radio:
+        raise ValueError(
+            f"matching.radio_frontera_m ({frontera} m) no puede ser menor que "
+            f"matching.radio_geom_m ({radio} m): es un radio de RECUPERO, sólo "
+            "amplía. Igualalos para desactivar el recupero."
+        )
     cur.execute(
-        "SELECT match_geo_reconstruir(%s, %s) AS n",
-        (int(m.get("radio_geom_m", 2000)), int(TOPE_DISTANCIA_DIAGNOSTICO_M)),
+        "SELECT match_geo_reconstruir(%s, %s, %s) AS n",
+        (radio, int(TOPE_DISTANCIA_DIAGNOSTICO_M), frontera),
     )
     return cur.fetchone()["n"]
+
 
 SQL_EVENTOS_CON_UBICACION = """
     SELECT e.id,
@@ -3060,14 +3112,20 @@ SQL_EVENTOS_CON_UBICACION = """
            e.geom IS NOT NULL AS tiene_geom,
            e.primera_vez_visto,
            e.ultima_actualizacion,
+           -- Continuidad vial declarada del paso (migracion 077). NULL = la
+           -- localidad del evento no esta en el catalogo, y entonces no hay
+           -- clasificacion: ni radio ampliado ni abstencion.
+           c.continuidad::text AS continuidad,
            coalesce(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
                     '{}') AS fuentes
       FROM events e
       LEFT JOIN observations o ON o.event_id = e.id
       LEFT JOIN sources s      ON s.id = o.source_id
+      LEFT JOIN paso_continuidad_vial c
+             ON c.localidad = paso_localidad_clave(e.localidad)
      WHERE e.estado IN """ + SQL_ESTADOS_QUE_ALIMENTAN + """
        AND (e.geom IS NOT NULL OR e.km_desde IS NOT NULL)
-     GROUP BY e.id
+     GROUP BY e.id, c.continuidad
      ORDER BY e.ultima_actualizacion DESC, e.id
 """
 
@@ -3080,6 +3138,12 @@ def _causa_sin_tramo(fila: dict, rutas_red: set[str], rutas_con_km: set[str]) ->
     es la mas especifica y la que dice donde esta el arreglo (un nombre de ruta,
     una progresiva); el detalle igual lleva `distancia_m`, asi que el hecho de
     que la geometria tambien quedo lejos no se pierde.
+
+    `sin_continuidad_vial` entra DESPUES de la via del km y no antes, aunque sea
+    una abstencion y las otras cuatro sean fallas: si un evento de paso trajera
+    ruta y kilometro, el problema concreto es ese km y taparlo con la abstencion
+    esconderia un bug del scraper. Reemplaza a `geom_lejos`, que es el lugar
+    donde estos eventos caian sin decir por que.
     """
     if fila["km_desde"] is not None:
         if not fila["ruta"]:
@@ -3089,6 +3153,8 @@ def _causa_sin_tramo(fila: dict, rutas_red: set[str], rutas_con_km: set[str]) ->
         if fila["ruta"] not in rutas_con_km:
             return CAUSA_RUTA_SIN_KM_OFICIAL
         return CAUSA_KM_FUERA_DE_RANGO
+    if fila.get("continuidad") == CONTINUIDAD_FLUVIAL:
+        return CAUSA_SIN_CONTINUIDAD_VIAL
     return CAUSA_GEOM_LEJOS
 
 
@@ -3102,10 +3168,16 @@ def eventos_con_ubicacion_sin_tramo(
     entre ese dato y `red_vial`, y falla de maneras distintas que se arreglan en
     lugares distintos — por eso cada fila viene con su `causa`:
 
+      * `sin_continuidad_vial` el evento es de un paso fronterizo que el
+                               catalogo `paso_continuidad_vial` (migracion 077)
+                               clasifico como cruce por AGUA. No es que el radio
+                               no alcanzo: es que no hay ruta que cruce, y
+                               arrastrarlo hasta la que pasa a 5 km inventaria un
+                               corte de esa ruta. Abstencion declarada.
       * `geom_lejos`           la geometria esta a mas de `radio_geom_m` del
                                tramo mas cercano. Con `distancia_m` se separa
-                               "apenas afuera del radio" (un puerto fluvial a
-                               2,4 km, donde la ruta existe) de "no hay ruta
+                               "apenas afuera del radio" (un paso terrestre a
+                               2,6 km, donde la ruta existe) de "no hay ruta
                                ahi" (el centroide de una zona cordillerana a
                                47 km, que es un hueco de la RED, no del match).
       * `ruta_sin_km_oficial`  la ruta existe en `red_vial` pero ningun tramo
@@ -3116,11 +3188,18 @@ def eventos_con_ubicacion_sin_tramo(
       * `km_sin_ruta`          hay km y no hay ruta donde colgarlo.
 
     MISMA FIGURA QUE `eventos_sin_ubicacion_utilizable`: se cuenta, no se
-    imputa. No se agranda el radio, no se normalizan nombres de ruta y no se
-    inventa geometria (`CLAUDE.md`: **nunca inferir km**). Cada una de esas
-    cosas podria ser un arreglo legitimo, pero es una DECISION —cambia que
-    eventos entran a la inferencia— y no puede colarse como efecto secundario
-    de querer que un numero baje.
+    imputa. No se normalizan nombres de ruta y no se inventa geometria
+    (`CLAUDE.md`: **nunca inferir km**). Cada una de esas cosas podria ser un
+    arreglo legitimo, pero es una DECISION —cambia que eventos entran a la
+    inferencia— y no puede colarse como efecto secundario de querer que un
+    numero baje.
+
+    LO UNICO QUE SI SE DECIDIO (migracion 077) es el radio de los pasos
+    fronterizos, y se decidio partido en dos porque los dos casos son distintos:
+    un paso TERRESTRE cuya traza termina antes del hito se recupera con
+    `radio_frontera_m` (segundo intento, solo si el estricto no matcheo nada), y
+    un cruce FLUVIAL no se recupera nunca y aparece como
+    `sin_continuidad_vial`. El radio general de 2 km no se movio.
 
     `ids_matcheados` es una optimizacion, no una variante: `matchear_eventos_tramos`
     ya lo tiene armado y lo pasa para no repetir la consulta. Desde la migracion
@@ -3214,8 +3293,46 @@ def _ids_eventos_matcheados(cur, tol: float) -> set[int]:
     return {f["id"] for f in cur.fetchall()}
 
 
+def eventos_recuperados_por_frontera(cur) -> list[dict]:
+    """Los eventos que llegaron a un tramo SOLO por el radio de frontera.
+
+    El contrapeso obligado de la abstencion: si `sin_continuidad_vial` cuenta a
+    quien decidimos dejar afuera, este numero cuenta a quien decidimos meter
+    adentro. Sin los dos, la migracion 077 se leeria como una mejora sin costo.
+
+    Sale de `evento_match.radio_aplicado_m`, que el trigger llena con el radio
+    con el que EFECTIVAMENTE se resolvio cada evento. No se recalcula la
+    condicion: preguntarle al match persistido es la unica forma de que este
+    numero corresponda a los tramos que el motor esta usando.
+    """
+    cur.execute(
+        f"""
+        SELECT e.id,
+               e.tipo::text AS tipo,
+               e.localidad,
+               m.tramos,
+               m.radio_aplicado_m,
+               coalesce(array_agg(DISTINCT s.clave)
+                        FILTER (WHERE s.clave IS NOT NULL), '{{}}') AS fuentes
+          FROM events e
+          JOIN evento_match m ON m.event_id = e.id
+          JOIN match_geo_meta g ON g.unica
+          LEFT JOIN observations o ON o.event_id = e.id
+          LEFT JOIN sources s      ON s.id = o.source_id
+         WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
+           AND m.radio_aplicado_m > g.radio_m
+         GROUP BY e.id, e.tipo, e.localidad, m.tramos, m.radio_aplicado_m
+         ORDER BY e.id
+        """
+    )
+    filas = cur.fetchall()
+    for fila in filas:
+        fila["fuentes"] = list(fila["fuentes"] or [])
+    return filas
+
+
 def contar_por_causa(filas: list[dict]) -> dict[str, int]:
-    """Conteo por causa, con las cinco claves siempre presentes.
+    """Conteo por causa, con las seis claves siempre presentes.
 
     Las claves en cero se dejan a proposito: un tablero que solo muestra las
     causas que hoy tienen filas no permite ver que una causa APARECIO. Y el
@@ -3311,6 +3428,10 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
     # ya matcheado para no repetir la consulta espacial, que es la parte cara.
     matcheados = {e for _, e in pares}
     sin_tramo = eventos_con_ubicacion_sin_tramo(cur, cfg, ids_matcheados=matcheados)
+    # Los que entraron por el radio de frontera (migracion 077). Va al lado de
+    # los huecos a proposito: son las dos mitades de la misma decision, y una
+    # sola de las dos se leeria como una mejora sin costo.
+    recuperados = eventos_recuperados_por_frontera(cur)
     metricas = {
         "eventos_activos": activos,
         "eventos_matcheados": len(matcheados),
@@ -3347,6 +3468,23 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
                 "fuentes": f["fuentes"],
             }
             for f in sin_tramo
+        ],
+        # La otra mitad de la decision de la migracion 077, y va en las metricas
+        # por eso: `sin_tramo_por_causa["sin_continuidad_vial"]` cuenta a quien
+        # decidimos dejar afuera, esto cuenta a quien decidimos meter adentro.
+        # Publicar sola la primera dejaria leer el radio de frontera como una
+        # mejora sin costo.
+        "eventos_recuperados_por_frontera": len(recuperados),
+        "detalle_recuperados_por_frontera": [
+            {
+                "id": f["id"],
+                "tipo": f["tipo"],
+                "localidad": f["localidad"],
+                "tramos": f["tramos"],
+                "radio_aplicado_m": f["radio_aplicado_m"],
+                "fuentes": f["fuentes"],
+            }
+            for f in recuperados
         ],
         "pares": len(pares),
         "tramos_con_evento": len(indice),
@@ -5152,18 +5290,36 @@ def calcular_amenazas(
         # El otro hueco, y va POR CAUSA porque cada causa se arregla en otro
         # lado: si esto se resumiera en un solo numero volveria a ser un dato
         # que nadie puede accionar.
-        if metricas["eventos_con_ubicacion_sin_tramo"]:
+        #
+        # La ABSTENCION sale aparte y en INFO, no acá. Un WARNING que dice "no
+        # caen en ningun tramo" es un pedido de arreglo, y los cruces por agua no
+        # hay que arreglarlos: decidimos no llegar (migracion 077). Sumarlos al
+        # WARNING haria que el numero suba cuando alguien CLASIFICA un paso, o
+        # sea que hacer bien las cosas empeore el semaforo.
+        por_causa = metricas["sin_tramo_por_causa"]
+        fallas = {c: n for c, n in por_causa.items() if n and c != CAUSA_SIN_CONTINUIDAD_VIAL}
+        if fallas:
+            ids_falla = [
+                f["id"]
+                for f in metricas["detalle_con_ubicacion_sin_tramo"]
+                if f["causa"] != CAUSA_SIN_CONTINUIDAD_VIAL
+            ]
             log.warning(
                 "%s de %s eventos que alimentan el motor TIENEN ubicacion y no caen "
                 "en ningun tramo: %s. ids=%s",
-                metricas["eventos_con_ubicacion_sin_tramo"],
+                sum(fallas.values()),
                 metricas["eventos_activos"],
-                ", ".join(
-                    f"{causa}={n}"
-                    for causa, n in metricas["sin_tramo_por_causa"].items()
-                    if n
-                ),
-                [f["id"] for f in metricas["detalle_con_ubicacion_sin_tramo"]],
+                ", ".join(f"{causa}={n}" for causa, n in fallas.items()),
+                ids_falla,
+            )
+        if por_causa.get(CAUSA_SIN_CONTINUIDAD_VIAL):
+            log.info(
+                "%s eventos de paso fronterizo sin continuidad vial: cruce por agua, "
+                "no hay ruta a la que llegar. Es abstencion declarada, no un hueco. "
+                "Del otro lado de la misma decision, %s eventos entraron por el radio "
+                "de frontera.",
+                por_causa[CAUSA_SIN_CONTINUIDAD_VIAL],
+                metricas["eventos_recuperados_por_frontera"],
             )
         puentes = _leer_tramos_con_puente(cur, cfg)
         base_por_tramo, dias_historia = _leer_tasa_base(cur, cfg)

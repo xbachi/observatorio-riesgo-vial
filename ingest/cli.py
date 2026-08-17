@@ -423,6 +423,9 @@ def cmd_stats(args) -> int:
 # `core.probabilidad` (constantes `CAUSA_*`); esto es sólo el rótulo, y está acá
 # porque es texto de presentación.
 _EXPLICACION_CAUSA = {
+    # Primera y con el rótulo distinto porque no es una falla: es la única de la
+    # lista que no hay que arreglar (migración 077).
+    "sin_continuidad_vial": "ABSTENCIÓN: cruce por agua, no hay ruta a la que llegar",
     "geom_lejos": "el tramo más cercano está a más de radio_geom_m (mirá dist_km)",
     "ruta_sin_km_oficial": "la ruta existe en red_vial pero ningún tramo tiene km_oficial",
     "ruta_desconocida": "ese nombre de ruta no existe en red_vial",
@@ -525,6 +528,7 @@ def cmd_cobertura(args) -> int:
                 contar_por_causa,
                 estado_match,
                 eventos_con_ubicacion_sin_tramo,
+                eventos_recuperados_por_frontera,
                 eventos_sin_ubicacion_utilizable,
             )
 
@@ -633,6 +637,37 @@ def cmd_cobertura(args) -> int:
             )
             if len(sin_tramo) > args.limite:
                 print(f"({len(sin_tramo) - args.limite} más; subí --limite para verlos)")
+
+            # El contrapeso, y va pegado a la tabla de arriba a propósito: la
+            # migración 077 tomó UNA decisión partida en dos mitades, y publicar
+            # sólo la abstención dejaría leer el radio de frontera como una
+            # mejora sin costo. Acá está lo que se metió adentro, con el radio
+            # que lo metió (`evento_match.radio_aplicado_m`), para poder
+            # discutirlo evento por evento.
+            recuperados = eventos_recuperados_por_frontera(cur)
+            if recuperados:
+                _tabla(
+                    f"y los que llegaron a un tramo SÓLO por el radio de frontera "
+                    f"({match['radio_frontera_m']} m, paso terrestre que no matcheó "
+                    f"con {match['radio_m']} m)",
+                    [
+                        {
+                            "id": f["id"],
+                            "tipo": f["tipo"],
+                            "localidad": f["localidad"] or "—",
+                            "tramos": f["tramos"],
+                            "radio_m": f["radio_aplicado_m"],
+                            "fuentes": ", ".join(f["fuentes"]) or "—",
+                        }
+                        for f in recuperados
+                    ],
+                )
+            else:
+                print(
+                    f"\n(ningún evento entró por el radio de frontera de "
+                    f"{match['radio_frontera_m']} m; el recupero de la migración 077 "
+                    "no está aportando nada hoy)"
+                )
 
             # v4: la tabla fenomeno x rol VIVA, la metrica que ordena que fuente
             # sigue. Misma consulta que /cobertura (core.probabilidad); una
