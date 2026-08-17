@@ -1831,6 +1831,12 @@ export type CoberturaEventosSinUbicacion = {
   activos: number;
   /** Conteo exacto, sin el `LIMIT` del detalle. */
   total: number;
+  /**
+   * De los anteriores, los que tampoco declaran ruta. Se separan porque el
+   * arreglo es distinto: con ruta alcanza con que la fuente publique el km;
+   * sin ruta no hay ni dónde colgar ese km cuando llegue.
+   */
+  sin_ruta: number;
   /** El detalle, recortado a `limite`: sirve para ir a mirarlos, no para contar. */
   eventos: EventoSinUbicacion[];
 };
@@ -1859,9 +1865,11 @@ export async function coberturaEventosSinUbicacion(
   limite = 40,
 ): Promise<CoberturaEventosSinUbicacion> {
   const [totales, eventos] = await Promise.all([
-    sql<{ activos: number; total: number }[]>`
+    sql<{ activos: number; total: number; sin_ruta: number }[]>`
       SELECT COUNT(*)::int AS activos,
-             COUNT(*) FILTER (WHERE geom IS NULL AND km_desde IS NULL)::int AS total
+             COUNT(*) FILTER (WHERE geom IS NULL AND km_desde IS NULL)::int AS total,
+             COUNT(*) FILTER (WHERE geom IS NULL AND km_desde IS NULL
+                                AND ruta IS NULL)::int                      AS sin_ruta
         FROM events
        WHERE estado = 'activo'
     `,
@@ -1887,6 +1895,7 @@ export async function coberturaEventosSinUbicacion(
   return {
     activos: totales[0]?.activos ?? 0,
     total: totales[0]?.total ?? 0,
+    sin_ruta: totales[0]?.sin_ruta ?? 0,
     eventos,
   };
 }

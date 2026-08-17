@@ -431,6 +431,10 @@ def cmd_cobertura(args) -> int:
     Lee las vistas `cobertura_red` y `cobertura_fuentes` (migración 039), las
     mismas que consume `/cobertura` en el dashboard: los dos números tienen que
     coincidir siempre.
+
+    El otro hueco que reporta es el simétrico: eventos que SÍ tenemos pero que
+    no caen en ningún tramo porque no traen ni geometría ni progresiva. No se
+    les inventa ubicación; se cuentan (ver `probabilidad.eventos_sin_ubicacion_utilizable`).
     """
     con = obtener_conexion()
     try:
@@ -482,6 +486,41 @@ def cmd_cobertura(args) -> int:
                 """
             )
             _tabla("cobertura por fuente (atraso_ciclos = atraso / frecuencia)", cur.fetchall())
+
+            # Eventos activos que no llegan a NINGÚN tramo porque no tienen ni
+            # geometría ni progresiva: no entran al índice espacial ni al
+            # kilométrico del motor y se caían del cálculo sin dejar rastro.
+            # No se les inventa ubicación (nunca inferir km): se cuentan y se
+            # listan, que es lo que permite ir a mirar cuáles son. Mismo número
+            # que muestra /cobertura.
+            from core.probabilidad import eventos_sin_ubicacion_utilizable
+
+            sin_ubicacion = eventos_sin_ubicacion_utilizable(cur)
+            cur.execute("SELECT count(*) AS n FROM events WHERE estado = 'activo'")
+            activos = cur.fetchone()["n"]
+            print(
+                f"\n== eventos activos sin ubicación utilizable: "
+                f"{len(sin_ubicacion)} de {activos} activos =="
+            )
+            print(
+                "Sin `geom` y sin `km_desde` no hay match posible: el evento existe, "
+                "está sostenido por una fuente y no aporta a ninguna amenaza."
+            )
+            _tabla(
+                "cuáles (para ir a mirarlos; no se les asigna tramo)",
+                [
+                    {
+                        "id": f["id"],
+                        "tipo": f["tipo"],
+                        "ruta": f["ruta"] or "—",
+                        "fuentes": ", ".join(f["fuentes"]) or "—",
+                        "ultima_actualizacion": f["ultima_actualizacion"],
+                    }
+                    for f in sin_ubicacion[: args.limite]
+                ],
+            )
+            if len(sin_ubicacion) > args.limite:
+                print(f"({len(sin_ubicacion) - args.limite} más; subí --limite para verlos)")
 
             # v4: la tabla fenomeno x rol VIVA, la metrica que ordena que fuente
             # sigue. Misma consulta que /cobertura (core.probabilidad); una
@@ -1371,7 +1410,7 @@ def construir_parser() -> argparse.ArgumentParser:
     p_cob = sub.add_parser("cobertura", help="qué datos faltan (red y fuentes)")
     p_cob.add_argument(
         "--limite", type=int, default=15,
-        help="cuántas rutas listar en el detalle (default 15)",
+        help="cuántas filas listar en los detalles (rutas, eventos sin ubicación; default 15)",
     )
     p_cob.set_defaults(func=cmd_cobertura)
 

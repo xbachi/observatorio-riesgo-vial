@@ -10,11 +10,13 @@ import {
 } from "@/components/ui/table";
 import { EstadoVacio } from "@/components/estado-vacio";
 import {
+  coberturaEventosSinUbicacion,
   coberturaFenomenoRol,
   coberturaFuentes,
   coberturaPeoresRutas,
   coberturaPorProvincia,
   resumenCoberturaRed,
+  type CoberturaEventosSinUbicacion,
   type CoberturaFuente,
   type FilaCoberturaFenomenoRol,
 } from "@/lib/consultas";
@@ -70,13 +72,14 @@ const FENOMENOS_COBERTURA = [
 const ROLES_COBERTURA = ["pronostico", "observacion", "reporte"] as const;
 
 export default async function PaginaCobertura() {
-  const [resumen, peoresRutas, porProvincia, fuentes, fenomenoRol] =
+  const [resumen, peoresRutas, porProvincia, fuentes, fenomenoRol, sinUbicacion] =
     await Promise.all([
       resumenCoberturaRed(),
       coberturaPeoresRutas(12),
       coberturaPorProvincia(),
       coberturaFuentes(),
       coberturaFenomenoRol(24),
+      coberturaEventosSinUbicacion(40),
     ]);
 
   if (!resumen || resumen.tramos === 0) {
@@ -192,7 +195,10 @@ export default async function PaginaCobertura() {
         </CardContent>
       </Card>
 
-      {/* (a-bis) Fenómeno × rol */}
+      {/* (a-bis) Eventos que no caen en ningún tramo */}
+      <TarjetaEventosSinUbicacion datos={sinUbicacion} />
+
+      {/* (a-ter) Fenómeno × rol */}
       <TarjetaFenomenoRol filas={fenomenoRol} />
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -565,6 +571,136 @@ function Metrica({
       <p className="text-lg font-semibold tabular-nums">{valor}</p>
       <p className="text-[10px] text-neutral-500">{detalle}</p>
     </div>
+  );
+}
+
+// -------------------------------- Eventos activos sin ubicación utilizable
+
+/**
+ * El hueco simétrico al de las capas: no es que falte el dato de la red, es
+ * que falta la ubicación del evento. El motor ubica cada evento por geometría
+ * (camino principal) o por progresiva (refuerzo); sin `geom` **y** sin
+ * `km_desde` no entra a ninguno de los dos índices, así que no llega a ningún
+ * tramo y no aporta a ninguna amenaza. Antes de este contador se caía en
+ * silencio: la única forma de verlo era restar a mano los eventos matcheados
+ * de los activos.
+ *
+ * La pantalla los nombra, no los ubica. No se les asigna la ruta entera ni el
+ * tramo más probable: inventar el kilómetro convertiría un hueco medible en un
+ * número falso repartido por toda la red.
+ */
+function TarjetaEventosSinUbicacion({
+  datos,
+}: {
+  datos: CoberturaEventosSinUbicacion;
+}) {
+  const { activos, total, sin_ruta: sinRuta, eventos } = datos;
+  const porcentaje = activos > 0 ? (total / activos) * 100 : 0;
+  const recortados = total - eventos.length;
+
+  return (
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
+        <CardTitle className="text-sm">
+          Eventos activos sin ubicación utilizable
+        </CardTitle>
+        <p className="text-[11px] leading-relaxed text-neutral-500">
+          El motor ubica un evento por <strong>geometría</strong> o, en su
+          defecto, por <strong>progresiva</strong> (
+          <code className="font-mono">km_desde</code> sobre una ruta con km
+          oficial). Sin ninguna de las dos no entra a ningún índice: el hecho
+          está reportado por una fuente real y no llega a ningún tramo ni aporta
+          a ninguna amenaza. Falta una sola de las dos y el evento sigue
+          matcheando; hace falta que falten <strong>las dos</strong>. No se les
+          imputa ubicación —nunca se infiere el kilómetro—: se los cuenta y se
+          los lista para poder ir a mirarlos.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-3 px-4">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Metrica
+            titulo="Sin ubicación utilizable"
+            valor={formatearNumero(total)}
+            detalle={`de ${formatearNumero(activos)} eventos activos`}
+          />
+          <Metrica
+            titulo="Proporción de los activos"
+            valor={formatearPorcentaje(porcentaje)}
+            detalle="no llega a ningún tramo"
+          />
+          <Metrica
+            titulo="Ni siquiera con ruta"
+            valor={formatearNumero(sinRuta)}
+            detalle="no hay dónde colgar un km si llegara"
+          />
+        </div>
+        {total === 0 ? (
+          <EstadoVacio detalle="Todos los eventos activos tienen geometría o progresiva: ninguno se cae del cálculo." />
+        ) : (
+          <>
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="text-right">Evento</TableHead>
+                  <TableHead>Tipo</TableHead>
+                  <TableHead>Ruta</TableHead>
+                  <TableHead>Fuentes</TableHead>
+                  <TableHead>Resumen</TableHead>
+                  <TableHead>Actualizado</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {eventos.map((e) => (
+                  <TableRow key={e.id}>
+                    <TableCell className="text-right font-mono tabular-nums text-neutral-500">
+                      #{e.id}
+                    </TableCell>
+                    <TableCell className="font-medium">
+                      {etiqueta(e.tipo)}
+                    </TableCell>
+                    <TableCell className="text-neutral-600">
+                      {e.ruta ?? (
+                        <span className="text-amber-700">sin ruta</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1">
+                        {e.fuentes.length === 0 ? (
+                          <span className="text-neutral-400">—</span>
+                        ) : (
+                          e.fuentes.map((f) => (
+                            <Badge
+                              key={f}
+                              variant="outline"
+                              className="border-neutral-200 bg-neutral-50 text-[10px] text-neutral-600"
+                            >
+                              {f}
+                            </Badge>
+                          ))
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="max-w-[28rem] text-neutral-600">
+                      <span className="line-clamp-2">{e.resumen ?? "—"}</span>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-neutral-500">
+                      {formatearFechaHora(e.ultima_actualizacion)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {recortados > 0 ? (
+              <p className="text-[11px] text-neutral-500">
+                Se listan los {formatearNumero(eventos.length)} más recientes;
+                quedan {formatearNumero(recortados)} sin mostrar. El conteo de
+                arriba es sobre todos.
+              </p>
+            ) : null}
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

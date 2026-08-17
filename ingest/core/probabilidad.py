@@ -2761,6 +2761,63 @@ def _leer_eventos_activos(cur) -> dict[int, dict]:
     return eventos
 
 
+# Eventos activos que NO pueden entrar a ninguno de los dos indices de
+# `matchear_eventos_tramos`: sin `geom` no hay match espacial y sin `km_desde`
+# no hay match por progresiva. La condicion es que falten LAS DOS: con una sola
+# de las dos el evento sigue matcheando como siempre.
+SQL_EVENTOS_SIN_UBICACION = """
+    SELECT e.id,
+           e.tipo::text      AS tipo,
+           e.severidad::text AS severidad,
+           e.ruta,
+           e.resumen,
+           e.primera_vez_visto,
+           e.ultima_actualizacion,
+           coalesce(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
+                    '{}') AS fuentes
+      FROM events e
+      LEFT JOIN observations o ON o.event_id = e.id
+      LEFT JOIN sources s      ON s.id = o.source_id
+     WHERE e.estado = 'activo'
+       AND e.geom IS NULL
+       AND e.km_desde IS NULL
+     GROUP BY e.id
+     ORDER BY e.ultima_actualizacion DESC, e.id
+"""
+
+
+def eventos_sin_ubicacion_utilizable(cur) -> list[dict]:
+    """Los eventos activos que se caen del calculo por no tener donde caer.
+
+    ABSTENCION DECLARADA, no imputacion. Un evento sin `geom` y sin `km_desde`
+    no entra al indice espacial ni al kilometrico de `matchear_eventos_tramos`:
+    no llega a ningun tramo, no aporta a ninguna amenaza y hasta ahora se caia
+    **en silencio** — sin error, sin contador y sin log, detectable solo
+    restando a mano `eventos_matcheados` de `eventos_activos`.
+
+    Lo unico que se hace aca es dejar de esconder el numero. NO se le inventa
+    ubicacion: ni la ruta entera, ni el centroide de la provincia, ni el tramo
+    mas probable (`CLAUDE.md`: **nunca inferir km**). Es la misma figura que
+    `sin_umbral` (tramo con clima pero sin region: la señal no se emite y se
+    cuenta), `sin_fenomeno` en el desglose de aportes y `aplicado=False` en los
+    moduladores: el sistema declara de que se abstiene en vez de rellenar.
+
+    Se devuelve el detalle —id, tipo, ruta, fuentes— y no solo el conteo,
+    porque el numero por si solo no es accionable: lo que hace falta es poder
+    ir a mirar CUALES son y de QUE fuente vienen, que es lo que decide si el
+    arreglo es del scraper, del extractor o del publicador.
+
+    Es la misma consulta que muestran `cli.py cobertura` y `/cobertura` en el
+    dashboard: los tres numeros tienen que coincidir siempre.
+    """
+    cur.execute(SQL_EVENTOS_SIN_UBICACION)
+    filas = []
+    for fila in cur.fetchall():
+        fila["fuentes"] = list(fila["fuentes"] or [])
+        filas.append(fila)
+    return filas
+
+
 def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, str]]], dict]:
     """(tramo_id -> [(event_id, metodo)]) mas metricas de cobertura.
 
@@ -2813,11 +2870,24 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
 
     cur.execute("SELECT count(*) AS n FROM events WHERE estado = 'activo'")
     activos = cur.fetchone()["n"]
+    # Los que no entraron a NINGUNA de las dos consultas de arriba. Se cuentan
+    # y se nombran; no se les inventa tramo (ver `eventos_sin_ubicacion_utilizable`).
+    sin_ubicacion = eventos_sin_ubicacion_utilizable(cur)
     metricas = {
         "eventos_activos": activos,
         "eventos_matcheados": len({e for _, e in pares}),
         "eventos_solo_geom": len({e for (t, e), md in pares.items() if md == "geom"}),
         "eventos_por_km": len({e for (t, e), md in pares.items() if md in ("km", "geom+km")}),
+        "eventos_sin_ubicacion": len(sin_ubicacion),
+        "detalle_sin_ubicacion": [
+            {
+                "id": f["id"],
+                "tipo": f["tipo"],
+                "ruta": f["ruta"],
+                "fuentes": f["fuentes"],
+            }
+            for f in sin_ubicacion
+        ],
         "pares": len(pares),
         "tramos_con_evento": len(indice),
     }
@@ -4418,6 +4488,17 @@ def calcular_amenazas(
         eventos = _leer_eventos_activos(cur)
         indice, metricas = matchear_eventos_tramos(cur, cfg)
         resumen["matching"] = metricas
+        # Que un evento activo no llegue a ningun tramo es un dato del
+        # observatorio, no un detalle de implementacion: se avisa en cada
+        # corrida en vez de esperar a que alguien reste dos numeros a mano.
+        if metricas["eventos_sin_ubicacion"]:
+            log.warning(
+                "%s de %s eventos activos sin ubicacion utilizable (sin geom y sin "
+                "km_desde): no entran a ningun tramo. ids=%s",
+                metricas["eventos_sin_ubicacion"],
+                metricas["eventos_activos"],
+                [f["id"] for f in metricas["detalle_sin_ubicacion"]],
+            )
         puentes = _leer_tramos_con_puente(cur, cfg)
         base_por_tramo, dias_historia = _leer_tasa_base(cur, cfg)
         resumen["dias_historia"] = round(dias_historia, 2)
