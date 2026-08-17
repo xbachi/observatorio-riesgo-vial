@@ -1235,6 +1235,17 @@ export type FilaAmenaza = {
   probabilidad: number;
   estado: string;
   forzada_por_cierre: boolean;
+  /**
+   * Alguna fuente que alimenta esta amenaza estaba ciega al calcularla
+   * (migración 072). **`null` no es `false`**: significa que nadie evaluó la
+   * cobertura, y "no miramos si estábamos mirando" no es "estábamos mirando".
+   *
+   * Está en el LISTADO y no sólo en el detalle desde la migración 083: la vista
+   * `amenazas_vigentes` no exponía la columna, así que un operador que escaneaba
+   * la lista no tenía forma de ver cuáles filas se calcularon a ciegas — tenía
+   * que abrir cada una. Hoy hay 113 vigentes marcadas.
+   */
+  cobertura_degradada: boolean | null;
   /** Solo los nombres de las señales; el desglose completo va en el detalle. */
   senales: string[];
   desde: Date;
@@ -1345,6 +1356,7 @@ export async function listarAmenazas(ventana: number): Promise<FilaAmenaza[]> {
       v.probabilidad::float8    AS probabilidad,
       v.estado::text            AS estado,
       v.forzada_por_cierre,
+      v.cobertura_degradada,
       ${NOMBRES_SENALES}        AS senales,
       v.desde,
       v.hasta,
@@ -1465,11 +1477,11 @@ export async function obtenerAmenaza(
       v.probabilidad::float8 AS probabilidad,
       v.estado::text         AS estado,
       v.forzada_por_cierre,
+      v.cobertura_degradada,
       ${NOMBRES_SENALES}     AS senales,
       v.senales              AS senales_detalle,
       v.riesgo_detalle,
       v.procedencia,
-      v.cobertura_degradada,
       v.desde,
       v.hasta,
       v.calculado_en,
@@ -1502,6 +1514,7 @@ export async function amenazasDelTramo(
       v.probabilidad::float8 AS probabilidad,
       v.estado::text         AS estado,
       v.forzada_por_cierre,
+      v.cobertura_degradada,
       ${NOMBRES_SENALES}     AS senales,
       v.desde,
       v.hasta,
