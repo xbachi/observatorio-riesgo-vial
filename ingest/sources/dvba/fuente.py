@@ -57,6 +57,7 @@ from core.modelos import (
     Severidad,
     TipoEvento,
 )
+from core.restricciones import restriccion_explicita
 from core.runner import DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
@@ -266,6 +267,38 @@ def cuerpo_de_detalle(html: str) -> str:
     return max(candidatos, key=len)
 
 
+def _completar_restriccion(datos: dict, texto: str) -> None:
+    """Rellena `restriccion_*` con `core.restricciones` solo si el LLM los
+    dejo vacios; nunca pisa lo que Sonnet si extrajo. Red de resguardo
+    determinista para el caso medido: el modelo a veces lee "peso maximo 45 t"
+    en la noticia y no lo copia a `restriccion_tonelaje_max_kg` (migracion 069).
+    """
+    if (
+        datos.get("restriccion_tonelaje_max_kg") is not None
+        and datos.get("restriccion_cadenas") is not None
+        and datos.get("restriccion_clase_vehiculo") is not None
+    ):
+        return
+    extraida = restriccion_explicita(texto)
+    if extraida is None:
+        return
+    if datos.get("restriccion_tonelaje_max_kg") is None and extraida.tonelaje_max_kg is not None:
+        log.debug(
+            "dvba: restriccion_tonelaje_max_kg=%s por regex (%s)",
+            extraida.tonelaje_max_kg, extraida.evidencia,
+        )
+        datos["restriccion_tonelaje_max_kg"] = extraida.tonelaje_max_kg
+    if datos.get("restriccion_cadenas") is None and extraida.cadenas_obligatorias is not None:
+        log.debug("dvba: restriccion_cadenas=True por regex (%s)", extraida.evidencia)
+        datos["restriccion_cadenas"] = extraida.cadenas_obligatorias
+    if datos.get("restriccion_clase_vehiculo") is None and extraida.clase_vehiculo is not None:
+        log.debug(
+            "dvba: restriccion_clase_vehiculo=%s por regex (%s)",
+            extraida.clase_vehiculo, extraida.evidencia,
+        )
+        datos["restriccion_clase_vehiculo"] = extraida.clase_vehiculo
+
+
 def _fecha_publicacion(texto: str) -> datetime | None:
     m = _RE_FECHA.search(texto or "")
     if not m:
@@ -373,7 +406,7 @@ class FuenteDvba(FuenteBase):
         extraidas = self._extraer_con_llm(texto, doc)
         observaciones = [
             o for cruda in extraidas
-            if (o := self._normalizar(cruda, id_noticia, titulo, publicacion)) is not None
+            if (o := self._normalizar(cruda, id_noticia, titulo, publicacion, texto)) is not None
         ]
         futuras = sum(
             1 for o in observaciones
@@ -461,12 +494,21 @@ class FuenteDvba(FuenteBase):
         id_noticia: str,
         titulo: str,
         publicacion: datetime | None,
+        texto: str = "",
     ) -> Observacion | None:
         """Ajusta lo que devolvio el LLM sin agregarle informacion.
 
         Lo unico que se fuerza es lo que ya sabemos por la fuente (es la DVBA:
         provincia Buenos Aires, jurisdiccion provincial) y el tipo, que este
-        prompt fija en `restriccion_vehicular`.
+        prompt fija en `restriccion_vehicular`. La excepcion es `restriccion_*`
+        (migracion 069): el LLM a veces deja el tonelaje en null aunque la
+        noticia lo diga en texto, y ahi `core.restricciones` completa lo que
+        el LLM dejo vacio (nunca pisa lo que si trajo, ver `_completar_restriccion`).
+
+        `texto` tiene default `""` (en vez de ser obligatorio) para no romper
+        a quien ya llamaba `_normalizar` con la firma vieja: sin el cuerpo de
+        la noticia, `_completar_restriccion` simplemente no encuentra nada
+        para rellenar y no hace nada (`restriccion_explicita("")` es `None`).
         """
         if cruda.tipo != TipoEvento.RESTRICCION_VEHICULAR:
             log.warning(
@@ -512,6 +554,7 @@ class FuenteDvba(FuenteBase):
             datos["descripcion_original"] = titulo or f"DVBA noticia {id_noticia}"
         if publicacion is not None and not datos.get("causa"):
             datos["causa"] = titulo or None
+        _completar_restriccion(datos, texto)
         try:
             return Observacion(**datos)
         except Exception as exc:

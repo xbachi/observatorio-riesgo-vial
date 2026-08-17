@@ -118,6 +118,12 @@ class ClaseVehiculo(StrEnum):
     conoce vehiculos y no decide si un camion concreto puede pasar (fuera de
     alcance, ver CLAUDE.md). Es el dato que la fuente declaro, en un tipo
     consultable.
+
+    El extractor determinista y unico de este campo (junto con
+    `restriccion_tonelaje_max_kg` y `restriccion_cadenas`) es
+    `core/restricciones.py:restriccion_explicita`; las fuentes con vocabulario
+    propio mas fino (p. ej. `sources/fadeeac/fuente.py`) lo usan como red de
+    resguardo, no lo reemplazan.
     """
 
     LIVIANO = "liviano"

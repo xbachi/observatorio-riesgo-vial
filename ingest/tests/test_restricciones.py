@@ -13,6 +13,7 @@ import pytest
 
 from core.geo import normalizar_ruta
 from core.modelos import ClaseVehiculo, Sentido
+from core.restricciones import RestriccionExplicita, restriccion_explicita
 from core.texto import kms_extremos_en_texto
 from sources.fadeeac.fuente import (
     anio_probable,
@@ -28,8 +29,10 @@ from sources.fadeeac.fuente import (
     vigencias,
 )
 from sources.vialidad_nacional.puentes import (
+    TOLERANCIA_KM_WFS,
     _a_registro,
     descubrir_pdf,
+    mejor_ancla_wfs,
     normalizar_cod_ruta,
     numero,
     sentido_de_texto,
@@ -623,6 +626,62 @@ def test_registro_descarta_la_cabecera_y_las_filas_vacias():
     assert _a_registro([]) is None
 
 
+# --------------------------------------------------------------------------
+# geolocalizacion contra el WFS dnv:Puentes_2024 (spike 2026-08-17)
+# --------------------------------------------------------------------------
+#
+# `anclas` son tuplas (ruta, km, lon, lat, capa, categoria, id_externo), el
+# mismo formato que devuelve `sigvial.anclas_puentes()`.
+
+
+def _ancla(ruta, km, lon=-60.0, lat=-33.0, id_externo="1"):
+    return (ruta, km, lon, lat, "puentes", "estructura", id_externo)
+
+
+def test_mejor_ancla_wfs_match_exacto():
+    anclas = [_ancla("RN178", 176.54, lon=-61.5, lat=-32.9, id_externo="42")]
+    resultado = mejor_ancla_wfs(anclas, "RN178", 176.54)
+    assert resultado == ("POINT(-61.5 -32.9)", "42", 0.0)
+
+
+def test_mejor_ancla_wfs_dentro_de_tolerancia():
+    """1,5 km de diferencia: adentro de los 2 km de tolerancia."""
+    anclas = [_ancla("RN178", 178.04, id_externo="42")]
+    resultado = mejor_ancla_wfs(anclas, "RN178", 176.54)
+    assert resultado is not None
+    assert resultado[1] == "42"
+    assert resultado[2] == pytest.approx(1.5)
+
+
+def test_mejor_ancla_wfs_fuera_de_tolerancia():
+    """3 km de diferencia: no matchea aunque sea la unica ancla de la ruta."""
+    anclas = [_ancla("RN178", 179.54, id_externo="42")]
+    assert mejor_ancla_wfs(anclas, "RN178", 176.54) is None
+
+
+def test_mejor_ancla_wfs_ruta_distinta_no_matchea():
+    """Ancla mas cerca en km pero de OTRA ruta: nunca cruza rutas."""
+    anclas = [_ancla("RN38", 176.54, id_externo="42")]
+    assert mejor_ancla_wfs(anclas, "RN178", 176.54) is None
+
+
+def test_mejor_ancla_wfs_elige_la_mas_cercana_entre_varias():
+    anclas = [
+        _ancla("RN178", 174.0, id_externo="lejos"),
+        _ancla("RN178", 177.0, id_externo="cerca"),
+        _ancla("RN38", 176.54, id_externo="otra_ruta"),
+    ]
+    resultado = mejor_ancla_wfs(anclas, "RN178", 176.54)
+    assert resultado[1] == "cerca"
+    assert resultado[2] == pytest.approx(0.46)
+
+
+def test_mejor_ancla_wfs_respeta_tolerancia_configurable():
+    anclas = [_ancla("RN178", 179.54, id_externo="42")]
+    assert mejor_ancla_wfs(anclas, "RN178", 176.54, tolerancia_km=5.0) is not None
+    assert TOLERANCIA_KM_WFS == 2.0
+
+
 def test_descubrir_pdf_usa_el_contexto_no_el_nombre_del_archivo():
     """El anchor dice "listado actualizado": lo que nombra a los puentes es el
     parrafo que lo contiene. Y el nombre del PDF cambia todos los meses."""
@@ -647,3 +706,207 @@ def test_descubrir_pdf_falla_claro_si_no_encuentra_nada():
 
     with pytest.raises(ErrorPuentes):
         descubrir_pdf('<a href="/files/otra_cosa.pdf">x</a>')
+
+
+# --------------------------------------------------------------------------
+# `core/restricciones.py`: extractor determinista y GENERICO de las tres
+# columnas de la migracion 069, sobre texto libre en castellano rioplatense.
+#
+# Distinto de las funciones de arriba (`tonelaje_max_kg`, `clase_vehiculo`),
+# que estan calibradas sobre el vocabulario exacto de FADEEAC: este es el que
+# corren TODAS las fuentes de restriccion como red de resguardo generica (ver
+# el docstring de `core/restricciones.py` y de `core.modelos.ClaseVehiculo`).
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "texto, tonelaje_kg_esperado",
+    [
+        ("Peso máximo 45 t", 45000),
+        ("Carga máxima hasta 30 toneladas", 30000),
+        ("Tonelaje máximo: 45,5 tn", 45500),
+        ("Peso no mayor a 20 toneladas", 20000),
+        ("Peso bruto superior a 12 toneladas", 12000),
+    ],
+)
+def test_restriccion_explicita_reconoce_el_tope_de_peso(texto, tonelaje_kg_esperado):
+    resultado = restriccion_explicita(texto)
+    assert resultado is not None
+    assert resultado.tonelaje_max_kg == tonelaje_kg_esperado
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Uso obligatorio de cadenas",
+        "Cadenas obligatorias para circular por el paso",
+        "Tránsito habilitado sólo con cadenas colocadas",
+    ],
+)
+def test_restriccion_explicita_reconoce_cadenas_obligatorias(texto):
+    resultado = restriccion_explicita(texto)
+    assert resultado is not None
+    assert resultado.cadenas_obligatorias is True
+
+
+def test_restriccion_explicita_reconoce_solo_vehiculos_livianos():
+    resultado = restriccion_explicita("Sólo vehículos livianos pueden circular por la RP 6")
+    assert resultado is not None
+    assert resultado.clase_vehiculo is ClaseVehiculo.LIVIANO
+    assert resultado.rutas == ("RP6",)
+
+
+@pytest.mark.parametrize(
+    "texto, rutas_esperadas",
+    [
+        ("Prohibida la circulación de camiones por el mal estado de la calzada", ()),
+        ("Restringido el paso de vehículos pesados en RN 40", ("RN40",)),
+        ("No podrán circular camiones por la RN 7", ("RN7",)),
+    ],
+)
+def test_restriccion_explicita_reconoce_prohibicion_a_pesados(texto, rutas_esperadas):
+    resultado = restriccion_explicita(texto)
+    assert resultado is not None
+    assert resultado.clase_vehiculo is ClaseVehiculo.PESADO
+    assert resultado.rutas == rutas_esperadas
+
+
+def test_restriccion_explicita_junta_varias_rutas_normalizadas():
+    """Las rutas se normalizan con `core.geo.normalizar_ruta` (no hay un
+    segundo normalizador): solo aparecen si el texto ademas declara una
+    restriccion real."""
+    resultado = restriccion_explicita("Restricción de peso máximo 12 t en RN 7 y RP 5")
+    assert resultado is not None
+    assert resultado.tonelaje_max_kg == 12000
+    assert resultado.rutas == ("RN7", "RP5")
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Camiones pesados circulan con precaución",
+        "Velocidad máxima 45 km/h",
+        "Cadenas de montaña nevadas en la zona",
+        "La ruta RN 7 está en buen estado",
+        "",
+        None,
+    ],
+)
+def test_restriccion_explicita_nunca_infiere_una_restriccion_que_no_esta(texto):
+    """El caso negativo del proyecto: mencionar camiones, o una ruta, o
+    "cadena" en otro sentido, no es declarar una restriccion."""
+    assert restriccion_explicita(texto) is None
+
+
+def test_restriccion_explicita_cadenas_nunca_es_false():
+    """Vocabulario de dos valores para este extractor (`True`/`None`), no los
+    tres que admite `Observacion.restriccion_cadenas`: la ausencia de mencion
+    no autoriza a leerla como "no hacen falta"."""
+    campos = {f.name for f in RestriccionExplicita.__dataclass_fields__.values()}
+    assert "cadenas_obligatorias" in campos
+    # Ningun caso de esta suite (positivo o negativo) produce `False`.
+    for texto in ("Sin cadenas no se puede subir", "cadenas de montaña", ""):
+        resultado = restriccion_explicita(texto)
+        assert resultado is None or resultado.cadenas_obligatorias in (True, None)
+
+
+def test_restriccion_explicita_evidencia_trae_el_fragmento_que_disparo_el_campo():
+    resultado = restriccion_explicita("Peso máximo 45 t, uso obligatorio de cadenas")
+    assert resultado is not None
+    assert any("45" in fragmento for fragmento in resultado.evidencia)
+    assert any("cadenas" in fragmento for fragmento in resultado.evidencia)
+
+
+# --------------------------------------------------------------------------
+# Consumidores: rellenan solo lo que vino vacio, nunca pisan lo ya extraido.
+# --------------------------------------------------------------------------
+
+
+def test_vialidad_nacional_completa_restriccion_desde_observaciones_y_estado():
+    from sources.vialidad_nacional.fuente import (
+        CLAVE_ACTUALIZADO,
+        CLAVE_ESTADO,
+        CLAVE_PROVINCIA,
+        CLAVE_RUTA,
+        CLAVE_TRAMO,
+        FuenteVialidadNacional,
+    )
+
+    tramo = {
+        CLAVE_PROVINCIA: "Mendoza",
+        CLAVE_RUTA: "7",
+        CLAVE_TRAMO: "Uspallata - Las Cuevas",
+        CLAVE_ESTADO: "RESTRINGIDA",
+        CLAVE_ACTUALIZADO: "16/08/2026 09:00",
+    }
+    fuente = FuenteVialidadNacional(dry_run=True)
+    obs = fuente._observacion_de_regla(
+        tramo, "Mendoza", "RESTRINGIDA",
+        "Habilitado con cadenas obligatorias, peso máximo 30 toneladas",
+    )
+    assert obs.restriccion_cadenas is True
+    assert obs.restriccion_tonelaje_max_kg == 30000
+
+
+def test_vialidad_nacional_no_pisa_un_campo_que_ya_vino_puesto():
+    from core.modelos import Observacion, TipoEvento
+    from sources.vialidad_nacional.fuente import _completar_restriccion
+
+    obs = Observacion(
+        tipo=TipoEvento.RESTRICCION_VEHICULAR,
+        descripcion_original="x",
+        restriccion_tonelaje_max_kg=5000,
+    )
+    _completar_restriccion(obs, "peso máximo 30 toneladas")
+    assert obs.restriccion_tonelaje_max_kg == 5000  # no lo pisa
+
+
+def test_dvba_completa_restriccion_si_el_llm_la_dejo_vacia():
+    from sources.dvba.fuente import _completar_restriccion as completar_dvba
+
+    datos = {
+        "restriccion_tonelaje_max_kg": None,
+        "restriccion_cadenas": None,
+        "restriccion_clase_vehiculo": None,
+    }
+    completar_dvba(datos, "La Agencia informa peso máximo 28 toneladas para camiones en la Ruta 2")
+    assert datos["restriccion_tonelaje_max_kg"] == 28000
+
+
+def test_dvba_no_pisa_lo_que_el_llm_ya_extrajo():
+    from sources.dvba.fuente import _completar_restriccion as completar_dvba
+
+    datos = {
+        "restriccion_tonelaje_max_kg": 12000,
+        "restriccion_cadenas": None,
+        "restriccion_clase_vehiculo": None,
+    }
+    completar_dvba(datos, "peso máximo 28 toneladas")
+    assert datos["restriccion_tonelaje_max_kg"] == 12000
+
+
+def test_fadeeac_se_queda_con_el_tonelaje_mas_estricto():
+    """Cuando el calculo especifico de FADEEAC (arriba, 7 t) y el generico
+    (5 t, otra frase de la misma pagina) difieren, gana el MENOR: la lectura
+    mas restrictiva, no la que se calculo primero."""
+    import json
+
+    from core.runner import DocumentoCrudo
+    from sources.fadeeac.fuente import FuenteFadeeac
+
+    html = HTML_REAL.replace(
+        f"<p>{PARRAFO_REAL}</p>",
+        f"<p>En la Ruta Provincial 11 el tonelaje máximo es de 5 toneladas.</p>\n"
+        f"<p>{PARRAFO_REAL}</p>",
+    )
+    curado = {"id": 1, "modified": "2026-08-10T11:17:01", "html": html}
+    doc = DocumentoCrudo(
+        url="https://www.fadeeac.org.ar/wp-json/wp/v2/pages",
+        contenido_texto=json.dumps(curado, ensure_ascii=False),
+        content_type="application/json",
+    )
+    obs = FuenteFadeeac().extraer(doc)[0]
+    assert obs.restriccion_tonelaje_max_kg == 5000
+    # El cruce con el generico solo toca las columnas estructuradas: `causa`
+    # sigue siendo la prosa del calculo especifico de FADEEAC.
+    assert "mayor a 7 toneladas" in obs.causa

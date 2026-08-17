@@ -44,6 +44,29 @@ https://docs.google.com/spreadsheets/d/17AqjqeNvM4nG6cOUsUFKFaKXMiNmztYfzHIxeM9F
 | `observaciones` | Observaciones | **texto libre**, a veces vacío, a veces varios párrafos |
 | `actualizado` | Actualizado | `14/8/2026 09:00` — hora ART, formato `d/m/yyyy HH:MM` |
 
+## Contrato del servicio: encabezado esperado
+
+`filas_del_csv` exige que la fila 1 traiga **exactamente** este conjunto de claves (las
+columnas vacías del final, artefacto del gviz, no cuentan ni para "falta" ni para "sobra"):
+
+```
+filtro-provincia, filtro-ruta, filtro-tramo, estado, calzada, extension,
+conoce-mas, observaciones, actualizado
+```
+
+Si falta o sobra una clave, se levanta `ErrorVialidadNacional("drift de esquema: faltan […] /
+nuevas […]")` **antes** de llamar al LLM: no tiene sentido gastar un token clasificando un
+sheet cuya forma cambió. Antes esto sólo miraba `filtro-provincia` (el único caso visto era
+el gviz devolviendo HTML de login en vez de CSV); exigir el conjunto completo detecta además
+que Vialidad Nacional agregue o saque una columna sin cerrar la hoja — el síntoma anterior era
+silencioso: una clave nueva se ignoraba y una clave perdida devolvía `None` en cada
+`tramo.get(clave)`, y nadie se enteraba hasta notar el hueco en el dashboard.
+
+La excepción se levanta dentro de `extraer()` (no en `descargar()`, que guarda el crudo igual
+aunque el parseo falle) y cae en la DLQ de `parse_failures` (migración 079, ver `core/dlq.py`):
+el `raw_document` queda guardado y el fallo se puede reprocesar con `cli.py reprocess` una vez
+que alguien actualice `CABECERA_ESPERADA` en `fuente.py` para la forma nueva.
+
 ## Conteos verificados (corrida 2026-08-15)
 
 - **660 tramos** (las notas previas hablaban de 682; el sheet varía día a día).

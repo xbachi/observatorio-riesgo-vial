@@ -20,19 +20,26 @@ El sheet ademas no es prolijo: el mismo acceso aparece con guion ("A-001",
 
 from __future__ import annotations
 
+import csv
+import io
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from core.geo import normalizar_ruta
 from core.modelos import Severidad, TipoEvento
 from sources.vialidad_nacional.fuente import (
+    CABECERA_ESPERADA,
     CLAVE_ACTUALIZADO,
     CLAVE_ESTADO,
     CLAVE_PROVINCIA,
     CLAVE_RUTA,
     CLAVE_TRAMO,
+    ErrorVialidadNacional,
     FuenteVialidadNacional,
     _ruta_vialidad_nacional,
+    filas_del_csv,
 )
 
 TZ_ART = ZoneInfo("America/Argentina/Buenos_Aires")
@@ -126,3 +133,60 @@ def test_la_observacion_de_una_variante_lleva_el_nombre_de_mojones_km():
     )
     assert obs.ruta == "1S40"
     assert normalizar_ruta(obs.ruta) == "1S40"
+
+
+# --------------------------------------------------------------------------
+# Header de la Google Sheet como detector de drift (1.7l)
+#
+# `filas_del_csv` exigia solo `filtro-provincia` presente. El gviz devuelve
+# fila 1 = claves de columna (nunca se leen por posicion), asi que perder o
+# ganar UNA clave no rompia nada a simple vista: el codigo seguia corriendo
+# con `tramo.get(clave)` devolviendo `None` en silencio para la que falta, o
+# ignorando la que sobra. Exigir el conjunto completo lo convierte en un error
+# explicito, antes de gastar un solo token de LLM.
+# --------------------------------------------------------------------------
+
+
+def _csv_con_claves(claves: list[str]) -> str:
+    buffer = io.StringIO()
+    escritor = csv.writer(buffer)
+    escritor.writerow(claves)
+    escritor.writerow([c.title() for c in claves])  # fila 2: titulos (se descartan)
+    escritor.writerow([f"dato-{c}" for c in claves])  # fila 3: un tramo
+    return buffer.getvalue()
+
+
+def test_filas_del_csv_con_el_header_completo_no_revienta():
+    contenido = _csv_con_claves(sorted(CABECERA_ESPERADA))
+    filas = filas_del_csv(contenido)
+    assert len(filas) == 1
+    assert filas[0][CLAVE_PROVINCIA] == "dato-filtro-provincia"
+
+
+def test_filas_del_csv_con_columnas_vacias_al_final_no_es_drift():
+    """Artefacto real del gviz (ver FUENTE.md): columnas sin nombre al final
+    de la fila. No cuentan como clave "nueva"."""
+    contenido = _csv_con_claves([*sorted(CABECERA_ESPERADA), "", "", ""])
+    filas = filas_del_csv(contenido)
+    assert len(filas) == 1
+
+
+def test_filas_del_csv_sin_estado_es_drift():
+    claves = [c for c in CABECERA_ESPERADA if c != "estado"]
+    with pytest.raises(ErrorVialidadNacional, match="drift"):
+        filas_del_csv(_csv_con_claves(claves))
+
+
+def test_filas_del_csv_con_columna_nueva_es_drift():
+    claves = [*CABECERA_ESPERADA, "filtro-region"]
+    with pytest.raises(ErrorVialidadNacional, match="drift"):
+        filas_del_csv(_csv_con_claves(claves))
+
+
+def test_filas_del_csv_el_mensaje_de_drift_nombra_lo_que_falta_y_lo_que_sobra():
+    claves = [c for c in CABECERA_ESPERADA if c != "estado"] + ["filtro-region"]
+    with pytest.raises(ErrorVialidadNacional) as exc_info:
+        filas_del_csv(_csv_con_claves(claves))
+    mensaje = str(exc_info.value)
+    assert "estado" in mensaje
+    assert "filtro-region" in mensaje

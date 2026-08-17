@@ -33,13 +33,22 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+import yaml
+
+from core.http import RUTA_CONFIG
 
 if TYPE_CHECKING:
     from core.runner import DocumentoCrudo
 
+log = logging.getLogger(__name__)
+
 LIMITE_DETALLE_ERROR = 1000
+DEFAULT_MAX_INTENTOS = 5
 
 # ---------------------------------------------------------------------------
 # Redacción de `detalle_error`
@@ -242,12 +251,70 @@ def tiene_fallo_pendiente(cur, *, raw_document_id: int) -> bool:
     return cur.fetchone() is not None
 
 
+def _leer_max_intentos(path: Path | str | None = None) -> int:
+    """Tope de reintentos (`config/politicas_http.yaml["dlq"]["max_intentos"]`).
+
+    Se lee a mano y no con `core.http.cargar_politicas`: ese bloque NO es una
+    política HTTP (mismo motivo que `cortacircuito`, ver el comentario del
+    YAML), y `core/http.py` está fuera de alcance para agregarlo a
+    `_CLAVES_NO_POLITICA` en esta tarea. `RUTA_CONFIG` sí se importa: es sólo
+    la ruta al archivo, no toca la lógica de `core.http.py`.
+    """
+    ruta = Path(path) if path else RUTA_CONFIG
+    crudo: dict = {}
+    if ruta.exists():
+        crudo = yaml.safe_load(ruta.read_text(encoding="utf-8")) or {}
+    bloque = crudo.get("dlq") or {}
+    try:
+        return int(bloque.get("max_intentos", DEFAULT_MAX_INTENTOS))
+    except (TypeError, ValueError):
+        log.warning("dlq.max_intentos invalido en %s; uso %d", ruta, DEFAULT_MAX_INTENTOS)
+        return DEFAULT_MAX_INTENTOS
+
+
+def alcanzo_tope_reintentos(
+    cur, *, raw_document_id: int, version_parser: str, max_intentos: int | None = None
+) -> bool:
+    """¿Ya se gastó el tope de reintentos para ESTE crudo con ESTA versión de parser?
+
+    Pensada para el gancho de reintento de `core/runner._procesar_documento`
+    (alrededor de la línea 543), que hoy sólo mira `tiene_fallo_pendiente` y
+    reintenta SIEMPRE que haya un fallo pendiente, sin tope — el problema que
+    documenta la migración 079 ("no hay backoff ni tope de intentos"). Esta
+    función queda lista y sin conectar (`runner.py` no se toca en esta
+    tarea); el cableado sería, en el bloque `if existente is not None:`:
+
+        if not tiene_fallo_pendiente(cur, raw_document_id=raw_id):
+            return {"resultado": "repetido", ...}
+        if alcanzo_tope_reintentos(
+            cur, raw_document_id=raw_id, version_parser=fuente.version_parser
+        ):
+            return {"resultado": "repetido", ...}  # con tope agotado, no reintenta
+        return _extraer_y_persistir(...)
+
+    Filtra por `version_parser` a propósito: si alguien sube
+    `FuenteBase.version_parser` para arreglar el parser, los intentos viejos
+    (con la versión rota) no cuentan para el tope de la versión nueva — el
+    fix merece un reintento limpio, no hereda el castigo de la versión que
+    fallaba. `max_intentos` explícito es para tests; en producción sale de
+    `config/politicas_http.yaml["dlq"]["max_intentos"]` (default 5).
+    """
+    limite = max_intentos if max_intentos is not None else _leer_max_intentos()
+    cur.execute(
+        """
+        SELECT intentos FROM parse_failures
+         WHERE raw_document_id = %s AND version_parser = %s AND estado = 'pendiente'
+        """,
+        (raw_document_id, version_parser),
+    )
+    fila = cur.fetchone()
+    return fila is not None and int(fila["intentos"]) >= limite
+
+
 def listar_pendientes(cur, *, limite: int = 50) -> list[dict]:
     """Los fallos que siguen sin resolver, más recientes primero.
 
-    Pensado para un futuro `cli.py fallos listar` (ver el parche en el
-    scratchpad de la tarea: no se integró a `cli.py` porque esa integración
-    la hace el orquestador). Junta el nombre de la fuente y la URL del
+    La usa `cli.py fallos listar`. Junta el nombre de la fuente y la URL del
     crudo para que la fila sea legible sin tener que ir a buscarlas.
     """
     cur.execute(
@@ -261,6 +328,28 @@ def listar_pendientes(cur, *, limite: int = 50) -> list[dict]:
           JOIN raw_documents rd ON rd.id = pf.raw_document_id
          WHERE pf.estado = 'pendiente'
          ORDER BY pf.ultima_vez_visto DESC
+         LIMIT %s
+        """,
+        (limite,),
+    )
+    return list(cur.fetchall())
+
+
+def listar_incidentes(cur, *, solo_pendientes: bool = True, limite: int = 50) -> list[dict]:
+    """Lee la vista `incidentes_drift` (migración 084), más recientes primero.
+
+    La usa `cli.py fallos incidentes`. `solo_pendientes=True` (default) oculta
+    los grupos ya resueltos del todo: es la vista que un operador quiere ver
+    primero. `False` trae también los cerrados, para auditar el historial.
+    """
+    filtro = "WHERE NOT resuelto" if solo_pendientes else ""
+    cur.execute(
+        f"""
+        SELECT fuente, fingerprint_forma, version_parser, desde, hasta,
+               documentos, intentos, resuelto
+          FROM incidentes_drift
+          {filtro}
+         ORDER BY hasta DESC
          LIMIT %s
         """,
         (limite,),

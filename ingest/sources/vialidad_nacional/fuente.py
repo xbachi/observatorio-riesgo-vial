@@ -31,6 +31,7 @@ from core.modelos import (
     Severidad,
     TipoEvento,
 )
+from core.restricciones import restriccion_explicita
 from core.runner import DocumentoCrudo, FuenteBase
 from core.texto import kms_en_texto, sentido_en_texto, sin_html
 
@@ -55,8 +56,33 @@ CLAVE_PROVINCIA = "filtro-provincia"
 CLAVE_RUTA = "filtro-ruta"
 CLAVE_TRAMO = "filtro-tramo"
 CLAVE_ESTADO = "estado"
+CLAVE_CALZADA = "calzada"
+CLAVE_EXTENSION = "extension"
+CLAVE_CONOCE_MAS = "conoce-mas"
 CLAVE_OBSERVACIONES = "observaciones"
 CLAVE_ACTUALIZADO = "actualizado"
+
+# El contrato completo de la fila 1 del gviz (ver FUENTE.md, "Contrato del
+# servicio: encabezado esperado"). `filas_del_csv` exige este conjunto EXACTO
+# antes de tocar el LLM: una columna que falta puede significar que el sheet
+# perdio un dato que el codigo da por sentado (silencioso hasta que alguien lo
+# nota en el dashboard); una columna nueva puede ser el primer sintoma de que
+# Vialidad Nacional cambio la forma del sheet. Las ~16 columnas vacias al
+# final de cada fila (artefacto del gviz, ver FUENTE.md) no forman parte de
+# este conjunto: se descartan antes de comparar.
+CABECERA_ESPERADA = frozenset(
+    {
+        CLAVE_PROVINCIA,
+        CLAVE_RUTA,
+        CLAVE_TRAMO,
+        CLAVE_ESTADO,
+        CLAVE_CALZADA,
+        CLAVE_EXTENSION,
+        CLAVE_CONOCE_MAS,
+        CLAVE_OBSERVACIONES,
+        CLAVE_ACTUALIZADO,
+    }
+)
 
 # Horizonte maximo, contado desde la publicacion del parte, para aceptar un
 # `vigencia_hasta` que devuelva el LLM. Ver `vigencia_hasta_confiable`.
@@ -297,12 +323,52 @@ def filas_del_csv(contenido: str) -> list[dict]:
     if len(filas) < 3:
         raise ErrorVialidadNacional("El CSV tiene menos de 3 filas: no hay datos")
     claves = [c.strip() for c in filas[0]]
-    if CLAVE_PROVINCIA not in claves:
-        raise ErrorVialidadNacional(
-            f"La fila de claves no trae '{CLAVE_PROVINCIA}'; el gviz devolvio otra cosa "
-            f"(¿login?). Primeras claves: {claves[:5]}"
-        )
+    # Las columnas vacias del final (artefacto del gviz) no son drift: se
+    # descartan antes de comparar contra `CABECERA_ESPERADA`.
+    presentes = {c for c in claves if c}
+    faltan = CABECERA_ESPERADA - presentes
+    nuevas = presentes - CABECERA_ESPERADA
+    if faltan or nuevas:
+        # Antes esto solo miraba `CLAVE_PROVINCIA` (el mensaje decia "¿login?"
+        # porque esa era la unica forma de drift que se habia visto: el gviz
+        # devolviendo HTML de login en vez de CSV). Exigir el conjunto
+        # completo detecta ADEMAS que Vialidad Nacional agregue o saque una
+        # columna sin cerrar la hoja, antes de gastar un solo token de LLM.
+        raise ErrorVialidadNacional(f"drift de esquema: faltan {sorted(faltan)} / nuevas {sorted(nuevas)}")
     return [dict(zip(claves, fila)) for fila in filas[2:]]
+
+
+def _completar_restriccion(obs: Observacion, *textos: str | None) -> None:
+    """Rellena `restriccion_*` con `core.restricciones` solo si vinieron
+    vacios (ni la regla ni el LLM aportaron nada). Nunca pisa un dato que ya
+    esta puesto. `textos` es `observaciones` + `estado`: la columna `estado`
+    rara vez trae la cifra, pero es texto de la fuente igual que
+    `observaciones` y no cuesta nada sumarlo a la busqueda.
+    """
+    if (
+        obs.restriccion_tonelaje_max_kg is not None
+        and obs.restriccion_cadenas is not None
+        and obs.restriccion_clase_vehiculo is not None
+    ):
+        return
+    extraida = restriccion_explicita(" ".join(t for t in textos if t))
+    if extraida is None:
+        return
+    if obs.restriccion_tonelaje_max_kg is None and extraida.tonelaje_max_kg is not None:
+        log.debug(
+            "vialidad_nacional: restriccion_tonelaje_max_kg=%s por regex (%s)",
+            extraida.tonelaje_max_kg, extraida.evidencia,
+        )
+        obs.restriccion_tonelaje_max_kg = extraida.tonelaje_max_kg
+    if obs.restriccion_cadenas is None and extraida.cadenas_obligatorias is not None:
+        log.debug("vialidad_nacional: restriccion_cadenas=True por regex (%s)", extraida.evidencia)
+        obs.restriccion_cadenas = extraida.cadenas_obligatorias
+    if obs.restriccion_clase_vehiculo is None and extraida.clase_vehiculo is not None:
+        log.debug(
+            "vialidad_nacional: restriccion_clase_vehiculo=%s por regex (%s)",
+            extraida.clase_vehiculo, extraida.evidencia,
+        )
+        obs.restriccion_clase_vehiculo = extraida.clase_vehiculo
 
 
 class FuenteVialidadNacional(FuenteBase):
@@ -420,7 +486,7 @@ class FuenteVialidadNacional(FuenteBase):
         if texto_obs:
             descripcion = f"{descripcion}: {texto_obs}"
 
-        return Observacion(
+        obs = Observacion(
             tipo=tipo,
             descripcion_original=descripcion,
             ruta=ruta,
@@ -447,6 +513,10 @@ class FuenteVialidadNacional(FuenteBase):
             lat=None,
             lon=None,
         )
+        # Estructurado (migracion 069) desde `observaciones` + `estado`, solo
+        # si la regla no dejo nada puesto (ver `_completar_restriccion`).
+        _completar_restriccion(obs, texto_obs, estado)
+        return obs
 
     # -------------------------------------------------------------------- LLM
 
@@ -646,7 +716,7 @@ class FuenteVialidadNacional(FuenteBase):
             extraida.ocurrido_hasta or extraida.vigencia_hasta, publicado
         )
 
-        return Observacion(
+        obs = Observacion(
             tipo=tipo,
             descripcion_original=f"{nombre_tramo or '(sin tramo)'} — HABILITADA: {texto}",
             ruta=ruta,
@@ -685,3 +755,7 @@ class FuenteVialidadNacional(FuenteBase):
             confianza_extraccion=0.7,
             id_externo=f"{provincia}|{ruta or ruta_cruda}|{nombre_tramo or ''}",
         )
+        # Estructurado (migracion 069), solo si ni la regla ni el LLM dejaron
+        # algo puesto (ver `_completar_restriccion`).
+        _completar_restriccion(obs, texto, tramo.get(CLAVE_ESTADO))
+        return obs

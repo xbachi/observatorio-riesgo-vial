@@ -57,6 +57,7 @@ from core.modelos import (
     Severidad,
     TipoEvento,
 )
+from core.restricciones import restriccion_explicita
 from core.runner import DocumentoCrudo, FuenteBase
 from core.texto import kms_extremos_en_texto
 
@@ -473,6 +474,39 @@ def clase_vehiculo(html: str) -> ClaseVehiculo | None:
     return None
 
 
+def _completar_restriccion(
+    html: str, tonelaje_kg: int | None, clase: ClaseVehiculo | None
+) -> tuple[int | None, bool | None, ClaseVehiculo | None]:
+    """Cruza `tonelaje_max_kg`/`clase_vehiculo` (de arriba, calibradas sobre la
+    oracion exacta de esta pagina) con el extractor generico de
+    `core.restricciones`, que corre sobre el mismo texto plano con un
+    vocabulario mas amplio.
+
+    - **Tonelaje**: se queda con el MAS ESTRICTO (el menor de los dos), no con
+      el que se calculo primero. Si la pagina alguna vez declarara dos cifras
+      (un umbral general y una excepcion mas dura, por ejemplo) la lectura
+      correcta es la mas restrictiva, no la que escaneo antes el codigo.
+    - **Cadenas**: FADEEAC restringe cargas en la Costa Atlantica, no pasos
+      cordilleranos, y no tiene calculo propio; se toma lo que diga el
+      generico tal cual.
+    - **Clase**: `clase_vehiculo()` ya cubre el caso real de esta fuente; el
+      generico solo rellena si quedo en `None`, nunca lo pisa (mismo criterio
+      de "no pisar lo ya extraido" que el resto de los consumidores).
+    """
+    extraida = restriccion_explicita(texto_plano(html))
+    if extraida is None:
+        return tonelaje_kg, None, clase
+    if extraida.tonelaje_max_kg is not None:
+        tonelaje_kg = (
+            extraida.tonelaje_max_kg
+            if tonelaje_kg is None
+            else min(tonelaje_kg, extraida.tonelaje_max_kg)
+        )
+    if clase is None:
+        clase = extraida.clase_vehiculo
+    return tonelaje_kg, extraida.cadenas_obligatorias, clase
+
+
 # --------------------------------------------------------------------------
 # Fuente
 # --------------------------------------------------------------------------
@@ -561,6 +595,10 @@ class FuenteFadeeac(FuenteBase):
         # tambien en columnas consultables (migracion 069). `causa` no cambia.
         tonelaje_kg = tonelaje_max_kg(html)
         clase = clase_vehiculo(html)
+        # Red de resguardo generica (`core/restricciones.py`): cruza lo de
+        # arriba con un vocabulario mas amplio, se queda con el tonelaje MAS
+        # ESTRICTO y aporta cadenas/clase solo si quedaron vacias.
+        tonelaje_kg, cadenas, clase = _completar_restriccion(html, tonelaje_kg, clase)
 
         ventanas: list[_Ventana] = []
         sin_fecha = 0
@@ -584,7 +622,7 @@ class FuenteFadeeac(FuenteBase):
 
         observaciones = [
             self._observacion(
-                ventana, fila_ruta, curado, causa, modified, tonelaje_kg, clase
+                ventana, fila_ruta, curado, causa, modified, tonelaje_kg, clase, cadenas
             )
             for ventana in ventanas
             for fila_ruta in rutas
@@ -630,6 +668,7 @@ class FuenteFadeeac(FuenteBase):
         publicado_en: datetime,
         tonelaje_kg: int | None,
         clase: ClaseVehiculo | None,
+        cadenas: bool | None,
     ) -> Observacion:
         celda_ruta, celda_tramo = fila_ruta[0], fila_ruta[1]
         ruta = normalizar_ruta(celda_ruta)
@@ -677,11 +716,15 @@ class FuenteFadeeac(FuenteBase):
             lat=None,
             lon=None,
             # Lo que la pagina declara explicitamente, estructurado (069). El
-            # respaldo textual completo sigue en `causa`.
+            # respaldo textual completo sigue en `causa`. `tonelaje_kg` y
+            # `clase` ya vienen cruzados con `core.restricciones` en
+            # `_completar_restriccion` (mas estricto para el tonelaje, solo
+            # relleno para la clase). FADEEAC casi nunca habla de cadenas
+            # (restringe cargas en rutas de la Costa Atlantica, no pasos
+            # cordilleranos): `cadenas` queda en None salvo que el generico
+            # encuentre una mencion explicita, que sigue significando "la
+            # fuente no dice nada" y no "no se exigen".
             restriccion_tonelaje_max_kg=tonelaje_kg,
             restriccion_clase_vehiculo=clase,
-            # FADEEAC nunca habla de cadenas (restringe cargas en rutas de la
-            # Costa Atlantica, no pasos cordilleranos): queda en None, que
-            # significa "la fuente no dice nada", no "no se exigen".
-            restriccion_cadenas=None,
+            restriccion_cadenas=cadenas,
         )
