@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+   <rss version="2.0" xmlns:georss="http://www.georss.org/georss" xmlns:geo="http://www.w3.org/2003/01/geo/wgs84_pos#" xmlns:dc="http://purl.org/dc/elements/1.1/">
+   <channel><title>Ultimos Avisos publicados por el Servicio Meteorologico Nacional (SMN) de Argentina</title>
+   <link>https://www.smn.gob.ar/rss</link>
+   <description>Ultimos Avisos publicados por el Servicio Meteorologico Nacional (SMN) de Argentina</description>
+   <dc:publisher>Servicio Meteorologico Nacional (SMN)</dc:publisher>
+   <language>es</language>
+   <copyright>Copyright 2025 SMN | Derechos de autor, Servicio Meteorologico Nacional (SMN). Licencia CC BY 4.0.</copyright>
+   <item>
+					   <title>Aviso Meteorológico a muy Corto Plazo</title>
+					   <link>https://www.smn.gob.ar/rss</link>
+					   <description>No se han emitido Avisos Meteorológicos a corto plazo en la REPUBLICA ARGENTINA</description>
+					   </item>
+					   </channel>
+  </rss>

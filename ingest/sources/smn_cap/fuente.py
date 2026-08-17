@@ -1,0 +1,588 @@
+"""Fuente `smn_cap`: feeds CAP públicos del SMN (`ssl.smn.gob.ar`), sin token.
+
+Ver FUENTE.md para el relevamiento completo, la evidencia y las decisiones.
+Lo que hay que saber para leer este archivo:
+
+RESILIENCIA, NO INFORMACIÓN NUEVA
+==================================
+El observatorio ya tiene el SMN por `smn_alertas` (168 zonas, portal GIS del
+Ministerio de Seguridad) y `smn_acp` (nowcasting, mismo portal). Esta fuente
+NO agrega dato nuevo: agrega un camino que no depende de `ClienteSiname`
+(`sources/siname/cliente.py`), del que cuelgan 7 fuentes más la carga de
+`red_vial`. Si esa credencial se cae, esta sigue funcionando.
+
+DOS SALTOS HTTP, Y POR QUÉ NO SON 59 POR CORRIDA
+=================================================
+El feed grande (`FEED_ALERTAS`) es un índice RSS de hasta ~60 avisos; cada
+`<item><link>` apunta a un documento CAP propio que hay que bajar aparte. El
+SMN republica el estado vigente COMPLETO en cada refresco (no hay `since=`),
+así que bajar todo en cada corrida repetiría el trabajo de la corrida
+anterior. `descargar()` lee `raw_documents.url` (ya persistido por toda
+corrida real, indexado por `(source_id, capturado_en DESC)` desde la
+migración 006) ANTES de pedir nada, y sólo baja las URLs que no vio en los
+últimos 3 días. En régimen (nada nuevo) la corrida hace 2 GET —los dos
+índices de `FEEDS`— y 0 al CAP.
+
+LA IDENTIDAD: LA URL DEL CAP, NO EL `identifier`
+=================================================
+Medido contra los 58 CAP reales del feed grande: el `identifier` de CAP NO es
+1:1 con "un aviso". Los 58 documentos comparten sólo 3 valores de
+`identifier` (un lote de generación del SMN cada ~1 segundo, con VARIOS
+fenómenos y VARIAS regiones adentro). Usarlo como `id_externo` fusionaría
+avisos geográficamente distintos en un evento. La URL de cada documento CAP,
+en cambio, es única y estable por aviso (el SMN la genera con timestamp a
+segundo + fenómeno + región + secuencia), y es un identificador que la
+FUENTE publica: es la llave más fuerte de
+`core.dedup.clave_estable_de_observacion` (`<fuente>:<id_externo>`).
+
+Costo aceptado a propósito: el SMN reemite el mismo aviso regional cada
+~12 h con `msgType=Update` y una URL nueva. Con la URL como identidad, cada
+reemisión es un evento nuevo en vez de la continuación de un hilo (al revés
+de `shn`, que sí reconstruye el episodio). No se resolvió esa continuidad
+acá: el rol de esta fuente es resiliencia, no ser la fuente primaria de
+continuidad (eso ya lo cubre `smn_alertas`). Mismo trade-off que documenta
+`smn_acp` para su propio caso ("un ACP por evento").
+
+QUÉ SE DESCARTA SIN GENERAR OBSERVACIÓN
+========================================
+`status != Actual` (Exercise/System/Test/Draft) y `msgType = Cancel`. Ninguno
+de los dos se vio en la muestra real (58/58 Actual, 58/58 Update), pero CAP
+los define y no hay motivo para tratarlos como un aviso real. Un `Cancel` NO
+cierra el evento que abrió el aviso original (haría falta seguir
+`<references>` hasta el `identifier` cancelado): el evento sigue las reglas
+generales de vencimiento.
+
+`linaje_raiz = 'smn_alertas'` (migración 080): mismo organismo, mismo
+producto de 24 h, canal distinto — no es un testigo independiente. Ver
+FUENTE.md para la justificación completa y la aproximación que admite
+(`FEED_ACP_CAP` es conceptualmente el producto de `smn_acp`, no el de
+`smn_alertas`, pero con un solo aviso real visto no hay volumen para
+justificar partir el linaje por feed).
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from html import unescape
+from typing import Iterable
+from xml.etree import ElementTree
+
+import httpx
+
+from core.db import obtener_conexion
+from core.modelos import ExtraidoPor, NaturalezaVentana, Observacion, Severidad, TipoEvento
+from core.runner import DocumentoCrudo, FuenteBase
+
+# Vocabulario ya probado contra las alertas reales del SMN (ver
+# `sources/smn/FUENTE.md`, "verificación contra doctrina publicada"): mismo
+# organismo, mismo criterio, así que se reusa en vez de mantener dos listas.
+from sources.smn.fuente import PALABRAS_AGUA, PALABRAS_VISIBILIDAD
+
+# Normalización de texto (minúsculas, sin acentos) ya escrita para el mismo
+# organismo en `smn_acp`.
+from sources.smn_acp.fuente import normalizar as normalizar_texto
+
+log = logging.getLogger(__name__)
+
+CLAVE = "smn_cap"
+
+# El primero es un índice con ~60 avisos, cada uno con un segundo salto HTTP
+# (ver el docstring del módulo). El segundo es el mismo tipo de índice para
+# "avisos a muy corto plazo" (ACP): cuando no hay avisos vigentes su único
+# `<item>` es un centinela sin CAP real detrás (ver `es_enlace_cap`); cuando SÍ
+# hay uno, el link apunta a un CAP real bajo `/feeds/CAP/avisocortoplazo/`,
+# mismo dialecto CAP 1.2 que el feed grande.
+#
+# FRAGILIDAD ANOTADA: el año va en la URL de `FEED_ALERTAS` (`_nuevo_2026`).
+# No hay evidencia de una forma sin año ni de rotación documentada por el SMN.
+# Revisar en diciembre de 2026 (ver FUENTE.md).
+FEED_ALERTAS = "https://ssl.smn.gob.ar/feeds/CAP/rss_alertaCAP_nuevo_2026.xml"
+FEED_ACP_CAP = "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml"
+
+# NO se ingiere: es el mismo producto de "avisocortoplazo" en dialecto GeoRSS,
+# sin envoltorio CAP (nada de `status`/`msgType`/`severity`/`onset`/`expires`;
+# el polígono y la fecha viajan sueltos como `<georss:polygon>`/`<dc:date>` en
+# el propio item del RSS, sin segundo salto). Verificado en vivo el
+# 2026-08-17 con un aviso REAL simultáneo en los dos feeds (Entre Ríos,
+# tormentas fuertes, mismo `dc:date`/emisión, misma descripción): es un
+# espejo del mismo aviso que ya llega completo -y con más estructura- por
+# `FEED_ACP_CAP`. Absorberlo exigiría un segundo parser (otro vocabulario XML)
+# para cero cobertura nueva, que es exactamente el costo que esta fuente
+# existe para evitar (es resiliencia, no un producto más). Queda como
+# candidato a fallback SI `FEED_ACP_CAP` empezara a fallar (ver "Qué quedó
+# frágil" en FUENTE.md), no implementado hoy.
+FEED_ACP_GEORSS = "https://ssl.smn.gob.ar/feeds/avisocorto_GeoRSS.xml"
+
+FEEDS: tuple[str, ...] = (FEED_ALERTAS, FEED_ACP_CAP)
+
+TIMEOUT_S = 25.0
+REINTENTOS = 1
+ENCABEZADOS = {
+    "User-Agent": "ObservatorioRiesgoVialArgentina/1.0",
+    "Accept": "application/rss+xml, application/xml, text/xml",
+}
+
+# Confianza del extractor en su lectura (NO probabilidad de ocurrencia, ver
+# CLAUDE.md). Parser de XML estructurado sobre campos con nombre, sin LLM:
+# mismo criterio y mismo valor que `shn`. Un poco más que `smn_acp` (0.9)
+# porque el `tipo` acá sale de `<event>`, un campo categórico del propio CAP,
+# no de matchear contra una lista de títulos con erratas documentadas.
+CONFIANZA_EXTRACCION = 0.95
+
+# CAP define 5 niveles con semántica publicada (amenaza a vida/propiedad):
+# Extreme > Severe > Moderate > Minor > Unknown. Es casi exactamente nuestro
+# enum (`db/migrations/002_enums.sql`: baja|media|alta|critica), así que el
+# mapeo es la identidad ordinal directa. NO se usa la escala de la app vieja
+# (BLOCKING/ATTENTION/WARNING/INFO): esa mide impacto en la circulación, no
+# severidad meteorológica, y forzarla inventaría una lectura vial que CAP no
+# afirma. Ver FUENTE.md para la medición sobre las 58 alertas reales.
+SEVERIDAD_CAP: dict[str, Severidad] = {
+    "EXTREME": Severidad.CRITICA,
+    "SEVERE": Severidad.ALTA,
+    "MODERATE": Severidad.MEDIA,
+    "MINOR": Severidad.BAJA,
+}
+
+# `id_externo` de cada observación es la URL del CAP (ver el docstring del
+# módulo). Se cierra sobre `raw_documents` en vez de estado propio: ver
+# `SQL_URLS_RECIENTES`. 3 días es un margen generoso sobre la validez medida
+# de los avisos reales (6 a ~12 h): ningún aviso vigente debería salir de esta
+# ventana antes de vencer solo.
+DIAS_VENTANA_DEDUP = 3
+
+SQL_URLS_RECIENTES = """
+SELECT r.url
+  FROM raw_documents r
+  JOIN sources s ON s.id = r.source_id
+ WHERE s.clave = %s
+   AND r.capturado_en > now() - make_interval(days => %s)
+   AND r.url IS NOT NULL
+"""
+
+
+# --------------------------------------------------------------------------
+# Helpers puros de XML (namespaces ignorados por nombre local, mismo truco
+# que usa `smn_acp` y la app vieja: CAP y RSS declaran namespaces que varían
+# de prefijo, pero el nombre local del tag es estable).
+# --------------------------------------------------------------------------
+
+
+def _nombre_local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def _hijo_texto(nodo: ElementTree.Element, nombre: str) -> str | None:
+    """Texto del HIJO DIRECTO `nombre` (no desciende), o `None`."""
+    for hijo in list(nodo):
+        if _nombre_local(hijo.tag) == nombre.lower() and hijo.text:
+            return " ".join(unescape(hijo.text).split())
+    return None
+
+
+def _descendiente_texto(nodo: ElementTree.Element | None, nombre: str) -> str | None:
+    """Texto del primer DESCENDIENTE `nombre` en cualquier profundidad."""
+    if nodo is None:
+        return None
+    for hijo in nodo.iter():
+        if _nombre_local(hijo.tag) == nombre.lower() and hijo.text:
+            return " ".join(unescape(hijo.text).split())
+    return None
+
+
+def parsear_fecha_smn(valor: str | None) -> datetime | None:
+    """RFC 822 (`pubDate` del RSS) o ISO 8601 con offset (campos de CAP).
+
+    CAP exige que `sent`/`onset`/`expires` lleven offset siempre (a diferencia
+    de `dc_date` en `smn_acp`, que es texto libre sin contrato): una fecha sin
+    zona acá ya es un dato anómalo, no una convención documentada del
+    organismo, así que el `None`->UTC de abajo es sólo una red de seguridad,
+    no una interpretación de zona horaria como la que hace `smn_acp`.
+    """
+    if not valor:
+        return None
+    texto = str(valor).strip()
+    try:
+        parsed = datetime.fromisoformat(texto)
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(texto)
+        except (TypeError, ValueError, IndexError):
+            return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def es_enlace_cap(url: str | None) -> bool:
+    """True si `url` es un documento CAP real (no el centinela "sin avisos").
+
+    Se detecta por la FORMA del link (`/feeds/CAP/.../*.xml`) y no por el
+    texto del item: el centinela que hoy publican los dos feeds de corto
+    plazo dice "No se han emitido..." con `<link>https://www.smn.gob.ar/rss</link>`,
+    pero esa frase puede cambiar y la forma del link es lo único medido de
+    forma consistente en los 58 avisos reales del feed grande.
+    """
+    if not url:
+        return False
+    return "/feeds/CAP/" in url and url.lower().endswith(".xml")
+
+
+def poligono_wkt(texto: str | None) -> str | None:
+    """`"lat,lon lat,lon ..."` (CAP `<polygon>`) -> WKT `POLYGON(...)`, o `None`.
+
+    Portado de `LOGISTICA-APP/app/connectors/smn_cap.py:polygon_geometry()`.
+    **FAIL-CLOSED a propósito** (regla de CLAUDE.md: nunca inferir ubicación):
+    un polígono con menos de 3 puntos o con una coordenada fuera de rango no
+    inventa una geometría recortada ni un punto solo — devuelve `None` y la
+    observación queda sin `geom`, así que el motor no la matchea a ningún
+    tramo en vez de matchearla mal.
+
+    CAP publica "lat,lon" (al revés de WKT, que es lon/lat): el swap está en
+    la tupla `(lon, lat)` de abajo.
+    """
+    if not texto:
+        return None
+    puntos: list[tuple[float, float]] = []
+    for par in texto.split():
+        try:
+            lat_str, lon_str = par.split(",", 1)
+            lat, lon = float(lat_str), float(lon_str)
+        except (ValueError, TypeError):
+            return None
+        if not -90 <= lat <= 90 or not -180 <= lon <= 180:
+            return None
+        puntos.append((lon, lat))
+    if len(puntos) < 3:
+        return None
+    if puntos[0] != puntos[-1]:
+        puntos.append(puntos[0])
+    anillo = ", ".join(f"{lon:.6f} {lat:.6f}" for lon, lat in puntos)
+    return f"POLYGON(({anillo}))"
+
+
+def severidad_de_cap(valor: str | None) -> Severidad | None:
+    """Mapeo ordinal directo CAP -> `Severidad`. `Unknown` (o lo que no se
+    reconozca) -> `None`: no se inventa una severidad que CAP no afirmó."""
+    return SEVERIDAD_CAP.get((valor or "").strip().upper())
+
+
+def naturaleza_de_certainty(valor: str | None) -> NaturalezaVentana:
+    """`<certainty>` de CAP -> `NaturalezaVentana` (migración 022).
+
+    CAP define `certainty` como qué tan seguro está el emisor de que el
+    fenómeno ocurre/ocurrió: `Observed` (ya está pasando o pasó, confirmado)
+    vs. `Likely`/`Possible`/`Unlikely` (pronóstico, con distinto grado de
+    confianza) vs. `Unknown`. Encontrado en vivo el 2026-08-17: el aviso de
+    tormentas fuertes de Entre Ríos vino con `certainty=Observed` — el SMN
+    estaba afirmando que la tormenta YA estaba ocurriendo, no anticipándola.
+    Marcarlo `pronosticada` a ciegas (como se hizo al principio, antes de ver
+    un aviso real) habría sido menos preciso que lo que CAP ya declara.
+    """
+    plano = (valor or "").strip().upper()
+    if plano == "OBSERVED":
+        return NaturalezaVentana.OBSERVADA
+    if plano in ("LIKELY", "POSSIBLE", "UNLIKELY"):
+        return NaturalezaVentana.PRONOSTICADA
+    return NaturalezaVentana.DESCONOCIDA
+
+
+def tipo_de_evento_cap(evento: str | None, descripcion: str | None) -> TipoEvento:
+    """Tipo vial a partir de `<event>`, mismo criterio que `sources/smn` y
+    `sources/smn_acp` (mismo organismo, mismo vocabulario)."""
+    plano = normalizar_texto(evento or "")
+    if "viento" in plano:  # cubre "Viento" y "Viento Zonda"
+        return TipoEvento.VIENTO_FUERTE
+    if "nieve" in plano or "nevada" in plano:
+        return TipoEvento.NIEVE_HIELO
+    if any(p in plano for p in PALABRAS_VISIBILIDAD):
+        return TipoEvento.VISIBILIDAD_REDUCIDA
+    if "lluvia" in plano or "tormenta" in plano or "precipitac" in plano:
+        texto = normalizar_texto(f"{evento or ''} {descripcion or ''}")
+        if any(p in texto for p in PALABRAS_AGUA):
+            return TipoEvento.AGUA_SOBRE_CALZADA
+    return TipoEvento.OTRO
+
+
+# --------------------------------------------------------------------------
+# El documento CAP
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AlertaCap:
+    """Campos de un `<alert>` CAP que la fuente necesita. `None` cuando el
+    documento no lo trae: nunca se completa con un default inventado."""
+
+    identifier: str | None
+    sender: str | None
+    sent: datetime | None
+    status: str | None
+    msg_type: str | None
+    event: str | None
+    severity: str | None
+    certainty: str | None
+    onset: datetime | None
+    expires: datetime | None
+    headline: str | None
+    description: str | None
+    instruction: str | None
+    area_desc: str | None
+    polygon_wkt: str | None
+
+
+def parsear_cap(xml_texto: str) -> AlertaCap | None:
+    """`<alert>` CAP -> `AlertaCap`, o `None` si no se puede leer / no trae
+    `<info>` (un `<alert>` sin `<info>` no describe ningún fenómeno)."""
+    try:
+        root = ElementTree.fromstring(xml_texto)
+    except ElementTree.ParseError:
+        return None
+
+    info = next((n for n in root.iter() if _nombre_local(n.tag) == "info"), None)
+    if info is None:
+        return None
+
+    area = next((n for n in info.iter() if _nombre_local(n.tag) == "area"), None)
+    polygon_texto = _descendiente_texto(area, "polygon") if area is not None else None
+
+    return AlertaCap(
+        identifier=_descendiente_texto(root, "identifier"),
+        sender=_descendiente_texto(root, "sender"),
+        sent=parsear_fecha_smn(_descendiente_texto(root, "sent")),
+        status=_descendiente_texto(root, "status"),
+        msg_type=_descendiente_texto(root, "msgType"),
+        event=_descendiente_texto(info, "event"),
+        severity=_descendiente_texto(info, "severity"),
+        certainty=_descendiente_texto(info, "certainty"),
+        onset=parsear_fecha_smn(_descendiente_texto(info, "onset")),
+        expires=parsear_fecha_smn(_descendiente_texto(info, "expires")),
+        headline=_descendiente_texto(info, "headline"),
+        description=_descendiente_texto(info, "description"),
+        instruction=_descendiente_texto(info, "instruction"),
+        area_desc=_descendiente_texto(area, "areaDesc") if area is not None else None,
+        polygon_wkt=poligono_wkt(polygon_texto),
+    )
+
+
+def _descripcion(alerta: AlertaCap) -> str:
+    cabecera = alerta.headline or alerta.event or "Alerta meteorológica"
+    if alerta.sent is not None:
+        cabecera = f"{cabecera} (emitido {alerta.sent.isoformat()})"
+    texto = f"{cabecera}: {alerta.description}" if alerta.description else cabecera
+    if alerta.instruction:
+        texto = f"{texto} — {alerta.instruction}"
+    return texto
+
+
+# --------------------------------------------------------------------------
+
+
+class FuenteSmnCap(FuenteBase):
+    """Un `DocumentoCrudo` por aviso CAP nuevo; una `Observacion` por aviso
+    utilizable (`status=Actual`, `msgType != Cancel`)."""
+
+    clave = CLAVE
+    itera_corredores = False  # los feeds son nacionales
+
+    def __init__(self, cliente: httpx.Client | None = None):
+        self._cliente = cliente
+        self._propio = cliente is None
+        self._feeds_caidos: list[str] = []
+        self._items_totales = 0
+        self._sentinela = 0
+        self._repetidos = 0
+        self._nuevos = 0
+        self._fallos_cap: list[str] = []
+        self._no_actual = 0
+        self._cancelados = 0
+        self._sin_geometria = 0
+        self._vistos = 0
+
+    # ---------------------------------------------------------------- descarga
+
+    def _bajar(self, url: str) -> str:
+        cliente = self._cliente or httpx.Client(
+            timeout=TIMEOUT_S, follow_redirects=True, headers=ENCABEZADOS
+        )
+        self._cliente = cliente
+        ultimo_error: Exception | None = None
+        for _ in range(REINTENTOS + 1):
+            try:
+                r = cliente.get(url)
+                r.raise_for_status()
+                return r.text
+            except Exception as exc:  # red, timeout, 4xx/5xx
+                ultimo_error = exc
+        raise RuntimeError(f"no se pudo bajar {url}: {ultimo_error}")
+
+    def _urls_recientes(self) -> set[str]:
+        """URLs de CAP ya bajadas en los últimos `DIAS_VENTANA_DEDUP` días.
+
+        Evita 59 requests por corrida (ver el docstring del módulo). Un fallo
+        de lectura devuelve el set vacío: en el peor caso se re-baja algo que
+        ya se tenía (el runner igual lo descarta por `contenido_hash`), nunca
+        se pierde un aviso nuevo por no poder consultar la base.
+        """
+        try:
+            con = obtener_conexion()
+        except Exception as exc:
+            log.warning("smn_cap: sin base para dedupear por url (%s)", exc)
+            return set()
+        try:
+            with con.cursor() as cur:
+                cur.execute(SQL_URLS_RECIENTES, (CLAVE, DIAS_VENTANA_DEDUP))
+                return {f["url"] for f in cur.fetchall() if f["url"]}
+        except Exception:
+            log.exception("smn_cap: no se pudo leer raw_documents.url reciente")
+            return set()
+        finally:
+            con.rollback()
+            con.close()
+
+    def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
+        vistas = self._urls_recientes()
+
+        candidatos: list[tuple[str, str, datetime | None]] = []
+        for feed_url in FEEDS:
+            try:
+                xml_texto = self._bajar(feed_url)
+            except Exception as exc:
+                self._feeds_caidos.append(feed_url)
+                log.warning("smn_cap: feed caído %s: %s", feed_url, exc)
+                continue
+            try:
+                root = ElementTree.fromstring(xml_texto)
+            except ElementTree.ParseError:
+                self._feeds_caidos.append(feed_url)
+                log.warning("smn_cap: feed no es XML válido: %s", feed_url)
+                continue
+
+            items = [n for n in root.iter() if _nombre_local(n.tag) == "item"]
+            self._items_totales += len(items)
+            for item in items:
+                enlace = _hijo_texto(item, "link") or _hijo_texto(item, "guid")
+                if not es_enlace_cap(enlace):
+                    self._sentinela += 1
+                    continue
+                if enlace in vistas:
+                    self._repetidos += 1
+                    continue
+                pubdate = parsear_fecha_smn(_hijo_texto(item, "pubDate"))
+                candidatos.append((feed_url, enlace, pubdate))  # type: ignore[arg-type]
+
+        self._nuevos = len(candidatos)
+        log.info(
+            "smn_cap: %d items en los feeds, %d nuevos por bajar, %d ya vistos",
+            self._items_totales, self._nuevos, self._repetidos,
+        )
+
+        for feed_url, enlace, pubdate in candidatos:
+            try:
+                cap_xml = self._bajar(enlace)
+            except Exception as exc:
+                self._fallos_cap.append(enlace)
+                log.warning("smn_cap: no se pudo bajar el CAP %s: %s", enlace, exc)
+                continue
+            yield DocumentoCrudo(
+                url=enlace,
+                contenido_texto=cap_xml,
+                content_type="application/xml",
+                metadatos={
+                    "feed": feed_url,
+                    "rss_pubdate": pubdate.isoformat() if pubdate else None,
+                },
+            )
+
+    def finalizar(self) -> None:
+        if self._propio and self._cliente is not None:
+            self._cliente.close()
+            self._cliente = None
+
+    # -------------------------------------------------------------- extraccion
+
+    def extraer(self, doc: DocumentoCrudo) -> list[Observacion]:
+        """Función PURA del documento: no mira la base ni el reloj (permite
+        `cli.py reprocess`, ver `core/runner.reprocesar_raw_document`)."""
+        if not doc.contenido_texto:
+            return []
+        alerta = parsear_cap(doc.contenido_texto)
+        if alerta is None:
+            log.warning("smn_cap: documento sin <info> útil (%s)", doc.url)
+            return []
+
+        if (alerta.status or "").strip().upper() != "ACTUAL":
+            self._no_actual += 1
+            return []
+        if (alerta.msg_type or "").strip().upper() == "CANCEL":
+            # No cierra el evento original: ver el docstring del módulo y
+            # FUENTE.md. Sólo evita inventar una amenaza a partir de un aviso
+            # que el propio SMN está retirando.
+            self._cancelados += 1
+            return []
+
+        if alerta.polygon_wkt is None:
+            self._sin_geometria += 1
+
+        desde = alerta.onset or alerta.sent
+
+        obs = Observacion(
+            tipo=tipo_de_evento_cap(alerta.event, alerta.description),
+            descripcion_original=_descripcion(alerta),
+            ruta=None,
+            km_desde=None,
+            km_hasta=None,
+            # `<areaDesc>` es lo único de ubicación textual que CAP declara.
+            # Nunca visto no-vacío en la muestra real (58/58 en blanco): si
+            # algún día viene, es un dato DECLARADO por la fuente, no una
+            # inferencia nuestra (mismo criterio que `smn_alertas` guarda el
+            # nombre de zona en `localidad`).
+            localidad=alerta.area_desc or None,
+            provincia=None,
+            causa=alerta.event or alerta.headline,
+            publicado_en=alerta.sent,
+            vigencia_desde=desde,
+            vigencia_hasta=alerta.expires,
+            ocurrido_desde=desde,
+            # A diferencia de `smn_acp`, CAP SÍ publica el fin del fenómeno.
+            ocurrido_hasta=alerta.expires,
+            naturaleza_ventana=naturaleza_de_certainty(alerta.certainty),
+            severidad=severidad_de_cap(alerta.severity),
+            extraido_por=ExtraidoPor.REGLA,
+            confianza_extraccion=CONFIANZA_EXTRACCION,
+            # El SMN no publica probabilidad de ocurrencia (sólo TomTom lo
+            # hace, ver CLAUDE.md). `None`, que NO es lo mismo que 0.
+            probabilidad_ocurrencia=None,
+            # La URL del documento CAP es la identidad más fuerte que hay:
+            # la publica la fuente y es estable por aviso (ver el docstring
+            # del módulo: el `identifier` de CAP NO sirve para esto acá).
+            id_externo=doc.url,
+            geom_wkt=alerta.polygon_wkt,
+        )
+        self._vistos += 1
+        return [obs]
+
+    # ----------------------------------------------------------------- resumen
+
+    def nota(self) -> str | None:
+        partes = [
+            f"items en feeds: {self._items_totales}",
+            f"nuevos bajados: {self._nuevos}",
+            f"ya vistos (no se re-bajaron): {self._repetidos}",
+            f"observaciones: {self._vistos}",
+        ]
+        if self._sentinela:
+            partes.append(f"sin CAP real (índice vacío): {self._sentinela}")
+        if self._feeds_caidos:
+            partes.append(f"feeds caídos: {sorted(set(self._feeds_caidos))}")
+        if self._fallos_cap:
+            partes.append(f"falló el segundo salto: {len(self._fallos_cap)}")
+        if self._no_actual:
+            partes.append(f"status≠Actual descartados: {self._no_actual}")
+        if self._cancelados:
+            partes.append(f"msgType=Cancel sin observación: {self._cancelados}")
+        if self._sin_geometria:
+            partes.append(f"polígono inválido (fail-closed, sin geom): {self._sin_geometria}")
+        return " — ".join(partes)

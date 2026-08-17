@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+   <rss version="2.0" xmlns:georss="http://www.georss.org/georss" xmlns:geo="http://www.w3.org/2003/01/geo/wgs84_pos#" xmlns:dc="http://purl.org/dc/elements/1.1/">
+   <channel><title>Ultimos Avisos publicados por el Servicio Meteorologico Nacional (SMN) de Argentina</title>
+   <link>https://www.smn.gob.ar/rss</link>
+   <description>Ultimos Avisos publicados por el Servicio Meteorologico Nacional (SMN) de Argentina</description>
+   <dc:publisher>Servicio Meteorologico Nacional (SMN)</dc:publisher>
+   <language>es</language>
+   <copyright>Copyright 2025 SMN | Derechos de autor, Servicio Meteorologico Nacional (SMN). Licencia CC BY 4.0.</copyright>
+   <item>
+			  <title><![CDATA[Aviso Meteorológico a muy Corto Plazo N° 3160 del 17-08-2026 a las 11:49 HOA.]]></title>
+			  <link>https://www.smn.gob.ar/rss</link>
+			  <description>
+			  <![CDATA[<p>El 17-08-2026 a las 11:49 HOA el Servicio Meteorológico Nacional ha emitido un <b>AVISO A CORTO PLAZO por ocurrencia de TORMENTAS FUERTES CON LLUVIAS INTENSAS</b>.</p>
+			  <p> Afectando parcialmente los siguientes Partidos | Departamentos: <p>
+			  <p><b>ENTRE RIOS:</b> Concordia - Federacion - Federal - La Paz - S. J. de Feliciano - San Salvador - Villaguay.</p>
+			  <p><img src="https://ssl.smn.gob.ar/pronosticos/avisomet/datos_aviso/PzaD4HSEs2B35Ym/avi_gral.gif" /></p>
+			  <p><img src="https://ssl.smn.gob.ar/pronosticos/avisomet/datos_aviso/PzaD4HSEs2B35Ym/aviso.gif" /> </p>]]>
+			  </description>
+			  <dc:date>2026-08-17T11:49:00-03:00</dc:date>
+			  <georss:polygon>-31.38 -58.75 -30.75 -59.18 -30.52 -58.89 -30.87 -58.18 -31.33 -58.22</georss:polygon>
+			  </item>
+			  </channel>
+  </rss>

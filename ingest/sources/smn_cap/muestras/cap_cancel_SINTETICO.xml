@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="https://ssl.smn.gob.ar/feeds/CAP/estilo_cap_interno_2026.xsl"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+<identifier>urn:oid:2.49.0.1.32.0.2026.08.17.12.00.00</identifier>
+<sender>smn@smn.gob.ar</sender>
+<sent>2026-08-17T12:00:00-03:00</sent>
+<status>Actual</status>
+<msgType>Cancel</msgType>
+<scope>Public</scope>
+<references>smn@smn.gob.ar,urn:oid:2.49.0.1.32.0.2026.08.17.09.09.43,2026-08-17T09:09:43-03:00</references>
+<info>
+<language>es-AR</language>
+<category>Met</category>
+<event>Tormentas</event>
+<urgency>Immediate</urgency>
+<severity>Moderate</severity>
+<certainty>Likely</certainty>
+<onset>2026-08-17T12:00:00-03:00</onset>
+<expires>2026-08-17T12:00:00-03:00</expires>
+<senderName>Servicio Meteorologico Nacional</senderName>
+<headline>Cese de aviso: Tormentas</headline>
+<description>SINTETICO: se cancela el aviso de Tormentas emitido previamente. No representa un dato real del SMN, se construyo para probar que msgType=Cancel no genera una Observacion.</description>
+<instruction></instruction>
+<web>http://www.smn.gob.ar</web>
+<contact>smn@smn.gob.ar</contact>
+<area>
+<areaDesc></areaDesc>
+<polygon>-28.46,-58.66 -28.48,-58.68 -28.54,-58.72 -28.46,-58.66</polygon>
+</area>
+</info>
+</alert>

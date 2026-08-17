@@ -28,6 +28,7 @@ from sources.rutas_ra.fuente import FuenteRutasRA
 from sources.shn.fuente import FuenteShn
 from sources.smn.fuente import FuenteSmnAlertas
 from sources.smn_acp.fuente import FuenteSmnAcp
+from sources.smn_cap.fuente import FuenteSmnCap
 from sources.snmf.focos import FuenteFocosViirs
 from sources.snmf.incendios import FuenteSnmf
 from sources.tiepre.fuente import FuenteTiepre
@@ -92,6 +93,11 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # Tecnica SMN 2022-134), asi que su identidad es su contenido y la unica
     # senal de que termino es que desaparece de la capa.
     "smn_acp": FuenteSmnAcp,
+    # RESILIENCIA, no informacion nueva: feeds CAP publicos de ssl.smn.gob.ar,
+    # SIN el token del portal SINAME del que cuelgan smn_alertas, smn_acp y
+    # otras 5 fuentes. linaje_raiz = smn_alertas (mismo organismo, mismo
+    # producto de 24 h, canal distinto). Ver sources/smn_cap/FUENTE.md.
+    "smn_cap": FuenteSmnCap,
     # Fuego (ver sources/snmf/FUENTE.md): `snmf` son incendios REPORTADOS y
     # generan eventos; `focos_viirs` son MEDICIONES satelitales y solo escriben
     # en `focos_calor`.
