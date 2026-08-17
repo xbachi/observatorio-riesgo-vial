@@ -41,6 +41,8 @@ from sources.smn_cap.fuente import (
     FEEDS,
     AlertaCap,
     FuenteSmnCap,
+    corregir_reloj_acp,
+    es_documento_acp,
     es_enlace_cap,
     naturaleza_de_certainty,
     parsear_cap,
@@ -416,3 +418,76 @@ def test_dos_polígonos_de_un_mismo_lote_dan_claves_distintas():
     clave_a = clave_estable_de_observacion(obs_a, fuente=CLAVE)
     clave_b = clave_estable_de_observacion(obs_b, fuente=CLAVE)
     assert clave_a != clave_b
+
+
+# ---------------------------------------------------------------------------
+# EL RELOJ DEL FEED DE CORTO PLAZO
+# ---------------------------------------------------------------------------
+# El generador de `avisocortoplazo/` escribe la hora UTC y le pega la etiqueta
+# `-03:00`. Se detectó porque tres observaciones quedaron con `publicado_en` EN
+# EL FUTURO (17:42 cuando eran las 15:30). Sobre `publicado_en` eso no es
+# cosmético: es uno de los cuatro ejes temporales y toda la métrica de
+# anticipación se calcula sobre ellos.
+
+
+def test_el_feed_de_corto_plazo_trae_la_hora_en_utc_rotulada_como_local():
+    """La prueba de que la etiqueta está mal, con la fuente independiente.
+
+    El aviso N° 33266 del 2026-08-17: el archivo se llama `..._1449_...`, su
+    `<sent>` dice `14:49:00-03:00` y su `identifier` termina en `14.49.00`. Pero
+    el GeoRSS del MISMO aviso dice `<dc:date>2026-08-17T11:49:00-03:00` y el
+    portal GIS lo publica como *"N° 33266 del 17/08/2026 a las 11:49"*, con un
+    polígono de área idéntica. 14:49 UTC = 11:49 ART.
+    """
+    alerta = parsear_cap(_leer("cap_acp_avisocortoplazo_2026-08-17.xml"))
+    assert alerta is not None
+    # Tal cual viene: el parser normaliza a UTC y cree la etiqueta.
+    assert alerta.sent.isoformat() == "2026-08-17T17:49:00+00:00"
+
+    corregida = corregir_reloj_acp(alerta)
+    assert corregida.sent.isoformat() == "2026-08-17T14:49:00+00:00", (
+        "14:49 UTC = 11:49 ART, que es lo que dicen el GeoRSS y el portal"
+    )
+    # `expires` sale del mismo generador y arrastra el mismo defecto: el aviso
+    # dura una hora, de 11:49 a 12:49 ART.
+    assert corregida.expires.isoformat() == "2026-08-17T15:49:00+00:00"
+    assert corregida.expires - corregida.sent == alerta.expires - alerta.sent, (
+        "la corrección no puede cambiar la DURACIÓN del aviso, sólo su instante"
+    )
+
+
+def test_el_feed_de_alertas_no_se_corrige_y_es_deliberado():
+    """El feed grande NO tiene el defecto, así que tocarlo sería introducirlo.
+
+    Es otro generador (`xml_generados/CAP_20260817090948_…`) y su `expires` cae
+    en `20:59:59-03:00`, un borde natural de hora local; si estuviera desfasado
+    sería 17:59:59, que no lo es.
+    """
+    assert es_documento_acp(
+        "https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/2026_08_17_1449_cap_es.xml"
+    )
+    assert not es_documento_acp(
+        "https://ssl.smn.gob.ar/feeds/CAP/xml_generados/CAP_20260817090948_x.xml"
+    )
+    assert not es_documento_acp(None)
+
+    alerta = parsear_cap(_leer("cap_tormentas_2026-08-17.xml"))
+    assert alerta is not None
+    assert alerta.expires.astimezone(timezone.utc).isoformat() == "2026-08-17T23:59:59+00:00"
+
+
+def test_una_observacion_del_feed_de_corto_plazo_no_se_publica_en_el_futuro():
+    """El síntoma que lo destapó, fijado de punta a punta.
+
+    `extraer` tiene que aplicar la corrección según la URL del documento. Sin
+    esto, un aviso emitido a las 11:49 entra como publicado a las 14:49, y si se
+    lo lee antes de esa hora queda **publicado en el futuro**.
+    """
+    fuente = FuenteSmnCap()
+    doc = _doc(
+        "cap_acp_avisocortoplazo_2026-08-17.xml",
+        url="https://ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/2026_08_17_1449_cap_es.xml",
+    )
+    obs = fuente.extraer(doc)
+    assert obs, "el aviso tenía que producir una observación"
+    assert obs[0].publicado_en.isoformat() == "2026-08-17T14:49:00+00:00"

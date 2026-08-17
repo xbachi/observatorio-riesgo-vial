@@ -669,6 +669,17 @@ export type GrupoAmenaza = {
   /** El inicio de racha más antiguo del grupo: "desde cuándo pasa esto". */
   estado_desde: Date;
   provincias: string[];
+  /**
+   * Cuántos tramos del grupo se calcularon con alguna fuente CIEGA
+   * (`amenazas.cobertura_degradada`, migración 072). Se cuenta y no se colapsa a
+   * un booleano: "3 de 20 tramos a ciegas" y "20 de 20" son dos afirmaciones muy
+   * distintas sobre el mismo grupo, y un booleano las haría indistinguibles.
+   *
+   * Sólo se puede mostrar en el listado desde la migración 083: hasta entonces
+   * `amenazas_vigentes` no exponía la columna y había que abrir cada amenaza de a
+   * una para saberlo.
+   */
+  tramos_cobertura_degradada: number;
   // -------------------------------------------------------------------
   // RIESGO. `null` = ningún tramo del grupo tiene dato de tránsito.
   // -------------------------------------------------------------------
@@ -725,6 +736,7 @@ export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
       ultimo.exposicion_max = maximoConNulos([ultimo.exposicion_max, f.exposicion]);
       ultimo.tmda_max = maximoConNulos([ultimo.tmda_max, f.tmda]);
       if (f.exposicion === null) ultimo.tramos_sin_exposicion += 1;
+      if (f.cobertura_degradada) ultimo.tramos_cobertura_degradada += 1;
       continue;
     }
 
@@ -741,6 +753,7 @@ export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
       senales: [...f.senales],
       estado_desde: f.estado_desde,
       provincias: f.provincia ? [f.provincia] : [],
+      tramos_cobertura_degradada: f.cobertura_degradada ? 1 : 0,
       riesgo_max: f.riesgo,
       exposicion_max: f.exposicion,
       tmda_max: f.tmda,

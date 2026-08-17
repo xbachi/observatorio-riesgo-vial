@@ -445,6 +445,25 @@ function TablaGrupos({
                 {g.provincias.join(", ")}
               </span>
             ) : null}
+            {/* A CIEGAS. Va acá, en la fila del listado, y no sólo en el detalle:
+                hasta la migración 083 la vista `amenazas_vigentes` no exponía
+                `cobertura_degradada`, así que para saber si una amenaza se
+                calculó con una fuente muerta había que abrir cada una. Se
+                muestra el CONTEO y no un ícono: "3 de 20 tramos a ciegas" y
+                "20 de 20" son dos afirmaciones distintas sobre el mismo grupo. */}
+            {g.tramos_cobertura_degradada > 0 ? (
+              <span
+                className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800"
+                title={
+                  `${g.tramos_cobertura_degradada} de ${g.tramos.length} ` +
+                  "tramos se calcularon con alguna fuente que llevaba más ciclos " +
+                  "de los tolerados sin traer datos. No baja el estado ni cambia " +
+                  "la probabilidad: la declara."
+                }
+              >
+                a ciegas {g.tramos_cobertura_degradada}/{g.tramos.length}
+              </span>
+            ) : null}
             <Probabilidad
               valor={g.probabilidad_max}
               forzada={g.forzada_por_cierre}

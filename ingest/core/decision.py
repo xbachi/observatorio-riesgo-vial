@@ -252,10 +252,35 @@ ORIGENES_RAZON = ("autoridad", "modelo")
 
 #: Abstenciones declaradas que ya existen en el resto del sistema (ver
 #: CLAUDE.md: migración 077, `core/probabilidad.eventos_sin_ubicacion_utilizable`,
-#: `sin_umbral`, `sin_fenomeno`). Vocabulario cerrado: una abstención con un
-#: `tipo` fuera de esta lista se descarta con un warning en vez de inventarle
-#: una categoría (ver `_limitaciones_de_abstenciones`).
-TIPOS_ABSTENCION = ("sin_continuidad_vial", "sin_ubicacion", "sin_umbral", "sin_fenomeno")
+#: `sin_umbral`, `sin_fenomeno`) MÁS las que emite `core/consulta_ruta.py`.
+#:
+#: Las dos listas se escribieron por separado y **casi no se cruzaban**: este
+#: módulo conocía cuatro tipos, `consulta_ruta` emitía otros seis, y el único en
+#: común era `sin_continuidad_vial`. Corriendo la cadena de punta a punta sobre el
+#: corredor c1, las 13 abstenciones `tramo_nunca_observado` —el 28,9 % del
+#: corredor— se descartaban con un warning y **no llegaban a la decisión**. O sea
+#: que el módulo cuyo trabajo es no esconder nada escondía justo eso.
+TIPOS_ABSTENCION = (
+    # --- problemas de LUGAR: el hecho existe y no se pudo poner en un tramo ---
+    "sin_continuidad_vial",
+    "sin_ubicacion",
+    # --- problemas de CLASIFICACIÓN sobre un hecho que sí tiene lugar ---
+    "sin_umbral",
+    "sin_fenomeno",
+    # --- lo que emite `consulta_ruta`: el tramo del itinerario que no se pudo
+    #     responder, y por qué. Ninguno es una falla del hecho: son huecos de
+    #     COBERTURA o de resolución de la pregunta.
+    "tramo_nunca_observado",
+    "tramo_sin_amenaza_calculada",
+    "ventana_no_cubre_el_intervalo",
+    "riesgo_no_calculable",
+    "evidencia_no_sabible_en_instante",
+    "evidencia_sin_revision",
+)
+
+#: Tipo de escape para una abstención que este módulo no conoce. Existe porque el
+#: default correcto NO es descartarla: ver `_limitaciones_de_abstenciones`.
+TIPO_ABSTENCION_DESCONOCIDA = "abstencion_no_clasificada"
 
 # Las dos abstenciones que significan "no se pudo ubicar el hecho" (problema de
 # LUGAR). Las otras dos son problemas de CLASIFICACIÓN sobre un hecho que sí
@@ -273,6 +298,10 @@ TIPOS_LIMITACION = TIPOS_ABSTENCION + (
     "cobertura_degradada",
     "sin_calibracion",
     "riesgo_no_medido",
+    # El escape. Está en el vocabulario a propósito: un consumidor que ramifica
+    # sobre `TIPOS_LIMITACION` tiene que poder recibirlo y saber que significa
+    # "hay algo que no sabemos y esta capa no lo pudo nombrar".
+    TIPO_ABSTENCION_DESCONOCIDA,
 )
 
 # La señal que marca, dentro de `amenaza.evidencia`, cuál es la que reporta un
@@ -371,6 +400,27 @@ GLOSA_ABSTENCION: dict[str, str] = {
     "sin_fenomeno":
         "la señal que sostiene la amenaza no describe un fenómeno "
         "meteorológico (un cierre confirmado o la tasa base histórica)",
+    # --- las de `consulta_ruta`: huecos de la RESPUESTA, no del hecho ---
+    "tramo_nunca_observado":
+        "este tramo del itinerario no tiene ninguna fuente que lo mire, así que "
+        "no hay amenaza que calcular: no es un tramo tranquilo, es un tramo "
+        "sobre el que no sabemos nada",
+    "tramo_sin_amenaza_calculada":
+        "el tramo tiene alguna fuente pero el motor no dejó ninguna amenaza para "
+        "él en esta ventana",
+    "ventana_no_cubre_el_intervalo":
+        "las amenazas del tramo existen pero ninguna de sus ventanas cubre entera "
+        "la franja consultada: las ventanas del motor arrancan siempre AHORA, así "
+        "que para una salida lejana no hay ninguna que la contenga",
+    "riesgo_no_calculable":
+        "no hay dato de tránsito (TMDA) para este tramo, así que no hay "
+        "exposición y por lo tanto no hay riesgo — y eso NO es riesgo cero",
+    "evidencia_no_sabible_en_instante":
+        "parte de la evidencia de esta amenaza no era sabible en el instante "
+        "consultado: se excluyó para no juzgarla con información del futuro",
+    "evidencia_sin_revision":
+        "la evidencia no tiene la revisión del evento con la que se calculó, así "
+        "que no se puede reconstruir qué decía el hecho en ese momento",
 }
 
 
@@ -501,12 +551,37 @@ def _limitaciones_de_abstenciones(abstenciones: list[dict]) -> list[Limitacion]:
     for ab in abstenciones:
         tipo = ab.get("tipo")
         if tipo not in TIPOS_ABSTENCION:
-            # Vocabulario cerrado: una abstención con un tipo que este módulo
-            # no reconoce NO se inventa una categoría para ella (se perdería
-            # la trazabilidad de qué es en realidad). Se avisa y se descarta;
-            # si aparece en la práctica es señal de que `TIPOS_ABSTENCION`
-            # quedó atrás de lo que el resto del sistema declara.
-            log.warning("abstención con tipo no reconocido: %r", tipo)
+            # UNA ABSTENCIÓN NO SE DESCARTA NUNCA, y esta rama existía haciendo
+            # exactamente eso. El vocabulario cerrado es correcto —no se le
+            # inventa una categoría a un tipo desconocido, porque se perdería qué
+            # es en realidad— pero la conclusión de ahí no es "descartarla": es
+            # dejarla pasar SIN clasificar, con su tipo original a la vista.
+            #
+            # Medido cuando se corrió la cadena entera por primera vez: este
+            # módulo conocía cuatro tipos y `consulta_ruta` emitía otros seis, así
+            # que las 13 abstenciones `tramo_nunca_observado` del corredor c1 —el
+            # 28,9 % del corredor— se perdían con un warning en el log. Un módulo
+            # cuyo trabajo es declarar lo que el sistema no sabe no puede tener,
+            # como comportamiento por defecto ante lo que él mismo no entiende,
+            # esconderlo. Que dos vocabularios se desincronicen es normal; que la
+            # limitación desaparezca de la respuesta no.
+            log.warning(
+                "abstención con tipo no reconocido: %r (viaja igual, sin clasificar)",
+                tipo,
+            )
+            salida.append(
+                Limitacion(
+                    tipo=TIPO_ABSTENCION_DESCONOCIDA,
+                    texto=(
+                        f"el sistema declaró una abstención de tipo {tipo!r} que "
+                        "esta capa todavía no sabe interpretar. Se publica sin "
+                        "clasificar: significa que hay algo que no sabemos sobre "
+                        "el itinerario, aunque no se pueda decir qué"
+                    ),
+                    tramo_id=ab.get("tramo_id"),
+                    event_id=ab.get("event_id"),
+                )
+            )
             continue
         salida.append(
             Limitacion(
@@ -519,10 +594,65 @@ def _limitaciones_de_abstenciones(abstenciones: list[dict]) -> list[Limitacion]:
     return salida
 
 
+def _cobertura_de_red(procedencia: dict) -> tuple[int | None, int | None]:
+    """`(tramos del itinerario, tramos que nadie mira)` leídos de `procedencia`.
+
+    ACEPTA DOS FORMAS, y no es indulgencia: es que las dos existen. La anidada
+    (`cobertura_red.tramos_consultados` / `.tramos_nunca_observados`) es la que
+    produce `core/consulta_ruta.py`; la plana (`tramos_itinerario` /
+    `tramos_sin_ninguna_fuente`) es la que este módulo definió primero y contra la
+    que están escritos sus tests.
+
+    Se descubrió corriendo la cadena de punta a punta: los dos módulos fijaron su
+    contrato por separado y `decision` leía claves que nadie escribía, así que la
+    cobertura salía en `None` —y la pantalla imprimía "?"— con 15 tramos sin
+    observar medidos ahí al lado. Devolver `None` es mejor que mentir, pero el
+    silencio no alcanza: cuando ninguna de las dos formas está,
+    `_limitaciones_de_cobertura` lo DECLARA como limitación en vez de callarse.
+    """
+    red = procedencia.get("cobertura_red")
+    if isinstance(red, dict):
+        return red.get("tramos_consultados"), red.get("tramos_nunca_observados")
+    return (
+        procedencia.get("tramos_itinerario"),
+        procedencia.get("tramos_sin_ninguna_fuente"),
+    )
+
+
+def _hay_cobertura_degradada(procedencia: dict) -> bool:
+    """¿Alguna amenaza del itinerario se calculó con una fuente ciega?
+
+    `consulta_ruta` publica esto como un dict
+    (`{"amenazas_afectadas": N, "de_total_cubriendo": M, "detalle": [...]}`), y un
+    dict con `amenazas_afectadas = 0` **es truthy**. Con un `bool(...)` pelado
+    —que es lo que había— la decisión afirmaba "al menos una fuente está ciega"
+    sobre un itinerario donde el número medido decía CERO. Es el error espejo del
+    que se acaba de arreglar en las abstenciones: ahí se escondía una limitación
+    real, acá se inventaba una que no existía.
+    """
+    valor = procedencia.get("cobertura_degradada")
+    if isinstance(valor, dict):
+        return int(valor.get("amenazas_afectadas") or 0) > 0
+    return bool(valor)
+
+
 def _limitaciones_de_cobertura(procedencia: dict) -> list[Limitacion]:
     salida = []
-    total = procedencia.get("tramos_itinerario")
-    sin_fuente = procedencia.get("tramos_sin_ninguna_fuente")
+    total, sin_fuente = _cobertura_de_red(procedencia)
+    if total is None and sin_fuente is None:
+        # No se pudo leer la cobertura. Eso ES una limitación: significa que la
+        # respuesta no puede distinguir "no encontramos nada" de "nadie miró",
+        # que es justamente la distinción que este módulo existe para publicar.
+        salida.append(
+            Limitacion(
+                tipo="sin_cobertura",
+                texto=(
+                    "no se pudo leer la cobertura del itinerario, así que no hay "
+                    "forma de saber si la ausencia de amenazas significa que la "
+                    "ruta está tranquila o que nadie la miró"
+                ),
+            )
+        )
     if isinstance(total, int) and isinstance(sin_fuente, int) and total > 0 and sin_fuente > 0:
         if sin_fuente >= total:
             salida.append(
@@ -570,7 +700,7 @@ def _limitaciones_de_razones(razones: list[Razon], procedencia: dict) -> list[Li
     "algo en el itinerario" está degradado.
     """
     salida = []
-    cobertura_degradada = bool(procedencia.get("cobertura_degradada")) or any(
+    cobertura_degradada = _hay_cobertura_degradada(procedencia) or any(
         r.cobertura_degradada for r in razones
     )
     if cobertura_degradada:
@@ -636,11 +766,22 @@ def _vigencia(razones: list[Razon], consulta: dict, ahora: datetime) -> datetime
 
 
 def _cobertura(procedencia: dict) -> Cobertura:
+    """Los cuatro números de cobertura, leídos de la forma que realmente llega.
+
+    Pasa por los mismos adaptadores que las limitaciones (`_cobertura_de_red`,
+    `_hay_cobertura_degradada`) y no por `.get` directo: leer las claves planas
+    acá y las anidadas allá haría que la pantalla y la lista de limitaciones
+    contaran historias distintas del mismo itinerario, que es exactamente el
+    defecto que se acaba de arreglar.
+    """
+    total, sin_fuente = _cobertura_de_red(procedencia)
     return Cobertura(
-        tramos_itinerario=procedencia.get("tramos_itinerario"),
-        tramos_sin_ninguna_fuente=procedencia.get("tramos_sin_ninguna_fuente"),
+        tramos_itinerario=total,
+        tramos_sin_ninguna_fuente=sin_fuente,
         fuentes_ciegas=list(procedencia.get("fuentes_ciegas") or []),
-        cobertura_degradada=procedencia.get("cobertura_degradada"),
+        # `bool` y no el dict crudo: el tipo declara un booleano y devolver un
+        # dict hacía que la pantalla imprimiera la estructura entera.
+        cobertura_degradada=_hay_cobertura_degradada(procedencia),
         backtest_calibrado=bool(procedencia.get("backtest_calibrado", False)),
     )
 
