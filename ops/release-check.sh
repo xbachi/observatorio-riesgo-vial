@@ -92,17 +92,42 @@ paso "pytest -m auditoria: los datos cargados" \
   bash -c "cd '$RAIZ/ingest' && uv run pytest -q -m auditoria"
 
 # ---------------------------------------------------------------------------
-# 5. Web
+# 5. Web: lint
 # ---------------------------------------------------------------------------
 paso "web: lint" bash -c "cd '$RAIZ/web' && pnpm lint"
+
+# ---------------------------------------------------------------------------
+# 6. Smoke de las pantallas — ANTES del build, y el orden no es casual
+# ---------------------------------------------------------------------------
+# `pnpm build` y `pnpm dev` comparten `web/.next`: correr el build tumba al dev
+# que esté levantado. Con el smoke después, el gate se saltea el smoke siempre
+# —lo verificamos rompiéndolo— y un paso que nunca corre no protege nada.
+#
+# El gate NO arranca un servidor: uno que se levanta y se baja tarda más que
+# todo el resto junto, y su ausencia no es una regresión del diff.
+URL_WEB="${URL_WEB:-http://localhost:3000}"
+if curl -fsS -o /dev/null --max-time 3 "$URL_WEB" 2>/dev/null; then
+  for ruta in / /amenazas /fuentes /cobertura /metricas /mapa; do
+    paso "web: GET $ruta == 200" \
+      curl -fsS -o /dev/null --max-time 20 "$URL_WEB$ruta"
+  done
+else
+  SALTEADOS+=("smoke de pantallas (no hay nada escuchando en $URL_WEB)")
+  gris "(salteado: no hay nada escuchando en $URL_WEB; \`cd web && pnpm dev\`)"
+fi
+
+# ---------------------------------------------------------------------------
+# 7. Web: build
+# ---------------------------------------------------------------------------
 if [[ $RAPIDO -eq 1 ]]; then
   saltear "pnpm build"
 else
   paso "web: build" bash -c "cd '$RAIZ/web' && pnpm build"
+  gris "(el build reescribió web/.next: si tenías un \`pnpm dev\` levantado, reinicialo)"
 fi
 
 # ---------------------------------------------------------------------------
-# 6. El último backup se puede restaurar
+# 8. El último backup se puede restaurar
 # ---------------------------------------------------------------------------
 # Un backup que nadie verificó no es un backup. `verify-backup.sh` no necesita
 # servidor: `pg_restore --list` lee el archivo.
@@ -114,23 +139,6 @@ if [[ -n "$ULTIMO_BACKUP" ]]; then
 else
   rojo "FALLA: backup: no hay ninguno en $RAIZ_BACKUP"
   FALLIDOS+=("backup: no hay ninguno")
-fi
-
-# ---------------------------------------------------------------------------
-# 7. Smoke de las pantallas
-# ---------------------------------------------------------------------------
-# Sólo si hay un `pnpm dev` levantado: el gate NO arranca un servidor. Un
-# servidor que el gate levanta y baja tarda más que todo el resto junto, y si
-# no hay nadie escuchando eso no es una regresión del diff.
-URL_WEB="${URL_WEB:-http://localhost:3000}"
-if curl -fsS -o /dev/null --max-time 3 "$URL_WEB" 2>/dev/null; then
-  for ruta in / /amenazas /fuentes /cobertura /metricas; do
-    paso "web: GET $ruta == 200" \
-      curl -fsS -o /dev/null --max-time 20 "$URL_WEB$ruta"
-  done
-else
-  SALTEADOS+=("smoke de pantallas (no hay nada escuchando en $URL_WEB)")
-  gris "(salteado: no hay nada escuchando en $URL_WEB; \`cd web && pnpm dev\`)"
 fi
 
 # ---------------------------------------------------------------------------

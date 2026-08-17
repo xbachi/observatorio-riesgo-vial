@@ -72,6 +72,38 @@ rezonificación permanentemente encendida. Y el test que debía atraparlo compar
 a sí mismo. Verificado después del arreglo: segunda carga seguida reporta
 `redibujadas: 0` y no recalcula el cruce.
 
+## 3 bis. `smn_alertas` → `smn_cap`: el número, y por qué no alcanza
+
+`uv run cli.py smn comparar` publica la cobertura de los dos caminos. Primera
+medición, **2026-08-17 20:35**, con los dos corriendo:
+
+| Fenómeno | Tramos por el portal | Tramos por el feed público |
+|---|---:|---:|
+| agua_sobre_calzada | 2.497 | 1.647 |
+| nieve_hielo | 1.594 | 1.237 |
+| viento_fuerte | 1.139 | 859 |
+| otro | 509 | 226 |
+| **Total de tramos distintos** | **4.949** | **3.742** |
+
+Y el reparto: **1.207 tramos sólo los marca el portal, 3.742 los marcan los dos,
+0 sólo el feed público.** O sea que **la cobertura del feed público es un
+subconjunto estricto de la del portal**: migrar hoy dejaría 1.207 tramos sin
+marcar y no agregaría ninguno.
+
+**Eso NO dice que el portal sea mejor, y confundirlo sería el error caro.**
+`smn_alertas` pinta ZONAS enteras del SMN — los 168 polígonos que teselan el
+país—, así que sobre-marca por construcción: si el aviso toca una punta de la
+zona, quedan marcados todos los tramos de la zona. `smn_cap` trae el polígono del
+aviso. Cuál de los dos acierta es una pregunta de **precisión**, y contestarla
+necesita verdad de campo: hoy hay **1 fila `sin_impacto` sobre 38.006 impactos**,
+así que no se puede contestar. La decisión de migrar queda abierta a propósito.
+
+Lo que sí está resuelto: **la trampa de corroboración**. `smn_cap` declara
+`linaje_raiz = 'smn_alertas'` (migración 080), así que los dos canales del mismo
+aviso no se cuentan como testigos independientes. `smn_acp` sigue con linaje
+propio y hoy es inerte; arreglarlo sin unificar su linaje recrearía el bug que
+cerró `e315ac6`.
+
 ## 4. La traza provincial: de dónde salió cada tramo
 
 `red_vial.origen` ya guarda, tramo por tramo, de qué IDE provincial la tomó `Rutas_RA`.

@@ -2140,6 +2140,79 @@ def cmd_completitud_listar(args) -> int:
     return 0
 
 
+def cmd_smn_comparar(_args) -> int:
+    """Cobertura del camino con credencial contra la del camino público.
+
+    Es el número que hay que tener ANTES de migrar `alertas_smn.fuente`, y la
+    razón por la que existe está en el encabezado de `core/comparar_smn.py`.
+    """
+    from core.comparar_smn import CLAVE_PORTAL, CLAVE_PUBLICA, comparar, glosa
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = comparar(cur)
+        con.rollback()
+    finally:
+        con.close()
+
+    _tabla(
+        "corridas de cada camino",
+        [
+            {
+                "fuente": clave,
+                "corridas_ok": (r["corridas"].get(clave) or {}).get("corridas_ok", 0),
+                "ultima_ok": (r["corridas"].get(clave) or {}).get("ultima_ok") or "nunca",
+            }
+            for clave in (CLAVE_PORTAL, CLAVE_PUBLICA)
+        ],
+    )
+
+    if not r["por_tipo"]:
+        print("\nninguno de los dos tiene eventos activos con tramos: la foto no dice nada")
+        return 0
+
+    _tabla(
+        "tramos cubiertos ahora, por fenómeno",
+        [
+            {
+                "tipo": f["tipo"],
+                "portal": f["tramos_portal"],
+                "publico": f["tramos_publica"],
+                "ev_portal": f["eventos_portal"],
+                "ev_publico": f["eventos_publica"],
+            }
+            for f in r["por_tipo"]
+        ],
+    )
+
+    c = r["conjuntos"]
+    _tabla(
+        "los dos conjuntos de tramos",
+        [{
+            "solo_portal": c.get("solo_portal"),
+            "ambos": c.get("ambos"),
+            "solo_publico": c.get("solo_publica"),
+            "total_portal": c.get("solo_o_ambos_portal"),
+            "total_publico": c.get("solo_o_ambos_publica"),
+        }],
+    )
+
+    print(f"\nforma de la diferencia: {r['forma']}")
+    print(f"  {glosa(r['forma'])}")
+    print(
+        f"\nSi hoy se migrara a `{CLAVE_PUBLICA}`: "
+        f"{r['perdida_al_migrar_tramos']} tramo(s) dejarían de estar marcados, "
+        f"{r['ganancia_al_migrar_tramos']} pasarían a estarlo."
+    )
+    print(
+        "Una foto no decide: correr esto varios días. Y la pregunta de fondo "
+        "—cuál de los dos acierta— es de precisión y necesita verdad de campo, "
+        "que hoy no hay (1 fila `sin_impacto` sobre 38.006 impactos)."
+    )
+    return 0
+
+
 def cmd_completitud_corregir(args) -> int:
     """Revoca o corrige una afirmación agregando OTRA fila: nunca pisa ni borra la vieja."""
     from core.completitud import corregir
@@ -2772,6 +2845,16 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_com_cor.add_argument("--alcance", default=None, help="default: el mismo de la original")
     p_com_cor.set_defaults(func=cmd_completitud_corregir)
+
+    p_smn = sub.add_parser(
+        "smn", help="los dos caminos al SMN: el del portal (credencial) y el público",
+    )
+    sub_smn = p_smn.add_subparsers(dest="sub", required=True)
+    p_smn_cmp = sub_smn.add_parser(
+        "comparar",
+        help="cobertura de `smn_alertas` (portal) contra `smn_cap` (CAP público), por tramo",
+    )
+    p_smn_cmp.set_defaults(func=cmd_smn_comparar)
 
     p_rea = sub.add_parser(
         "reanalisis",
