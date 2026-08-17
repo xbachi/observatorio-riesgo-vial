@@ -120,6 +120,20 @@ desde esta fuente.
 | `PROVINCIAL - E-55`, `... RUTA PCIAL. E-55` | `RPE55` | 7 tramos, Córdoba |
 | `PROVINCIAL - S-271` | `RPS271` | 9 tramos, Córdoba |
 | `PROVINCIAL - C-45` | `RPC45` | 12 tramos, Córdoba |
+| `NACIONAL - A019` | `A019` (**sin** prefijo `RN`) | no cargada — hueco de red, ver abajo |
+
+### Los accesos nacionales tampoco llevan `RN` (2026-08-17)
+
+Hermano del caso letrado y encontrado por el mismo camino. La rama `NACIONAL` de este scraper armaba
+`f"RNA0{n}"` y producía `RNA019`, que no existe en `red_vial`: **DNV numera los accesos, variantes y
+complementarias SIN prefijo** (`A002`…`A015`, `1V09`, `V143`, `1S40`, `24CA`…, tal cual en
+`mojones_km`). Se corrigió acá, en el scraper, por el mismo motivo que el guion: es esta fuente la que
+inventaba el prefijo, no `core.geo.normalizar_ruta` —que ya devuelve `A019` intacto—. El caso completo,
+con las 22 rutas y lo que se dejó afuera a propósito, está en
+`sources/vialidad_nacional/FUENTE.md`, que tenía el mismo defecto.
+
+`A019` en particular **no está cargada en `mojones_km`**, así que el evento sigue sin matchear: eso es
+hueco de `red_vial`, no de nombre, y no se alias a ninguna ruta vecina.
 | `PROVINCIAL . ALTAS CUMBRES - E-34`, `ALTAS CUMBRES - OBRAS E-34` | **`RP34`** (alias, ver abajo) | 12 tramos, Córdoba, 114,5 km |
 | `PROVINCIAL. CAMINO DEL CUADRADO - E-98` | `RPE98` | **no existe** (ver abajo) |
 

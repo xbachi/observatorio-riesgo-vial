@@ -87,13 +87,48 @@ Sólo se generan observaciones para tramos con **estado ≠ HABILITADA**:
 
 Mapeo de campos:
 
-- `ruta` = `normalizar_ruta("RN" + filtro-ruta)` → `3` ⇒ `RN3`, `A012` ⇒ `RNA012`.
+- `ruta` = `_ruta_vialidad_nacional(filtro-ruta)` → `3` ⇒ `RN3`, pero `A012` ⇒ **`A012`** y
+  `1S40` ⇒ **`1S40`**, sin prefijo. Ver abajo: la columna no siempre es una ruta numerada.
 - `jurisdiccion` = `'nacional'` (siempre: es la red nacional).
 - `provincia` = `filtro-provincia`; `localidad` = `filtro-tramo`.
 - `descripcion_original` = `"<tramo> — <estado>: <observaciones>"`.
 - `vigencia_desde` = `actualizado` parseado como ART (`d/m/Y H:M`); `vigencia_hasta` = `None`.
 - `id_externo` = `"<provincia>|<ruta>|<tramo>"` (el sheet no trae id propio; esta tripla es estable).
 - `geom` = `None`. **El sheet no da coordenadas y no se geocodifica.**
+
+### La columna `Ruta` no siempre es una ruta nacional numerada
+
+Trae además **accesos** (`A005`), **variantes** (`1V09`, `V143`, `1S40`) y **complementarias**
+(`24CA`): códigos que **DNV numera SIN el prefijo `RN`**, y así los guarda `mojones_km` —y por lo
+tanto `red_vial`— tal cual: `A002`…`A015`, `1V03`…`1V66`, `V143`, `1S40`, `24CA`/`24CB`/`24CJ`. Son
+**22 rutas, todas con `km_oficial = true`**, o sea justamente las que sí admiten refuerzo por
+progresiva.
+
+Hasta el 2026-08-17 este scraper armaba `f"RN{columna}"` a ciegas y producía `RNA005`, `RNA012` y
+`RN1S40`, nombres que no existen en `red_vial`. **No era una laguna de `core.geo.normalizar_ruta`**:
+esa función ya devuelve `A005` intacto (su fallback coincide con la convención de DNV). Era este
+scraper mintiéndole sobre qué prefijo correspondía, y por eso el arreglo vive acá y no ahí.
+`dnv_obras` nunca tuvo el defecto porque nunca antepone nada.
+
+Qué NO arregla, medido: los eventos afectados **siguen sin matchear**, porque ninguna de sus
+observaciones trae `km_desde` (ver la sección siguiente: el sheet no publica progresiva) y la fuente
+no geocodifica. Ése es otro hueco y no se tapa infiriéndolo. Lo que cambia es que el nombre deja de
+ser un string inexistente y pasa a ser el real, con tramos de km oficial esperando la primera vez que
+el corte se reporte con progresiva.
+
+El sheet no es prolijo con estos códigos: el mismo acceso aparece con guion (`A-001`, `A-017`) y en
+minúscula (`1v09`) en distintas filas, así que se limpia todo signo antes de reconocerlo.
+
+**Lo que se dejó deliberadamente afuera**, porque no se puede establecer la identidad con certeza y
+adivinarla sería inventar una equivalencia (mismo criterio que el `E-98`/`RPE57` rechazado en
+`4730ee3`):
+
+- `A017` y `A019` — el código es correcto pero **no están cargadas en `mojones_km`**. Siguen sin
+  matchear por nombre: es hueco de `red_vial`, no de nombre.
+- `Compl A`, `Compl B`, `Compl I`, `Compl J`, `Compl K` — complementaria sin ruta padre; no hay forma
+  de saber a cuál de las del país corresponde.
+- `IV66`, `1V65`, `1V143`, `4V09` — probables errores de tipeo de la propia planilla.
+- Nombres propios (`Au. Riccheri`, `Ex 34`, `S/N`, `Región XII - Chile`): no son códigos DNV.
 
 ### Kilómetros y sentido
 
