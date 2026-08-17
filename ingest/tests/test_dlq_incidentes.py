@@ -6,8 +6,8 @@ Dos cosas puestas a prueba, las dos contra Postgres de verdad (fixture
 1. La vista agrupa `parse_failures` por forma de payload: varios documentos
    con la MISMA `(source_id, fingerprint_forma, version_parser)` son UN
    incidente, no una fila por documento.
-2. `core.dlq.alcanzo_tope_reintentos` — la función que queda lista para
-   `core/runner.py` (no se conecta en esta tarea, ver su docstring).
+2. `core.dlq.alcanzo_tope_reintentos`, que `core/runner._procesar_documento`
+   consulta antes de reintentar (salvo en dry-run: ver `test_runner_tope_dlq.py`).
 """
 
 from __future__ import annotations

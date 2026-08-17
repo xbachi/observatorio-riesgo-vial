@@ -14,6 +14,7 @@ from typing import Iterable
 from core.db import DIR_INGEST, obtener_conexion
 from core.dedup import consolidar_observacion
 from core.dlq import (
+    alcanzo_tope_reintentos,
     fingerprint_forma_payload,
     registrar_fallo_parseo,
     resolver_fallos_parseo,
@@ -541,6 +542,20 @@ def _procesar_documento(
     if existente is not None:
         raw_id = existente["id"]
         if not tiene_fallo_pendiente(cur, raw_document_id=raw_id):
+            return {"resultado": "repetido", "raw_document_id": raw_id, "observaciones": [], "extra": None}
+        if not dry_run and alcanzo_tope_reintentos(
+            cur, raw_document_id=raw_id, version_parser=fuente.version_parser
+        ):
+            # El tope NO se aplica en dry-run a propósito: el flujo natural
+            # después de tocar un parser es `run --source X --dry-run` para ver
+            # si anda, y ahí salir por "repetido" imprimiría eso sin haber
+            # probado el arreglo (mismo motivo que el párrafo del dry-run
+            # arriba). El tope filtra por `version_parser`, así que subir la
+            # versión al arreglar el parser también libera el reintento real.
+            log.info(
+                "%s: crudo %d con el tope de reintentos agotado para parser %s; no se reintenta",
+                fuente.clave, raw_id, fuente.version_parser,
+            )
             return {"resultado": "repetido", "raw_document_id": raw_id, "observaciones": [], "extra": None}
         return _extraer_y_persistir(
             cur, fuente, source, run_id, doc, raw_id, dry_run,

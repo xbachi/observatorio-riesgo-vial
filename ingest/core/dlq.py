@@ -277,20 +277,11 @@ def alcanzo_tope_reintentos(
 ) -> bool:
     """¿Ya se gastó el tope de reintentos para ESTE crudo con ESTA versión de parser?
 
-    Pensada para el gancho de reintento de `core/runner._procesar_documento`
-    (alrededor de la línea 543), que hoy sólo mira `tiene_fallo_pendiente` y
-    reintenta SIEMPRE que haya un fallo pendiente, sin tope — el problema que
-    documenta la migración 079 ("no hay backoff ni tope de intentos"). Esta
-    función queda lista y sin conectar (`runner.py` no se toca en esta
-    tarea); el cableado sería, en el bloque `if existente is not None:`:
-
-        if not tiene_fallo_pendiente(cur, raw_document_id=raw_id):
-            return {"resultado": "repetido", ...}
-        if alcanzo_tope_reintentos(
-            cur, raw_document_id=raw_id, version_parser=fuente.version_parser
-        ):
-            return {"resultado": "repetido", ...}  # con tope agotado, no reintenta
-        return _extraer_y_persistir(...)
+    La llama el gancho de reintento de `core/runner._procesar_documento`, que
+    antes sólo miraba `tiene_fallo_pendiente` y reintentaba SIEMPRE que hubiera
+    un fallo pendiente, sin tope — el problema que documenta la migración 079
+    ("no hay backoff ni tope de intentos"). El tope **no se aplica en dry-run**:
+    ver el comentario del call-site.
 
     Filtra por `version_parser` a propósito: si alguien sube
     `FuenteBase.version_parser` para arreglar el parser, los intentos viejos
