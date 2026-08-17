@@ -35,6 +35,7 @@ from typing import Iterable
 
 import httpx
 
+from core import http as http_pol
 from core.db import obtener_conexion
 from core.modelos import Observacion
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
@@ -60,8 +61,8 @@ CAPACIDADES = {
 UA = "ObservatorioRiesgoVial/1.0 (observatorio interno de riesgo vial; spelella@gmail.com)"
 ENCABEZADOS = {"User-Agent": UA}
 
-TIMEOUT_S = 45.0
-REINTENTOS = 2
+# Reintentos, backoff y timeout salen de `config/politicas_http.yaml` (clave
+# `conae`), aplicados por `core.http.cliente`.
 
 # Ritmo. Igual que en `clima`, el limite es un PISO DE DURACION por llamada y no
 # una pausa fija: la pausa que alcanza cuando el server tarda 400 ms sobra
@@ -162,23 +163,17 @@ class ErrorConae(RuntimeError):
 
 
 def _pedir(cliente: httpx.Client, url: str, parametros: dict) -> str:
-    ultimo: Exception | None = None
-    for intento in range(REINTENTOS + 1):
-        try:
-            respuesta = cliente.get(url, params=parametros, timeout=TIMEOUT_S)
-            if 400 <= respuesta.status_code < 500:
-                raise ErrorConae(
-                    f"{url} respondio {respuesta.status_code}: {(respuesta.text or '')[:300]}"
-                )
-            if respuesta.status_code >= 500:
-                ultimo = ErrorConae(f"{url} respondio {respuesta.status_code}")
-                log.warning("CONAE %s (intento %d)", respuesta.status_code, intento + 1)
-                continue
-            return respuesta.text
-        except (httpx.TimeoutException, httpx.TransportError) as exc:
-            ultimo = exc
-            log.warning("CONAE sin respuesta (intento %d): %s", intento + 1, exc)
-    raise ErrorConae(f"CONAE fallo tras {REINTENTOS + 1} intentos: {ultimo}")
+    try:
+        respuesta = cliente.get(url, params=parametros)
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        raise ErrorConae(f"{url} sin respuesta: {exc}") from exc
+    if 400 <= respuesta.status_code < 500:
+        raise ErrorConae(
+            f"{url} respondio {respuesta.status_code}: {(respuesta.text or '')[:300]}"
+        )
+    if respuesta.status_code >= 500:
+        raise ErrorConae(f"{url} respondio {respuesta.status_code}")
+    return respuesta.text
 
 
 def capacidades(cliente: httpx.Client, url: str) -> list[Capa]:
@@ -309,7 +304,7 @@ class FuenteConae(FuenteBase):
             log.warning("celdas_clima esta vacia: no hay red_vial cargada")
             return
 
-        with httpx.Client(headers=ENCABEZADOS, follow_redirects=True) as cliente:
+        with http_pol.cliente("conae", headers=ENCABEZADOS, follow_redirects=True) as cliente:
             plan = self._resolver_capas(cliente)
             if plan is None:
                 return

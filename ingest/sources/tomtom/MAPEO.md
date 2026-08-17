@@ -15,7 +15,9 @@ GET https://api.tomtom.com/traffic/services/5/incidentDetails
     &timeValidityFilter=present,future
 ```
 
-- `httpx`, timeout 30 s, **1 reintento** solo ante 5xx o timeout.
+- Reintentos, backoff, timeout (35 s) y ritmo mínimo entre bboxes (0,25 s) salen
+  de `config/politicas_http.yaml` (clave `tomtom`), aplicados por
+  `core.http.cliente("tomtom")` — no de una constante en `cliente.py`.
 - Los 4xx no se reintentan y levantan `ErrorTomTom` con mensaje explícito
   (403 = key inválida/deshabilitada o cuota agotada; 400 = parámetros, típicamente
   un bbox de más de 10.000 km²).

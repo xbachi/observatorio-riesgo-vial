@@ -19,6 +19,7 @@ from core.dlq import (
     resolver_fallos_parseo,
     tiene_fallo_pendiente,
 )
+from core.http import clasificar_fallo
 from core.modelos import Observacion
 from core.revisiones import marcar_contexto
 
@@ -583,6 +584,12 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
     contadores_extra: dict[str, int] = {}
     estado = "ok"
     error_mensaje: str | None = None
+    # Clase de la ÚLTIMA excepción vista (`core.http.ClaseFallo`, como texto):
+    # en una corrida `parcial` puede haber varias fallas de documentos
+    # distintas, y se guarda la del último error, coherente con
+    # `error_mensaje`, que hace lo mismo. La lee `core/salud_fuentes.py` para
+    # decidir si pausar la fuente.
+    clase_fallo: str | None = None
     resumen_dry: list[tuple] = []
     run_id: int | None = None
 
@@ -627,6 +634,7 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                         # pierden: quedan en `raw_documents`/`parse_failures`.
                         estado = "parcial"
                         exc = resultado["error"]
+                        clase_fallo = clasificar_fallo(exc).value
                         error_mensaje = (
                             f"{type(exc).__name__}: {exc} "
                             f"(raw_document {resultado['raw_document_id']}, ver parse_failures)"
@@ -663,12 +671,14 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
             except Exception as exc:  # una falla por documento no tira la corrida
                 con.rollback()
                 estado = "parcial"
+                clase_fallo = clasificar_fallo(exc).value
                 error_mensaje = f"{type(exc).__name__}: {exc}"
                 log.exception("Fallo procesando documento de %s", fuente.clave)
 
     except Exception as exc:
         con.rollback()
         estado = "error"
+        clase_fallo = clasificar_fallo(exc).value
         error_mensaje = f"{type(exc).__name__}: {exc}"
         log.exception("Fallo la corrida de %s", fuente.clave)
     finally:
@@ -700,13 +710,13 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                             terminada_en = now(), estado = %s,
                             items_encontrados = %s, items_nuevos = %s, items_repetidos = %s,
                             error_mensaje = %s, duracion_ms = %s, costo_llm_usd = %s,
-                            nota = %s
+                            nota = %s, clase_fallo = %s
                         WHERE id = %s
                         """,
                         (
                             estado, contadores["encontrados"], contadores["nuevos"],
                             contadores["repetidos"], error_mensaje, duracion_ms, costo,
-                            nota, run_id,
+                            nota, clase_fallo, run_id,
                         ),
                     )
                 con.commit()
@@ -722,6 +732,7 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
         "run_id": run_id,
         "estado": estado,
         "error": error_mensaje,
+        "clase_fallo": clase_fallo,
         "duracion_ms": duracion_ms,
         "costo_llm_usd": costo,
         **contadores,

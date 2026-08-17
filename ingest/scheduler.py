@@ -21,6 +21,7 @@ from core.db import obtener_conexion
 from core.dedup import marcar_vencidos
 from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
 from core.runner import ejecutar_fuente
+from core.salud_fuentes import esta_pausada, registrar_resultado
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
@@ -113,7 +114,57 @@ def le_toca_correr(clave: str) -> bool:
     return bool(fila["toca"])
 
 
+def _esta_pausada(clave: str) -> str | None:
+    """Envoltorio de `salud_fuentes.esta_pausada` con conexión corta, igual criterio
+    que `le_toca_correr`. Puede escribir (limpia `pausada_hasta` vencida, ver
+    `salud_fuentes.esta_pausada`), así que necesita `commit`.
+    """
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            motivo = esta_pausada(cur, clave)
+        con.commit()
+    finally:
+        con.close()
+    return motivo
+
+
+def _registrar_resultado_breaker(clave: str, resultado: dict) -> None:
+    """Aplica el resultado de la corrida al cortacircuito (`core/salud_fuentes.py`).
+
+    Nunca propaga: un fallo acá (por ejemplo, la base momentáneamente
+    ocupada) no puede tumbar el job después de que ya se hizo lo caro, que es
+    correr la fuente. La corrida ya quedó registrada en `ingestion_runs`
+    aunque el cortacircuito no se entere esta vez.
+    """
+    try:
+        con = obtener_conexion()
+        try:
+            with con.cursor() as cur:
+                motivo = registrar_resultado(
+                    cur, clave, resultado["estado"], resultado.get("clase_fallo")
+                )
+            con.commit()
+        finally:
+            con.close()
+        if motivo:
+            log.warning("%s pausada por el cortacircuito: %s", clave, motivo)
+    except Exception:
+        log.exception("Falló registrar_resultado del cortacircuito para %s", clave)
+
+
 def job_fuente(clave: str, corredores: list[str]) -> None:
+    try:
+        motivo = _esta_pausada(clave)
+    except Exception:
+        # Un fallo consultando la pausa no puede impedir que la fuente corra:
+        # es peor que un cortacircuito roto bloquee todo el pipeline a que dé
+        # un falso negativo ocasional.
+        motivo = None
+        log.exception("Falló la consulta de pausa de %s; se deja correr", clave)
+    if motivo:
+        log.info("%s pausada: %s", clave, motivo)
+        return
     if not le_toca_correr(clave):
         return
     try:
@@ -134,6 +185,9 @@ def job_fuente(clave: str, corredores: list[str]) -> None:
             fuente = clase(respetar_ventana=True) if clave == "tomtom" else clase()
             resultado = ejecutar_fuente(fuente, corredor=corredor)
             log.info("%s/%s -> %s", clave, corredor or "-", resultado["estado"])
+            # El scheduler nunca corre con `--dry-run` (eso es sólo del CLI),
+            # así que `resultado` siempre corresponde a una corrida real.
+            _registrar_resultado_breaker(clave, resultado)
         except Exception:
             log.exception("Falló la corrida de %s (%s)", clave, corredor)
 

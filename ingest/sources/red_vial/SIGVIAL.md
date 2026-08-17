@@ -111,6 +111,38 @@ que el dato existe y es gratis de volver a bajar: **hoy no tenemos altimetría p
 ninguna otra vía**, y sirve tanto para la trampa del puente como para
 deslizamientos.
 
+## `Puentes_2024` como geolocalizador de `puentes_limitados` (spike 2026-08-17)
+
+`puentes_limitados` (el listado de puentes con restricción de PESO que publica
+la DNV en PDF, ver migración 018 y `sources/vialidad_nacional/puentes.py`)
+nunca trae coordenadas: su `geom` se completaba interpolando `mojones_km`, lo
+que dejaba 17 de 123 puentes (14 %) sin geometría — sobre todo en códigos de
+ruta no numéricos (`1V08`, `A001`, `PEPS`) o tramos sin mojones cerca.
+
+Se evaluó si `dnv:Puentes_2024` podía reemplazar al PDF como fuente primaria.
+**No**: verificado contra `DescribeFeatureType` el 2026-08-17, la capa trae
+`id_estructura`, `RTN` (ruta), `FNA` (nombre genérico tipo `"RN_A014"`, no el
+nombre real del puente), `Distrito`, `Ubicación`, `Tipo_estructura`,
+`Descripción` (autogenerada, `"Ruta Nac. A014 Km 0.00"`), `Año_construcción`,
+`Longitud` (longitud de la estructura, no el km), `Prog_inicial`, `Prog_final`
+y `geom` — **ninguna columna de límite de carga, gálibo o ancho**. Solo sirve
+para identificación + geometría, no reemplaza al PDF.
+
+Por eso se usa como lo que sí puede: `cli.py puentes cargar --wfs` cruza cada
+fila de `puentes_limitados` sin `geom` contra las anclas de `dnv:Puentes_2024`
+por `ruta` (misma normalización que `anclas_km`) + `km` con tolerancia de
+2 km, y toma la más cercana (`sources/vialidad_nacional/puentes.py::
+mejor_ancla_wfs` / `completar_geom_wfs`). Resultado: 106/123 (86 %) → 119/123
+(97 %). Los 4 que quedan son los puentes de acceso a CABA del listado (código
+`PEPS`: Avellaneda, Pueyrredón, Victorino De La Plaza, Alsina), que no forman
+parte de la Red Troncal Nacional (`RTN`) y por lo tanto no están en la capa.
+Quedan documentados en `docs/puentes_sin_geom.md`. El origen de `geom` queda
+en `puentes_limitados.geom_fuente` (migración 093): `'mojones_km'` o
+`'dnv_wfs_puentes_2024'`.
+
+Licencia: la misma que las otras capas de este GeoServer ya relevadas en
+`docs/licencias_fuentes.md` (no declarada).
+
 ## Rarezas verificadas
 
 * `Puentes_2024` publica **cada puente exactamente dos veces**: 10.800 features

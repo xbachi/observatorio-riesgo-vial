@@ -14,6 +14,12 @@ UN solo `DocumentoCrudo` por corrida (no uno por punto, a diferencia de `ana`):
 la API acepta todos los puntos en una llamada multi-punto y devolverlos juntos
 es lo mas amable con un servicio gratuito. Si un punto viene mal, se marca esa
 fila `sospechoso` sin arrastrar a los demas.
+
+Cuota (tarea 1.5, `core/cuotas.py`): clave `open_meteo`, COMPARTIDA con
+`clima` -- no `inundacion` -- porque el tope de 10.000 llamadas/dia es del
+PROVEEDOR (Open-Meteo), no de esta fuente en particular; ver el docstring de
+`sources/clima/fuente.py` para el razonamiento completo. Se activa con
+`TOPE_MENSUAL_OPEN_METEO`; sin esa env, no cuotifica.
 """
 
 from __future__ import annotations
@@ -27,11 +33,15 @@ from typing import Iterable
 import httpx
 import yaml
 
+from core.cuotas import reservar_llamada_persistida
 from core.db import DIR_INGEST
 from core.modelos import Observacion
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
+
+# Ver el docstring del modulo: clave COMPARTIDA con `clima`, no "inundacion".
+CLAVE_CUOTA = "open_meteo"
 
 ARCHIVO_PUNTOS = DIR_INGEST / "config" / "puntos_hidro_pronostico.yaml"
 
@@ -290,6 +300,12 @@ class FuenteInundacion(FuenteBase):
             raise ErrorInundacion(
                 "no hay puntos activos en config/puntos_hidro_pronostico.yaml"
             )
+
+        # Sin tope configurado (`TOPE_MENSUAL_OPEN_METEO`) esto es un no-op
+        # que no toca la base -- ver `core.cuotas.reservar_llamada_persistida`.
+        if not reservar_llamada_persistida(CLAVE_CUOTA):
+            log.warning("tope mensual de %s alcanzado: no se descarga inundacion", CLAVE_CUOTA)
+            return
 
         crudo, url = pedir_pronostico(puntos, self.dias)
         log.info("inundacion -> %d puntos x %d dias en una llamada", len(puntos), self.dias)

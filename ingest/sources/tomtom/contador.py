@@ -1,5 +1,11 @@
 """Contador mensual de llamadas a TomTom, con tope que desactiva la fuente.
 
+Wrapper fino sobre `core/cuotas.py`, que generaliza lo que este módulo tenía
+hardcodeado (`CLAVE_FUENTE = "tomtom"`). Se mantienen el nombre del módulo y
+las firmas de siempre porque `cli.py sources list` y `tests/test_tomtom.py`
+las importan de acá; la lógica real (y las otras fuentes con cuota —
+`clima`/`inundacion`, clave compartida `open_meteo`) vive en `core/cuotas.py`.
+
 Excepcion documentada a la regla "`--dry-run` no escribe en DB":
     el contador SI se persiste aunque la corrida sea dry-run. El motivo es que
     en dry-run la llamada HTTP a TomTom se hace igual (necesitamos la respuesta
@@ -12,58 +18,27 @@ Excepcion documentada a la regla "`--dry-run` no escribe en DB":
 
 from __future__ import annotations
 
-import logging
-import os
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
-from core.db import obtener_conexion
-
-log = logging.getLogger(__name__)
+from core import cuotas
 
 CLAVE_FUENTE = "tomtom"
-TZ_ART = ZoneInfo("America/Argentina/Buenos_Aires")
+TZ_ART = cuotas.TZ_ART
 TOPE_POR_DEFECTO = 2300
 
 
 def tope_mensual() -> int:
     """Tope de llamadas del mes (env `TOMTOM_TOPE_MENSUAL`)."""
-    crudo = (os.getenv("TOMTOM_TOPE_MENSUAL") or "").strip()
-    if not crudo:
-        return TOPE_POR_DEFECTO
-    try:
-        return int(crudo)
-    except ValueError:
-        log.warning("TOMTOM_TOPE_MENSUAL='%s' no es un entero; uso %d", crudo, TOPE_POR_DEFECTO)
-        return TOPE_POR_DEFECTO
+    return cuotas.tope_mensual(CLAVE_FUENTE, por_defecto=TOPE_POR_DEFECTO)
 
 
 def periodo_actual(ahora: datetime | None = None) -> str:
     """'YYYY-MM' en hora de Argentina (el mes lo define el negocio, no UTC)."""
-    return (ahora or datetime.now(TZ_ART)).strftime("%Y-%m")
+    return cuotas.periodo_actual(ahora)
 
 
 def llamadas_del_mes(cur, periodo: str | None = None) -> int:
-    cur.execute(
-        "SELECT llamadas FROM api_call_counters WHERE source_clave = %s AND periodo = %s",
-        (CLAVE_FUENTE, periodo or periodo_actual()),
-    )
-    fila = cur.fetchone()
-    return int(fila["llamadas"]) if fila else 0
-
-
-def _desactivar_fuente(cur, llamadas: int, tope: int) -> None:
-    hoy = datetime.now(TZ_ART).strftime("%Y-%m-%d %H:%M")
-    motivo = f"Tope mensual TomTom alcanzado ({llamadas}/{tope}) el {hoy}"
-    cur.execute(
-        """
-        UPDATE sources SET activa = false, motivo_desactivacion = %s
-         WHERE clave = %s AND activa
-        """,
-        (motivo, CLAVE_FUENTE),
-    )
-    if cur.rowcount:
-        log.warning("%s. La fuente tomtom queda desactivada hasta reactivarla a mano.", motivo)
+    return cuotas.llamadas_del_mes(cur, CLAVE_FUENTE, periodo)
 
 
 def reservar_llamada(cur, tope: int | None = None, periodo: str | None = None) -> bool:
@@ -71,34 +46,13 @@ def reservar_llamada(cur, tope: int | None = None, periodo: str | None = None) -
 
     El incremento y el chequeo van en la misma sentencia (`ON CONFLICT ...
     DO UPDATE ... WHERE`), asi que dos procesos concurrentes nunca se pasan
-    del tope ni se pisan el contador.
+    del tope ni se pisan el contador (ver `core.cuotas.reservar_llamada`).
+    A diferencia de `core.cuotas.reservar_llamada` genérico, acá SIEMPRE hay
+    un tope resuelto (2300 por defecto): tomtom nunca cae en el caso
+    "sin tope configurado, no cuotifica".
     """
     limite = tope if tope is not None else tope_mensual()
-    mes = periodo or periodo_actual()
-
-    cur.execute(
-        """
-        INSERT INTO api_call_counters (source_clave, periodo, llamadas, tope)
-        VALUES (%s, %s, 1, %s)
-        ON CONFLICT (source_clave, periodo) DO UPDATE
-           SET llamadas = api_call_counters.llamadas + 1,
-               tope = EXCLUDED.tope,
-               actualizado_en = now()
-         WHERE api_call_counters.llamadas < EXCLUDED.tope
-        RETURNING llamadas
-        """,
-        (CLAVE_FUENTE, mes, limite),
-    )
-    fila = cur.fetchone()
-
-    if fila is None:  # el WHERE bloqueo el UPDATE: ya estamos en el tope
-        _desactivar_fuente(cur, llamadas_del_mes(cur, mes), limite)
-        return False
-
-    llamadas = int(fila["llamadas"])
-    if llamadas >= limite:
-        _desactivar_fuente(cur, llamadas, limite)
-    return True
+    return cuotas.reservar_llamada(cur, CLAVE_FUENTE, limite, periodo)
 
 
 def reservar_llamada_persistida(tope: int | None = None) -> bool:
@@ -107,14 +61,5 @@ def reservar_llamada_persistida(tope: int | None = None) -> bool:
     Se usa siempre desde la fuente (tambien en dry-run): ver el docstring del
     modulo. Si la reserva falla, igual se commitea la desactivacion.
     """
-    con = obtener_conexion()
-    try:
-        with con.cursor() as cur:
-            permitida = reservar_llamada(cur, tope)
-        con.commit()
-        return permitida
-    except Exception:
-        con.rollback()
-        raise
-    finally:
-        con.close()
+    limite = tope if tope is not None else tope_mensual()
+    return cuotas.reservar_llamada_persistida(CLAVE_FUENTE, limite)

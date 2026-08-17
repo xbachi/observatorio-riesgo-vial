@@ -1,0 +1,99 @@
+# Politica HTTP por fuente. Clave = sources.clave. `default` aplica a todo lo
+# no listado; cada bloque de abajo solo pisa los campos que declara, el resto
+# lo hereda de `default` (ver `core/http.cargar_politicas`).
+
+default:
+  max_intentos: 3
+  backoff_s: 0.25
+  intervalo_min_s: 0
+  timeout_s: 30
+
+# TomTom cobra por llamada de cuota mensual (ver sources/tomtom/MAPEO.md): un
+# ritmo minimo entre bboxes evita ráfagas contra su API y el timeout sube un
+# poco porque el endpoint de incidentes puede tardar mas que el default.
+tomtom:
+  intervalo_min_s: 0.25
+  timeout_s: 35
+
+# Portal ArcGIS de pasos fronterizos: ritmo suave, no publica limite pero es
+# un servicio compartido con otros consumidores del organismo.
+pasos_ar:
+  intervalo_min_s: 0.1
+
+# El GetCapabilities + CAP del SMN puede demorar bastante en horas pico.
+smn_cap:
+  timeout_s: 120
+
+# GeoServer WFS de DNV: paginas de hasta 10.000 features, timeout generoso.
+sigvial:
+  timeout_s: 90
+
+# Geoservicios WMS de la CONAE: GetFeatureInfo por celda, puede ser lento.
+conae:
+  timeout_s: 60
+
+# Pronostico del INA (seriesProno + N x datosProno por corrida, ver
+# sources/ina_pronostico/FUENTE.md): ritmo suave contra un servicio publico
+# sin token, timeout generoso porque `datosProno` puede tardar segun cuantos
+# dias de horizonte tenga la calibracion.
+ina_pronostico:
+  timeout_s: 60
+  intervalo_min_s: 0.5
+
+# Feed de sismos del INPRES (XML chico, ~9 kB, ver sources/inpres/FUENTE.md):
+# nada especial, timeout por defecto alcanza.
+inpres:
+  timeout_s: 30
+
+# Formulario de Eventos SINAME v2, filtrado a Transporte (ver sources/
+# siname_eventos/FUENTE.md): mismo host y token que rutas_ra/snmf, consulta
+# chica (ventana de 30 dias, casi siempre 0 filas). El default alcanza; el
+# bloque queda explicito solo para documentarlo junto a las demas fuentes
+# del portal minseg.
+siname_eventos:
+  timeout_s: 30
+
+# Alturas de rio de la Prefectura Naval (ver sources/pna/FUENTE.md): mismo
+# host y token que rutas_ra/snmf/siname_eventos, capa chica (90 filas, sin
+# paginar). `ClienteSiname` no lee este archivo (usa su propio timeout/
+# reintentos fijos, ver sources/siname/cliente.py) -- el bloque queda solo
+# para documentarlo junto a las demas fuentes del portal minseg.
+pna:
+  timeout_s: 30
+
+# Estado operativo de presas, capa ORSEP_Presas (ver sources/orsep/FUENTE.md):
+# mismo host y token, capa aun mas chica (21 filas). Mismo comentario que
+# `pna`: documentacion, `ClienteSiname` no consulta este archivo.
+orsep:
+  timeout_s: 30
+
+# WFS del GeoServer de SEGEMAR (`sigam.segemar.gov.ar`), capas de volcanes:
+# geoservicio publico chico pero sin garantia de latencia documentada.
+segemar:
+  timeout_s: 45
+
+# Parametros del cortacircuito (los usa core/salud_fuentes.py, tarea
+# siguiente): NO es una politica HTTP y `cargar_politicas` la ignora a
+# proposito.
+cortacircuito:
+  umbral_fallos: 3
+  cooldown_min: 30
+  cooldown_max_min: 360
+  auth_pausa_min: 360
+
+# Tope de reintentos del DLQ (core/dlq.py, migracion 079): un fallo de parseo
+# con `intentos >= max_intentos` para la MISMA `version_parser` deja de
+# reintentarse hasta que alguien suba `FuenteBase.version_parser` (arregle el
+# parser). Sin esto, una fuente con el parser roto y un payload que cambia de
+# hash en cada fetch (timestamp adentro) escribe un crudo + un intento por
+# ciclo para siempre -- ver el parrafo "Lo que esta cola no resuelve" de la
+# migracion 079. Igual que `cortacircuito`, NO es una politica HTTP: es
+# leido a mano por `core/dlq._leer_max_intentos` (via `core.http.RUTA_CONFIG`,
+# solo lectura), no por `core.http.cargar_politicas`. A diferencia de
+# `cortacircuito`, esta clave NO esta en `core.http._CLAVES_NO_POLITICA` --
+# ese archivo esta fuera de alcance en esta tarea -- asi que
+# `cargar_politicas()` hoy arma ademas una `PoliticaHttp` sintetica y sin uso
+# para la clave "dlq" (nadie llama `core.http.cliente("dlq")`); inofensivo
+# pero prolijo de corregir el dia que se pueda tocar `core/http.py`.
+dlq:
+  max_intentos: 5

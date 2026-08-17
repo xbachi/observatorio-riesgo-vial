@@ -10,12 +10,17 @@ import os
 
 import httpx
 
+from core import http as http_pol
+
 log = logging.getLogger(__name__)
 
 URL_BASE = "https://api.tomtom.com/traffic/services/5/incidentDetails"
 
-TIMEOUT_S = 30.0
-REINTENTOS = 1  # 1 reintento => hasta 2 llamadas HTTP, pero una sola unidad de cuota
+# Reintentos, backoff y timeout salen de `config/politicas_http.yaml` (clave
+# `tomtom`), aplicados por `core.http.cliente`. La cuota mensual no se ve
+# afectada: `fuente.py` reserva UNA llamada por bbox antes de invocar
+# `pedir_incidentes`, sin importar cuantos intentos HTTP haga el transporte
+# adentro.
 
 # Campos pedidos a la API. Se manda tal cual (TomTom usa esta mini-sintaxis).
 CAMPOS = (
@@ -83,8 +88,10 @@ def _mensaje_error(respuesta: httpx.Response) -> str:
 def pedir_incidentes(bbox: dict, api_key: str | None = None) -> tuple[str, str]:
     """Consulta un bbox. Devuelve (json_crudo, url_sin_key).
 
-    Reintenta UNA vez ante 5xx o timeout. Los 4xx no se reintentan: son
-    errores de configuracion (key, cuota, bbox) y levantan `ErrorTomTom`.
+    El reintento ante 5xx/timeout y el ritmo minimo entre bboxes los aplica
+    `core.http.cliente("tomtom")` (ver `config/politicas_http.yaml`). Los 4xx
+    no se reintentan: son errores de configuracion (key, cuota, bbox) y
+    levantan `ErrorTomTom` directo.
     """
     clave = api_key or leer_api_key()
     bbox_param = bbox_a_parametro(bbox)
@@ -96,26 +103,14 @@ def pedir_incidentes(bbox: dict, api_key: str | None = None) -> tuple[str, str]:
         "timeValidityFilter": FILTRO_VALIDEZ,
     }
 
-    ultimo_error: Exception | None = None
-    for intento in range(REINTENTOS + 1):
-        try:
-            with httpx.Client(timeout=TIMEOUT_S) as cliente:
-                respuesta = cliente.get(URL_BASE, params=parametros)
-            if 400 <= respuesta.status_code < 500:
-                raise ErrorTomTom(_mensaje_error(respuesta))
-            if respuesta.status_code >= 500:
-                ultimo_error = ErrorTomTom(_mensaje_error(respuesta))
-                log.warning(
-                    "TomTom %s en bbox %s (intento %d/%d)",
-                    respuesta.status_code, bbox_param, intento + 1, REINTENTOS + 1,
-                )
-                continue
-            return respuesta.text, url_sin_key(bbox_param)
-        except (httpx.TimeoutException, httpx.TransportError) as exc:
-            ultimo_error = exc
-            log.warning(
-                "TomTom sin respuesta en bbox %s (intento %d/%d): %s",
-                bbox_param, intento + 1, REINTENTOS + 1, exc,
-            )
+    try:
+        with http_pol.cliente("tomtom") as cliente:
+            respuesta = cliente.get(URL_BASE, params=parametros)
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        raise ErrorTomTom(f"TomTom sin respuesta en bbox {bbox_param}: {exc}") from exc
 
-    raise ErrorTomTom(f"TomTom fallo tras {REINTENTOS + 1} intentos: {ultimo_error}")
+    if 400 <= respuesta.status_code < 500:
+        raise ErrorTomTom(_mensaje_error(respuesta))
+    if respuesta.status_code >= 500:
+        raise ErrorTomTom(_mensaje_error(respuesta))
+    return respuesta.text, url_sin_key(bbox_param)

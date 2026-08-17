@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import argparse
 import logging
-import time
 from dataclasses import dataclass
 
 import httpx
 
+from core import http as http_pol
 from core.db import obtener_conexion
+from core.geoservicios import wfs_getfeature
 
 # El campo `cod_ruta` de DNV es el MISMO codigo con ceros a la izquierda que ya
 # parsea la capa de SINAME ('0003' -> 'RN3'). Se reusa ese parser a proposito:
@@ -43,8 +44,9 @@ URL_WFS = "https://sigvial.vialidad.gob.ar/geoserver/dnv/ows"
 # pedir la segunda pagina de una capa sin PK, asi que el orden es obligatorio y
 # va por capa.
 PAGINA = 10_000
-TIMEOUT_S = 600.0
-REINTENTOS = 3
+
+# Reintentos, backoff y timeout salen de `config/politicas_http.yaml` (clave
+# `sigvial`), aplicados por `core.http.cliente`.
 
 
 @dataclass(frozen=True)
@@ -98,48 +100,47 @@ CATALOGO: tuple[Capa, ...] = (
 CAPAS_USABLES = tuple(c for c in CATALOGO if c.usable)
 
 
+def capa_por_nombre(nombre: str) -> Capa:
+    """El registro del catalogo para `nombre` (p.ej. `'puentes'`).
+
+    `KeyError` si no existe: preferible a devolver `None` y que el llamador se
+    olvide de chequearlo.
+    """
+    for capa in CATALOGO:
+        if capa.nombre == nombre:
+            return capa
+    raise KeyError(f"sigvial: no hay capa {nombre!r} en el catalogo")
+
+
 # --------------------------------------------------------------------------
 # Descarga
 # --------------------------------------------------------------------------
 
 
 def descargar_capa(capa: Capa, http: httpx.Client | None = None, pagina: int = PAGINA) -> list[dict]:
-    """Baja una capa entera paginando con `startIndex` / `count`."""
+    """Baja una capa entera paginando con `startIndex` / `count`.
+
+    La paginacion (WFS 2.0.0, `typeNames`/`count`/`startIndex`/`sortBy`) es
+    `core.geoservicios.wfs_getfeature`, compartida con otras capas WFS. El
+    `sortBy` sigue siendo obligatorio: sin orden explicito GeoServer falla al
+    paginar las capas sin clave primaria.
+    """
     propio = http is None
-    cliente = http or httpx.Client(timeout=TIMEOUT_S)
-    features: list[dict] = []
-    offset = 0
+    cliente = http or http_pol.cliente("sigvial")
     try:
-        while True:
-            params = {
-                "service": "WFS",
-                "version": "2.0.0",
-                "request": "GetFeature",
-                "typeNames": capa.tipo,
-                "outputFormat": "application/json",
-                "count": pagina,
-                "startIndex": offset,
-                # obligatorio: sin orden explicito GeoServer falla al paginar
-                # las capas sin clave primaria.
-                "sortBy": capa.campo_id,
-            }
-            datos = None
-            for intento in range(REINTENTOS):
-                try:
-                    respuesta = cliente.get(URL_WFS, params=params)
-                    respuesta.raise_for_status()
-                    datos = respuesta.json()
-                    break
-                except Exception as error:  # noqa: BLE001 - se reintenta y se relanza
-                    if intento == REINTENTOS - 1:
-                        raise RuntimeError(f"sigvial: fallo bajando {capa.tipo}: {error}") from error
-                    time.sleep(5)
-            lote = (datos or {}).get("features") or []
-            features.extend(lote)
-            log.info("sigvial %s: %d acumulados", capa.nombre, len(features))
-            if len(lote) < pagina:
-                break
-            offset += len(lote)
+        try:
+            coleccion = wfs_getfeature(
+                cliente,
+                URL_WFS,
+                capa.tipo,
+                version="2.0.0",
+                pagina=pagina,
+                sort_by=capa.campo_id,
+            )
+        except Exception as error:  # noqa: BLE001 - se relanza con contexto
+            raise RuntimeError(f"sigvial: fallo bajando {capa.tipo}: {error}") from error
+        features = list(coleccion.get("features") or [])
+        log.info("sigvial %s: %d acumulados", capa.nombre, len(features))
     finally:
         if propio:
             cliente.close()
@@ -187,6 +188,20 @@ def ancla_de_feature(feature: dict, capa: Capa) -> tuple | None:
 def anclas_de_features(features, capa: Capa) -> list[tuple]:
     """Anclas validas de una lista de features. Logica pura."""
     return [a for a in (ancla_de_feature(f, capa) for f in features or []) if a is not None]
+
+
+def anclas_puentes(http: httpx.Client | None = None) -> list[tuple]:
+    """Anclas de `dnv:Puentes_2024`: baja la capa y la normaliza.
+
+    Wrapper de una linea sobre `descargar_capa` + `anclas_de_features` para la
+    capa `'puentes'` del catalogo. Existe para que quien solo necesita
+    geolocalizar puentes (`sources/vialidad_nacional/puentes.py`, el join de
+    `puentes_limitados` contra el WFS) no tenga que reimplementar la misma
+    normalizacion que ya usa `cargar_anclas` — dos formas de leer la misma capa
+    divergirian tarde o temprano.
+    """
+    capa = capa_por_nombre("puentes")
+    return anclas_de_features(descargar_capa(capa, http=http), capa)
 
 
 # --------------------------------------------------------------------------

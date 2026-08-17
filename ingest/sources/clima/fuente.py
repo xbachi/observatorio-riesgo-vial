@@ -24,6 +24,14 @@ pronosticadas. Las dos cosas se guardan y NO se pisan entre si: la clave lleva
 `emitido_en` (la hora de la corrida), asi que para un mismo punto y hora
 conviven la prediccion de cada corrida anterior y la observacion final. Ver
 `db/migrations/025_weather_pronostico.sql` y FUENTE.md.
+
+Cuota (tarea 1.5, `core/cuotas.py`): Open-Meteo tiene 10.000 llamadas/dia
+gratis. La clave de cuota es `open_meteo`, COMPARTIDA con `inundacion`
+(tambien habla con Open-Meteo, GloFAS) -- no `clima` -- porque el tope es del
+PROVEEDOR, no de esta fuente: dos claves separadas dejarian que cada una
+gaste hasta su propio tope sin que ninguna vea que la otra ya uso la cuota
+real. Se activa con `TOPE_MENSUAL_OPEN_METEO`; sin esa env, no cuotifica (no
+escribe nada en `api_call_counters`, ver `core.cuotas.reservar_llamada`).
 """
 
 from __future__ import annotations
@@ -36,12 +44,16 @@ from typing import Iterable
 
 import httpx
 
+from core.cuotas import reservar_llamada_persistida
 from core.db import obtener_conexion
 from core.geo import PASO_GRILLA_CLIMA, celdas_de_red
 from core.modelos import Observacion
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
+
+# Ver el docstring del modulo: clave COMPARTIDA con `inundacion`, no "clima".
+CLAVE_CUOTA = "open_meteo"
 
 URL_BASE = "https://api.open-meteo.com/v1/forecast"
 
@@ -296,6 +308,15 @@ class FuenteClima(FuenteBase):
             if espera > 0:
                 time.sleep(espera)
             listo_en = time.monotonic() + len(lote) * SEGUNDOS_POR_PUNTO
+            # Igual que `tomtom/contador.py`: se valida antes de gastar la
+            # llamada. Sin tope configurado (`TOPE_MENSUAL_OPEN_METEO`) esto
+            # es un no-op que no toca la base (ver `core.cuotas`).
+            if not reservar_llamada_persistida(CLAVE_CUOTA):
+                log.warning(
+                    "tope mensual de %s alcanzado: corto clima en el lote %d/%d",
+                    CLAVE_CUOTA, numero, len(lotes),
+                )
+                return
             puntos = [(float(c["lat"]), float(c["lon"])) for c in lote]
             crudo, url = pedir_pronostico(puntos)
             yield DocumentoCrudo(

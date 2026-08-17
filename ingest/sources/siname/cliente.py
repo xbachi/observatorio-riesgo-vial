@@ -17,6 +17,8 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
+from core.geoservicios import arcgis_geojson
+
 log = logging.getLogger(__name__)
 
 # El token viaja como query param: httpx loguea la URL completa en INFO, así que
@@ -306,37 +308,17 @@ def consultar_geojson(
     Devuelve un unico `FeatureCollection` con todas las paginas concatenadas.
     Pide `returnGeometry=true` y `outSR=4326`: las fuentes guardan la geometria
     tal cual la publica el portal, sin reproyectar a mano.
+
+    La paginacion y el manejo de `exceededTransferLimit` viven en
+    `core.geoservicios.arcgis_geojson` (compartido con los servicios ArcGIS
+    publicos, que no tienen token): esta funcion solo fija los parametros que
+    son propios de este portal.
     """
-    features: list[dict] = []
-    offset = 0
-    for numero_pagina in range(1, MAX_PAGINAS + 1):
-        datos = cliente.get(
-            f"{url_capa}/query",
-            {
-                "where": where,
-                "outFields": campos,
-                "returnGeometry": "true",
-                "outSR": "4326",
-                "f": "geojson",
-                "resultOffset": offset,
-                "resultRecordCount": pagina,
-            },
-        )
-        lote = datos.get("features") or []
-        features.extend(lote)
-        # En `f=geojson` el aviso de pagina incompleta NO viene en la raiz sino
-        # dentro de `properties` (en `f=json` viene en la raiz). Mirando solo
-        # la raiz, cualquier capa de mas de 2000 features se truncaba en
-        # silencio en la primera pagina.
-        hay_mas = datos.get("exceededTransferLimit") or (
-            (datos.get("properties") or {}).get("exceededTransferLimit")
-        )
-        if not lote or not hay_mas:
-            break
-        offset += len(lote)
-        if numero_pagina == MAX_PAGINAS:
-            log.warning(
-                "%s sigue devolviendo exceededTransferLimit tras %d paginas: corto ahi",
-                url_capa, MAX_PAGINAS,
-            )
-    return {"type": "FeatureCollection", "features": features}
+    return arcgis_geojson(
+        cliente.get,
+        url_capa,
+        where=where,
+        campos=campos,
+        pagina=pagina,
+        max_paginas=MAX_PAGINAS,
+    )

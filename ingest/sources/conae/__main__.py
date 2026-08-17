@@ -15,8 +15,7 @@ from __future__ import annotations
 import argparse
 import logging
 
-import httpx
-
+from core import http as http_pol
 from core.db import conexion
 from sources.conae import valores
 from sources.conae.capas import elegir
@@ -38,7 +37,7 @@ from sources.conae.fuente import (
 
 def _capas(_args) -> None:
     """Que publica hoy cada geoservicio y a que dia corresponde cada capa."""
-    with httpx.Client(headers=ENCABEZADOS, follow_redirects=True) as cliente:
+    with http_pol.cliente("conae", headers=ENCABEZADOS, follow_redirects=True) as cliente:
         for etiqueta, url in CAPACIDADES.items():
             print(f"\n=== {etiqueta}  ({url})")
             capas = capacidades(cliente, url)
@@ -55,7 +54,7 @@ def _capas(_args) -> None:
 def _punto(args) -> None:
     """Todos los valores crudos y decodificados en un punto."""
     lat, lon = args.lat, args.lon
-    with httpx.Client(headers=ENCABEZADOS, follow_redirects=True) as cliente:
+    with http_pol.cliente("conae", headers=ENCABEZADOS, follow_redirects=True) as cliente:
         hidrico = capacidades(cliente, CAPACIDADES["estatus_hidrico"])
         agua = capacidades(cliente, CAPACIDADES["inundaciones"])
         suelo = capacidades(cliente, CAPACIDADES["humedad"])
