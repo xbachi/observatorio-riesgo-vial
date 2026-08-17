@@ -208,7 +208,11 @@ def _insertar_observacion(
             ocurrido_desde, ocurrido_hasta, publicado_en, naturaleza_ventana,
             severidad,
             extraido_por, modelo_llm, confianza_extraccion,
-            probabilidad_ocurrencia, geom, id_externo, creado_en
+            probabilidad_ocurrencia, geom, id_externo, creado_en,
+            -- Restriccion vehicular estructurada (migracion 069). El respaldo
+            -- textual completo sigue yendo a `causa`, arriba.
+            restriccion_tonelaje_max_kg, restriccion_cadenas,
+            restriccion_clase_vehiculo
         ) VALUES (
             %s, %s, %s::tipo_evento, %s, %s,
             %s::numeric, %s::numeric, COALESCE(%s::sentido, 'desconocido'), %s, %s, %s,
@@ -222,7 +226,8 @@ def _insertar_observacion(
                  WHEN %s::float8 IS NULL OR %s::float8 IS NULL THEN NULL
                  ELSE ST_SetSRID(ST_MakePoint(%s::float8, %s::float8), 4326)::geography END,
             %s::text,
-            COALESCE(%s::timestamptz, now())
+            COALESCE(%s::timestamptz, now()),
+            %s::integer, %s::boolean, %s::clase_vehiculo
         )
         RETURNING id
         """,
@@ -239,6 +244,9 @@ def _insertar_observacion(
             obs.modelo_llm, obs.confianza_extraccion, obs.probabilidad_ocurrencia,
             obs.geom_wkt, obs.geom_wkt, obs.lat, obs.lon, obs.lon, obs.lat,
             obs.id_externo, creado_en,
+            obs.restriccion_tonelaje_max_kg,
+            obs.restriccion_cadenas,
+            str(obs.restriccion_clase_vehiculo) if obs.restriccion_clase_vehiculo else None,
         ),
     )
     return cur.fetchone()["id"]

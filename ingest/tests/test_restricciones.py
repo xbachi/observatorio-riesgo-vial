@@ -12,16 +12,19 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from core.geo import normalizar_ruta
-from core.modelos import Sentido
+from core.modelos import ClaseVehiculo, Sentido
 from core.texto import kms_extremos_en_texto
 from sources.fadeeac.fuente import (
     anio_probable,
+    clase_vehiculo,
     distancia_edicion,
     fecha_de_celda,
     horario_de_celda,
     kms_de_tramo,
     mes_por_nombre,
     sentido_de_celda,
+    tonelaje_max_kg,
+    umbral_toneladas,
     vigencias,
 )
 from sources.vialidad_nacional.puentes import (
@@ -352,6 +355,179 @@ def test_alias_de_la_autopista_la_plata_cruza_las_dos_fuentes():
 
 def test_alias_de_la_autovia_2():
     assert normalizar_ruta("Autovía 2") == "RP2"
+
+
+# --------------------------------------------------------------------------
+# Restriccion vehicular estructurada (migracion 069)
+#
+# El caso real: el parrafo y las dos tablas del `raw_documents` 499 (FADEEAC,
+# capturado el 2026-08-15). Hasta ahora el umbral de 7 toneladas y la clase de
+# vehiculo vivian SOLO adentro de `causa`, que es prosa. La regla del golden
+# test: `causa` no se toca (sigue con su texto entero) y ADEMAS salen los
+# campos estructurados.
+# --------------------------------------------------------------------------
+
+# Copiado del crudo, sin reescribir.
+PARRAFO_REAL = (
+    "La Agencia Provincial de Transporte de la Provincia de Buenos Aires "
+    "establece periódicamente restricciones a la circulación de vehículos de "
+    "transporte de cargas de peso bruto mayor a 7 toneladas principalmente en "
+    "las rutas provincias de acceso a los balnearios de la Costa Atlántica."
+)
+
+HTML_REAL = f"""
+<h1>RESTRICCIONES A LA CIRCULACIÓN</h1>
+<p>{PARRAFO_REAL}</p>
+<table>
+  <tr><th>FECHA</th><th>HORARIO</th><th>SENTIDO DE FLUJO VEHICULAR</th></tr>
+  <tr><td>Viernes 14 de agosto</td><td>De 18:00 a 23:59</td><td>ASCENDENTE (SALIDA)</td></tr>
+</table>
+<table>
+  <tr><th>RUTA PROVINCIAL</th><th>TRAMO</th></tr>
+  <tr><td>RP N.º 2 (Autovía 2)</td>
+      <td>Desde Km. 40,5 del Ramal Bs.As. – Mar del Plata de la Autopista
+          Buenos Aires – La Plata hasta el Km 400 (Camet)</td></tr>
+</table>
+<p>Excepciones de la restricción:</p>
+<ul><li>Transporte de leche cruda, sus productos derivados y envases asociados;</li>
+    <li>Transporte de animales vivos;</li></ul>
+"""
+
+
+def test_tonelaje_max_kg_del_texto_real_de_fadeeac():
+    """'peso bruto mayor a 7 toneladas' -> 7000 kg.
+
+    Pasar de toneladas a kilogramos es aritmetica sobre un numero que la fuente
+    escribio; no es inferir nada.
+    """
+    assert umbral_toneladas(HTML_REAL) == 7.0
+    assert tonelaje_max_kg(HTML_REAL) == 7000
+
+
+def test_tonelaje_max_kg_sin_cifra_no_inventa_un_umbral():
+    """"Camiones pesados" sin numero es `None`, no un umbral tipico."""
+    assert tonelaje_max_kg("<p>Restricción a la circulación de camiones pesados</p>") is None
+    assert tonelaje_max_kg("") is None
+
+
+def test_clase_vehiculo_del_texto_real_de_fadeeac():
+    """La pagina dice a que alcanza: "vehiculos de transporte de cargas"."""
+    assert clase_vehiculo(HTML_REAL) is ClaseVehiculo.PESADO
+
+
+def test_clase_vehiculo_no_se_cablea_si_la_pagina_deja_de_decirlo():
+    """Si el parrafo desaparece, el campo va en null y no en `pesado` por
+    costumbre: el dato es de la fuente, no nuestro."""
+    assert clase_vehiculo("<p>Restricciones a la circulación en la Costa</p>") is None
+
+
+def _observacion_del_html_real():
+    """Corre la fuente entera sobre el HTML real (sin red ni base)."""
+    import json
+
+    from core.runner import DocumentoCrudo
+    from sources.fadeeac.fuente import FuenteFadeeac
+
+    curado = {"id": 1, "modified": "2026-08-10T11:17:01", "html": HTML_REAL}
+    doc = DocumentoCrudo(
+        url="https://www.fadeeac.org.ar/wp-json/wp/v2/pages",
+        contenido_texto=json.dumps(curado, ensure_ascii=False),
+        content_type="application/json",
+    )
+    observaciones = FuenteFadeeac().extraer(doc)
+    assert len(observaciones) == 1
+    return observaciones[0]
+
+
+def test_golden_el_dato_estructurado_convive_con_la_causa_textual():
+    """EL golden test de la migracion 069.
+
+    El mismo texto que hoy va a `causa` tiene que producir ADEMAS los campos
+    estructurados. `causa` no se recorta ni se reemplaza: es el respaldo
+    textual del dato, y sin ella no se puede auditar de donde salio el 7000.
+    """
+    obs = _observacion_del_html_real()
+
+    # Lo que ya habia: la causa entera, con el umbral y las excepciones.
+    assert "mayor a 7 toneladas" in obs.causa
+    assert "Transporte de animales vivos" in obs.causa
+
+    # Lo que agrega la 069: el mismo dato, consultable.
+    assert obs.restriccion_tonelaje_max_kg == 7000
+    assert obs.restriccion_clase_vehiculo is ClaseVehiculo.PESADO
+    # FADEEAC no habla de cadenas: `None` = la fuente no dice nada, que NO es
+    # lo mismo que "no se exigen" (`False`).
+    assert obs.restriccion_cadenas is None
+
+
+def test_golden_sin_umbral_en_el_texto_la_observacion_no_lo_inventa():
+    """Si el parrafo del umbral no esta, el campo queda vacio.
+
+    La causa sigue existiendo (con su texto generico) y el campo estructurado
+    va en null: preferimos el hueco declarado antes que un numero inventado.
+    """
+    import json
+
+    from core.runner import DocumentoCrudo
+    from sources.fadeeac.fuente import FuenteFadeeac
+
+    html = HTML_REAL.replace(PARRAFO_REAL, "Restricciones vigentes este fin de semana.")
+    curado = {"id": 1, "modified": "2026-08-10T11:17:01", "html": html}
+    doc = DocumentoCrudo(
+        url="https://www.fadeeac.org.ar/wp-json/wp/v2/pages",
+        contenido_texto=json.dumps(curado, ensure_ascii=False),
+        content_type="application/json",
+    )
+    obs = FuenteFadeeac().extraer(doc)[0]
+    assert obs.causa.startswith("Restriccion a vehiculos de transporte de cargas")
+    assert obs.restriccion_tonelaje_max_kg is None
+    assert obs.restriccion_clase_vehiculo is None
+
+
+def test_el_modelo_valida_el_vocabulario_cerrado_de_clase():
+    """No alcanza con documentarlo: una clase fuera del enum tiene que fallar."""
+    import pydantic
+
+    from core.modelos import Observacion, TipoEvento
+
+    with pytest.raises(pydantic.ValidationError):
+        Observacion(
+            tipo=TipoEvento.RESTRICCION_VEHICULAR,
+            descripcion_original="x",
+            restriccion_clase_vehiculo="bitren",
+        )
+
+
+def test_el_modelo_rechaza_un_tonelaje_no_positivo():
+    """Un tope de 0 kg no es una restriccion, es un error de parseo o de unidad."""
+    import pydantic
+
+    from core.modelos import Observacion, TipoEvento
+
+    for valor in (0, -1):
+        with pytest.raises(pydantic.ValidationError):
+            Observacion(
+                tipo=TipoEvento.RESTRICCION_VEHICULAR,
+                descripcion_original="x",
+                restriccion_tonelaje_max_kg=valor,
+            )
+
+
+def test_cadenas_tiene_tres_estados_y_none_no_es_false():
+    """`None` (la fuente calla) y `False` (dice que no hacen falta) son cosas
+    distintas y el modelo las conserva distintas."""
+    from core.modelos import Observacion, TipoEvento
+
+    def obs(valor):
+        return Observacion(
+            tipo=TipoEvento.RESTRICCION_VEHICULAR,
+            descripcion_original="x",
+            restriccion_cadenas=valor,
+        ).restriccion_cadenas
+
+    assert obs(True) is True
+    assert obs(False) is False
+    assert obs(None) is None
 
 
 # --------------------------------------------------------------------------

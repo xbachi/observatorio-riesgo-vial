@@ -88,6 +88,9 @@ tiene que poder contarse por separado como evento anticipado.
 | `sentido` | `ASCENDENTE (SALIDA)` → `ascendente`; `DESCENDENTE (REGRESO)` → `descendente` |
 | `vigencia_desde` / `hasta` | fecha + horario en ART (si el fin < inicio, cruza medianoche) |
 | `causa` | **umbral de toneladas + las 12 excepciones**, completas |
+| `restriccion_tonelaje_max_kg` | el mismo umbral de `causa`, en kilogramos enteros (`mayor a 7 toneladas` → `7000`). `None` si el párrafo no trae cifra: nunca se elige un umbral típico (migración 069) |
+| `restriccion_clase_vehiculo` | `pesado` si el párrafo dice «vehículos de transporte de cargas». Se lee del texto, no se cablea: si la página deja de decirlo, queda `None` |
+| `restriccion_cadenas` | siempre `None`: FADEEAC restringe cargas en rutas de la Costa Atlántica y nunca habla de cadenas. `None` = la fuente no dice nada, **no** «no se exigen» |
 | `provincia` / `jurisdiccion` | `Buenos Aires` / `provincial` |
 | `id_externo` | `{modified}|{fecha}|{ruta}|{sentido}` |
 | `lat` / `lon` | siempre `None`: la geometría la deriva el dedup de `mojones_km` |

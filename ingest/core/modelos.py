@@ -93,6 +93,38 @@ class NaturalezaVentana(StrEnum):
     DESCONOCIDA = "desconocida"
 
 
+class ClaseVehiculo(StrEnum):
+    """A que clase de vehiculo ALCANZA una restriccion (a quien limita), no cual
+    queda habilitada (ver `db/migrations/069_restriccion_vehicular.sql`).
+
+    Vocabulario CERRADO de tres valores, tan acotado como `sentido`, y cada uno
+    salido de texto real de las fuentes que ya ingerimos:
+
+    - `PESADO`: FADEEAC, "vehiculos de transporte de cargas de peso bruto mayor
+      a 7 toneladas". Tambien `pasos_cl` en Hua Hum ("habilitado para vehiculos
+      livianos y buses"): lo que la restriccion alcanza es lo pesado.
+    - `LIVIANO`: `pasos_cl` en Icalma y Pino Hachado ("habilitado para vehiculos
+      pesados"): el liviano es el que no pasa.
+    - `AMBOS`: `vialidad_nacional`, "Transitable con extrema precaucion para
+      todo tipo de vehiculos"; tambien "Solo vehiculos 4x4 traccion simple con
+      cadenas", que alcanza a las dos clases y se califica con
+      `restriccion_cadenas`, no con la clase.
+
+    Si el texto no se reduce a estos tres valores, el campo va en `None`: no se
+    fuerza una clase para no dejarlo vacio. El respaldo textual completo sigue
+    en `causa`.
+
+    Esto NO es un modelo de vehiculo ni el comienzo de uno: el observatorio no
+    conoce vehiculos y no decide si un camion concreto puede pasar (fuera de
+    alcance, ver CLAUDE.md). Es el dato que la fuente declaro, en un tipo
+    consultable.
+    """
+
+    LIVIANO = "liviano"
+    PESADO = "pesado"
+    AMBOS = "ambos"
+
+
 class Observacion(BaseModel):
     """Lo que una fuente dice de un hecho. Solo `tipo` y `descripcion_original`
     son obligatorios: todo lo que falte va en null (nunca se infiere)."""
@@ -138,12 +170,41 @@ class Observacion(BaseModel):
     # WKT opcional (LINESTRING, POLYGON...) cuando la fuente da mas que un punto.
     # Si viene, tiene prioridad sobre lat/lon al escribir `observations.geom`.
     geom_wkt: str | None = None
+    # --- Restriccion vehicular estructurada (migracion 069) -----------------
+    # Lo que hoy la fuente declara en una oracion y terminaba entero adentro de
+    # `causa`, que es prosa y no se puede consultar ni agregar. `causa` NO se
+    # reemplaza: sigue llevando el respaldo textual completo, estos campos lo
+    # complementan.
+    #
+    # Tope de peso DECLARADO, en kilogramos enteros ("mayor a 7 toneladas" =>
+    # 7000). Convertir de toneladas a kilogramos es aritmetica sobre un dato
+    # declarado, no inferencia. "Camiones pesados" sin cifra es `None`: nunca se
+    # inventa un numero.
+    restriccion_tonelaje_max_kg: int | None = None
+    # TRES estados, no dos: `True` = la fuente exige cadenas, `False` = dice
+    # explicitamente que no hacen falta, `None` = no dice nada. `None` no es
+    # `False` (mismo criterio que `probabilidad_ocurrencia`, migracion 029).
+    restriccion_cadenas: bool | None = None
+    # Vocabulario cerrado, validado por el enum (ver `ClaseVehiculo`).
+    restriccion_clase_vehiculo: ClaseVehiculo | None = None
 
     @model_validator(mode="after")
     def _validar_kms(self) -> "Observacion":
         if self.km_desde is not None and self.km_hasta is not None:
             if self.km_hasta < self.km_desde:
                 raise ValueError("km_hasta no puede ser menor que km_desde")
+        return self
+
+    @model_validator(mode="after")
+    def _validar_restriccion(self) -> "Observacion":
+        """Un tope de 0 kg (o negativo) no es una restriccion, es un error de
+        parseo o de unidad: la fuente mas baja que conocemos declara 7.000 kg.
+        Que reviente aca y no seis meses despues en una consulta."""
+        if (
+            self.restriccion_tonelaje_max_kg is not None
+            and self.restriccion_tonelaje_max_kg <= 0
+        ):
+            raise ValueError("restriccion_tonelaje_max_kg tiene que ser mayor que 0")
         return self
 
 
@@ -184,6 +245,12 @@ class Evento(BaseModel):
     veredicto_humano: VeredictoHumano | None = None
     notas_revision: str | None = None
     revisado_en: datetime | None = None
+    # Consolidados de las observaciones por `dedup.recalcular_evento` con el
+    # mismo COALESCE que `causa`: los fija la primera fuente que los declara y
+    # una fuente posterior que calla no los borra (migracion 069).
+    restriccion_tonelaje_max_kg: int | None = None
+    restriccion_cadenas: bool | None = None
+    restriccion_clase_vehiculo: ClaseVehiculo | None = None
 
 
 class ResultadoClasificacion(BaseModel):

@@ -65,6 +65,47 @@ En estas rutas la progresiva crece alejándose de Buenos Aires, así que:
 - "sentido CABA", "sentido Buenos Aires", "regreso", "vuelta" ⇒ `"descendente"`.
 - Si el texto no lo dice ⇒ `"desconocido"`.
 
+## Qué restringe: tonelaje, cadenas y clase de vehículo
+Estas noticias suelen decir **a qué le aplican**: un tope de peso, una exigencia
+de cadenas, una clase de vehículo. Eso hasta ahora se perdía dentro de `causa`,
+que es prosa. Ahora va **además** en tres campos propios.
+
+**`causa` no cambia y no se recorta**: sigue llevando el respaldo textual
+completo (el motivo, el umbral y las excepciones). Los tres campos de abajo la
+complementan; nunca la reemplazan.
+
+Y rige la regla de siempre, sin excepción: **si el texto no lo dice, el campo va
+`null`.** No completes ninguno de estos tres "por lógica", ni por lo que suele
+pasar en ese tipo de restricción, ni por lo que dijo otra noticia parecida.
+
+- `restriccion_tonelaje_max_kg`: el tope de peso que el texto declara, **en
+  kilogramos enteros**. Si la fuente lo dice en toneladas, multiplicá por 1000
+  ("de más de 7 toneladas de peso bruto" ⇒ `7000`; "45,5 t" ⇒ `45500`).
+  Convertir la unidad de un número que el texto trae **no es inferir**: el
+  número es el de la fuente. Pero si el texto sólo dice "camiones pesados",
+  "vehículos de gran porte" o "transporte de cargas" sin ninguna cifra,
+  entonces es `null`. **Nunca elijas un umbral típico.**
+- `restriccion_cadenas`: `true` si el texto exige cadenas ("obligatorio el uso
+  de cadenas", "sólo con cadenas"), `false` si dice explícitamente que **no**
+  hacen falta ("no se exige el uso de cadenas"), `null` si no las menciona. Son
+  **tres estados distintos**: `null` no es `false`. Que una noticia no hable de
+  cadenas no significa que la fuente haya dicho que no se necesitan.
+- `restriccion_clase_vehiculo`: vocabulario **cerrado** de tres valores, y
+  significa **a qué clase ALCANZA la restricción** (a quién limita), no cuál
+  queda habilitada:
+  - `"pesado"`: la restricción cae sobre los vehículos de carga / pesados
+    ("restricción a la circulación de vehículos de transporte de cargas",
+    "camiones"). También cuando el texto lo dice al revés y sólo habilita los
+    livianos ("habilitado sólo para vehículos livianos y buses"): lo que la
+    restricción alcanza es lo pesado.
+  - `"liviano"`: la restricción cae sobre los livianos (autos, utilitarios).
+    También cuando el texto habilita únicamente los pesados.
+  - `"ambos"`: alcanza a las dos clases ("restricción total de circulación",
+    "para todo tipo de vehículos").
+  - `null` si el texto no permite reducirlo a esos tres valores. **No inventes
+    valores nuevos**: cualquier matiz (buses, 4x4, bitrenes, transporte
+    escolar) ya está en `causa` con su texto entero.
+
 ## Campos
 - `tipo` (obligatorio): siempre `"restriccion_vehicular"`.
 - `descripcion_original` (obligatorio): la porción textual del insumo que
@@ -76,6 +117,12 @@ En estas rutas la progresiva crece alejándose de Buenos Aires, así que:
 - `localidad`, `provincia`: texto o `null`.
 - `causa`: el motivo y el umbral, por ejemplo
   `"Feriado por el Paso a la Inmortalidad del Gral. San Martín; cargas de más de 7 toneladas de peso bruto"`.
+  Se escribe **completa** aunque el umbral también vaya en
+  `restriccion_tonelaje_max_kg`: es el respaldo textual del dato estructurado.
+- `restriccion_tonelaje_max_kg`: entero en kilogramos, o `null`. Ver arriba.
+- `restriccion_cadenas`: `true`, `false` o `null` (tres estados). Ver arriba.
+- `restriccion_clase_vehiculo`: `"liviano"`, `"pesado"`, `"ambos"` o `null`.
+  Es la clase **alcanzada** por la restricción. Ver arriba.
 - `ocurrido_desde`, `ocurrido_hasta`: ISO 8601 con `-03:00`, o `null`. Inicio y
   fin de la ventana de restricción.
 - `publicado_en`: ISO 8601 con `-03:00`, o `null`. Fecha del comunicado.
@@ -102,6 +149,9 @@ Respondé **solo** con este JSON, sin texto alrededor y sin campos extra:
       "localidad": null,
       "provincia": "Buenos Aires",
       "causa": "Feriado por el Paso a la Inmortalidad del Gral. San Martín; cargas de más de 7 toneladas de peso bruto",
+      "restriccion_tonelaje_max_kg": 7000,
+      "restriccion_cadenas": null,
+      "restriccion_clase_vehiculo": "pesado",
       "ocurrido_desde": "2026-08-14T18:00:00-03:00",
       "ocurrido_hasta": "2026-08-14T23:59:00-03:00",
       "publicado_en": "2026-08-11T10:00:00-03:00",

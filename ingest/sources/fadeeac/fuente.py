@@ -49,6 +49,7 @@ from selectolax.parser import HTMLParser
 
 from core.geo import normalizar_ruta
 from core.modelos import (
+    ClaseVehiculo,
     ExtraidoPor,
     NaturalezaVentana,
     Observacion,
@@ -99,6 +100,14 @@ _RE_HORARIO = re.compile(r"(\d{1,2})[:.](\d{2})\s*(?:a|al|hasta|-|–|—|y)\s*(
 _RE_TONELADAS = re.compile(
     r"(?:mayor|superior|más|mas)\s+a\s+(\d{1,3}(?:[.,]\d+)?)\s*toneladas?", re.IGNORECASE
 )
+# La pagina dice a QUE alcanza la restriccion, en su propia oracion:
+# "restricciones a la circulacion de vehiculos de **transporte de cargas** de
+# peso bruto mayor a 7 toneladas". Se lee del texto y no se cablea: si algun dia
+# la pagina deja de decirlo, el campo tiene que quedar en null, no en `pesado`
+# por costumbre.
+_RE_CARGAS = re.compile(r"transporte de cargas?", re.IGNORECASE)
+
+KG_POR_TONELADA = 1000
 
 CABECERA_TABLA_FECHAS = ("fecha", "horario")
 CABECERA_TABLA_RUTAS = ("ruta", "tramo")
@@ -436,6 +445,34 @@ def umbral_toneladas(html: str) -> float | None:
     return float(m.group(1).replace(",", "."))
 
 
+def tonelaje_max_kg(html: str) -> int | None:
+    """El mismo umbral que `umbral_toneladas`, en kilogramos enteros.
+
+    El numero sale del texto ("mayor a 7 toneladas"); pasarlo a kilogramos es
+    aritmetica sobre un dato declarado, no inferencia. Se guarda en kg porque
+    las fuentes mezclan unidades (la DNV publica "40 Tn" y "Máx. 55,50 ton.") y
+    un entero en kg las compara sin convertir en cada consulta (migracion 069).
+
+    Sigue yendo tambien a `causa` con su oracion completa: este campo la
+    complementa, no la reemplaza.
+    """
+    toneladas = umbral_toneladas(html)
+    if toneladas is None:
+        return None
+    return round(toneladas * KG_POR_TONELADA)
+
+
+def clase_vehiculo(html: str) -> ClaseVehiculo | None:
+    """`PESADO` si la pagina dice que restringe el transporte de cargas.
+
+    `None` si no lo dice: preferimos el campo vacio antes que una clase elegida
+    por nosotros (regla dura del proyecto).
+    """
+    if _RE_CARGAS.search(texto_plano(html)):
+        return ClaseVehiculo.PESADO
+    return None
+
+
 # --------------------------------------------------------------------------
 # Fuente
 # --------------------------------------------------------------------------
@@ -520,6 +557,10 @@ class FuenteFadeeac(FuenteBase):
         toneladas = umbral_toneladas(html)
         excepciones = excepciones_de_html(html)
         causa = self._causa(toneladas, excepciones)
+        # El mismo umbral y la misma clase que ya iban dentro de `causa`, ahora
+        # tambien en columnas consultables (migracion 069). `causa` no cambia.
+        tonelaje_kg = tonelaje_max_kg(html)
+        clase = clase_vehiculo(html)
 
         ventanas: list[_Ventana] = []
         sin_fecha = 0
@@ -542,7 +583,9 @@ class FuenteFadeeac(FuenteBase):
             )
 
         observaciones = [
-            self._observacion(ventana, fila_ruta, curado, causa, modified)
+            self._observacion(
+                ventana, fila_ruta, curado, causa, modified, tonelaje_kg, clase
+            )
             for ventana in ventanas
             for fila_ruta in rutas
         ]
@@ -585,6 +628,8 @@ class FuenteFadeeac(FuenteBase):
         curado: dict,
         causa: str,
         publicado_en: datetime,
+        tonelaje_kg: int | None,
+        clase: ClaseVehiculo | None,
     ) -> Observacion:
         celda_ruta, celda_tramo = fila_ruta[0], fila_ruta[1]
         ruta = normalizar_ruta(celda_ruta)
@@ -631,4 +676,12 @@ class FuenteFadeeac(FuenteBase):
             # de `mojones_km` cuando hay ruta + km.
             lat=None,
             lon=None,
+            # Lo que la pagina declara explicitamente, estructurado (069). El
+            # respaldo textual completo sigue en `causa`.
+            restriccion_tonelaje_max_kg=tonelaje_kg,
+            restriccion_clase_vehiculo=clase,
+            # FADEEAC nunca habla de cadenas (restringe cargas en rutas de la
+            # Costa Atlantica, no pasos cordilleranos): queda en None, que
+            # significa "la fuente no dice nada", no "no se exigen".
+            restriccion_cadenas=None,
         )

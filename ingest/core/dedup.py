@@ -1123,6 +1123,16 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
             localidad = COALESCE(%s, localidad),
             provincia = COALESCE(%s, provincia),
             causa = COALESCE(%s, causa),
+            -- Restriccion vehicular estructurada (migracion 069). Mismo
+            -- COALESCE que `causa`: la primera fuente que declara el dato lo
+            -- fija y una fuente posterior que calla NO lo borra. Ojo con
+            -- `restriccion_cadenas`: tiene tres estados y `_primero_no_nulo`
+            -- respeta el `false` explicito (no lo confunde con "no dice nada").
+            restriccion_tonelaje_max_kg = COALESCE(%s::integer, restriccion_tonelaje_max_kg),
+            restriccion_cadenas = COALESCE(%s::boolean, restriccion_cadenas),
+            restriccion_clase_vehiculo = COALESCE(
+                %s::clase_vehiculo, restriccion_clase_vehiculo
+            ),
             resumen = %s,
             -- DEPRECADOS: se siguen escribiendo solo para el dashboard.
             vigencia_desde = %s,
@@ -1168,6 +1178,9 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
             _primero_no_nulo(filas, "localidad"),
             _primero_no_nulo(filas, "provincia"),
             _primero_no_nulo(filas, "causa"),
+            _primero_no_nulo(filas, "restriccion_tonelaje_max_kg"),
+            _primero_no_nulo(filas, "restriccion_cadenas"),
+            _primero_no_nulo(filas, "restriccion_clase_vehiculo"),
             _resumen_preferido(filas),
             min((f["vigencia_desde"] for f in filas if f["vigencia_desde"] is not None), default=None),
             max((f["vigencia_hasta"] for f in filas if f["vigencia_hasta"] is not None), default=None),
