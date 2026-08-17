@@ -11,6 +11,8 @@ import psycopg
 from dotenv import load_dotenv
 from psycopg.rows import dict_row
 
+from core.config_guard import validar_arranque
+
 log = logging.getLogger(__name__)
 
 # ingest/core/db.py -> ingest/core -> ingest -> raiz del repo
@@ -27,6 +29,15 @@ URL_POR_DEFECTO = "postgresql://localhost:5433/observatorio"
 
 def url_base_datos() -> str:
     return os.getenv("DATABASE_URL") or URL_POR_DEFECTO
+
+
+# Falla ANTES de que el CLI o el scheduler lleguen a abrir una conexión: se
+# llama al IMPORTAR este módulo (el más fundacional del proyecto: lo importan
+# `cli.py`, `scheduler.py` y prácticamente todo `core/` y `sources/`), no en
+# un hook de arranque. Ver `core/config_guard.py` para las tres decisiones de
+# diseño que sostienen esto y por qué el `.env` local de este equipo sigue
+# arrancando sin tocar nada.
+validar_arranque(database_url=url_base_datos())
 
 
 def obtener_conexion() -> psycopg.Connection:

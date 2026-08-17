@@ -125,3 +125,32 @@ def test_la_probabilidad_no_viaja_mas_en_confianza_extraccion():
         obs = _observacion(**props)
         assert obs.confianza_extraccion == 1.0, props
     assert _observacion(probabilityOfOccurrence="probable").probabilidad_ocurrencia == 0.8
+
+
+def test_la_url_base_sigue_siendo_https_a_api_tomtom_sin_credenciales():
+    """Salvaguarda de REGRESIÓN de código, no de configuración.
+
+    `URL_BASE` no es configurable por `.env` en este proyecto: es una constante.
+    Por eso no se comprueba en `core/config_guard.py` —un guard de arranque
+    existe para atajar configuración mala, que cambia de un despliegue a otro, y
+    ponerla ahí obligaba a que `core/db.py` arrastrara módulos de `sources/` en
+    cada arranque— y se comprueba acá.
+
+    Qué atrapa: que alguien la cambie al pegar un ejemplo de la documentación con
+    `http`, con la key embebida como userinfo, o con una query pegada atrás. Sin
+    esto, lo primero se descubre cuando la key viaja en claro y lo segundo cuando
+    TomTom contesta 403.
+    """
+    from urllib.parse import urlparse
+
+    from sources.tomtom.cliente import URL_BASE
+
+    partes = urlparse(URL_BASE)
+    assert partes.scheme == "https", "la key no puede viajar en claro"
+    assert partes.hostname == "api.tomtom.com"
+    assert partes.username is None and partes.password is None, (
+        "la key va por parámetro, nunca embebida en la URL"
+    )
+    assert not partes.query and not partes.fragment, (
+        "el cliente arma la query; una pegada acá se duplicaría"
+    )
