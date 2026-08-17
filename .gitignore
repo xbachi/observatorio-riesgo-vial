@@ -9,5 +9,10 @@ web/.next/
 web/out/
 .DS_Store
 
+# Estado local de Claude Code. `worktrees/` son checkouts completos del propio
+# repo (890 MB hoy) y `settings.local.json` son permisos de esta máquina: ni uno
+# ni otro se comparten.
+.claude/
+
 # Investigación aportada por el usuario: no se sube al repo (ver README del bundle)
 Riesgo_Logistico_SINAME_Master_Bundle_v3.zip
