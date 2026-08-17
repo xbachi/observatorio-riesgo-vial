@@ -1,0 +1,632 @@
+{
+ "_meta": {
+  "origen": "Riesgo_Logistico_SINAME_Master_Bundle_v3/SOURCE_REGISTRY_RIESGO_LOGISTICO_SINAME_v3.json (proyecto A, LOGISTICA-APP)",
+  "version_origen": "3.0",
+  "generado_en_origen": "2026-08-16",
+  "extraido_el": "2026-08-17",
+  "bloques_copiados": [
+   "security",
+   "siname_catalog_summary",
+   "key_sources",
+   "known_gaps"
+  ],
+  "bloques_omitidos": {
+   "siname_services": "628 servicios con hijos y categoria/prioridad heuristica de A; es la misma estructura que catalogo_siname_628.json. No se duplica.",
+   "portal_assets": "ids de apps/dashboards del portal; ya figuran en MAPA_SINAME_SERVICIOS_OBSERVADOS.md y CAPTURA_FOCALIZADA_SINAME.md.",
+   "whatsapp_and_manual_sources": "canales de WhatsApp de vialidades; fuera del alcance de este reconocimiento (ver docs/canales_difusion.md de B).",
+   "purpose": "prosa de A."
+  },
+  "credenciales": "ninguna: los bloques copiados se verificaron por grep de valores sensibles antes de escribir este archivo. Las unicas menciones a tokens/cookies son las reglas de seguridad de A, en prosa."
+ },
+ "security": {
+  "raw_hars_sensitive": true,
+  "rules": [
+   "No almacenar, compartir ni reutilizar tokens/cookies/credenciales capturados en HAR.",
+   "No usar sesión del navegador para backend productivo ni para extracción masiva de capas protegidas.",
+   "Preferir upstream oficial público o integración formal/autorizada.",
+   "Separar acceso técnico de permiso de reutilización comercial."
+  ]
+ },
+ "siname_catalog_summary": {
+  "source": "https://gis.minseg.gob.ar/server/rest/services",
+  "currentVersion": 11.4,
+  "root_folders": [
+   "00-GDB_DBM01_MINSEG",
+   "00-GDBMINSEG",
+   "DB_ARGIS_TABLEROS",
+   "Geofuego_GPTools",
+   "Hosted",
+   "PatentesPSV",
+   "Utilities"
+  ],
+  "root_services": 67,
+  "hosted_services": 564,
+  "catalog_totals": {
+   "services": 628,
+   "available": 622,
+   "unavailable": 6,
+   "allObservedChildLinks": 5819
+  },
+  "type_counts": {
+   "MapServer": 58,
+   "FeatureServer": 563,
+   "unavailable": 6,
+   "GPServer": 1
+  },
+  "category_counts": {
+   "Otros / soporte": 156,
+   "Satélite / teledetección": 21,
+   "Hidrología / inundación": 145,
+   "Infraestructura / recursos": 34,
+   "Territorio / cartografía": 30,
+   "Meteorología / nieve / clima": 36,
+   "Incendios / fuego": 16,
+   "Geología / sismo / volcán": 27,
+   "Transporte / logística": 38,
+   "Eventos / operación": 111,
+   "Población / vulnerabilidad": 14
+  },
+  "priority_counts": {
+   "1": 220,
+   "3": 139,
+   "2": 174,
+   "4": 19,
+   "5": 76
+  }
+ },
+ "key_sources": [
+  {
+   "source_key": "smn_alertas",
+   "name": "SMN Alertas",
+   "owner_org": "Servicio Meteorológico Nacional",
+   "category": "Meteorología",
+   "acquisition": "Preferir fuente pública oficial; SINAME mirror observado",
+   "public_urls": [
+    "https://ws2.smn.gob.ar/alertas",
+    "https://ws2.smn.gob.ar/avisos_a_muy_corto_plazo",
+    "https://ws2.smn.gob.ar/advertencias"
+   ],
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/Alertas_SMN/FeatureServer/0",
+   "portal_item_id": "cc8ba7d6d4714df7aaa6508284092e3a",
+   "observed_upstream": [
+    "https://api-test.smn.gob.ar/v1/warning/alert/area",
+    "https://api-test.smn.gob.ar/v1/warning/heat/area",
+    "https://api-test.smn.gob.ar/v1/warning/cold/area"
+   ],
+   "observed_logic": {
+    "alert_type_ids": {
+     "37": "lluvia",
+     "39": "viento",
+     "40": "niebla",
+     "41": "tormentas",
+     "42": "nieve",
+     "47": "Zonda"
+    },
+    "regular_severity": {
+     "3": "amarillo",
+     "4": "naranja",
+     "5": "rojo"
+    },
+    "heat_cold_severity": {
+     "2": "amarillo",
+     "3": "naranja",
+     "4": "rojo"
+    },
+    "day_fields": "date1..date4 / max_level1_x .. max_level4_x / desc1..desc4"
+   },
+   "priority": 5,
+   "reuse_status": "Revalidar términos/API. Web pública SMN declara CC BY 2.5 AR en contenidos; el endpoint API-test observado no debe tratarse como contrato productivo.",
+   "provenance": "HAR + metadata ArcGIS + fuente pública oficial"
+  },
+  {
+   "source_key": "smn_acp",
+   "name": "SMN Avisos a Muy Corto Plazo",
+   "owner_org": "Servicio Meteorológico Nacional",
+   "category": "Meteorología / nowcast",
+   "public_urls": [
+    "https://ws2.smn.gob.ar/avisos_a_muy_corto_plazo"
+   ],
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/SMN_aviso_corto_plazo/FeatureServer/0",
+   "portal_item_id": "15fb30b548b249a4856e6578f28a5f3",
+   "observed_upstream": [
+    "https://api-test.smn.gob.ar/v1/warning/shortterm"
+   ],
+   "refresh_observed": "5 min",
+   "priority": 5,
+   "reuse_status": "Preferir fuente oficial/documentada; validar contrato del endpoint estructurado.",
+   "provenance": "HAR + metadata ArcGIS + SMN público"
+  },
+  {
+   "source_key": "ina_siyah",
+   "name": "INA SIyAH / API / GeoServer / WaterML",
+   "owner_org": "Instituto Nacional del Agua",
+   "category": "Hidrología",
+   "public_urls": [
+    "https://alerta.ina.gob.ar/pub/gui",
+    "https://alerta.ina.gob.ar/pub/gui/apibase",
+    "https://alerta.ina.gob.ar/pub/gui/seriesProno",
+    "https://alerta.ina.gob.ar/pub/gui/datosProno",
+    "https://alerta.ina.gob.ar/geoserver/public2/ows"
+   ],
+   "resources": [
+    "estaciones",
+    "series",
+    "datos",
+    "percentiles",
+    "seriesProno",
+    "datosProno",
+    "modelos",
+    "seriesAreal",
+    "datosAreal",
+    "colecciones",
+    "productos",
+    "WaterML"
+   ],
+   "important_layer": "public2:ultimas_alturas_con_timeseries",
+   "important_fields": [
+    "valor",
+    "valor_precedente",
+    "tendencia",
+    "estado",
+    "nombre",
+    "geom",
+    "series_id",
+    "var_id",
+    "nivel_de_alerta",
+    "nivel_de_evacuacion",
+    "nivel_de_aguas_bajas",
+    "rio"
+   ],
+   "siname_services": [
+    "https://gis.minseg.gob.ar/server/rest/services/Hosted/Estaciones_INA_API/FeatureServer/0",
+    "https://gis.minseg.gob.ar/server/rest/services/Hosted/Situaci%C3%B3n_hidrol%C3%B3gica_en_Cuenca_Del_Plata_INA/FeatureServer/0"
+   ],
+   "priority": 5,
+   "reuse_status": "Fuente pública oficial; documentar licencias/atribución específicas antes de explotación comercial.",
+   "provenance": "Fuente pública INA + HAR + catálogo REST"
+  },
+  {
+   "source_key": "pna_altura_rios",
+   "name": "Altura de ríos / PNA",
+   "owner_org": "Prefectura Naval Argentina",
+   "category": "Hidrología",
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/DSIG_Altura_Rios/FeatureServer/0",
+   "portal_item_id": "180903b3aa8a4993a20a6fc5d5aa6d0e",
+   "fields": [
+    "puerto",
+    "fecha",
+    "fecha_utc",
+    "registro",
+    "estado",
+    "variacion",
+    "tiempo",
+    "media",
+    "alerta",
+    "evacuacion",
+    "anterior",
+    "fecha_anterior",
+    "maxima",
+    "minima",
+    "cod_puerto",
+    "rio",
+    "lat",
+    "lon"
+   ],
+   "observed_logic": [
+    "evacuacion <= registro",
+    "registro >= alerta AND registro <> evacuacion"
+   ],
+   "priority": 5,
+   "reuse_status": "Identificar upstream PNA oficial y condiciones de reutilización.",
+   "provenance": "HAR + item metadata"
+  },
+  {
+   "source_key": "hidro_noa",
+   "name": "Estaciones hidrológicas NOA / Pilcomayo-Bemejo",
+   "owner_org": "Comisión Trinacional Río Pilcomayo / Comisión Nacional Río Bermejo-COREBE / fuentes asociadas",
+   "category": "Hidrología",
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/EstacionesHidroNOAV5/FeatureServer/0",
+   "portal_item_id": "d7900c144c6a4c9db3917dd2beebc5f2",
+   "observed_logic": [
+    "estado='Alerta'"
+   ],
+   "priority": 4,
+   "reuse_status": "Localizar endpoints primarios y términos.",
+   "provenance": "HAR + item metadata"
+  },
+  {
+   "source_key": "orsep_presas",
+   "name": "ORSEP Presas",
+   "owner_org": "Organismo Regulador de Seguridad de Presas",
+   "category": "Hidrología / presas",
+   "public_urls": [
+    "https://www.argentina.gob.ar/orsep",
+    "https://www.argentina.gob.ar/orsep/la-seguridad-de-presas"
+   ],
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/ORSEP_Presas/FeatureServer/0",
+   "fields": [
+    "caudal_de_alerta_de_crecidas",
+    "caudal_de_aporte__qa_",
+    "caudal_erogado_total__qe_",
+    "estado",
+    "fecha",
+    "lat",
+    "lon",
+    "nivel_de_alerta_de_crecidas__na",
+    "nivel_de_cresta_de_vertedero__n",
+    "nivel_de_embalse",
+    "nivel_medio_mensual_últimos_5_a",
+    "nivel_máximo_extraordinario__nm",
+    "nivel_máximo_normal__nmn_",
+    "nombre",
+    "nro",
+    "regional",
+    "río",
+    "tendencia",
+    "ultima_fecha",
+    "ultima_medición_nivel",
+    "url",
+    "variación__del_caudal__de_aport",
+    "variación_nivel"
+   ],
+   "observed_assets": [
+    "El Cadillal",
+    "Escaba",
+    "Río Hondo"
+   ],
+   "upstream_hint": "Registros SINAME incluían URLs public.tableau.com por presa; investigar feed público original antes de producción.",
+   "priority": 5,
+   "reuse_status": "Priorizar fuente pública ORSEP / Tableau pública y revisar términos.",
+   "provenance": "HAR operativo inundaciones + catálogo REST + ORSEP público"
+  },
+  {
+   "source_key": "shn_rio_plata",
+   "name": "SHN Alerta Río de la Plata",
+   "owner_org": "Servicio de Hidrografía Naval",
+   "category": "Hidrología costera / mareología",
+   "public_urls": [
+    "https://www.hidro.gob.ar/buscador/tbuscador.asp"
+   ],
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/Alertas_SHN_Rio_de_la_Plata/FeatureServer/0",
+   "portal_item_id": "49375b9216544d588998bb22b7ba5e7e",
+   "upstream_candidate": "http://www.hidro.gob.ar/cap/CapRP_xml.asp",
+   "fields": [
+    "identifier",
+    "sender",
+    "sent",
+    "status",
+    "msgtype",
+    "scope",
+    "category",
+    "event",
+    "urgency",
+    "severity",
+    "certainty",
+    "headline",
+    "description",
+    "areadesc",
+    "web",
+    "tipo_mensaje"
+   ],
+   "lifecycle": {
+    "ALERTA": "active warning",
+    "AVISO": "advisory",
+    "CESE": "close",
+    "Cancel": "close/cancel"
+   },
+   "geometry": "Polygon",
+   "priority": 5,
+   "reuse_status": "El XML upstream fue identificado previamente pero no revalidado por crawler; validar disponibilidad/licencia. Anonymous query observado en mirror no equivale a permiso comercial.",
+   "provenance": "HAR + catalog + SHN public product catalog"
+  },
+  {
+   "source_key": "shn_costa",
+   "name": "SHN Costa Atlántica Bonaerense",
+   "owner_org": "Servicio de Hidrografía Naval",
+   "category": "Hidrología costera / mareología",
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/Alertas_SHN_Costa_Bonaerense/FeatureServer/0",
+   "portal_item_id": "8ba28fbe030c47ee87b2f37bc947161b",
+   "upstream_candidate": "http://www.hidro.gob.ar/cap/CapCosta_xml.asp",
+   "refresh_observed": "30 min",
+   "priority": 4,
+   "reuse_status": "Validar endpoint primario y términos.",
+   "provenance": "HAR/item metadata + catálogo REST"
+  },
+  {
+   "source_key": "conae",
+   "name": "CONAE GeoServicios / emergencias",
+   "owner_org": "CONAE",
+   "category": "Satélite / hidrología / nieve",
+   "public_urls": [
+    "https://www.argentina.gob.ar/ciencia/conae/productos-saocom/geo-servicios",
+    "https://www.argentina.gob.ar/ciencia/conae/aplicaciones-de-la-informacion-satelital/inundaciones"
+   ],
+   "observed_services": [
+    {
+     "url": "https://geoservicios2.conae.gov.ar/geoserver/EstatusHidrico/wms",
+     "layer": "MHS_GPMIMERG_APIDIARIO_1"
+    },
+    {
+     "url": "https://geoservicios2.conae.gov.ar/geoserver/wms",
+     "layer": "PrecipitacionAcumulada:MOM_GFS025_SN24hs_1"
+    },
+    {
+     "url": "https://geoservicios2.conae.gov.ar/geoserver/wms",
+     "layer": "PrecipitacionAcumulada:MOM_GFS025_SN48hs_1"
+    },
+    {
+     "url": "https://geoservicios2.conae.gov.ar/geoserver/Inundaciones/wms",
+     "layer": "GetCapabilities observed"
+    },
+    {
+     "url": "https://geoservicios3.conae.gov.ar/geoserver/HumedadDeSuelos/wms",
+     "layer": "GetCapabilities observed"
+    }
+   ],
+   "priority": 5,
+   "reuse_status": "OGC public services observed; verify layer-specific terms/attribution and SAOCOM licensing where applicable.",
+   "provenance": "HAR + CONAE public docs"
+  },
+  {
+   "source_key": "nasa_firms_viirs",
+   "name": "NASA FIRMS / VIIRS active fire",
+   "owner_org": "NASA Earthdata / FIRMS",
+   "category": "Incendios",
+   "public_urls": [
+    "https://www.earthdata.nasa.gov/data/instruments/viirs/data-access-tools"
+   ],
+   "observed_arcgis": "https://services9.arcgis.com/RHVPKKiFTONKtxq3/arcgis/rest/services/Satellite_VIIRS_Thermal_Hotspots_and_Fire_Activity/FeatureServer/0",
+   "observed_logic": [
+    "time <=24h / 48h / 72h / ~190h"
+   ],
+   "priority": 4,
+   "reuse_status": "Revisar atribución/licencia FIRMS; datos NRT disponibles públicamente.",
+   "provenance": "HAR + NASA Earthdata"
+  },
+  {
+   "source_key": "siname_fire_cluster",
+   "name": "SINAME clustering de focos VIIRS",
+   "owner_org": "SINAME (derivado de NASA/VIIRS)",
+   "category": "Incendios / lógica derivada",
+   "portal_item_ids": [
+    "4b294173643f47bc92bbee41bb4ffe5c",
+    "80b42cc24e7b4fcf82ff9854d5e16298"
+   ],
+   "fields": [
+    "join_count",
+    "start",
+    "end",
+    "max_frp",
+    "departamento/provincia",
+    "nearest fire station",
+    "close_iri",
+    "important",
+    "geometry"
+   ],
+   "observed_rules": [
+    "ventana ~36h",
+    "renderer 1-100 alerta potencial, >100 zona riesgosa",
+    "focos_viir_cluster filter join_count >= 25"
+   ],
+   "unknowns": [
+    "distancia de clustering",
+    "algoritmo exacto; no afirmar DBSCAN"
+   ],
+   "priority": 3,
+   "reuse_status": "Reimplementar lógica propia sobre upstream público en vez de depender de capa protegida.",
+   "provenance": "HAR"
+  },
+  {
+   "source_key": "segemar",
+   "name": "SEGEMAR / SIGAM / vigilancia volcánica",
+   "owner_org": "SEGEMAR",
+   "category": "Geología",
+   "public_urls": [
+    "https://www.argentina.gob.ar/economia/segemar",
+    "https://www.argentina.gob.ar/economia/segemar/geoamenazas/direccion-del-observatorio-argentino-de-vigilancia-volcanica"
+   ],
+   "observed_wfs": "https://sigam.segemar.gov.ar/geoserver217/wfs",
+   "observed_layers": [
+    "e2.5M.VolcanesInventario",
+    "VolcanesEvaluacionExposicion",
+    "VolcanesEvaluacionPeligrosidad",
+    "VolcanesRiesgoRelativo",
+    "e5M.AMS.Fallas"
+   ],
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/Riesgo_volc%C3%A1nico_SEGEMAR/FeatureServer/0",
+   "observed_rule": "estado <> Verde",
+   "priority": 3,
+   "reuse_status": "Preferir SIGAM/OAVV público; confirmar licencia.",
+   "provenance": "HAR + SEGEMAR public"
+  },
+  {
+   "source_key": "inpres",
+   "name": "INPRES últimos sismos",
+   "owner_org": "INPRES / SEGEMAR",
+   "category": "Sismo",
+   "public_urls": [
+    "https://www.inpres.gob.ar/sismologia/xultimos"
+   ],
+   "upstream_observed": "http://contenidos.inpres.gob.ar/rss/ultimos50.xml",
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/INPRES/FeatureServer/0",
+   "observed_rule": "últimas 24h en dashboard",
+   "priority": 2,
+   "reuse_status": "Fuente pública; validar RSS y términos.",
+   "provenance": "HAR + INPRES public"
+  },
+  {
+   "source_key": "siname_events",
+   "name": "Eventos SINAME / Formulario v2",
+   "owner_org": "SINAME / defensas civiles / organismos reportantes",
+   "category": "Eventos confirmados / ground truth",
+   "siname_services": [
+    "https://gis.minseg.gob.ar/server/rest/services/Hosted/eventos_siname/FeatureServer/0",
+    "https://gis.minseg.gob.ar/server/rest/services/Hosted/service_acc7554b29a44efb81ebb5425155bd8f/FeatureServer/0"
+   ],
+   "portal_item_id": "b995b4d644d0474ca72f325cfd90d3df",
+   "fields": [
+    "nivel1",
+    "nivel2",
+    "nombredelincendio",
+    "description",
+    "provincia",
+    "departamento",
+    "lugar",
+    "otro_lugar",
+    "region",
+    "notalugar",
+    "latitud",
+    "longitud",
+    "status",
+    "fhinicio",
+    "fhfin",
+    "magnitud",
+    "profundidad",
+    "observestado",
+    "danio_poblacion",
+    "danio_transporte",
+    "danio_infraestructura_humana",
+    "danios_viviendas",
+    "danios_act_agricola_ganadera",
+    "notaafectacion",
+    "sup_afectada_total_ha",
+    "personas_evacuadas_total",
+    "familias_evacuadas_total",
+    "personas_autoevacuadas_total",
+    "familias_autoevacuadas_total",
+    "personas_afectadas_total",
+    "personas_aisladas_total",
+    "personas_desaparecidas_total",
+    "personas_heridas_total",
+    "personas_fallecidas_total",
+    "viviendas_afectadas_total",
+    "created_date",
+    "last_edited_date",
+    "mm_luvia_total",
+    "personas_asistidas_total",
+    "fuente",
+    "codigo_evento",
+    "id_evento"
+   ],
+   "related_tables": [
+    "rep_unidades",
+    "rep_organizacion"
+   ],
+   "refresh_observed": "5 min in active-events widgets",
+   "priority": 5,
+   "reuse_status": "Protected/authenticated records: do not bulk-export/store/commercially reuse without explicit authorization. Use for schema/behavior study and pursue formal feed or upstream sources.",
+   "provenance": "HAR/PBF + REST catalog"
+  },
+  {
+   "source_key": "rutas_ra",
+   "name": "Rutas_RA / estado vial",
+   "owner_org": "SINAME mirror / upstream road authorities",
+   "category": "Transporte",
+   "siname_service": "https://gis.minseg.gob.ar/server/rest/services/Hosted/Rutas_RA/FeatureServer/0",
+   "observed_snapshot": {
+    "features": 20,
+    "Corte Total": 17,
+    "Intransitable": 3,
+    "routes": [
+     7,
+     40,
+     98,
+     144,
+     145,
+     150,
+     205,
+     234,
+     242
+    ]
+   },
+   "quality_findings": [
+    "ediciones varios días anteriores al capture -> posible staleness",
+    "RN40 status vs texto restringida",
+    "RN7 corte total vs observación animales sueltos -> inconsistencia estructurado/texto"
+   ],
+   "priority": 5,
+   "reuse_status": "No depender del mirror protegido. Identificar Vialidad Nacional/provincial como fuentes primarias; conservar contradicciones y freshness.",
+   "provenance": "PBF HAR"
+  },
+  {
+   "source_key": "siname_impact",
+   "name": "Análisis de Impacto SINAME",
+   "owner_org": "SINAME",
+   "category": "Lógica GIS",
+   "app_id": "fa4db06919554924873b5e81ba2df14f",
+   "app_url": "https://gis.minseg.gob.ar/portal/apps/webappviewer/index.html?id=fa4db06919554924873b5e81ba2df14f",
+   "observed_mechanics": [
+    "incidente point/line/polygon",
+    "buffer cliente ~10 km",
+    "38 count queries con esriSpatialRelIntersects, returnCountOnly=true, returnGeometry=false",
+    "segundo grupo ~80 km con 14 unique layers",
+    "por-layer/group radius appears configurable; razón del 80 km no confirmada"
+   ],
+   "priority": 5,
+   "reuse_status": "Replicar patrón lógico, no copiar configuraciones arbitrarias ni datos protegidos.",
+   "provenance": "raw HAR 32gis + focused capture"
+  },
+  {
+   "source_key": "concordia_scenarios",
+   "name": "Escenarios de inundación Concordia",
+   "owner_org": "SINAME / base hidrológica y censal",
+   "category": "Escenario de inundación",
+   "services": {
+    "cotas": "https://gis.minseg.gob.ar/server/rest/services/Hosted/Cotas_Concordia/FeatureServer/0",
+    "intersection": "https://gis.minseg.gob.ar/server/rest/services/Hosted/Intersecci%C3%B3n_de_Cotas_Concordia_y_Concordia_indec/FeatureServer/0",
+    "susceptibility": "https://gis.minseg.gob.ar/server/rest/services/Hosted/SusceptibilidadConcordia/FeatureServer/0"
+   },
+   "cota_local_values": [
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17
+   ],
+   "cota_relation": "contourmin = cota_local + 1; contourmax = cota_local + 2 for all 13 observed classes",
+   "intersection_fields": [
+    "analysisarea",
+    "razon_afectacion",
+    "poblacion_afectada",
+    "viviendas_afectadas",
+    "discapacitados",
+    "mayores",
+    "menores",
+    "cota_local",
+    "hogaresconnbi"
+   ],
+   "ina_concordia": {
+    "station": "Concordia",
+    "cero_ign": 1.29,
+    "alert": 11.0,
+    "evacuation": 12.5
+   },
+   "interpretation": "Very-high-confidence inference: cota_local tracks local hydrometric scale; adding cero_ign maps to IGN elevation band. No SINAME document explicitly states equality.",
+   "priority": 5,
+   "reuse_status": "Metadata and small queries observed via legitimate UI. Production reuse of protected polygons requires authorization; alternatively reconstruct own flood footprints from public DEM/hydraulic/open data.",
+   "provenance": "REST metadata + minimal queries + INA public + Concordia municipal ordinances"
+  }
+ ],
+ "known_gaps": [
+  "Licencia/condiciones de reutilización comercial de cada capa protegida de SINAME; visibilidad no equivale a permiso de exportación o redistribución.",
+  "Formal feed/API de SINAME: no se observó contrato público de consumo productivo. Mantener conector intercambiable y buscar integración formal.",
+  "Carpetas 00-GDB_DBM01_MINSEG, 00-GDBMINSEG, DB_ARGIS_TABLEROS, Geofuego_GPTools y PatentesPSV no fueron listables con el rol del usuario. El catálogo autenticado ya reunió 628 servicios visibles/descubribles, pero no prueba que ésas sean todas las capas privadas de la organización.",
+  "Algoritmo/distancia exacta del clustering de focos VIIRS no está expuesto en HAR. No afirmar DBSCAN u otro método.",
+  "Motivo/configuración exacta del segundo radio ~80 km en SituationAwareness no fue resuelto.",
+  "Relación vertical Concordia: la equivalencia cota_local ↔ escala hidrométrica es una inferencia de muy alta confianza por ajuste numérico + cero IGN + normativa, no una fórmula SINAME documentada.",
+  "Los servicios Arg_RP10/RP50/RP100/RP500 y pron_1/pron_2/pron_3 deben abrirse a metadata antes de etiquetarlos como períodos de retorno o pronóstico específico.",
+  "Faltan capturas/metadata de otros escenarios de inundación para validar si comparten el mismo esquema de cota y datum.",
+  "Faltan términos/licencias explícitos para upstreams SHN XML, ORSEP Tableau, algunas capas CONAE y datos de vialidades provinciales.",
+  "Falta construir un road graph canónico nacional con segmentación, km, sentidos, puentes, restricciones de camión y geocodificación robusta.",
+  "Falta ground truth independiente y backtesting para convertir score heurístico en probabilidad calibrada y medir precisión/recall/lead time.",
+  "Falta resolver ingestión sostenible de canales oficiales no estructurados (WhatsApp/Facebook/PDF/imágenes) sin depender de scraping frágil o no autorizado."
+ ]
+}
