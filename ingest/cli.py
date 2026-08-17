@@ -523,9 +523,25 @@ def cmd_cobertura(args) -> int:
                 TOPE_DISTANCIA_DIAGNOSTICO_M,
                 cargar_reglas,
                 contar_por_causa,
+                estado_match,
                 eventos_con_ubicacion_sin_tramo,
                 eventos_sin_ubicacion_utilizable,
             )
+
+            # De dónde sale el match que se lee abajo. No es decorativo: los tres
+            # números que siguen (matcheados / sin ubicación / con ubicación y sin
+            # tramo) se apoyan en `evento_tramo`, y si eso quedó calculado con otro
+            # radio o antes de una recarga de `red_vial`, hay que enterarse ACÁ y no
+            # deducirlo de un total que no cierra.
+            match = estado_match(cur, cargar_reglas())
+            if match["desactualizado"]:
+                print(
+                    f"\nAVISO: el match evento↔tramo está desactualizado "
+                    f"({match['motivo']}): radio persistido={match['radio_m']} "
+                    f"esperado={match['radio_esperado']}. Corré `amenazas calcular` "
+                    "(lo reconstruye) antes de creerle a los números de abajo.",
+                    file=sys.stderr,
+                )
 
             sin_ubicacion = eventos_sin_ubicacion_utilizable(cur)
             cur.execute(
@@ -573,6 +589,15 @@ def cmd_cobertura(args) -> int:
                 f"{activos - len(sin_ubicacion) - len(sin_tramo)} matchean, "
                 f"{len(sin_ubicacion)} sin ubicación, {len(sin_tramo)} con ubicación y sin tramo."
             )
+            if match["reconstruido_en"] is None:
+                print("(match geométrico sin construir: corré `db migrate`)")
+            else:
+                print(
+                    f"(match geométrico persistido con radio {match['radio_m']} m, "
+                    f"reconstruido por completo el "
+                    f"{match['reconstruido_en']:%Y-%m-%d %H:%M} y mantenido al día "
+                    "por trigger desde entonces)"
+                )
             # Se imprime a mano y no con `_tabla` porque ésta recorta cada celda
             # a 18 caracteres y la explicación de la causa quedaba ilegible; la
             # causa sin su explicación no le sirve a nadie.
@@ -808,6 +833,32 @@ def cmd_red_vial_cargar(args) -> int:
             f"aviso: {resultado['tramos_otro_largo']} tramos quedaron cargados con otro "
             "largo. Cambiar el largo del tramo pierde el histórico acumulado."
         )
+
+    # El match geográfico persistido (migración 074) se calculó contra la traza
+    # anterior: si la traza cambió, el match ya no es el match. El trigger de
+    # `red_vial` marcó el cambio y el motor lo repararía en su próxima corrida,
+    # pero se reconstruye acá para que `/cobertura` no muestre hasta 30 min un
+    # match viejo con cara de actual.
+    from core.probabilidad import cargar_reglas, reconstruir_match
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            eventos = reconstruir_match(cur, cargar_reglas())
+        con.commit()
+        print(
+            f"match geográfico reconstruido: {eventos} eventos con geometría "
+            "(y sus observaciones)"
+        )
+    except Exception as exc:  # noqa: BLE001 - la carga ya se hizo y no se pierde
+        con.rollback()
+        print(
+            f"aviso: no se pudo reconstruir el match geográfico ({exc}). "
+            "El motor lo reconstruye en su próxima corrida.",
+            file=sys.stderr,
+        )
+    finally:
+        con.close()
     return 0
 
 

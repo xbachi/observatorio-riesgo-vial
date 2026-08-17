@@ -1665,39 +1665,6 @@ export type ResumenCoberturaRed = {
   rutas: number;
 };
 
-/**
- * Totales de la red para calcular los porcentajes por capa en la UI.
- *
- * Se devuelven los conteos crudos (no los porcentajes) para que la página
- * pueda mostrar "14.849 de 20.345" junto al porcentaje: un porcentaje solo
- * esconde el tamaño del denominador.
- *
- * `km_totales` sale de `km_hasta - km_desde` y es kilometraje declarado del
- * tramo, no longitud de la geometría: hay tramos sin `geom` que igual aportan
- * km, y usar `ST_Length` los borraría del denominador justo cuando lo que se
- * quiere medir es cuánto falta.
- */
-export async function resumenCoberturaRed(): Promise<ResumenCoberturaRed> {
-  const [fila] = await sql<ResumenCoberturaRed[]>`
-    SELECT
-      COUNT(*)::int                                              AS tramos,
-      COALESCE(SUM(km_hasta - km_desde), 0)::float8              AS km_totales,
-      COUNT(*) FILTER (WHERE tiene_geom)::int                    AS con_geom,
-      COUNT(*) FILTER (WHERE tiene_mojones)::int                 AS con_mojones,
-      COUNT(*) FILTER (WHERE tiene_clima)::int                   AS con_clima,
-      COUNT(*) FILTER (WHERE tiene_tmda)::int                    AS con_tmda,
-      COUNT(*) FILTER (WHERE tuvo_senal)::int                    AS con_senal,
-      COUNT(*) FILTER (WHERE km_oficial)::int                    AS km_oficial,
-      COUNT(*) FILTER (WHERE eventos_cerca > 0)::int             AS con_eventos_cerca,
-      COUNT(*) FILTER (WHERE amenazas_calculadas > 0)::int       AS con_amenazas,
-      COALESCE(AVG(capas_presentes), 0)::float8                  AS capas_promedio,
-      COUNT(*) FILTER (WHERE capas_presentes = 0)::int           AS tramos_sin_ninguna_capa,
-      COUNT(DISTINCT ruta)::int                                  AS rutas
-    FROM cobertura_red
-  `;
-  return fila;
-}
-
 export type CoberturaPorRuta = {
   ruta: string;
   tramos: number;
@@ -1709,39 +1676,6 @@ export type CoberturaPorRuta = {
   capas_promedio: number;
 };
 
-/**
- * Peores rutas por cobertura promedio de capas.
- *
- * El `HAVING COUNT(*) >= minimoTramos` no es cosmético: hay ~1.070 rutas y la
- * cola larga son ramales de 2 o 3 tramos que siempre dan cobertura 1,00 y
- * coparían el ranking sin decir nada. Con el piso quedan ~180 rutas y arriba
- * aparecen corredores reales (RP75, RP72, RN22) donde el hueco sí importa.
- *
- * Empate resuelto por cantidad de tramos DESC: entre dos rutas igual de mal
- * cubiertas, primero la más grande, que es donde más falta hay que llenar.
- */
-export async function coberturaPeoresRutas(
-  limite = 12,
-  minimoTramos = 20,
-): Promise<CoberturaPorRuta[]> {
-  return sql<CoberturaPorRuta[]>`
-    SELECT
-      ruta,
-      COUNT(*)::int                                   AS tramos,
-      COALESCE(SUM(km_hasta - km_desde), 0)::float8   AS km,
-      COUNT(*) FILTER (WHERE tiene_geom)::int         AS con_geom,
-      COUNT(*) FILTER (WHERE tiene_mojones)::int      AS con_mojones,
-      COUNT(*) FILTER (WHERE tiene_clima)::int        AS con_clima,
-      COUNT(*) FILTER (WHERE tuvo_senal)::int         AS con_senal,
-      AVG(capas_presentes)::float8                    AS capas_promedio
-    FROM cobertura_red
-    GROUP BY ruta
-    HAVING COUNT(*) >= ${minimoTramos}
-    ORDER BY AVG(capas_presentes) ASC, COUNT(*) DESC
-    LIMIT ${limite}
-  `;
-}
-
 export type CoberturaPorProvincia = {
   provincia: string | null;
   tramos: number;
@@ -1752,25 +1686,122 @@ export type CoberturaPorProvincia = {
   capas_promedio: number;
 };
 
+export type CoberturaDeLaRed = {
+  resumen: ResumenCoberturaRed;
+  peoresRutas: CoberturaPorRuta[];
+  porProvincia: CoberturaPorProvincia[];
+};
+
 /**
- * Mismo corte por provincia. Se deja `provincia` nullable a propósito: hoy
- * 13.886 de 20.345 tramos no la tienen cargada, y ese "sin provincia" es en sí
- * mismo un hueco de datos que la página tiene que mostrar, no filtrar.
+ * Los tres cortes de `cobertura_red` —total, peores rutas y por provincia— en
+ * UNA sola consulta.
+ *
+ * POR QUÉ UNA Y NO TRES
+ * ---------------------
+ * Eran tres funciones y tres round trips, y las tres leían la misma vista. Como
+ * `cobertura_red` no es una tabla sino cinco agregaciones sobre `red_vial`,
+ * `mojones_km`, `puntos_clima` y `amenazas`, pedirla tres veces la CALCULA tres
+ * veces; y como la página las lanzaba con `Promise.all`, las tres copias
+ * competían entre sí por la misma CPU y los mismos 128 MB de `shared_buffers`.
+ * Medido: ~2,5 s + 1,8 s + 1,8 s de trabajo para tres lecturas del mismo
+ * conjunto de 20.345 filas. El `MATERIALIZED` del CTE es lo que garantiza que se
+ * calcule una vez: sin él Postgres inlinea la vista en cada subconsulta y
+ * volvemos a las tres pasadas, dentro de una sola consulta.
+ *
+ * Se devuelven los conteos crudos (no los porcentajes) para que la página pueda
+ * mostrar "14.849 de 20.345" junto al porcentaje: un porcentaje solo esconde el
+ * tamaño del denominador.
+ *
+ * `km_totales` sale de `km_hasta - km_desde` y es kilometraje declarado del
+ * tramo, no longitud de la geometría: hay tramos sin `geom` que igual aportan
+ * km, y usar `ST_Length` los borraría del denominador justo cuando lo que se
+ * quiere medir es cuánto falta.
+ *
+ * `peoresRutas`: el `HAVING COUNT(*) >= minimoTramos` no es cosmético. Hay
+ * ~1.070 rutas y la cola larga son ramales de 2 o 3 tramos que siempre dan
+ * cobertura 1,00 y coparían el ranking sin decir nada; con el piso quedan ~180 y
+ * arriba aparecen corredores reales (RP75, RP72, RN22) donde el hueco sí
+ * importa. El empate se resuelve por cantidad de tramos DESC: entre dos rutas
+ * igual de mal cubiertas, primero la más grande.
+ *
+ * `porProvincia`: `provincia` queda nullable a propósito. Hoy 13.886 de 20.345
+ * tramos no la tienen cargada, y ese "sin provincia" es en sí mismo un hueco de
+ * datos que la página tiene que mostrar, no filtrar.
+ *
+ * El resultado viaja como jsonb y no como tres result sets porque postgres.js
+ * devuelve un solo cursor por consulta. Ninguna de las tres agregaciones lleva
+ * fechas, así que no hay tipo que se pierda en el viaje por JSON.
  */
-export async function coberturaPorProvincia(): Promise<CoberturaPorProvincia[]> {
-  return sql<CoberturaPorProvincia[]>`
+export async function coberturaDeLaRed(
+  limiteRutas = 12,
+  minimoTramos = 20,
+): Promise<CoberturaDeLaRed> {
+  const [fila] = await sql<
+    {
+      resumen: ResumenCoberturaRed;
+      peores: CoberturaPorRuta[];
+      provincias: CoberturaPorProvincia[];
+    }[]
+  >`
+    WITH c AS MATERIALIZED (
+      SELECT ruta, provincia, km_desde, km_hasta, tiene_geom, tiene_mojones,
+             tiene_clima, tiene_tmda, tuvo_senal, km_oficial, eventos_cerca,
+             amenazas_calculadas, capas_presentes
+        FROM cobertura_red
+    )
     SELECT
-      provincia,
-      COUNT(*)::int                              AS tramos,
-      COUNT(*) FILTER (WHERE tiene_geom)::int    AS con_geom,
-      COUNT(*) FILTER (WHERE tiene_mojones)::int AS con_mojones,
-      COUNT(*) FILTER (WHERE tiene_clima)::int   AS con_clima,
-      COUNT(*) FILTER (WHERE tuvo_senal)::int    AS con_senal,
-      AVG(capas_presentes)::float8               AS capas_promedio
-    FROM cobertura_red
-    GROUP BY provincia
-    ORDER BY COUNT(*) DESC
+      (SELECT to_jsonb(r) FROM (
+         SELECT
+           COUNT(*)::int                                        AS tramos,
+           COALESCE(SUM(km_hasta - km_desde), 0)::float8        AS km_totales,
+           COUNT(*) FILTER (WHERE tiene_geom)::int              AS con_geom,
+           COUNT(*) FILTER (WHERE tiene_mojones)::int           AS con_mojones,
+           COUNT(*) FILTER (WHERE tiene_clima)::int             AS con_clima,
+           COUNT(*) FILTER (WHERE tiene_tmda)::int              AS con_tmda,
+           COUNT(*) FILTER (WHERE tuvo_senal)::int              AS con_senal,
+           COUNT(*) FILTER (WHERE km_oficial)::int              AS km_oficial,
+           COUNT(*) FILTER (WHERE eventos_cerca > 0)::int       AS con_eventos_cerca,
+           COUNT(*) FILTER (WHERE amenazas_calculadas > 0)::int AS con_amenazas,
+           COALESCE(AVG(capas_presentes), 0)::float8            AS capas_promedio,
+           COUNT(*) FILTER (WHERE capas_presentes = 0)::int     AS tramos_sin_ninguna_capa,
+           COUNT(DISTINCT ruta)::int                            AS rutas
+           FROM c
+       ) r)                                                     AS resumen,
+      (SELECT COALESCE(jsonb_agg(to_jsonb(p)), '[]'::jsonb) FROM (
+         SELECT
+           ruta,
+           COUNT(*)::int                                 AS tramos,
+           COALESCE(SUM(km_hasta - km_desde), 0)::float8 AS km,
+           COUNT(*) FILTER (WHERE tiene_geom)::int       AS con_geom,
+           COUNT(*) FILTER (WHERE tiene_mojones)::int    AS con_mojones,
+           COUNT(*) FILTER (WHERE tiene_clima)::int      AS con_clima,
+           COUNT(*) FILTER (WHERE tuvo_senal)::int       AS con_senal,
+           AVG(capas_presentes)::float8                  AS capas_promedio
+           FROM c
+          GROUP BY ruta
+         HAVING COUNT(*) >= ${minimoTramos}
+          ORDER BY AVG(capas_presentes) ASC, COUNT(*) DESC
+          LIMIT ${limiteRutas}
+       ) p)                                                     AS peores,
+      (SELECT COALESCE(jsonb_agg(to_jsonb(v)), '[]'::jsonb) FROM (
+         SELECT
+           provincia,
+           COUNT(*)::int                                 AS tramos,
+           COUNT(*) FILTER (WHERE tiene_geom)::int       AS con_geom,
+           COUNT(*) FILTER (WHERE tiene_mojones)::int    AS con_mojones,
+           COUNT(*) FILTER (WHERE tiene_clima)::int      AS con_clima,
+           COUNT(*) FILTER (WHERE tuvo_senal)::int       AS con_senal,
+           AVG(capas_presentes)::float8                  AS capas_promedio
+           FROM c
+          GROUP BY provincia
+          ORDER BY COUNT(*) DESC
+       ) v)                                                     AS provincias
   `;
+  return {
+    resumen: fila.resumen,
+    peoresRutas: fila.peores,
+    porProvincia: fila.provincias,
+  };
 }
 
 export type CoberturaFuente = {
@@ -1933,6 +1964,12 @@ export async function coberturaEventosSinUbicacion(
  * Si el YAML cambia y esto no, los números de `/cobertura` dejan de coincidir
  * con los del motor. `test_cobertura_eventos.py` lo verifica leyendo este
  * archivo, así que el desfasaje rompe la suite en vez de mentir en pantalla.
+ *
+ * Desde la migración 074 `RADIO_GEOM_M` ya no se interpola en el `ST_DWithin`
+ * (el match sale de `evento_tramo`, mantenido por trigger): se usa para
+ * CONFRONTARLO contra el radio con el que ese match fue construido
+ * (`match_geo_meta.radio_m`). Si no coinciden, la pantalla lo dice en vez de
+ * mostrar un conteo plausible calculado con otro radio.
  */
 export const RADIO_GEOM_M = 2000;
 const TOLERANCIA_KM_REFUERZO = 0;
@@ -1973,6 +2010,29 @@ export type EventoConUbicacionSinTramo = {
   ultima_actualizacion: Date;
 };
 
+/**
+ * De dónde sale el match geométrico que sostiene estos números.
+ *
+ * `evento_tramo` (migración 074) lo mantiene un trigger sobre `events.geom`, así
+ * que no puede quedar viejo por el paso del tiempo: se escribe en la misma
+ * transacción que cambia la geometría. Lo que SÍ puede pasar es que se haya
+ * construido con otro radio (cambió el YAML) o antes de una recarga de
+ * `red_vial`. Las dos cosas se detectan y se muestran; un match desactualizado
+ * exhibido como si fuera de ahora es peor que la espera que este cambio evita.
+ */
+export type ProcedenciaMatch = {
+  /** Radio con el que se construyó lo persistido. `null` = sin construir. */
+  radio_m: number | null;
+  tope_m: number | null;
+  /** Última reconstrucción COMPLETA. Desde ahí lo mantiene el trigger. */
+  reconstruido_en: Date | null;
+  /** Alguien tocó la traza de la red después de esa reconstrucción. */
+  red_vial_tocada_en: Date | null;
+  /** `config_cambiada` | `red_vial_cambiada` | `sin_meta` | `null` si está al día. */
+  motivo: string | null;
+  desactualizado: boolean;
+};
+
 export type CoberturaEventosSinTramo = {
   /** Denominador: los eventos que alimentan el motor (`activo` + `dudoso`). */
   activos: number;
@@ -1983,6 +2043,8 @@ export type CoberturaEventosSinTramo = {
   /** Las cinco causas siempre presentes, las que están en cero incluidas. */
   por_causa: Record<CausaSinTramo, number>;
   eventos: EventoConUbicacionSinTramo[];
+  /** Con qué radio y desde cuándo está construido el match que se leyó. */
+  procedencia: ProcedenciaMatch;
 };
 
 /**
@@ -2007,29 +2069,37 @@ export type CoberturaEventosSinTramo = {
  * `matchear_eventos_tramos` y la clasificación usa la misma precedencia (la vía
  * del km gana sobre la de la geometría cuando el evento trae las dos). Los
  * números tienen que coincidir; no tocar uno sin el otro.
+ *
+ * DE DÓNDE SALE LA PARTE CARA (migración 074)
+ * -------------------------------------------
+ * La vía geométrica y la distancia al tramo más cercano ya NO se calculan acá:
+ * se leen de `evento_tramo` / `evento_match`, que un trigger sobre `events.geom`
+ * mantiene al día. Antes esta consulta hacía 236 `ST_DWithin` y 18 `ST_Distance`
+ * sobre `geography` con geometrías de hasta 11.060 vértices — 7,1 s medidos por
+ * carga de pantalla, para un resultado que sólo cambia cuando cambia la
+ * geometría de un evento. `procedencia` dice con qué radio está construido lo
+ * que se leyó, porque un match calculado con otro radio no es este match.
  */
 export async function coberturaEventosSinTramo(
   limite = 40,
 ): Promise<CoberturaEventosSinTramo> {
-  const filas = await sql<
-    (EventoConUbicacionSinTramo & { activos: number; matcheados: number })[]
-  >`
+  const [filas, meta] = await Promise.all([
+    sql<(EventoConUbicacionSinTramo & { activos: number; matcheados: number })[]>`
     WITH vivos AS (
       SELECT e.id, e.tipo::text AS tipo, e.estado::text AS estado,
              e.ruta, e.provincia, e.km_desde, e.km_hasta, e.resumen,
-             e.geom, e.ultima_actualizacion
+             e.geom IS NOT NULL AS tiene_geom, e.ultima_actualizacion
         FROM events e
        WHERE e.estado IN ('activo', 'dudoso')
     ),
     -- Las dos vías de matchear_eventos_tramos, como pruebas de existencia:
-    -- alcanza UN tramo para que el evento no sea un huérfano.
+    -- alcanza UN tramo para que el evento no sea un huérfano. La geométrica es
+    -- ahora una lectura de evento_tramo; la del km sigue en vivo porque va por
+    -- ix_red_vial_ruta_km y cuesta milisegundos.
     matcheados AS (
       SELECT v.id
         FROM vivos v
-       WHERE v.geom IS NOT NULL
-         AND EXISTS (SELECT 1 FROM red_vial r
-                      WHERE r.geom IS NOT NULL
-                        AND ST_DWithin(v.geom, r.geom, ${RADIO_GEOM_M}))
+       WHERE EXISTS (SELECT 1 FROM evento_tramo et WHERE et.event_id = v.id)
       UNION
       SELECT v.id
         FROM vivos v
@@ -2045,19 +2115,18 @@ export async function coberturaEventosSinTramo(
     huerfanos AS (
       SELECT v.*
         FROM vivos v
-       WHERE (v.geom IS NOT NULL OR v.km_desde IS NOT NULL)
+       WHERE (v.tiene_geom OR v.km_desde IS NOT NULL)
          AND v.id NOT IN (SELECT id FROM matcheados)
     ),
-    -- MATERIALIZED no es decorativo. Sin él Postgres inlinea este CTE, el
-    -- LEFT JOIN con observations multiplica las filas y la subconsulta de
-    -- distancia se evalúa una vez por FILA JOINEADA (519 veces en vez de 28,
-    -- +6 s). Con MATERIALIZED se calcula una vez por evento, que es lo que es.
+    -- MATERIALIZED no es decorativo: sin él Postgres inlinea este CTE, el LEFT
+    -- JOIN con observations multiplica las filas y los NOT EXISTS de la causa
+    -- se evalúan una vez por FILA JOINEADA (519 veces en vez de 28) en lugar de
+    -- una vez por evento, que es lo que son.
     clasificados AS MATERIALIZED (
       SELECT h.id::int AS id, h.tipo, h.estado, h.ruta, h.provincia,
              h.km_desde::float8 AS km_desde,
              h.km_hasta::float8 AS km_hasta,
-             h.resumen, h.ultima_actualizacion,
-             h.geom IS NOT NULL AS tiene_geom,
+             h.resumen, h.ultima_actualizacion, h.tiene_geom,
              CASE
                -- La vía del km primero: es la causa más específica y la que
                -- dice dónde está el arreglo.
@@ -2073,13 +2142,13 @@ export async function coberturaEventosSinTramo(
                  THEN 'km_fuera_de_rango'
                ELSE 'geom_lejos'
              END AS causa,
-             CASE WHEN h.geom IS NULL THEN NULL ELSE (
-               SELECT MIN(ST_Distance(h.geom, r.geom))::float8
-                 FROM red_vial r
-                WHERE r.geom IS NOT NULL
-                  AND ST_DWithin(h.geom, r.geom, ${TOPE_DISTANCIA_M})
-             ) END AS distancia_m
+             -- Ya medida por el trigger cuando el evento no llegó a ningún
+             -- tramo. NULL con tiene_geom sigue significando "más lejos que el
+             -- tope de medición"; sin geometría no hay fila y también da NULL,
+             -- que es lo que corresponde.
+             em.distancia_m::float8 AS distancia_m
         FROM huerfanos h
+        LEFT JOIN evento_match em ON em.event_id = h.id
     ),
     -- Los denominadores en su propio CTE, y no como subconsultas escalares en
     -- el SELECT de abajo: ahí Postgres las re-evaluaba por grupo y la consulta
@@ -2099,7 +2168,20 @@ export async function coberturaEventosSinTramo(
               c.resumen, c.ultima_actualizacion, c.tiene_geom, c.causa, c.distancia_m,
               t.activos, t.matcheados
      ORDER BY c.causa, c.distancia_m NULLS LAST, c.id
-  `;
+  `,
+    sql<
+      {
+        radio_m: number | null;
+        tope_m: number | null;
+        reconstruido_en: Date | null;
+        red_vial_tocada_en: Date | null;
+      }[]
+    >`
+      SELECT radio_m::int AS radio_m, tope_m::int AS tope_m,
+             reconstruido_en, red_vial_tocada_en
+        FROM match_geo_meta WHERE unica
+    `,
+  ]);
 
   // Las cinco claves siempre presentes: un tablero que sólo muestra las causas
   // con filas no deja ver que una causa APARECIÓ.
@@ -2126,12 +2208,35 @@ export async function coberturaEventosSinTramo(
     matcheados = activos - (t?.sin_ubicacion ?? 0);
   }
 
+  // La procedencia se arma acá y no en SQL porque el radio esperado vive en este
+  // archivo (`RADIO_GEOM_M`, espejo del YAML) y la comparación es justamente
+  // entre lo que el motor declara y lo que quedó persistido.
+  const m = meta[0];
+  const motivo =
+    m === undefined
+      ? "sin_meta"
+      : m.radio_m !== RADIO_GEOM_M || m.tope_m !== TOPE_DISTANCIA_M
+        ? "config_cambiada"
+        : m.red_vial_tocada_en !== null &&
+            m.reconstruido_en !== null &&
+            m.red_vial_tocada_en > m.reconstruido_en
+          ? "red_vial_cambiada"
+          : null;
+
   return {
     activos,
     matcheados,
     total: filas.length,
     por_causa,
     eventos: filas.slice(0, limite),
+    procedencia: {
+      radio_m: m?.radio_m ?? null,
+      tope_m: m?.tope_m ?? null,
+      reconstruido_en: m?.reconstruido_en ?? null,
+      red_vial_tocada_en: m?.red_vial_tocada_en ?? null,
+      motivo,
+      desactualizado: motivo !== null,
+    },
   };
 }
 

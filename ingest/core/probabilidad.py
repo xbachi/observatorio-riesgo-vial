@@ -2924,7 +2924,89 @@ CAUSAS_SIN_TRAMO = (
 # que importan ("apenas afuera del radio" vs "no hay ruta ahi"). `distancia_m`
 # en NULL con geometria presente significa **mas lejos que el tope**, no
 # "sin dato".
+#
+# Desde la migracion 074 la distancia no se recalcula por lectura: la mide el
+# trigger de `evento_match` cuando el evento no llega a ningun tramo, y este
+# tope es el que se siembra en `match_geo_meta.tope_m`.
 TOPE_DISTANCIA_DIAGNOSTICO_M = 25000
+
+
+# ---------------------------------------------------------------------------
+# El match evento<->tramo persistido (migracion 074)
+# ---------------------------------------------------------------------------
+#
+# `ST_DWithin` sobre `geography` cuesta ~0,43 ms por par con geometrias de
+# evento de hasta 11.060 vertices, y el match aparecia cuatro veces: una en cada
+# `amenazas calcular` y tres en cada carga de `/cobertura`. Como `red_vial` es
+# fija por diseño, el match es funcion pura de `events.geom` y lo mantiene un
+# trigger; aca solo se LEE, y se verifica que lo persistido corresponda a la
+# configuracion actual.
+
+
+def estado_match(cur, cfg: dict) -> dict:
+    """Con que parametros y cuando se construyo el match persistido.
+
+    Devuelve tambien `desactualizado` y `motivo`, que es la unica pregunta que
+    importa: un match calculado con otro radio, o de antes de que alguien
+    recargara `red_vial`, NO es el match. Mostrarlo como si fuera de ahora seria
+    peor que recalcularlo, asi que quien lee tiene que poder enterarse.
+    """
+    m = cfg.get("matching", {})
+    radio = int(m.get("radio_geom_m", 2000))
+    tope = int(TOPE_DISTANCIA_DIAGNOSTICO_M)
+
+    cur.execute(
+        """
+        SELECT radio_m, tope_m, reconstruido_en, red_vial_tocada_en
+          FROM match_geo_meta WHERE unica
+        """
+    )
+    fila = cur.fetchone()
+    if fila is None:
+        return {
+            "radio_m": None,
+            "tope_m": None,
+            "reconstruido_en": None,
+            "red_vial_tocada_en": None,
+            "radio_esperado": radio,
+            "tope_esperado": tope,
+            "desactualizado": True,
+            "motivo": "sin_meta",
+        }
+
+    motivo = None
+    if int(fila["radio_m"]) != radio or int(fila["tope_m"]) != tope:
+        motivo = "config_cambiada"
+    elif (
+        fila["red_vial_tocada_en"] is not None
+        and fila["red_vial_tocada_en"] > fila["reconstruido_en"]
+    ):
+        motivo = "red_vial_cambiada"
+
+    return {
+        "radio_m": int(fila["radio_m"]),
+        "tope_m": int(fila["tope_m"]),
+        "reconstruido_en": fila["reconstruido_en"],
+        "red_vial_tocada_en": fila["red_vial_tocada_en"],
+        "radio_esperado": radio,
+        "tope_esperado": tope,
+        "desactualizado": motivo is not None,
+        "motivo": motivo,
+    }
+
+
+def reconstruir_match(cur, cfg: dict) -> int:
+    """Reconstruye el match completo con el radio y el tope de la config.
+
+    Escribe: sirve desde el motor y desde `red-vial cargar`, no desde una
+    lectura. Cuesta ~15 s sobre 471 eventos con geometria.
+    """
+    m = cfg.get("matching", {})
+    cur.execute(
+        "SELECT match_geo_reconstruir(%s, %s) AS n",
+        (int(m.get("radio_geom_m", 2000)), int(TOPE_DISTANCIA_DIAGNOSTICO_M)),
+    )
+    return cur.fetchone()["n"]
 
 SQL_EVENTOS_CON_UBICACION = """
     SELECT e.id,
@@ -3002,15 +3084,16 @@ def eventos_con_ubicacion_sin_tramo(
     de querer que un numero baje.
 
     `ids_matcheados` es una optimizacion, no una variante: `matchear_eventos_tramos`
-    ya calculo el match y lo pasa para no pagar dos veces la misma consulta
-    espacial (~9 s). Si no viene, se recalcula igual y el resultado es el mismo.
+    ya lo tiene armado y lo pasa para no repetir la consulta. Desde la migracion
+    074 la parte cara ya no esta aca (el match geometrico se lee de
+    `evento_tramo`), asi que el atajo pasa a valer poco; se conserva porque el
+    resultado tiene que ser identico con y sin el, y un test lo fija.
     """
     m = cfg.get("matching", {})
-    radio = int(m.get("radio_geom_m", 2000))
     tol = float(m.get("tolerancia_km_refuerzo", 0))
 
     if ids_matcheados is None:
-        ids_matcheados = _ids_eventos_matcheados(cur, radio, tol)
+        ids_matcheados = _ids_eventos_matcheados(cur, tol)
 
     cur.execute(SQL_EVENTOS_CON_UBICACION)
     huerfanos = [f for f in cur.fetchall() if f["id"] not in ids_matcheados]
@@ -3025,23 +3108,22 @@ def eventos_con_ubicacion_sin_tramo(
     cur.execute("SELECT DISTINCT ruta FROM red_vial WHERE km_oficial AND ruta IS NOT NULL")
     rutas_con_km = {f["ruta"] for f in cur.fetchall()}
 
-    # Distancia al tramo mas cercano, solo para los que tienen geometria y solo
-    # dentro de `TOPE_DISTANCIA_DIAGNOSTICO_M` (ver la constante: es un limite
-    # de costo, no un umbral).
+    # Distancia al tramo mas cercano: ya la midio el trigger de `evento_match`
+    # (migracion 074) cuando el evento no llego a ningun tramo. Antes se
+    # recalculaba en cada lectura y costaba ~2 s para 18 eventos, porque
+    # `ST_Distance` sobre `geography` con 11.000 vertices es esferoidal.
+    # `distancia_m` NULL con fila presente sigue significando "mas lejos que el
+    # tope de medicion", no "sin dato".
     con_geom = [f["id"] for f in huerfanos if f["tiene_geom"]]
     distancias: dict[int, float] = {}
     if con_geom:
         cur.execute(
             """
-            SELECT e.id,
-                   (SELECT min(ST_Distance(e.geom, r.geom))
-                      FROM red_vial r
-                     WHERE r.geom IS NOT NULL
-                       AND ST_DWithin(e.geom, r.geom, %s)) AS distancia_m
-              FROM events e
-             WHERE e.id = ANY(%s)
+            SELECT event_id AS id, distancia_m
+              FROM evento_match
+             WHERE event_id = ANY(%s)
             """,
-            (TOPE_DISTANCIA_DIAGNOSTICO_M, con_geom),
+            (con_geom,),
         )
         distancias = {
             f["id"]: float(f["distancia_m"])
@@ -3058,21 +3140,25 @@ def eventos_con_ubicacion_sin_tramo(
     return huerfanos
 
 
-def _ids_eventos_matcheados(cur, radio: int, tol: float) -> set[int]:
+def _ids_eventos_matcheados(cur, tol: float) -> set[int]:
     """Los ids que SI llegan a algun tramo, por geometria o por progresiva.
 
     Las mismas dos condiciones que `matchear_eventos_tramos`, pero devolviendo
     solo el conjunto de eventos en vez de los pares (tramo, evento). Existe
     para que `eventos_con_ubicacion_sin_tramo` se pueda usar sola —desde
     `cli.py cobertura`— sin tener que construir el indice completo.
+
+    La via geometrica se LEE de `evento_tramo` (migracion 074): es el mismo
+    `ST_DWithin` con el mismo radio, ya calculado por el trigger. El radio ya no
+    aparece aca justamente por eso; quien tiene que confrontarlo con el YAML es
+    `estado_match`, que mira `match_geo_meta`.
     """
     cur.execute(
         f"""
         SELECT DISTINCT e.id
           FROM events e
-          JOIN red_vial r ON ST_DWithin(e.geom, r.geom, %s)
+          JOIN evento_tramo et ON et.event_id = e.id
          WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
-           AND e.geom IS NOT NULL AND r.geom IS NOT NULL
         UNION
         SELECT DISTINCT e.id
           FROM events e
@@ -3084,7 +3170,7 @@ def _ids_eventos_matcheados(cur, radio: int, tol: float) -> set[int]:
          WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
            AND e.ruta IS NOT NULL AND e.km_desde IS NOT NULL
         """,
-        (radio, tol, tol),
+        (tol, tol),
     )
     return {f["id"] for f in cur.fetchall()}
 
@@ -3111,20 +3197,37 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
     vez publican km, y sin filtrar `km_oficial` un "RP13 km 4" cae en la RP13 de
     cada provincia que publica una RP13, porque en la red provincial el km es un
     desplazamiento sobre la traza y no una progresiva oficial).
+
+    La via geometrica se lee de `evento_tramo` (migracion 074) en vez de
+    recalcularse. ANTES DE LEERLA se verifica que lo persistido corresponda a la
+    configuracion actual, y si no, se reconstruye: leer un match calculado con
+    otro radio —o de antes de que se recargara `red_vial`— seria inferir sobre
+    una relacion que ya no es la que declara el YAML. El motor es el lugar
+    correcto para esa reconstruccion porque es el unico de los lectores que
+    escribe, y el scheduler lo corre cada 30 min.
     """
     m = cfg.get("matching", {})
-    radio = int(m.get("radio_geom_m", 2000))
     tol = float(m.get("tolerancia_km_refuerzo", 0))
+
+    estado = estado_match(cur, cfg)
+    if estado["desactualizado"]:
+        log.warning(
+            "match evento<->tramo desactualizado (%s): radio persistido=%s esperado=%s. "
+            "Reconstruyendo.",
+            estado["motivo"],
+            estado["radio_m"],
+            estado["radio_esperado"],
+        )
+        reconstruir_match(cur, cfg)
+        estado = estado_match(cur, cfg)
 
     cur.execute(
         f"""
-        SELECT r.id AS tramo_id, e.id AS event_id
+        SELECT et.tramo_id AS tramo_id, e.id AS event_id
           FROM events e
-          JOIN red_vial r ON ST_DWithin(e.geom, r.geom, %s)
+          JOIN evento_tramo et ON et.event_id = e.id
          WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
-           AND e.geom IS NOT NULL AND r.geom IS NOT NULL
-        """,
-        (radio,),
+        """
     )
     por_geom = {(f["tramo_id"], f["event_id"]) for f in cur.fetchall()}
 
@@ -3172,6 +3275,12 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
     metricas = {
         "eventos_activos": activos,
         "eventos_matcheados": len(matcheados),
+        # Con que radio y cuando se construyo el match que se acaba de leer. Va
+        # en las metricas para que la corrida deje rastro de la procedencia del
+        # match, igual que `cobertura_degradada` deja rastro de lo que falto.
+        "match_radio_m": estado["radio_m"],
+        "match_reconstruido_en": estado["reconstruido_en"],
+        "match_desactualizado": estado["desactualizado"],
         "eventos_solo_geom": len({e for (t, e), md in pares.items() if md == "geom"}),
         "eventos_por_km": len({e for (t, e), md in pares.items() if md in ("km", "geom+km")}),
         "eventos_sin_ubicacion": len(sin_ubicacion),

@@ -13,13 +13,11 @@ import {
   CAUSAS_SIN_TRAMO,
   RADIO_GEOM_M,
   TOPE_DISTANCIA_M,
+  coberturaDeLaRed,
   coberturaEventosSinTramo,
   coberturaEventosSinUbicacion,
   coberturaFenomenoRol,
   coberturaFuentes,
-  coberturaPeoresRutas,
-  coberturaPorProvincia,
-  resumenCoberturaRed,
   type CausaSinTramo,
   type CoberturaEventosSinTramo,
   type CoberturaEventosSinUbicacion,
@@ -79,23 +77,17 @@ const FENOMENOS_COBERTURA = [
 const ROLES_COBERTURA = ["pronostico", "observacion", "reporte"] as const;
 
 export default async function PaginaCobertura() {
-  const [
-    resumen,
-    peoresRutas,
-    porProvincia,
-    fuentes,
-    fenomenoRol,
-    sinUbicacion,
-    sinTramo,
-  ] = await Promise.all([
-    resumenCoberturaRed(),
-    coberturaPeoresRutas(12),
-    coberturaPorProvincia(),
+  const [red, fuentes, fenomenoRol, sinUbicacion, sinTramo] = await Promise.all([
+    // Los tres cortes de `cobertura_red` van en UNA consulta: la vista son cinco
+    // agregaciones sobre 20.345 tramos y pedirla tres veces la calculaba tres
+    // veces, además de poner las tres copias a competir por la misma CPU.
+    coberturaDeLaRed(12),
     coberturaFuentes(),
     coberturaFenomenoRol(24),
     coberturaEventosSinUbicacion(40),
     coberturaEventosSinTramo(40),
   ]);
+  const { resumen, peoresRutas, porProvincia } = red;
 
   if (!resumen || resumen.tramos === 0) {
     return (
@@ -815,7 +807,14 @@ function distanciaTexto(metros: number | null, tieneGeom: boolean): string {
  * no se cuela para que un número baje.
  */
 function TarjetaEventosSinTramo({ datos }: { datos: CoberturaEventosSinTramo }) {
-  const { activos, matcheados, total, por_causa: porCausa, eventos } = datos;
+  const {
+    activos,
+    matcheados,
+    total,
+    por_causa: porCausa,
+    eventos,
+    procedencia,
+  } = datos;
   const porcentaje = activos > 0 ? (total / activos) * 100 : 0;
   const recortados = total - eventos.length;
   const conCausa = CAUSAS_SIN_TRAMO.filter((c) => porCausa[c] > 0);
@@ -838,6 +837,32 @@ function TarjetaEventosSinTramo({ datos }: { datos: CoberturaEventosSinTramo }) 
           número solo no dice dónde mirar. Tampoco se arregla acá: no se agranda
           el radio, no se normalizan nombres de ruta, no se inventa geometría.
         </p>
+        {/* De dónde sale el match geométrico. Un match persistido y viejo
+            mostrado como si fuera de ahora es peor que esperar el cálculo, así
+            que la procedencia se declara siempre y el desfasaje se grita. */}
+        {procedencia.desactualizado ? (
+          <p className="rounded-sm border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-900">
+            <strong>El match geométrico está desactualizado</strong> (
+            <code className="font-mono">{procedencia.motivo}</code>): se construyó
+            con radio {formatearNumero(procedencia.radio_m)} m y el motor declara{" "}
+            {formatearNumero(RADIO_GEOM_M)} m
+            {procedencia.motivo === "red_vial_cambiada"
+              ? `, y la traza de la red cambió el ${formatearFechaHora(procedencia.red_vial_tocada_en)}`
+              : ""}
+            . Los conteos de abajo son los del match viejo hasta que corra{" "}
+            <code className="font-mono">amenazas calcular</code>, que lo
+            reconstruye.
+          </p>
+        ) : (
+          <p className="text-[11px] leading-relaxed text-neutral-400">
+            Match geométrico leído de{" "}
+            <code className="font-mono">evento_tramo</code> con radio{" "}
+            {formatearNumero(procedencia.radio_m)} m: reconstruido por completo el{" "}
+            {formatearFechaHora(procedencia.reconstruido_en)} y mantenido al día
+            por trigger desde entonces, en la misma transacción que cambia la
+            geometría del evento. No hay ventana de desfasaje.
+          </p>
+        )}
       </CardHeader>
       <CardContent className="space-y-3 px-4">
         <div className="grid gap-3 sm:grid-cols-3">
