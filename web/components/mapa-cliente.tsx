@@ -13,11 +13,15 @@ import {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
+  colorEstadoAmenaza,
   colorSeveridad,
   esFrontera,
   etiqueta,
+  etiquetaEstadoAmenaza,
   formatearFechaHora,
   formatearHace,
+  formatearProbabilidadAmenaza,
+  glosaEstadoAmenaza,
   glosaNaturaleza,
 } from "@/lib/formato";
 
@@ -56,13 +60,36 @@ type Coleccion<P> = {
   limite?: number;
   truncado?: boolean;
 };
+type PropsAmenaza = {
+  id: number;
+  tramo_id: number;
+  ruta: string | null;
+  km_desde: number;
+  km_hasta: number;
+  provincia: string | null;
+  ventana_horas: number;
+  desde: string;
+  hasta: string;
+  calculado_en: string;
+  probabilidad: number;
+  riesgo: number | null;
+  estado: string;
+  forzada_por_cierre: boolean;
+  cobertura_degradada: boolean;
+};
+
 type ColeccionEventos = Coleccion<PropsEvento>;
+type ColeccionAmenazas = Coleccion<PropsAmenaza>;
 type ColeccionCorredores = Coleccion<Record<string, unknown>>;
 
 /** Lo que acepta `GeoJSONSource.setData`. */
 type DatosFuente = Parameters<GeoJSONSource["setData"]>[0];
 
 const VACIA: ColeccionEventos = { type: "FeatureCollection", features: [] };
+const VACIA_AMENAZAS: ColeccionAmenazas = {
+  type: "FeatureCollection",
+  features: [],
+};
 const VACIA_CORREDORES: ColeccionCorredores = {
   type: "FeatureCollection",
   features: [],
@@ -112,6 +139,40 @@ const OPACIDAD_POR_NATURALEZA = [
   0.75,
 ];
 
+const COLOR_POR_ESTADO_AMENAZA = [
+  "match",
+  ["get", "estado"],
+  "CRITICAL",
+  colorEstadoAmenaza("CRITICAL"),
+  "WARNING",
+  colorEstadoAmenaza("WARNING"),
+  "WATCH",
+  colorEstadoAmenaza("WATCH"),
+  colorEstadoAmenaza(null),
+];
+
+/**
+ * Un cierre confirmado por autoridad vial se dibuja PUNTEADO, y por eso hay
+ * DOS capas de amenaza en vez de una con `line-dasharray` por dato.
+ *
+ * El punteado no es decoración: 303 de los 308 CRITICAL vigentes son
+ * `forzada_por_cierre`, o sea un hecho que salta el modelo. Con un solo trazo,
+ * el mapa mostraría 308 predicciones acertadas del motor donde hay 5. Es la
+ * misma disciplina que la opacidad por `naturaleza_ventana` en los eventos: lo
+ * que el sistema AFIRMA y lo que el sistema ESTIMA no pueden verse igual.
+ *
+ * Son DOS capas con `line-dasharray` constante en vez de UNA con un
+ * `["case", ["get", "forzada_por_cierre"], …]`. La especificación declara
+ * `line-dasharray` como **no** data-driven (a diferencia de `line-color`, que
+ * sí lo es). Medido en esta versión de MapLibre: el `addLayer` con esa
+ * expresión NO tira — pero "el validador lo acepta" no es lo mismo que "lo
+ * dibuja por rasgo", y no hay forma de comprobar lo segundo sin mirar píxeles.
+ * Con dos capas y un valor constante en cada una, el punteado depende de algo
+ * que la especificación garantiza.
+ */
+const FILTRO_FORZADA = ["==", ["get", "forzada_por_cierre"], true];
+const FILTRO_NO_FORZADA = ["!=", ["get", "forzada_por_cierre"], true];
+
 type Caja = [number, number, number, number];
 
 /** Extiende `caja` con todas las coordenadas de una geometría GeoJSON. */
@@ -156,6 +217,8 @@ export function MapaCliente() {
   const [listo, setListo] = useState(false);
   const encuadrado = useRef(false);
   const [eventos, setEventos] = useState<ColeccionEventos>(VACIA);
+  const [amenazas, setAmenazas] = useState<ColeccionAmenazas>(VACIA_AMENAZAS);
+  const [verAmenazas, setVerAmenazas] = useState(true);
   const [corredores, setCorredores] =
     useState<ColeccionCorredores>(VACIA_CORREDORES);
   const [horas, setHoras] = useState(0);
@@ -179,17 +242,54 @@ export function MapaCliente() {
     return { type: "FeatureCollection", features };
   }, [eventos, instante]);
 
+  /**
+   * Amenazas vigentes en el instante elegido, UNA POR TRAMO.
+   *
+   * Un tramo tiene hasta cinco ventanas (6/12/24/72/168 h) con probabilidades
+   * distintas, y las cinco cubren el instante "ahora". Dibujar las cinco apila
+   * la misma traza cinco veces y el color que queda arriba es el de la última
+   * que entró, o sea ninguna afirmación en particular.
+   *
+   * Se elige **la ventana más corta que cubre el instante**: es la afirmación
+   * más específica que el motor hace sobre ese tramo en ese momento. Las 168 h
+   * también lo cubren, pero "algo puede pasar en la próxima semana" no es lo
+   * que hay que pintar cuando existe una lectura a 6 h.
+   */
+  const amenazasVisibles = useMemo<ColeccionAmenazas>(() => {
+    if (!verAmenazas) return VACIA_AMENAZAS;
+    const mejorPorTramo = new Map<number, Rasgo<PropsAmenaza>>();
+    for (const f of amenazas.features) {
+      const p = f.properties;
+      const desde = p.desde ? new Date(p.desde).getTime() : -Infinity;
+      const hasta = p.hasta ? new Date(p.hasta).getTime() : Infinity;
+      if (instante < desde || instante >= hasta) continue;
+      const previa = mejorPorTramo.get(p.tramo_id);
+      if (!previa || p.ventana_horas < previa.properties.ventana_horas) {
+        mejorPorTramo.set(p.tramo_id, f);
+      }
+    }
+    return {
+      type: "FeatureCollection",
+      features: [...mejorPorTramo.values()],
+      total: amenazas.total,
+      limite: amenazas.limite,
+      truncado: amenazas.truncado,
+    };
+  }, [amenazas, instante, verAmenazas]);
+
   useEffect(() => {
     setAhora(Date.now());
     let vigente = true;
     Promise.all([
       fetch("/api/mapa/corredores").then((r) => r.json()),
       fetch("/api/mapa/eventos").then((r) => r.json()),
+      fetch("/api/mapa/amenazas").then((r) => r.json()),
     ])
-      .then(([c, e]) => {
+      .then(([c, e, a]) => {
         if (!vigente) return;
         setCorredores(c as ColeccionCorredores);
         setEventos(e as ColeccionEventos);
+        setAmenazas(a as ColeccionAmenazas);
       })
       .catch(() => {
         if (vigente) setError("No se pudieron cargar los datos del mapa.");
@@ -202,8 +302,12 @@ export function MapaCliente() {
   const alCargar = useCallback((m: MapLibreMap) => {
     const vacia = VACIA as unknown as DatosFuente;
     m.addSource("corredores", { type: "geojson", data: vacia });
+    m.addSource("amenazas", { type: "geojson", data: vacia });
     m.addSource("eventos", { type: "geojson", data: vacia });
 
+    // El orden importa: corredores (geografía) abajo, amenazas (inferencia) en
+    // el medio y eventos (hechos reportados) arriba. Un hecho nunca queda
+    // tapado por una estimación.
     const capas: AddLayerObject[] = [
       {
         id: "corredores-linea",
@@ -213,6 +317,30 @@ export function MapaCliente() {
           "line-color": "#64748b",
           "line-width": 2.5,
           "line-opacity": 0.7,
+        },
+      },
+      {
+        id: "amenazas-linea",
+        type: "line",
+        source: "amenazas",
+        filter: FILTRO_NO_FORZADA,
+        layout: { "line-cap": "round" },
+        paint: {
+          "line-color": COLOR_POR_ESTADO_AMENAZA,
+          "line-width": 9,
+          "line-opacity": 0.55,
+        },
+      },
+      {
+        id: "amenazas-linea-forzada",
+        type: "line",
+        source: "amenazas",
+        filter: FILTRO_FORZADA,
+        paint: {
+          "line-color": COLOR_POR_ESTADO_AMENAZA,
+          "line-width": 9,
+          "line-opacity": 0.6,
+          "line-dasharray": [1, 1.2],
         },
       },
       {
@@ -299,8 +427,69 @@ export function MapaCliente() {
         .addTo(m);
     };
 
+    const abrirPopupAmenaza = (
+      e: MapMouseEvent & { features?: MapGeoJSONFeature[] },
+    ) => {
+      const rasgo = e.features?.[0];
+      if (!rasgo) return;
+      const p = rasgo.properties as unknown as PropsAmenaza;
+      // MapLibre serializa los booleanos de las propiedades a string.
+      const forzada = String(p.forzada_por_cierre) === "true";
+      const degradada = String(p.cobertura_degradada) === "true";
+      const donde = p.ruta
+        ? `${p.ruta} km ${Math.round(p.km_desde)}–${Math.round(p.km_hasta)}`
+        : `Tramo #${p.tramo_id}`;
+      const color = colorEstadoAmenaza(p.estado);
+      // La probabilidad de un cierre forzado es 1,000 por construcción, no una
+      // estimación: mostrarla como "≈ 100 %" haría pasar un hecho por un acierto
+      // del modelo.
+      const linaProbabilidad = forzada
+        ? `<div style="margin-top:4px;font-weight:600;color:#b91c1c">Cierre confirmado por autoridad vial</div>`
+        : `<div style="margin-top:4px">Probabilidad ${escapar(
+            formatearProbabilidadAmenaza(Number(p.probabilidad)),
+          )} en las próximas ${p.ventana_horas} h</div>`;
+      new Popup({ closeButton: true, maxWidth: "340px" })
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div style="font-size:12px;line-height:1.35">
+             <div style="font-weight:600;color:${color}">Amenaza · ${escapar(
+               etiquetaEstadoAmenaza(p.estado),
+             )}</div>
+             <div style="color:#525252">${escapar(donde)}${
+               p.provincia ? ` · ${escapar(p.provincia)}` : ""
+             }</div>
+             ${linaProbabilidad}
+             <div style="margin-top:4px;color:#525252">${escapar(
+               glosaEstadoAmenaza(p.estado, forzada),
+             )}</div>
+             <div style="margin-top:4px;color:#737373">Ventana ${escapar(
+               formatearFechaHora(p.desde),
+             )} → ${escapar(formatearFechaHora(p.hasta))}</div>
+             <div style="margin-top:2px;color:#737373">Calculada ${escapar(
+               formatearHace(p.calculado_en),
+             )}</div>
+             ${
+               degradada
+                 ? `<div style="margin-top:4px;color:#b45309;font-weight:500">Cobertura degradada: se calculó con alguna fuente caída.</div>`
+                 : ""
+             }
+             <div style="margin-top:4px"><a href="/amenazas/${p.id}" style="color:#1d4ed8;text-decoration:underline">Ver de qué está hecha</a></div>
+           </div>`,
+        )
+        .addTo(m);
+    };
+
     for (const capa of ["eventos-punto", "eventos-linea"]) {
       m.on("click", capa, abrirPopup);
+      m.on("mouseenter", capa, () => {
+        m.getCanvas().style.cursor = "pointer";
+      });
+      m.on("mouseleave", capa, () => {
+        m.getCanvas().style.cursor = "";
+      });
+    }
+    for (const capa of ["amenazas-linea", "amenazas-linea-forzada"]) {
+      m.on("click", capa, abrirPopupAmenaza);
       m.on("mouseenter", capa, () => {
         m.getCanvas().style.cursor = "pointer";
       });
@@ -324,14 +513,44 @@ export function MapaCliente() {
       fitBoundsOptions: { padding: 24 },
     });
     m.addControl(new NavigationControl({ showCompass: false }), "top-right");
+    // Sin esto, MapLibre se traga sus propios errores: una capa con una
+    // propiedad de pintado inválida hace que `addLayer` tire, se corte el
+    // bloque entero de `alCargar` y el mapa quede en blanco SIN una sola línea
+    // en consola. Un mapa vacío tiene que decir por qué.
+    m.on("error", (ev) => {
+      console.error("[mapa] MapLibre:", ev?.error?.message ?? ev);
+      setError(
+        "El mapa reportó un error al dibujar. Ver la consola para el detalle.",
+      );
+    });
     m.on("load", () => {
-      alCargar(m);
+      try {
+        alCargar(m);
+      } catch (e) {
+        console.error("[mapa] no se pudieron agregar las capas:", e);
+        setError("No se pudieron agregar las capas del mapa.");
+        return;
+      }
       setListo(true);
     });
     mapa.current = m;
     return () => {
       m.remove();
       mapa.current = null;
+      // `listo` vuelve a false con el mapa que se va, y no es cosmético.
+      //
+      // En dev, StrictMode corre este efecto DOS veces: se crea el mapa A, su
+      // `load` pone `listo = true`, la limpieza lo destruye y se crea el mapa
+      // B. Sin este `setListo(false)`, `listo` ya vale true cuando B todavía no
+      // tiene fuentes, los efectos de `setData` de abajo no vuelven a
+      // dispararse —sus dependencias no cambiaron— y B se queda para siempre
+      // sin datos: el mapa aparece VACÍO aunque los contadores de arriba digan
+      // que se cargaron 254 eventos. En producción no pasa (el efecto corre una
+      // sola vez), y por eso venía sin detectarse.
+      setListo(false);
+      // Y el encuadre se rearma con el mapa nuevo: el `fitBounds` inicial corre
+      // una sola vez por mapa, y el que ya corrió fue sobre el que se destruyó.
+      encuadrado.current = false;
     };
   }, [alCargar]);
 
@@ -348,6 +567,13 @@ export function MapaCliente() {
     const fuente = m.getSource("eventos") as GeoJSONSource | undefined;
     fuente?.setData(visibles as unknown as DatosFuente);
   }, [visibles, listo]);
+
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !listo) return;
+    const fuente = m.getSource("amenazas") as GeoJSONSource | undefined;
+    fuente?.setData(amenazasVisibles as unknown as DatosFuente);
+  }, [amenazasVisibles, listo]);
 
   // Encuadre inicial sobre los datos realmente cargados. Se hace una sola vez
   // (`encuadrado`) para no pelear con el usuario cuando mueve el mapa o
@@ -444,6 +670,54 @@ export function MapaCliente() {
             Anuncio / pronóstico
           </span>
         </div>
+
+        {/* Amenazas: la inferencia propia, con paleta distinta de la de
+            eventos a propósito (violeta/ámbar vs rojo/naranja). Lo que el
+            sistema estima no puede leerse igual que lo que le reportaron. */}
+        <div className="flex w-full flex-wrap items-center gap-3 border-t border-neutral-200 pt-3 text-xs">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={verAmenazas}
+              onChange={(e) => setVerAmenazas(e.target.checked)}
+              className="size-3.5 accent-neutral-900"
+            />
+            <span className="font-medium">Amenazas del motor</span>
+          </label>
+          {(["WATCH", "WARNING", "CRITICAL"] as const).map((s) => (
+            <span key={s} className="flex items-center gap-1">
+              <span
+                className="inline-block h-1.5 w-5 rounded-full"
+                style={{ backgroundColor: colorEstadoAmenaza(s), opacity: 0.7 }}
+              />
+              {etiquetaEstadoAmenaza(s)}
+            </span>
+          ))}
+          <span
+            className="flex items-center gap-1 text-neutral-600"
+            title="Un cierre confirmado por una autoridad vial fuerza el estado sin pasar por el modelo: es un hecho, no una predicción nuestra"
+          >
+            <span
+              className="inline-block h-1.5 w-5"
+              style={{
+                backgroundImage:
+                  "repeating-linear-gradient(90deg,#a21caf 0 3px,transparent 3px 6px)",
+              }}
+            />
+            Cierre confirmado (no lo predijo el motor)
+          </span>
+          <span className="text-neutral-500">
+            {amenazasVisibles.features.length} tramo(s) ≥ Atención
+            {verAmenazas && amenazas.truncado
+              ? ` · recortado al tope de ${amenazas.limite} sobre ${amenazas.total}`
+              : ""}
+          </span>
+        </div>
+        <p className="w-full text-xs text-neutral-500">
+          Se dibuja una amenaza por tramo: la de ventana más corta que cubre el
+          instante elegido. Los {"«"}Informativo{"»"} no se pintan — son el 99 %
+          y significan que no se prevé impacto sobre el tránsito.
+        </p>
         <div className="flex items-center gap-2 text-xs text-neutral-500">
           <span>
             {visibles.features.length} de {eventos.features.length} evento(s) con

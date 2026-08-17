@@ -791,6 +791,110 @@ export async function geojsonCorredores(): Promise<unknown> {
   return rows[0]?.fc ?? { type: "FeatureCollection", features: [] };
 }
 
+/**
+ * Amenazas sobre la traza de su tramo, para dibujar la INFERENCIA PROPIA.
+ *
+ * Hasta hoy el mapa dibujaba `events` (hechos reportados) y `corredores`
+ * (geografía fija). La capa que falta es la única que produce el motor —el
+ * `amenazas × red_vial × ventana` de `CLAUDE.md`— y no estaba en ninguna
+ * pantalla con geografía.
+ *
+ * Tres decisiones que no son de estilo:
+ *
+ * 1. **Sólo `>= WATCH`.** Los `INFO` son 58.133 de 58.808 (98,9 %) y significan
+ *    "hay algo cerca del tramo, sin impacto previsto": pintarlos tapa el mapa
+ *    con el caso en que no pasa nada.
+ * 2. **Una fila por `(tramo, ventana)`, no una por tramo.** Un tramo tiene
+ *    hasta cinco ventanas (6/12/24/72/168 h) con probabilidades distintas, y
+ *    colapsarlas acá obligaría a elegir una sin saber qué instante está mirando
+ *    el usuario. El deslizador temporal del mapa es el que decide, igual que
+ *    con los eventos: se manda `desde`/`hasta` y el cliente filtra.
+ * 3. **`forzada_por_cierre` viaja siempre.** 303 de los 308 CRITICAL vigentes
+ *    son un cierre confirmado por autoridad vial, o sea un HECHO que salta el
+ *    modelo, no una predicción. Sin ese campo el mapa mostraría 308 aciertos
+ *    del motor donde hay 5.
+ *
+ * `cobertura_degradada` también viaja: una amenaza calculada con una fuente
+ * caída no es lo mismo que una calculada a ciegas, y el mapa tiene que poder
+ * decirlo.
+ */
+export async function geojsonAmenazas(
+  opciones: OpcionesGeojson = {},
+): Promise<unknown> {
+  const limite = Math.max(
+    1,
+    Math.min(opciones.limite ?? TOPE_RASGOS_MAPA, 5000),
+  );
+  const bbox = opciones.bbox ?? null;
+  const filtroEspacial = bbox
+    ? sql`AND ST_Intersects(t.geom, ST_MakeEnvelope(
+        ${bbox[0]}, ${bbox[1]}, ${bbox[2]}, ${bbox[3]}, 4326)::geography)`
+    : sql``;
+
+  const rows = await sql<ColeccionGeoJson[]>`
+    WITH candidatas AS (
+      SELECT a.id, a.tramo_id, a.ventana_horas, a.desde, a.hasta,
+             a.probabilidad, a.estado, a.forzada_por_cierre,
+             a.cobertura_degradada, a.calculado_en, a.riesgo,
+             t.ruta, t.km_desde, t.km_hasta, t.provincia, t.geom
+      FROM amenazas_vigentes a
+      JOIN red_vial t ON t.id = a.tramo_id
+      WHERE a.estado IN ('WATCH', 'WARNING', 'CRITICAL')
+        AND t.geom IS NOT NULL
+        ${filtroEspacial}
+    ),
+    recortadas AS (
+      SELECT * FROM candidatas a
+      ORDER BY
+        CASE a.estado
+          WHEN 'CRITICAL' THEN 3 WHEN 'WARNING' THEN 2 WHEN 'WATCH' THEN 1 ELSE 0
+        END DESC,
+        a.probabilidad DESC,
+        a.ventana_horas ASC
+      LIMIT ${limite}
+    )
+    SELECT json_build_object(
+      'type', 'FeatureCollection',
+      'total', (SELECT COUNT(*)::int FROM candidatas),
+      'limite', ${limite}::int,
+      'truncado', (SELECT COUNT(*) FROM candidatas) > ${limite}::int,
+      'features', COALESCE((
+        SELECT json_agg(json_build_object(
+          'type', 'Feature',
+          'id', a.id,
+          'geometry', ST_AsGeoJSON(a.geom)::json,
+          'properties', json_build_object(
+            'id', a.id,
+            'tramo_id', a.tramo_id,
+            'ruta', a.ruta,
+            'km_desde', a.km_desde::float8,
+            'km_hasta', a.km_hasta::float8,
+            'provincia', a.provincia,
+            'ventana_horas', a.ventana_horas,
+            'desde', a.desde,
+            'hasta', a.hasta,
+            'calculado_en', a.calculado_en,
+            'probabilidad', a.probabilidad::float8,
+            'riesgo', a.riesgo::float8,
+            'estado', a.estado::text,
+            'forzada_por_cierre', a.forzada_por_cierre,
+            'cobertura_degradada', a.cobertura_degradada
+          )
+        )) FROM recortadas a
+      ), '[]'::json)
+    ) AS fc
+  `;
+  return (
+    rows[0]?.fc ?? {
+      type: "FeatureCollection",
+      total: 0,
+      limite,
+      truncado: false,
+      features: [],
+    }
+  );
+}
+
 // -------------------------------------------------------- Salud fuentes
 
 export type FilaFuente = {

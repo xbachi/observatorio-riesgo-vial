@@ -8,7 +8,8 @@ export default function PaginaMapa() {
       <div className="flex items-baseline justify-between">
         <h1 className="text-lg font-semibold tracking-tight">Mapa</h1>
         <p className="text-xs text-neutral-500">
-          Eventos vigentes en el instante elegido con el deslizador temporal
+          Hechos reportados e inferencia propia, en el instante que elige el
+          deslizador
         </p>
       </div>
       <MapaCliente />
