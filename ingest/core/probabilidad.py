@@ -215,6 +215,35 @@ FENOMENOS = (
 )
 ROLES = ("pronostico", "observacion", "reporte")
 
+#: De qué rol es el aporte de un EVENTO, según el eje temporal que el propio
+#: evento declara (`events.naturaleza_ventana`, migración 022).
+#:
+#: Es una tabla y no una constante porque un evento no es siempre un reporte de
+#: campo: un aviso del SMN o del SHN es un pronóstico y lo dice en su propia
+#: ventana. Ver la explicación larga en `aporte_evento`, que es donde se usa y
+#: donde está medido el daño que hacía tratarlos a todos igual.
+#:
+#: `desconocida` y la ausencia mapean a `None` a propósito: el aporte suma pero
+#: no participa de la corroboración entre roles. "No sabemos cuándo pasa esto" no
+#: puede corroborar a nadie ni ser corroborado.
+#: `anunciada` va a `pronostico` y es la única de las cuatro que se decidió sin
+#: medición previa (24 eventos en total, 8 vivos: el agente que midió el bug no
+#: la encontró en su muestra). El razonamiento: un cierre ANUNCIADO por una
+#: autoridad tampoco es "alguien en el terreno afirma que está pasando" —todavía
+#: no pasó—, así que dejarlo en `reporte` conservaría exactamente el mismo error
+#: en versión más chica. Ponerlo en `pronostico` lo mete en el mismo balde que un
+#: modelo meteorológico, que es discutible: una declaración administrativa es
+#: mucho más certera que un pronóstico de nieve. Si algún día eso molesta, el
+#: lugar correcto para distinguirlo NO es un rol nuevo sino el eje
+#: `procedencia`/`calibracion`, que ya existe para separar de dónde viene la
+#: afirmación (ver la explicación en `aporte_evento`).
+ROL_POR_NATURALEZA: dict[str, str | None] = {
+    "observada": "reporte",
+    "pronosticada": "pronostico",
+    "anunciada": "pronostico",
+    "desconocida": None,
+}
+
 
 def combinar_noisy_or(valores: list[float]) -> float:
     """P(al menos una senal corta el tramo) suponiendolas INDEPENDIENTES.
@@ -1004,9 +1033,45 @@ def aporte_evento(
         fenomeno_aporte = fenomeno_de_tipo_evento(tipo, cfg) or fenomeno_de_fuente_evento(
             fuentes, cfg
         )
-        # Un evento es siempre un REPORTE: alguien en el terreno afirma que esta
-        # pasando. Es el rol que puede corroborar un pronostico meteorologico.
-        rol = "reporte"
+        # EL ROL SALE DE LA NATURALEZA DE LA VENTANA, no es una constante.
+        #
+        # Hasta el 2026-08-17 acá decía `rol = "reporte"` fijo, con el comentario
+        # "un evento es siempre un REPORTE: alguien en el terreno afirma que esta
+        # pasando. Es el rol que puede corroborar un pronostico meteorologico" —
+        # que describe exactamente por qué la constante hacía daño.
+        #
+        # Un aviso del SMN (`smn_cap`, `smn_acp`) o del SHN **es un pronóstico**:
+        # el propio evento lo dice en `naturaleza_ventana`. Tratarlo como reporte
+        # inventaba corroboración entre roles, que es **el único camino donde
+        # corroborar SUBE la probabilidad** y la exigencia que deja pasar un WATCH
+        # a alerta (`alertas.pasa_exigencias`). Medido antes de arreglarlo: 28.098
+        # filas de evidencia con `rol='reporte'` (el 41,9 % del total) salían de
+        # eventos `pronosticada`, y la PRIMERA señal alta que el motor produjo por
+        # cálculo propio —0,960 sobre RP190— estaba marcada "corroborada por rol
+        # independiente" con sus dos roles siendo pronósticos de nieve:
+        # Open-Meteo y el aviso CAP del SMN. Nadie había mirado la ruta.
+        #
+        # Por qué NO se creó un rol nuevo para "pronóstico oficial": el YAML ya
+        # trata `alerta_smn` (autoridad) y `clima_nieve` (modelo) los dos como
+        # `pronostico`, y la distinción autoridad-vs-modelo vive en el otro eje,
+        # `procedencia`/`calibracion`, que el propio archivo documenta como "SON
+        # DOS EJES, NO UNO". Además `roles` es un `set`: dos señales `pronostico`
+        # colapsan solas y dejan de corroborarse entre sí, que es justo lo que
+        # faltaba.
+        #
+        # `desconocida` va a `None`, no a `reporte` ni a `pronostico`. Son 1.106
+        # filas de partes de vialidades (`vialidad_nacional`, `rutas_ra`,
+        # `vialidad_cordoba`) sobre cortes en curso, con el campo simplemente sin
+        # setear en la extracción: son reportes reales con un dato vacío. Mapearlas
+        # a pronóstico sería inventar en la dirección contraria, y dejarlas como
+        # reporte pleno es el mismo error en chico —"no sabemos" tratado como
+        # "sabemos que es un hecho"—. Con `None` el aporte sigue sumando al máximo
+        # del fenómeno pero no cuenta para `roles`: ni corrobora ni puede ser
+        # corroborado por algo que no sabemos qué es. Mismo patrón que
+        # `prior_crecida`. Medido: 0 cambios de estado hoy.
+        rol = ROL_POR_NATURALEZA.get(
+            evento.get("naturaleza_ventana") or "desconocida", None
+        )
 
     confianza = float(evento.get("confianza") or 0.0)
     horas = None
