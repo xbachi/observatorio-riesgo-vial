@@ -20,8 +20,15 @@ Son cosas distintas y conviven a propósito:
 Su valor es doble:
 1. Es el **emisor oficial** de las mismas restricciones que republica FADEEAC, y publica con
    fecha propia ⇒ permite medir la anticipación real (`primera_vez_visto < vigencia_desde`).
-2. Cuando coincide con FADEEAC el evento sube a **dos fuentes independientes**: confianza
-   0.70 (oficial) + 0.15 (fuente extra), igual que pasó con el km 692 de la RN3.
+2. Cuando coincide con FADEEAC el evento queda en **0.70** (la base de la fuente oficial).
+
+   ⚠️ **Esto cambió** (migración 067). Antes decía que el evento subía a "dos fuentes
+   independientes": 0.70 + 0.15 de fuente extra, como pasó con el km 692 de la RN3. Era
+   falso: FADEEAC no observa la restricción, la **republica** (`sources/fadeeac/FUENTE.md`),
+   así que el `+0.15` estaba pagando corroboración donde sólo había un eco. `sources.linaje_raiz`
+   de `fadeeac` apunta a `dvba` y `core/dedup.confianza_de_filas` los cuenta como un solo
+   testigo. Lo que **no** cambia es el punto 1: el valor de esta fuente es publicar con fecha
+   propia y permitir medir anticipación, y eso no dependía de la confianza.
 
 ## Qué índice se usa y por qué
 

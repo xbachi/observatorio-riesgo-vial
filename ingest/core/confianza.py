@@ -60,6 +60,17 @@ def calcular_confianza(
     - -penalidad_desactualizado si pasaron mas de umbral_horas sin actualizar
     - -penalidad_contradiccion si otra fuente contradice
 
+    QUE TIENE QUE VENIR EN `categorias_fuentes`: **una entrada por TESTIGO
+    INDEPENDIENTE**, ya colapsada por quien llama. Esta funcion es pura y no
+    tiene forma de saber si dos entradas son dos fuentes que miraron el mundo
+    por separado o una fuente y su espejo: cuenta lo que le pasan. Quien colapsa
+    es `core/dedup.confianza_de_filas`, agrupando por `sources.linaje_raiz`
+    (migracion 067) y quedandose con la categoria mas fuerte de cada linaje. Si
+    aparece otro llamador, tiene que hacer lo mismo: pasar aca la lista cruda de
+    categorias, una por observacion o una por `source_id`, es lo que hacia que
+    un medio republicando el parte de Vialidad sumara +0.15 como si fuera un
+    testigo nuevo.
+
     Sobre `probabilidad_ocurrencia`: es la probabilidad de que el hecho ocurra,
     NO la confianza del extractor. Sale de `observations.probabilidad_ocurrencia`
     (migracion 029), un campo propio; hoy la unica fuente que lo llena es TomTom

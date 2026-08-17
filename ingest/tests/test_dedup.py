@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from core.dedup import (
     buscar_evento_candidato,
+    confianza_de_filas,
     detectar_contradicciones,
     eliminar_eventos_huerfanos,
     marcar_vencidos,
@@ -711,3 +712,86 @@ def test_la_regla_vieja_sigue_valiendo(cursor):
     _insertar_obs(cursor, sin_fin, "corte_total", "tomtom", horas_atras=8)
     marcar_vencidos(cursor)
     assert _estado(cursor, sin_fin) == "vencido"
+
+
+# --- un espejo no es un testigo nuevo (migración 067) -----------------------
+#
+# El bug: "fuente independiente" significaba `source_id` distinto, así que un
+# medio que republica textualmente el parte de otra fuente sumaba +0,15 de
+# confianza como si hubiera ido a mirar la ruta. `sources.linaje_raiz` dice de
+# quién es la información y `confianza_de_filas` colapsa por linaje ANTES de
+# contar. Caso real: `fadeeac` republica a `dvba` (ver la migración).
+
+
+def _fila_fuente(src_id: int, clave: str, categoria: str, linaje: str | None = None) -> dict:
+    return {
+        "src_id": src_id,
+        "src_clave": clave,
+        "src_linaje": linaje if linaje is not None else clave,
+        "categoria_confianza": categoria,
+        "creado_en": AHORA,
+        "probabilidad_ocurrencia": None,
+    }
+
+
+def test_dos_fuentes_del_mismo_linaje_no_suman_fuente_extra():
+    """GOLDEN: `dvba` (oficial) y `fadeeac` (gremial, la republica) son DOS
+    `source_id` y UN solo testigo. Antes daba 0.70 + 0.15 = 0.85."""
+    filas = [
+        _fila_fuente(1, "dvba", "oficial"),
+        _fila_fuente(2, "fadeeac", "gremial", linaje="dvba"),
+    ]
+    assert confianza_de_filas(filas, AHORA, contradicha=False) == 0.70
+
+
+def test_el_orden_de_las_filas_no_cambia_el_linaje_colapsado():
+    """Al colapsar sobrevive la categoría MÁS FUERTE, no la primera: si mandara
+    el orden, `recalcular_confianzas_desactualizadas` (que no ordena por
+    categoría) daría 0.50 y `recalcular_evento` 0.70 para el mismo evento."""
+    filas = [
+        _fila_fuente(2, "fadeeac", "gremial", linaje="dvba"),
+        _fila_fuente(1, "dvba", "oficial"),
+    ]
+    assert confianza_de_filas(filas, AHORA, contradicha=False) == 0.70
+
+
+def test_dos_linajes_distintos_siguen_corroborando():
+    """NO REGRESIÓN: la corroboración real se sigue pagando. Dos testigos
+    independientes = 0.70 (oficial) + 0.15 (fuente extra)."""
+    filas = [
+        _fila_fuente(1, "vialidad_nacional", "oficial"),
+        _fila_fuente(2, "medios", "medio"),
+    ]
+    assert confianza_de_filas(filas, AHORA, contradicha=False) == 0.85
+
+
+def test_dos_observaciones_de_la_misma_fuente_siguen_contando_una():
+    """La regla vieja no se perdió: repetir fuente nunca sumó y sigue sin sumar."""
+    filas = [
+        _fila_fuente(1, "vialidad_nacional", "oficial"),
+        _fila_fuente(1, "vialidad_nacional", "oficial"),
+    ]
+    assert confianza_de_filas(filas, AHORA, contradicha=False) == 0.70
+
+
+def test_sin_columna_de_linaje_vale_la_regla_vieja():
+    """Un llamador que arme las filas sin `src_linaje` (una query futura que se
+    olvide de la columna) cae en "una entrada por fuente": no colapsa de más."""
+    filas = [
+        {"src_id": 1, "src_clave": "vialidad_nacional", "categoria_confianza": "oficial",
+         "creado_en": AHORA, "probabilidad_ocurrencia": None},
+        {"src_id": 2, "src_clave": "medios", "categoria_confianza": "medio",
+         "creado_en": AHORA, "probabilidad_ocurrencia": None},
+    ]
+    assert confianza_de_filas(filas, AHORA, contradicha=False) == 0.85
+
+
+def test_la_base_declara_el_linaje_de_cada_fuente(cursor):
+    """El linaje vive en la base, no en el código: ninguna fuente puede quedar
+    en NULL (rompería el conteo) y `fadeeac` apunta a `dvba`."""
+    cursor.execute("SELECT count(*) AS n FROM sources WHERE linaje_raiz IS NULL")
+    assert cursor.fetchone()["n"] == 0
+    cursor.execute("SELECT linaje_raiz FROM sources WHERE clave = 'fadeeac'")
+    fila = cursor.fetchone()
+    if fila is not None:  # la fuente puede no estar en una base recién creada
+        assert fila["linaje_raiz"] == "dvba"

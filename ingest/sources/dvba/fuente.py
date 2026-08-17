@@ -5,8 +5,11 @@ FADEEAC republica (ver `sources/fadeeac/`). Su valor es doble:
 
 1. Publica con fecha de publicacion propia, asi que permite medir la
    anticipacion real (`primera_vez_visto < vigencia_desde`).
-2. Cuando coincide con FADEEAC, el evento sube a **dos fuentes independientes**
-   y la confianza salta (oficial 0.70 + 0.15 por fuente extra).
+2. Cuando coincide con FADEEAC el evento queda en **0.70**, la base de la fuente
+   oficial. Antes subia a 0.85 ("dos fuentes independientes"): era falso, porque
+   FADEEAC republica y no observa. Desde la migracion 067 `fadeeac` tiene
+   `linaje_raiz = 'dvba'` y `core/dedup.confianza_de_filas` cuenta un solo
+   testigo. El punto 1 no cambia y es el que justifica la fuente.
 
 ## Que se ingiere
 La DVBA no publica parte de transitabilidad (por eso la fuente historica

@@ -630,6 +630,23 @@ def probabilidad_consolidada(filas: list[dict]) -> float | None:
     return max(valores) if valores else None
 
 
+def _linaje_de_fila(fila: dict) -> object:
+    """Identidad del TESTIGO detras de una observacion (no de la fuente).
+
+    `sources.linaje_raiz` (migracion 067) es la clave de la fuente ORIGINAL de
+    la informacion: una fuente propia apunta a su propia clave y un espejo
+    apunta al origen. La query lo trae como `src_linaje`.
+
+    El COALESCE contra `src_clave` / `src_id` NO es defensa contra un NULL en la
+    base —la columna es `not null` y hay un trigger que la rellena con la propia
+    clave— sino contra un llamador que arme las filas a mano sin ese campo
+    (tests, y cualquier query futura que se olvide de sumar la columna). Ahi la
+    regla vieja, una entrada por fuente, es el fallback correcto: no colapsa
+    nada que no colapsara antes.
+    """
+    return fila.get("src_linaje") or fila.get("src_clave") or fila.get("src_id")
+
+
 def confianza_de_filas(
     filas: list[dict],
     ahora: datetime,
@@ -645,15 +662,42 @@ def confianza_de_filas(
     desactualizacion podria quedar aplicada con criterios distintos.
 
     `filas` son observaciones con `src_id`, `categoria_confianza`, `src_clave`,
-    `creado_en` y `confianza_extraccion` (las que arma `recalcular_evento`).
+    `src_linaje`, `creado_en` y `confianza_extraccion` (las que arma
+    `recalcular_evento`).
+
+    UNA ENTRADA POR LINAJE, NO POR `source_id` (migracion 067). El `+0.15` de
+    `bonus_fuente_extra` paga CORROBORACION: dos testigos que miraron el mundo
+    por separado y coinciden. Un medio que republica textualmente el parte de
+    Vialidad no es un testigo nuevo, es el mismo testigo reimpreso, y contarlo
+    inflaba la confianza del hecho sin que nadie hubiera agregado informacion.
+    `sources.linaje_raiz` dice de quien es la informacion; dos fuentes con el
+    mismo linaje colapsan en una sola entrada.
+
+    Cuando dos filas del mismo linaje traen CATEGORIAS distintas (el caso real:
+    `dvba` es `oficial` y `fadeeac`, que la republica, es `gremial`) se conserva
+    la MAS FUERTE, o sea la de mayor base. Dos razones: colapsar no puede
+    degradar lo que ya sabiamos —la version oficial del parte sigue estando— y
+    quedarse con la primera fila haria que el resultado dependa del ORDER BY del
+    llamador, que en `recalcular_confianzas_desactualizadas` ni siquiera ordena
+    por categoria. Antes esto no importaba porque cada fuente aportaba su propia
+    entrada y `calcular_confianza` se quedaba con el maximo igual.
     """
-    # una entrada por fuente independiente (no por observacion repetida)
-    categorias_unicas: list[str] = []
-    vistos: set[int] = set()
+    cfg = config if config is not None else config_por_defecto()
+    bases = cfg.get("base", {}) or {}
+
+    def _base(categoria: str | None) -> float:
+        return float(bases.get(categoria, 0.0))
+
+    # una entrada por fuente independiente (no por observacion repetida, ni por
+    # espejo de una fuente que ya esta contada)
+    categoria_por_linaje: dict[object, str] = {}
     for fila in filas:
-        if fila["src_id"] not in vistos:
-            vistos.add(fila["src_id"])
-            categorias_unicas.append(fila["categoria_confianza"])
+        linaje = _linaje_de_fila(fila)
+        categoria = fila["categoria_confianza"]
+        previa = categoria_por_linaje.get(linaje)
+        if previa is None or _base(categoria) > _base(previa):
+            categoria_por_linaje[linaje] = categoria
+    categorias_unicas = list(categoria_por_linaje.values())
 
     return calcular_confianza(
         categorias_unicas,
@@ -702,7 +746,8 @@ def recalcular_confianzas_desactualizadas(cur, ahora: datetime | None = None) ->
         SELECT e.id AS event_id, e.confianza AS confianza_previa,
                e.contradicciones,
                o.creado_en, o.probabilidad_ocurrencia,
-               s.id AS src_id, s.categoria_confianza, s.clave AS src_clave
+               s.id AS src_id, s.categoria_confianza, s.clave AS src_clave,
+               COALESCE(s.linaje_raiz, s.clave) AS src_linaje
           FROM events e
           JOIN observations o ON o.event_id = e.id
           JOIN sources s ON s.id = o.source_id
@@ -1043,7 +1088,8 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
     """
     cur.execute(
         """
-        SELECT o.*, s.categoria_confianza, s.id AS src_id, s.clave AS src_clave
+        SELECT o.*, s.categoria_confianza, s.id AS src_id, s.clave AS src_clave,
+               COALESCE(s.linaje_raiz, s.clave) AS src_linaje
           FROM observations o
           JOIN sources s ON s.id = o.source_id
          WHERE o.event_id = %s

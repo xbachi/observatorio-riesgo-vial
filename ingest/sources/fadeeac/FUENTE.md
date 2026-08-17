@@ -6,6 +6,10 @@
 - **Categoría de confianza**: `gremial` (0.50 de base). FADEEAC **republica**: el emisor
   oficial es la Agencia Provincial de Transporte, y quien lo publica con fecha propia es la
   DVBA (ver `sources/dvba/FUENTE.md`).
+- **Linaje**: `linaje_raiz = 'dvba'` (migración 067). Consecuencia concreta: cuando esta
+  fuente y `dvba` caen en el mismo evento **no suman `bonus_fuente_extra`**, porque no son
+  dos testigos sino una noticia leída dos veces. Sigue valiendo la pena ingerirla (llega con
+  otra latencia y a veces primero), pero no infla la confianza.
 - **Frecuencia**: 720 min. Son anuncios que cambian poco; se publican con días de antelación.
 - **Sin LLM**: las dos tablas son estructuradas y de vocabulario cerrado. Costo US$ 0.
 
