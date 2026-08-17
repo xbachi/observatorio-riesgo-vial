@@ -534,7 +534,8 @@ def cmd_sources_list(_args) -> int:
                 """
                 SELECT clave, nombre, tipo::text AS tipo,
                        categoria_confianza::text AS categoria,
-                       frecuencia_minutos, activa, corredores
+                       frecuencia_minutos, activa, corredores,
+                       licencia, requiere_atribucion
                   FROM sources ORDER BY clave
                 """
             )
@@ -553,18 +554,25 @@ def cmd_sources_list(_args) -> int:
 
     print(
         f"{'clave':<24}{'tipo':<10}{'categoria':<12}{'min':>5}  {'activa':<7}{'impl':<6}"
-        f"{f'llamadas {periodo}':<18}corredores"
+        f"{f'llamadas {periodo}':<18}{'licencia':<19}corredores"
     )
-    print("-" * 114)
+    print("-" * 133)
     for f in filas:
         cont = contadores.get(f["clave"])
         uso = f"{cont['llamadas']}/{cont['tope'] or tope_mensual()}" if cont else "-"
+        # `licencia` NULL no es "sin licencia": es "no está documentado" (migración 071).
+        lic = f["licencia"] or "-"
+        if len(lic) > 17:
+            lic = lic[:16] + "…"
+        if f["requiere_atribucion"]:
+            lic += "*"
         print(
             f"{f['clave']:<24}{f['tipo']:<10}{f['categoria']:<12}"
             f"{f['frecuencia_minutos']:>5}  {'sí' if f['activa'] else 'no':<7}"
-            f"{'sí' if f['clave'] in implementadas else 'no':<6}{uso:<18}"
+            f"{'sí' if f['clave'] in implementadas else 'no':<6}{uso:<18}{lic:<19}"
             f"{','.join(f['corredores'])}"
         )
+    print("\nlicencia: '-' = no relevada (no significa libre) · '*' = exige atribución")
     return 0
 
 
