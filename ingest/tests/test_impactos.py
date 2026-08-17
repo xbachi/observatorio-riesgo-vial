@@ -194,13 +194,35 @@ def test_registrar_es_idempotente(cursor):
     Es la propiedad que sostiene todo: el job corre detras de cada ingesta y si
     duplicara, el catalogo contaria varias veces el mismo hecho y cualquier
     umbral derivado de ahi estaria pesado por la cantidad de corridas.
+
+    LA IDENTIDAD CONTABLE TIENE TRES TERMINOS, NO DOS. La version anterior
+    afirmaba `segunda["filas_intactas"] == primera["filas_nuevas"] +
+    primera["filas_intactas"]` y **se olvidaba de `filas_actualizadas`**. Pasaba
+    igual mientras ese termino era 0, o sea mientras `solo_nuevos=False` no
+    encontraba nada que actualizar. El 2026-08-17 se puso rojo con 32.668 contra
+    30.683, y la diferencia era exactamente `filas_actualizadas = 1.985`:
+
+        2.043 nuevas + 1.985 actualizadas + 28.640 intactas = 32.668
+
+    Una fila ACTUALIZADA por la primera llamada existe y ya esta al dia, asi que
+    la segunda la cuenta intacta — igual que una nueva. Dejarla afuera de la suma
+    no era un bug del job ni una carrera con el scheduler (se descarto midiendo:
+    `count(*)` no cambio entre las dos llamadas): era una identidad incompleta
+    que se camuflo de test verde durante meses.
     """
     primera = registrar_impactos_de_hechos_cerrados(cursor, solo_nuevos=False)
     segunda = registrar_impactos_de_hechos_cerrados(cursor, solo_nuevos=False)
 
     assert segunda["filas_nuevas"] == 0
     assert segunda["filas_actualizadas"] == 0
-    assert segunda["filas_intactas"] == primera["filas_nuevas"] + primera["filas_intactas"]
+    assert segunda["filas_intactas"] == (
+        primera["filas_nuevas"]
+        + primera["filas_actualizadas"]
+        + primera["filas_intactas"]
+    ), (
+        "la identidad contable no cierra: la segunda corrida tiene que ver como "
+        "intacta todo lo que la primera insertó, actualizó o dejó igual"
+    )
 
     cursor.execute(
         """
