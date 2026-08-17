@@ -2365,54 +2365,52 @@ def cmd_sources_reanudar(args) -> int:
 
 
 # --------------------------------------------------------------------------
-# fallos (DLQ de parseo, migración 079/084)
+# fallos, segunda mitad: los incidentes de drift (migración 084)
+#
+# `cmd_fallos_listar` vive arriba y es UNO SOLO a propósito: las dos sesiones
+# que trabajaron en paralelo escribieron su propia versión, y como quedaron a
+# 106 líneas de distancia git las mergeó sin marcar conflicto — `add_parser`
+# duplicado levanta `ArgumentError: conflicting subparser` y se lleva puesto
+# el CLI entero, no sólo `fallos`.
 # --------------------------------------------------------------------------
 
 
-def cmd_fallos_listar(args) -> int:
-    from core.dlq import listar_pendientes
-
-    con = obtener_conexion()
-    try:
-        with con.cursor() as cur:
-            filas = listar_pendientes(cur, limite=args.limite)
-    finally:
-        con.close()
-    if not filas:
-        print("sin fallos de parseo pendientes")
-        return 0
-    print(f"{len(filas)} fallo(s) pendiente(s), más reciente primero")
-    for f in filas:
-        print(
-            f"  #{f['id']:<6} {f['fuente']:<18} parser={f['version_parser']:<6} "
-            f"intentos={f['intentos']:<3} {f['tipo_error']}"
-        )
-        print(f"         doc={f['raw_document_id']} url={f['url']}")
-        print(f"         {f['detalle_error'][:160]}")
-        print(f"         visto {f['primera_vez_visto']} → {f['ultima_vez_visto']}")
-    return 0
-
-
 def cmd_fallos_incidentes(args) -> int:
+    """Los fallos agrupados por FORMA de payload, no por documento.
+
+    96 documentos que revientan el mismo día con el mismo `fingerprint_forma`
+    son un incidente, no 96 filas: es la lectura que agrega la vista
+    `incidentes_drift`.
+    """
     from core.dlq import listar_incidentes
 
     con = obtener_conexion()
     try:
         with con.cursor() as cur:
             filas = listar_incidentes(cur, solo_pendientes=not args.todos, limite=args.limite)
+        con.rollback()
     finally:
         con.close()
+
     if not filas:
-        print("sin incidentes de drift" + (" pendientes" if not args.todos else ""))
+        print("no hay incidentes de drift" + ("" if args.todos else " pendientes"))
         return 0
-    print(f"{len(filas)} incidente(s) de drift (forma de payload), más reciente primero")
-    for f in filas:
-        estado = "resuelto" if f["resuelto"] else "pendiente"
-        print(
-            f"  {f['fuente']:<18} parser={f['version_parser']:<6} "
-            f"documentos={f['documentos']:<4} intentos={f['intentos']:<4} [{estado}]"
-        )
-        print(f"         forma={f['fingerprint_forma'][:16]}… {f['desde']} → {f['hasta']}")
+    _tabla(
+        f"incidentes de drift por forma de payload ({len(filas)})",
+        [
+            {
+                "fuente": f.get("fuente") or "—",
+                "parser": f.get("version_parser"),
+                "forma": (f.get("fingerprint_forma") or "")[:16],
+                "documentos": f.get("documentos"),
+                "intentos": f.get("intentos"),
+                "desde": f.get("desde"),
+                "hasta": f.get("hasta"),
+                "estado": "resuelto" if f.get("resuelto") else "pendiente",
+            }
+            for f in filas
+        ],
+    )
     return 0
 
 
@@ -2667,14 +2665,6 @@ def construir_parser() -> argparse.ArgumentParser:
     p_ruta_con.add_argument("--json", action="store_true")
     p_ruta_con.set_defaults(func=cmd_ruta_consultar)
 
-    p_fal = sub.add_parser(
-        "fallos", help="cola de fallos de parseo (DLQ, migración 079)"
-    )
-    sub_fal = p_fal.add_subparsers(dest="accion", required=True)
-    p_fal_lis = sub_fal.add_parser("listar", help="los que siguen sin resolver")
-    p_fal_lis.add_argument("--limite", type=int, default=50, metavar="N")
-    p_fal_lis.set_defaults(func=cmd_fallos_listar)
-
     p_bt = sub.add_parser(
         "backtest", help="precisión y recall del motor contra el catálogo de impactos"
     )
@@ -2876,7 +2866,7 @@ def construir_parser() -> argparse.ArgumentParser:
     p_fal = sub.add_parser("fallos", help="DLQ de fallos de parseo (parse_failures)")
     sub_fal = p_fal.add_subparsers(dest="sub", required=True)
     p_fal_ls = sub_fal.add_parser("listar", help="fallos pendientes, documento por documento")
-    p_fal_ls.add_argument("--limite", type=int, default=50)
+    p_fal_ls.add_argument("--limite", type=int, default=50, metavar="N")
     p_fal_ls.set_defaults(func=cmd_fallos_listar)
     p_fal_inc = sub_fal.add_parser(
         "incidentes", help="fallos agrupados por forma de payload (vista incidentes_drift)"

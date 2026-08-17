@@ -89,8 +89,17 @@ def test_reservar_llamada_sin_tope_configurado_no_escribe_nada(cursor, monkeypat
 
 
 def test_al_agotar_tomtom_desactiva_la_fuente(cursor):
+    # `pausada_hasta` se limpia en el arranque igual que en el test hermano: sin
+    # eso el assert de abajo no mide lo que hizo `al_agotar`, mide lo que dejó
+    # el cortacircuito en la fila REAL de tomtom. Pasaba sólo mientras tomtom no
+    # estuviera pausada, y hoy lo está por los 401.
     cursor.execute(
-        "UPDATE sources SET activa = true, motivo_desactivacion = NULL WHERE clave = 'tomtom'"
+        """
+        UPDATE sources
+           SET activa = true, motivo_desactivacion = NULL,
+               pausada_hasta = NULL, pausada_motivo = NULL
+         WHERE clave = 'tomtom'
+        """
     )
     cuotas.al_agotar(cursor, "tomtom", llamadas=2300, tope=2300)
     cursor.execute(
