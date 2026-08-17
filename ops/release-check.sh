@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+# EL GATE ÚNICO ANTES DE PUSHEAR.
+#
+# Por qué existe, con el caso que lo motivó: el 2026-08-17 dos sesiones que
+# trabajaban en paralelo sobre este repo agregaron cada una un subcomando
+# `fallos` a `cli.py`, a 106 líneas de distancia. Git mergeó limpio —los hunks
+# no se solapaban— y el resultado fue un `cli.py` que **no arranca**:
+# `add_parser` duplicado levanta `ArgumentError` al construir el parser, o sea
+# que muere todo el CLI y no sólo ese comando. Lo agarró una corrida a mano.
+# Nada lo habría agarrado solo.
+#
+# Cada paso de abajo es una falla que ya pasó o que puede pasar sin que nadie
+# se entere. El gate corre TODOS los pasos aunque alguno falle, y recién al
+# final resume: enterarse de un problema por vez, corregir, y volver a esperar
+# cuatro minutos de suite es la razón por la que un gate deja de usarse.
+#
+#   uso:  ops/release-check.sh [--rapido]
+#         --rapido  saltea la suite completa y el build de web (los dos pasos
+#                   largos). Sirve para iterar; NO alcanza para pushear.
+#
+# Sin Playwright ni ninguna dependencia nueva: bash, lo que ya está instalado y
+# los comandos del propio proyecto.
+
+RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RAPIDO=0
+[[ "${1:-}" == "--rapido" ]] && RAPIDO=1
+
+FALLIDOS=()
+SALTEADOS=()
+
+rojo()  { printf '\033[31m%s\033[0m\n' "$*"; }
+verde() { printf '\033[32m%s\033[0m\n' "$*"; }
+gris()  { printf '\033[90m%s\033[0m\n' "$*"; }
+
+paso() {
+  local nombre="$1"; shift
+  printf '\n\033[1m== %s ==\033[0m\n' "$nombre"
+  # `caffeinate -dimsu`: sin esto la máquina se duerme a mitad de la suite y el
+  # paso muere con 144, que se lee como "falló" y no lo es.
+  if caffeinate -dimsu "$@"; then
+    verde "ok: $nombre"
+  else
+    rojo "FALLA: $nombre"
+    FALLIDOS+=("$nombre")
+  fi
+}
+
+saltear() {
+  SALTEADOS+=("$1")
+  gris "(salteado por --rapido: $1)"
+}
+
+# ---------------------------------------------------------------------------
+# 1. La secuencia de migraciones puede levantar una base nueva
+# ---------------------------------------------------------------------------
+# Distinto de "anda mi base": detecta números repetidos (el merge de dos ramas
+# que numeraron a la vez), archivos sin aplicar, huecos no declarados en
+# db/migrations/NUMEROS_RESERVADOS.md y migraciones aplicadas cuyo archivo ya no
+# está en el árbol.
+paso "migraciones: secuencia sana" \
+  bash -c "cd '$RAIZ/ingest' && uv run cli.py db migrate --check"
+
+# ---------------------------------------------------------------------------
+# 2. El CLI arranca
+# ---------------------------------------------------------------------------
+# Es el paso más barato del archivo y es el que habría agarrado el caso de
+# arriba: `--help` construye el parser entero.
+paso "cli: el parser se construye" \
+  bash -c "cd '$RAIZ/ingest' && uv run cli.py --help >/dev/null"
+
+# ---------------------------------------------------------------------------
+# 3. Tests de código
+# ---------------------------------------------------------------------------
+if [[ $RAPIDO -eq 1 ]]; then
+  saltear "pytest (suite completa)"
+else
+  paso "pytest: suite completa" \
+    bash -c "cd '$RAIZ/ingest' && uv run pytest -q"
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Auditoría de datos, contra la base real
+# ---------------------------------------------------------------------------
+# Marker aparte a propósito (ver CLAUDE.md): un test afirma sobre código, una
+# auditoría afirma sobre datos. Acá corren las dos porque un release necesita
+# las dos respuestas, pero siguen siendo pasos distintos: si falla la auditoría
+# y no la suite, lo que hay que revisar son los datos, no el diff.
+paso "pytest -m auditoria: los datos cargados" \
+  bash -c "cd '$RAIZ/ingest' && uv run pytest -q -m auditoria"
+
+# ---------------------------------------------------------------------------
+# 5. Web
+# ---------------------------------------------------------------------------
+paso "web: lint" bash -c "cd '$RAIZ/web' && pnpm lint"
+if [[ $RAPIDO -eq 1 ]]; then
+  saltear "pnpm build"
+else
+  paso "web: build" bash -c "cd '$RAIZ/web' && pnpm build"
+fi
+
+# ---------------------------------------------------------------------------
+# 6. El último backup se puede restaurar
+# ---------------------------------------------------------------------------
+# Un backup que nadie verificó no es un backup. `verify-backup.sh` no necesita
+# servidor: `pg_restore --list` lee el archivo.
+RAIZ_BACKUP="${BACKUP_ROOT:-$HOME/backups/observatorio}"
+ULTIMO_BACKUP="$(ls -1d "$RAIZ_BACKUP"/*/ 2>/dev/null | sort | tail -1 || true)"
+if [[ -n "$ULTIMO_BACKUP" ]]; then
+  paso "backup: el último se verifica ($(basename "$ULTIMO_BACKUP"))" \
+    "$RAIZ/ops/verify-backup.sh" "${ULTIMO_BACKUP%/}"
+else
+  rojo "FALLA: backup: no hay ninguno en $RAIZ_BACKUP"
+  FALLIDOS+=("backup: no hay ninguno")
+fi
+
+# ---------------------------------------------------------------------------
+# 7. Smoke de las pantallas
+# ---------------------------------------------------------------------------
+# Sólo si hay un `pnpm dev` levantado: el gate NO arranca un servidor. Un
+# servidor que el gate levanta y baja tarda más que todo el resto junto, y si
+# no hay nadie escuchando eso no es una regresión del diff.
+URL_WEB="${URL_WEB:-http://localhost:3000}"
+if curl -fsS -o /dev/null --max-time 3 "$URL_WEB" 2>/dev/null; then
+  for ruta in / /amenazas /fuentes /cobertura /metricas; do
+    paso "web: GET $ruta == 200" \
+      curl -fsS -o /dev/null --max-time 20 "$URL_WEB$ruta"
+  done
+else
+  SALTEADOS+=("smoke de pantallas (no hay nada escuchando en $URL_WEB)")
+  gris "(salteado: no hay nada escuchando en $URL_WEB; \`cd web && pnpm dev\`)"
+fi
+
+# ---------------------------------------------------------------------------
+# Resumen
+# ---------------------------------------------------------------------------
+printf '\n\033[1m== resumen ==\033[0m\n'
+for s in "${SALTEADOS[@]:-}"; do [[ -n "$s" ]] && gris "salteado: $s"; done
+
+if [[ ${#FALLIDOS[@]} -eq 0 ]]; then
+  verde "todo en verde"
+  if [[ $RAPIDO -eq 1 || ${#SALTEADOS[@]} -gt 0 ]]; then
+    gris "…pero hubo pasos salteados: esto NO alcanza para pushear."
+    exit 3
+  fi
+  exit 0
+fi
+
+rojo "${#FALLIDOS[@]} paso(s) en rojo:"
+for f in "${FALLIDOS[@]}"; do rojo "  - $f"; done
+exit 1

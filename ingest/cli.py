@@ -8,7 +8,7 @@ import logging
 import sys
 from datetime import date, datetime, time, timedelta, timezone
 
-from core.db import aplicar_migraciones, obtener_conexion
+from core.db import aplicar_migraciones, obtener_conexion, revisar_migraciones
 from core.geo import cargar_corredores
 from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
 from core.runner import ejecutar_fuente, reprocesar_raw_document
@@ -30,7 +30,17 @@ def configurar_logging(verboso: bool = False) -> None:
 # --------------------------------------------------------------------------
 
 
-def cmd_db_migrate(_args) -> int:
+def cmd_db_migrate(args) -> int:
+    if getattr(args, "check", False):
+        problemas = revisar_migraciones()
+        if not problemas:
+            print("secuencia de migraciones sana: sin pendientes, sin repetidos, "
+                  "sin huecos no declarados")
+            return 0
+        print(f"{len(problemas)} problema(s) en la secuencia de migraciones:")
+        for p in problemas:
+            print(f"  - {p}")
+        return 1
     aplicadas = aplicar_migraciones()
     if aplicadas:
         for nombre in aplicadas:
@@ -2424,7 +2434,13 @@ def construir_parser() -> argparse.ArgumentParser:
 
     p_db = sub.add_parser("db", help="base de datos")
     sub_db = p_db.add_subparsers(dest="sub", required=True)
-    sub_db.add_parser("migrate", help="aplicar migraciones pendientes").set_defaults(func=cmd_db_migrate)
+    p_db_mig = sub_db.add_parser("migrate", help="aplicar migraciones pendientes")
+    p_db_mig.add_argument(
+        "--check", action="store_true",
+        help="no aplica nada: revisa la secuencia (pendientes, numeros repetidos, "
+             "huecos no declarados, aplicadas sin archivo) y sale != 0 si hay algo",
+    )
+    p_db_mig.set_defaults(func=cmd_db_migrate)
 
     p_cor = sub.add_parser("corredores", help="corredores")
     sub_cor = p_cor.add_subparsers(dest="sub", required=True)
