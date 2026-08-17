@@ -120,6 +120,10 @@ export const FUENTE_POR_SENAL: Record<string, string> = {
   rio_umbral: "ina",
   prior_crecida: "ina",
   caudal: "glofas",
+  // Apagada por defecto (`rio_pronostico.habilitada` en el YAML). La clave va
+  // igual: el mapa de Python ya la tiene, y las dos mitades tienen que
+  // coincidir EXACTO aunque la señal no emita nada todavía.
+  rio_pronostico: "ina",
   indice_fuego: "snmf",
   foco_calor: "viirs-firms",
 };

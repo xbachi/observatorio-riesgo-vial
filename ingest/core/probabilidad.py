@@ -347,7 +347,8 @@ def factor_corroboracion(
 
     * **Mas de un rol independiente** (un pronostico y una observacion; un
       pronostico y el parte de una vialidad): factor > 1. Dos miradas distintas
-      sobre el mismo fenomeno valen mas que una.
+      sobre el mismo fenomeno valen mas que una. **Solo si el fenomeno figura
+      en `fenomenos_corroborables`**: ver abajo.
     * **Un solo rol, y es `pronostico`, y el fenomeno YA TENDRIA QUE ESTAR
       PASANDO**: factor < 1. Ahi el silencio de los demas canales es
       informacion: nadie en el terreno lo esta viendo.
@@ -367,8 +368,22 @@ def factor_corroboracion(
     c = _correlacion(cfg).get("corroboracion") or {}
     corroborable = fenomeno in set(c.get("fenomenos_corroborables") or [])
 
+    # El BONO tambien esta gateado por `fenomenos_corroborables`, no solo la
+    # penalidad. `bloqueo` y `conflicto` estan fuera de esa lista porque el YAML
+    # los declara "siempre reportes, no hay nada que respaldar" — pero desde que
+    # `ROL_POR_NATURALEZA` deriva el rol de `naturaleza_ventana`, un corte en
+    # curso (`observada` -> reporte) y un corte anunciado (`anunciada` ->
+    # pronostico) sobre el mismo tramo dan DOS roles, y sin este gate el grupo se
+    # llevaba x1,20 rotulado `corroborada_por_rol_independiente` por dos partes
+    # de la MISMA vialidad sobre la misma obra. Eso no es corroboracion.
+    # Medido al cerrarlo: 823 tramos con bloqueo activo, CERO con dos roles, o
+    # sea que el gate no cambia ningun numero de hoy y cierra el agujero.
     extras = max(0, len(roles) - 1)
     if extras > 0:
+        if not corroborable:
+            # Motivo propio, no `rol_unico`: hay mas de un rol y decir lo
+            # contrario seria mentir en la composicion que se publica.
+            return 1.0, "roles_multiples_sin_canal_corroborador", False
         factor = float(c.get("factor_por_rol_extra", 1.0)) ** extras
         tope = float(c.get("factor_max", factor))
         return min(factor, tope), "corroborada_por_rol_independiente", corroborable
@@ -5231,8 +5246,7 @@ FUENTE_POR_SENAL = {
     "caudal": "glofas",
     # Apagada por defecto (ver `rio_pronostico.habilitada` en el YAML): la
     # entrada queda igual para que la tabla no le mienta a nadie el dia que se
-    # active. ⚠️ web/lib/amenazas.ts todavia NO tiene esta clave (fuera de
-    # alcance de esta entrega): agregarla es parte de habilitar la señal.
+    # active. `web/lib/amenazas.ts` tiene la misma clave.
     "rio_pronostico": "ina",
     "indice_fuego": "snmf",
     "foco_calor": "viirs-firms",

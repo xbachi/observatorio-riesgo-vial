@@ -46,6 +46,7 @@ from core.probabilidad import (
     ROL_POR_NATURALEZA,
     ROLES,
     aporte_evento,
+    factor_corroboracion,
     reglas_por_defecto,
 )
 
@@ -175,3 +176,50 @@ def test_dos_pronosticos_del_mismo_fenomeno_no_se_corroboran_entre_si(cfg):
         "el aviso del SMN y el pronóstico de Open-Meteo tienen que colapsar en un "
         "solo rol: son dos pronósticos del mismo fenómeno, no dos miradas"
     )
+
+
+# ---------------------------------------------------------------------------
+# La contracara: derivar el rol abre un camino nuevo, y hay que cerrarlo
+# ---------------------------------------------------------------------------
+
+
+def test_bloqueo_con_dos_roles_no_cobra_bono_de_corroboracion(cfg):
+    """`bloqueo` no está en `fenomenos_corroborables` y ahora PUEDE tener dos roles.
+
+    Antes de `ROL_POR_NATURALEZA` un evento siempre era `reporte`, así que
+    `bloqueo` y `conflicto` no podían juntar dos roles y la lista
+    `fenomenos_corroborables` alcanzaba con gatear la PENALIDAD. Al derivar el
+    rol de `naturaleza_ventana`, un corte en curso (`observada` -> `reporte`) y
+    un corte anunciado (`anunciada` -> `pronostico`) sobre el mismo tramo dan
+    `{reporte, pronostico}`, y el bono no estaba gateado: el grupo se llevaba
+    x1,20 rotulado `corroborada_por_rol_independiente` por dos partes de la
+    misma vialidad sobre la misma obra.
+
+    El YAML dice por qué eso no es corroboración: *"`bloqueo` y `conflicto` no
+    figuran porque no tienen rol `pronostico`: son siempre reportes y no hay
+    nada que respaldar"*.
+    """
+    factor, motivo, corroborable = factor_corroboracion(
+        "bloqueo", ["pronostico", "reporte"], [], cfg
+    )
+    assert corroborable is False
+    assert factor == 1.0, "un fenómeno sin canal corroborador no puede cobrar bono"
+    assert motivo != "corroborada_por_rol_independiente"
+    assert motivo == "roles_multiples_sin_canal_corroborador"
+
+
+def test_el_motivo_no_dice_rol_unico_cuando_hay_dos(cfg):
+    """Gatear el bono no puede degradar a `rol_unico`: la composición se publica
+    y ahí `rol_unico` sería falso."""
+    _, motivo, _ = factor_corroboracion("conflicto", ["pronostico", "reporte"], [], cfg)
+    assert motivo != "rol_unico"
+
+
+def test_el_bono_sigue_valiendo_donde_si_hay_canal(cfg):
+    """La otra mitad: gatear no puede apagar la corroboración de verdad."""
+    factor, motivo, corroborable = factor_corroboracion(
+        "nieve", ["pronostico", "reporte"], [], cfg
+    )
+    assert corroborable is True
+    assert factor > 1.0
+    assert motivo == "corroborada_por_rol_independiente"
