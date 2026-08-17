@@ -187,10 +187,60 @@ def test_sin_afirmacion_humana_no_hay_recall(cursor):
     assert "completitud_del_corpus_no_afirmada" in r["prediccion"]["motivos"]
 
 
+def _catalogo_de_prueba(cur, filas: int = 5) -> int:
+    """Un tramo propio con `filas` impactos propios, dentro de la transacción.
+
+    Devuelve el `tramo_id`. Todo se va con el rollback del fixture: no toca el
+    catálogo real, que es la única pieza del sistema que no se puede recuperar
+    después.
+    """
+    cur.execute(
+        """
+        INSERT INTO red_vial (ruta, km_desde, km_hasta, geom, origen, km_oficial)
+        VALUES ('RNTEST-BACKTEST', 0, 10,
+                ST_GeogFromText('SRID=4326;LINESTRING(-60.0 -33.0, -60.1 -33.1)'),
+                'test', false)
+        RETURNING id
+        """
+    )
+    tramo = cur.fetchone()["id"]
+    for i in range(filas):
+        # `desde` distinto en cada fila: con `hecho_id NULL` la clave única es
+        # (tramo, fenomeno, desde), así que repetirlo insertaría una sola.
+        cur.execute(
+            """
+            INSERT INTO impactos (tramo_id, fenomeno, desde, hasta, magnitud,
+                                  magnitud_unidad, consecuencia, origen)
+            VALUES (%s, 'rafaga', %s, %s, 95, 'km/h', 'corte_total', 'automatico')
+            """,
+            (tramo, AHORA - timedelta(days=10 + i), AHORA - timedelta(days=10 + i) + timedelta(hours=2)),
+        )
+    return tramo
+
+
 def test_la_completitud_no_se_infiere_de_que_haya_muchas_filas(cursor):
-    """Aunque el catálogo tenga miles de impactos, sigue sin estar afirmado."""
-    cursor.execute("SELECT count(*) AS n FROM impactos")
-    assert cursor.fetchone()["n"] > 0
+    """Aunque el catálogo tenga miles de impactos, sigue sin estar afirmado.
+
+    El escenario es propio y las dos mitades son deliberadas.
+
+    Antes el test contaba `impactos` de la base real y pasaba **sólo porque hoy
+    hay filas**: en una base recién migrada, o el día que alguien limpie el
+    catálogo, `n > 0` se cae sin que nada del código haya cambiado, y lo que el
+    test dice quedaría sin verificar justamente en el caso más importante.
+    Ahora las filas las escribe el test.
+
+    Y las afirmaciones reales se borran DENTRO de la transacción (que hace
+    rollback): "nadie firmó" pasa a ser parte del escenario en vez de una
+    suposición sobre el estado de la base. Sin eso, el día que alguien firme una
+    ventana ancha de verdad el test se vuelve rojo por un dato correcto.
+
+    La cantidad de filas no importa —`completitud_afirmada` no las mira, que es
+    exactamente lo que se está probando—: importa que haya y que igual dé False.
+    """
+    cursor.execute("DELETE FROM afirmaciones_completitud")
+    tramo = _catalogo_de_prueba(cursor, filas=5)
+    cursor.execute("SELECT count(*) AS n FROM impactos WHERE tramo_id = %s", (tramo,))
+    assert cursor.fetchone()["n"] == 5
     assert completitud_afirmada(
         cursor, AHORA - timedelta(days=30), AHORA
     )["afirmada"] is False

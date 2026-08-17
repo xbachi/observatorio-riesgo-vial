@@ -520,7 +520,17 @@ def test_la_obra_que_reaparece_reabre_el_mismo_evento(cursor):
 def test_la_traza_real_cruza_la_red_vial(cursor):
     """El registro 1 (RN3, km 113,78-140, Buenos Aires) tiene que caer a menos
     de 2 km de tramos de `red_vial` de la MISMA ruta: es lo que hace que la
-    obra pese sobre el tramo correcto en el motor."""
+    obra pese sobre el tramo correcto en el motor.
+
+    Es un test de CÓDIGO, no una auditoría de datos, aunque lea la base: la
+    geometría sale de un fixture fijo (`COUNT3`) y `red_vial` es la unidad
+    espacial ESTABLE —20.345 tramos anclados al km 0, que ningún job del
+    scheduler escribe; sólo `cli.py red-vial cargar` a mano—. Lo que puede
+    moverlo es una regresión del parseo (un lat/lon dado vuelta, un SRID
+    equivocado), que es exactamente lo que tiene que avisar. Por eso no se aísla
+    ni se manda a la auditoría: el `skip` de abajo cubre el único caso de dato
+    faltante, una base sin la red cargada.
+    """
     obs = _observaciones(_features(COUNT3))[0]
     cursor.execute("SELECT count(*) AS n FROM red_vial WHERE ruta = 'RN3'")
     if cursor.fetchone()["n"] == 0:

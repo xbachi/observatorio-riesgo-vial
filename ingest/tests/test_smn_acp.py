@@ -610,8 +610,21 @@ def test_el_dry_run_no_escribe_nada(cursor):
 def test_el_poligono_cruza_la_red_vial(cursor):
     """Que el aviso sirva para algo depende de que su polígono intersecte
     tramos de `red_vial`: es el único enganche entre un aviso meteorológico sin
-    ruta y una decisión de viaje."""
+    ruta y una decisión de viaje.
+
+    Es un test de CÓDIGO aunque lea la base: el polígono viene del fixture fijo
+    `SINTETICA` y `red_vial` es la unidad espacial estable que ningún job del
+    scheduler escribe (sólo `cli.py red-vial cargar`, a mano). Lo que puede
+    ponerlo rojo es una regresión del parseo del aviso —un lat/lon invertido, un
+    anillo mal cerrado— y eso es justo lo que tiene que avisar. Lo único que se
+    agrega es la guarda de red sin cargar, el mismo `skip` condicional que ya usa
+    `test_dnv_obras.test_la_traza_real_cruza_la_red_vial`: sin ella, una base sin
+    `red-vial cargar` no se distingue de un polígono que cayó al mar.
+    """
     obs = _observaciones(_cargar(SINTETICA))[0]
+    cursor.execute("SELECT count(*) AS n FROM red_vial WHERE geom IS NOT NULL")
+    if cursor.fetchone()["n"] == 0:
+        pytest.skip("red_vial sin geometría (correr `cli.py red-vial cargar`)")
     cursor.execute(
         """
         SELECT count(*) AS tramos, count(DISTINCT ruta) AS rutas

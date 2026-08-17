@@ -24,3 +24,16 @@ dev = ["pytest>=8"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# `auditoria` no marca tests de codigo sino AUDITORIAS DE LOS DATOS de la base:
+# goldens de cobertura, TMDA cargada, reglas del YAML contra `sources`. Valen la
+# pena y por eso no se borran, pero quedan fuera de la corrida por defecto: un
+# rojo ahi no es una regresion de codigo —es un dato que cambio, muchas veces
+# porque el scheduler acaba de ingerir— y mezclarlos hace que `pytest` deje de
+# significar "el codigo esta bien".
+#
+#   uv run pytest                # el codigo, sin auditoria (default)
+#   uv run pytest -m auditoria   # solo la auditoria de datos
+markers = [
+    "auditoria: audita el estado real de la base, no el codigo; fuera de la corrida por defecto",
+]
+addopts = ["-m", "not auditoria"]

@@ -5,9 +5,25 @@ quieto y parece sano. El scheduler muerto no se distingue de "las fuentes no
 publicaron nada"; una corrida `parcial` figura como `ok`; una regla que nombra
 fuentes inexistentes cubre menos de lo que aparenta y el hueco no se ve en
 ningún número.
+
+ESTE ARCHIVO PRUEBA CÓDIGO, NO DATOS. Los escenarios contra la base se arman con
+fuentes y corridas PROPIAS (clave única, dentro de la transacción del fixture
+`cursor`, que siempre hace rollback) y se afirma sólo sobre lo que el escenario
+escribió. Antes varios tests salían a buscar una fila real que sirviera
+—`SELECT ... FROM sources WHERE NOT activa LIMIT 1`— o comparaban agregados
+globales de `ingestion_runs`: eso los volvía dependientes de la hora y de lo que
+el scheduler supervisado acabara de ingerir, y encima los hacía saltearse en
+silencio el día que la fila buscada no existiera.
+
+Las auditorías de DATOS que vivían acá (goldens de cobertura y de TMDA, reglas
+reales contra `sources`) se mudaron a `tests/test_auditoria_datos.py`, marcadas
+`auditoria` y fuera de la corrida por defecto. No se borró ninguna: se corren con
+`uv run pytest -m auditoria`.
 """
 
 from __future__ import annotations
+
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -98,6 +114,56 @@ def test_el_scheduler_late_bajo_el_nombre_canonico():
     assert COMPONENTE_HEARTBEAT == "scheduler"
 
 
+# --- escenario propio (fuente + corridas de prueba) ------------------------
+
+
+def _fuente_de_prueba(cursor, *, activa: bool = True, corridas: tuple = ()) -> dict:
+    """Una fuente con clave única y sus corridas, dentro de la transacción.
+
+    `corridas` es una tupla de `(estado, error_mensaje, dry_run)`. Devuelve
+    `{"id", "clave"}`.
+
+    Existe para que estos tests dejen de salir a buscar una fila real que sirva.
+    `validar_reglas` y la vista `cobertura_fuentes` resuelven todo por
+    `sources.clave` -> `sources.id` -> `ingestion_runs`, así que con una fuente
+    propia lo único que pueden ver es lo que el escenario escribió: ni el
+    scheduler ni la hora del día cambian el resultado.
+    """
+    clave = f"_test_fiabilidad_{uuid4().hex[:8]}"
+    cursor.execute(
+        """
+        INSERT INTO sources (clave, nombre, tipo, categoria_confianza,
+                             frecuencia_minutos, activa)
+        VALUES (%s, 'Fuente de prueba (fiabilidad)', 'api', 'oficial', 60, %s)
+        RETURNING id
+        """,
+        (clave, activa),
+    )
+    source_id = cursor.fetchone()["id"]
+    for estado, error, dry_run in corridas:
+        cursor.execute(
+            """
+            INSERT INTO ingestion_runs (source_id, iniciada_en, terminada_en,
+                                        estado, error_mensaje, dry_run)
+            VALUES (%s, now() - interval '10 minutes', now(), %s, %s, %s)
+            """,
+            (source_id, estado, error, dry_run),
+        )
+    return {"id": source_id, "clave": clave}
+
+
+# Las cinco corridas con las que se prueba el criterio de falla: una sana, una
+# `parcial` (el caso que se disfrazaba de buena), un error franco, una que dice
+# `ok` pero dejó `error_mensaje`, y una prueba en seco que no es ingesta.
+CORRIDAS_MIXTAS = (
+    ("ok", None, False),
+    ("parcial", None, False),
+    ("error", "se cayó el WFS", False),
+    ("ok", "quedó un PDF sin parsear", False),
+    ("ok", None, True),
+)
+
+
 # --- validación de reglas contra `sources` ---------------------------------
 
 
@@ -109,11 +175,8 @@ def test_avisa_por_fuente_inexistente(cursor):
 
 
 def test_avisa_por_fuente_desactivada(cursor):
-    cursor.execute("SELECT clave FROM sources WHERE NOT activa LIMIT 1")
-    fila = cursor.fetchone()
-    if fila is None:  # pragma: no cover
-        pytest.skip("no hay fuentes desactivadas para probar")
-    cfg = {"cierre_confirmado": {"autoridades_viales": [fila["clave"]]}}
+    fuente = _fuente_de_prueba(cursor, activa=False)
+    cfg = {"cierre_confirmado": {"autoridades_viales": [fuente["clave"]]}}
     avisos = validar_reglas(cursor, cfg)
     assert len(avisos) == 1
     assert "desactivada" in avisos[0]
@@ -121,49 +184,24 @@ def test_avisa_por_fuente_desactivada(cursor):
 
 def test_avisa_por_fuente_activa_que_nunca_corrio(cursor):
     """El caso más engañoso: `sources list` la muestra sana. Es lo que pasa hoy
-    con `dvba`, declarada como autoridad vial con 0 corridas."""
-    cursor.execute(
-        """
-        SELECT s.clave FROM sources s
-         WHERE s.activa
-           AND NOT EXISTS (SELECT 1 FROM ingestion_runs r
-                            WHERE r.source_id = s.id AND NOT r.dry_run)
-         LIMIT 1
-        """
-    )
-    fila = cursor.fetchone()
-    if fila is None:  # pragma: no cover
-        pytest.skip("todas las fuentes activas corrieron alguna vez")
-    cfg = {"alertas_smn": {"fuente": fila["clave"]}}
+    con `dvba`, declarada como autoridad vial con 0 corridas.
+
+    La fuente de prueba tiene UNA corrida en seco, que es la vuelta de tuerca:
+    una prueba no es ingesta, así que sigue siendo "nunca corrió". Sin el filtro
+    `NOT r.dry_run` de `validar_reglas` este test se cae, y es justo el filtro
+    que hace que la fuente muerta no pase por viva.
+    """
+    fuente = _fuente_de_prueba(cursor, corridas=(("ok", None, True),))
+    cfg = {"alertas_smn": {"fuente": fuente["clave"]}}
     avisos = validar_reglas(cursor, cfg)
     assert len(avisos) == 1
     assert "nunca corrió" in avisos[0]
 
 
 def test_no_avisa_por_una_fuente_sana(cursor):
-    cursor.execute(
-        """
-        SELECT s.clave FROM sources s
-         WHERE s.activa
-           AND EXISTS (SELECT 1 FROM ingestion_runs r
-                        WHERE r.source_id = s.id AND NOT r.dry_run)
-         LIMIT 1
-        """
-    )
-    fila = cursor.fetchone()
-    if fila is None:  # pragma: no cover
-        pytest.skip("ninguna fuente activa corrió todavía")
-    cfg = {"cierre_confirmado": {"autoridades_frontera": [fila["clave"]]}}
+    fuente = _fuente_de_prueba(cursor, corridas=(("ok", None, False),))
+    cfg = {"cierre_confirmado": {"autoridades_frontera": [fuente["clave"]]}}
     assert validar_reglas(cursor, cfg) == []
-
-
-def test_las_reglas_reales_declaran_fuentes_que_no_aportan(cursor):
-    """No es una prueba de código sino un semáforo del YAML: si algún día queda
-    en cero, es porque se limpió la config (o entraron las fuentes)."""
-    from core.probabilidad import reglas_por_defecto
-
-    avisos = validar_reglas(cursor, reglas_por_defecto())
-    assert isinstance(avisos, list)
 
 
 # --- `parcial` cuenta como falla -------------------------------------------
@@ -173,157 +211,114 @@ def test_una_corrida_parcial_cuenta_como_falla(cursor):
     """Es peor que un error franco: el error se ve, la parcial se disfraza de
     sana. `ingestion_runs` id 1 (tomtom) quedó `parcial` con
     `IndeterminateDatatype` y figuraba como corrida buena en todas las métricas.
+
+    La aserción anterior era `fallidas >= solo_error` sobre `ingestion_runs`
+    ENTERA: un filtro que es superconjunto del otro, o sea verdadera para
+    cualquier dato y por lo tanto incapaz de fallar. Con el escenario propio las
+    dos cuentas son exactas y la desigualdad es ESTRICTA: si mañana alguien saca
+    `parcial` o `error_mensaje` del criterio, el número baja y el test se cae.
     """
+    fuente = _fuente_de_prueba(cursor, corridas=CORRIDAS_MIXTAS)
     cursor.execute(
         """
         SELECT count(*) FILTER (
                    WHERE estado IN ('parcial', 'error') OR error_mensaje IS NOT NULL
                ) AS fallidas,
-               count(*) FILTER (WHERE estado = 'error') AS solo_error
-          FROM ingestion_runs WHERE NOT dry_run
-        """
+               count(*) FILTER (WHERE estado = 'error') AS solo_error,
+               count(*)                                 AS todas
+          FROM ingestion_runs WHERE NOT dry_run AND source_id = %s
+        """,
+        (fuente["id"],),
     )
     fila = cursor.fetchone()
-    assert fila["fallidas"] >= fila["solo_error"]
+    assert fila["todas"] == 4, "la corrida en seco no es ingesta y no se cuenta"
+    assert fila["solo_error"] == 1
+    # `parcial` + `error` + la que dice `ok` pero dejó `error_mensaje`.
+    assert fila["fallidas"] == 3
+    assert fila["fallidas"] > fila["solo_error"]
 
 
 def test_la_vista_de_cobertura_cuenta_parcial_como_falla(cursor):
-    """La vista y el CLI tienen que dar el mismo número que la consulta cruda."""
-    cursor.execute("SELECT sum(corridas_fallidas) AS fallidas FROM cobertura_fuentes")
-    de_la_vista = cursor.fetchone()["fallidas"] or 0
+    """La vista y el CLI tienen que dar el mismo número que la consulta cruda.
+
+    Antes se comparaba `sum(corridas_fallidas)` de toda la vista contra el
+    agregado global de `ingestion_runs`, en DOS consultas. En READ COMMITTED cada
+    consulta ve un snapshot nuevo, así que una corrida del scheduler insertada
+    entre las dos movía un lado y no el otro: el test podía ponerse rojo sin que
+    nadie hubiera tocado el código. Acotado a una fuente propia, la comparación
+    es la misma y ya no hay tercero escribiendo.
+    """
+    fuente = _fuente_de_prueba(cursor, corridas=CORRIDAS_MIXTAS)
+    cursor.execute(
+        "SELECT corridas, corridas_fallidas FROM cobertura_fuentes WHERE clave = %s",
+        (fuente["clave"],),
+    )
+    vista = cursor.fetchone()
     cursor.execute(
         """
-        SELECT count(*) AS fallidas FROM ingestion_runs
-         WHERE NOT dry_run
-           AND (estado IN ('parcial', 'error') OR error_mensaje IS NOT NULL)
-        """
+        SELECT count(*) AS corridas,
+               count(*) FILTER (
+                   WHERE estado IN ('parcial', 'error') OR error_mensaje IS NOT NULL
+               ) AS fallidas
+          FROM ingestion_runs
+         WHERE NOT dry_run AND source_id = %s
+        """,
+        (fuente["id"],),
     )
-    assert de_la_vista == cursor.fetchone()["fallidas"]
+    crudo = cursor.fetchone()
+    assert vista["corridas_fallidas"] == crudo["fallidas"] == 3
+    assert vista["corridas"] == crudo["corridas"] == 4
 
 
 # --- cobertura -------------------------------------------------------------
 
 
-def test_las_vistas_de_cobertura_existen_y_responden(cursor):
-    cursor.execute("SELECT count(*) AS n FROM cobertura_red")
-    assert cursor.fetchone()["n"] > 0
-    cursor.execute("SELECT count(*) AS n FROM cobertura_fuentes")
-    assert cursor.fetchone()["n"] > 0
-
-
 def test_cobertura_red_tiene_una_fila_por_tramo(cursor):
-    cursor.execute("SELECT count(*) AS n FROM red_vial")
-    tramos = cursor.fetchone()["n"]
-    cursor.execute("SELECT count(*) AS n, count(DISTINCT tramo_id) AS d FROM cobertura_red")
-    fila = cursor.fetchone()
-    assert fila["n"] == fila["d"] == tramos
+    """Una fila por tramo, ni una de más: si algún join de la vista duplicara
+    filas, `/cobertura` contaría el mismo tramo dos veces y todo porcentaje de
+    cobertura quedaría mal por debajo.
 
-
-def test_tmda_refleja_el_dato_y_el_hueco_sigue_siendo_visible(cursor):
-    """`tiene_tmda` dejó de ser la constante `false` de la migración 039.
-
-    Hasta la 056 la columna estaba cableada en `false` porque no había fuente.
-    Ahora sale de `red_vial.tmda` (TMDA de la DNV, `sources/red_vial/tmda.py`) y
-    tiene que coincidir exactamente con la columna.
-
-    Lo que NO cambió, y por eso el test lo fija: el hueco sigue existiendo y
-    sigue siendo visible. El mapeo va por `(ruta, km)` y exige `km_oficial`, así
-    que la red provincial —16.727 de los 20.345 tramos— queda sin TMDA por
-    construcción. Un día en que esta vista diga 100 % es un día en que alguien
-    rellenó tránsito donde no lo hay.
+    Las tres cuentas van en UNA sola consulta a propósito: un único snapshot, así
+    que no hay ventana para que algo escriba `red_vial` entre medio. No es una
+    auditoría de datos —no afirma cuántos tramos hay— sino del `JOIN` de la
+    vista: vale para cualquier contenido de `red_vial`.
     """
     cursor.execute(
         """
-        SELECT count(*) FILTER (WHERE c.tiene_tmda)                        AS vista,
-               (SELECT count(tmda) FROM red_vial)                          AS tabla,
-               count(*)                                                    AS tramos,
-               count(*) FILTER (WHERE c.tiene_tmda AND NOT c.km_oficial)   AS sin_km_oficial
-          FROM cobertura_red c
+        SELECT (SELECT count(*) FROM red_vial)                      AS tramos,
+               (SELECT count(*) FROM cobertura_red)                 AS filas,
+               (SELECT count(DISTINCT tramo_id) FROM cobertura_red) AS distintos
         """
     )
     fila = cursor.fetchone()
-    assert fila["vista"] == fila["tabla"]
-    # Ningún tramo sin progresiva oficial puede tener TMDA: sin ese filtro un
-    # "RP13 km 4" cae en la RP13 de cada provincia que publica una.
-    assert fila["sin_km_oficial"] == 0
-    assert fila["vista"] < fila["tramos"], "la cobertura de TMDA no puede ser total"
-
-
-def test_lo_que_falta_de_tmda_es_null_y_nunca_cero(cursor):
-    """EL INVARIANTE QUE REEMPLAZA AL VIEJO `count(tiene_tmda) == 0`.
-
-    El test anterior fijaba que la cobertura de TMDA fuera CERO, porque cuando
-    se escribió no había fuente. Eso ya no es lo que hay que garantizar: lo que
-    hay que garantizar es que **lo que falta se vea como falta y no como cero**.
-
-    Es la trampa clásica del modelo multiplicativo. `riesgo = probabilidad ×
-    exposición × vulnerabilidad`: con exposición 0 cualquier riesgo da 0, y
-    "no sabemos cuánto transita por acá" no es "no pasa nadie". Un `0` acá
-    mandaría al fondo de todo ranking a los 16.946 tramos sin aforo publicado
-    —toda la red provincial— afirmando algo que nadie midió.
-
-    Tres cosas, y las tres tienen que valer siempre:
-      * un tramo sin TMDA tiene `exposicion` NULL, nunca 0;
-      * ninguna exposición escrita puede ser 0 (por eso `cume_dist` y no
-        `percent_rank`, que le da exactamente 0 al mínimo);
-      * `amenazas.riesgo` es NULL exactamente cuando `amenazas.exposicion` lo es.
-    """
-    cursor.execute(
-        """
-        SELECT count(*) FILTER (WHERE tmda IS NULL AND exposicion IS NOT NULL) AS sin_tmda_con_exp,
-               count(*) FILTER (WHERE exposicion = 0)                          AS exposicion_cero,
-               count(*) FILTER (WHERE tmda = 0)                                AS tmda_cero
-          FROM red_vial
-        """
-    )
-    fila = cursor.fetchone()
-    assert fila["sin_tmda_con_exp"] == 0, "sin TMDA no puede haber exposición"
-    assert fila["exposicion_cero"] == 0, "exposición 0 es el bug, NULL es el dato"
-    assert fila["tmda_cero"] == 0
-
-    cursor.execute(
-        """
-        SELECT count(*) FILTER (WHERE riesgo IS NULL AND exposicion IS NOT NULL) AS a,
-               count(*) FILTER (WHERE riesgo IS NOT NULL AND exposicion IS NULL) AS b
-          FROM amenazas
-        """
-    )
-    fila = cursor.fetchone()
-    assert fila["a"] == 0 and fila["b"] == 0, "riesgo y exposición van juntos"
-
-
-def test_la_cobertura_de_tmda_es_la_medida_y_si_cambia_hay_que_saberlo(cursor):
-    """Deja fijada la cobertura REAL conseguida, para que moverla avise.
-
-    Carga del 2026-08-16 (SelCE, año 2025): 3.399 de los 20.345 tramos, o sea
-    **16,7 %**. El techo estructural son los 3.618 tramos con `km_oficial`: el
-    aforo se mapea por progresiva y la red provincial no tiene progresiva
-    oficial (migración 024). Los rangos son anchos a propósito —la DNV publica
-    un año nuevo cada tanto y el mapeo puede moverse unas decenas de tramos—,
-    pero un salto que se los coma significa que cambió algo estructural: o entró
-    otra fuente, o alguien aflojó el filtro `km_oficial`, que es exactamente la
-    forma de conseguir cobertura inventando tránsito sobre la ruta equivocada.
-    """
-    cursor.execute(
-        """
-        SELECT count(*)                                   AS tramos,
-               count(tmda)                                AS con_tmda,
-               count(*) FILTER (WHERE km_oficial)         AS km_oficial,
-               count(tmda) FILTER (WHERE jurisdiccion = 'provincial') AS provinciales
-          FROM red_vial
-        """
-    )
-    f = cursor.fetchone()
-    assert f["provinciales"] == 0, "la red provincial no puede tener TMDA por km"
-    assert f["con_tmda"] <= f["km_oficial"], "el techo son los tramos con progresiva"
-    assert 3000 <= f["con_tmda"] <= 3618, f"cobertura fuera de lo medido: {f['con_tmda']}"
-    pct = 100.0 * f["con_tmda"] / f["tramos"]
-    assert 14.0 <= pct <= 18.0, f"cobertura {pct:.1f} % fuera de lo medido (16,7 %)"
+    assert fila["filas"] == fila["distintos"] == fila["tramos"]
 
 
 def test_el_atraso_por_fuente_se_mide_sin_dry_run(cursor):
     """Una prueba en seco no es ingesta: contarla haría parecer viva a una fuente
-    que hace días no trae nada."""
+    que hace días no trae nada.
+
+    El escenario propio es el que discrimina: la fuente tiene una ingesta real de
+    hace 3 h y una prueba en seco de hace 1 min. Si la vista contara la seca,
+    `ultima_corrida` sería la de hace un minuto y la fuente pasaría por al día.
+    Antes el test sólo recorría las filas reales, donde el `dry_run` casi nunca es
+    el más reciente y la comparación se cumplía sola.
+
+    El barrido global se conserva porque **no es frágil**: la vista y la subconsulta
+    de control van en UNA sola sentencia, y en READ COMMITTED una sentencia ve un
+    único snapshot, así que una corrida del scheduler no puede caer entre las dos
+    mitades de la comparación.
+    """
+    fuente = _fuente_de_prueba(cursor)
+    cursor.execute(
+        """
+        INSERT INTO ingestion_runs (source_id, iniciada_en, estado, dry_run)
+        VALUES (%(id)s, now() - interval '3 hours', 'ok', false),
+               (%(id)s, now() - interval '1 minute', 'ok', true)
+        """,
+        {"id": fuente["id"]},
+    )
+
     cursor.execute(
         """
         SELECT c.clave, c.ultima_corrida,
@@ -332,5 +327,16 @@ def test_el_atraso_por_fuente_se_mide_sin_dry_run(cursor):
           FROM cobertura_fuentes c
         """
     )
-    for fila in cursor.fetchall():
+    filas = cursor.fetchall()
+    for fila in filas:
         assert fila["ultima_corrida"] == fila["esperada"]
+
+    propia = [f for f in filas if f["clave"] == fuente["clave"]]
+    assert len(propia) == 1
+    atraso = propia[0]
+    assert atraso["ultima_corrida"] is not None
+    # Sin el filtro `NOT dry_run` esto daría ~1 min y no ~180.
+    cursor.execute(
+        "SELECT extract(epoch FROM (now() - %s)) / 60 AS minutos", (atraso["ultima_corrida"],)
+    )
+    assert cursor.fetchone()["minutos"] > 120

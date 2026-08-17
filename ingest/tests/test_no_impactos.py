@@ -347,6 +347,7 @@ def _escenario(cur, con_corrida: bool = True, con_hecho: bool = False) -> dict:
         "celda": celda,
         "pico": pico,
         "fuente": fuente_id,
+        "clave": clave_vial,
         "cfg_ni": cfg_ni,
     }
 
@@ -452,8 +453,86 @@ def test_el_tramo_sin_vigilancia_no_es_observable(cursor):
     assert resumen["tramos_excluidos_sin_observabilidad"] > 0
 
 
-def test_refrescar_vigilancia_no_deja_fuentes_de_clima(cursor):
-    resumen = refrescar_vigilancia(cursor)
+def test_refrescar_vigilancia_solo_deja_las_fuentes_declaradas(cursor):
+    """Una fuente de clima que reporta sobre el tramo NO pasa a vigilarlo.
+
+    Es la mitad de código de `test_ninguna_fuente_de_clima_cuenta_como_vigilancia_vial`:
+    esa cuida el YAML, ésta cuida que el rebuild respete el YAML. Si `refrescar_vigilancia`
+    saliera a buscar fuentes por otro lado —cualquier variante de "toda fuente con
+    observaciones cerca del tramo"— la mitad negativa se volvería circular: el
+    alerta del SMN se emite JUSTO cuando se cruza el umbral, así que todo cruce
+    quedaría "observado" por la propia medición que lo define.
+
+    El escenario tiene las dos fuentes con observaciones a la misma distancia del
+    mismo tramo y sólo la vial declarada en `fuentes_viales`. Antes el test corría
+    el rebuild con la config REAL y afirmaba sobre el resultado global: como el
+    `DELETE` + `INSERT` reconstruye la tabla entera, lo que quedaba dependía de
+    las observaciones que el scheduler hubiera ingerido, y la aserción se cumplía
+    sola (el rebuild sólo puede insertar claves de `fuentes_viales`, así que
+    repetía lo que ya prueba el test del YAML). De paso el rebuild pasó a ser
+    barato: con una sola observación declarada ya no recorre las miles reales.
+    """
+    esc = _escenario(cursor)
+
+    clave_clima = f"clima_de_prueba_{uuid4().hex[:8]}"
+    cursor.execute(
+        """
+        INSERT INTO sources (clave, nombre, tipo, categoria_confianza,
+                             frecuencia_minutos, activa)
+        VALUES (%s, 'Clima de prueba (no mira la calzada)', 'api', 'oficial',
+                60, true)
+        RETURNING id
+        """,
+        (clave_clima,),
+    )
+    fuente_clima = cursor.fetchone()["id"]
+
+    # Las dos reportan sobre el MISMO punto, a 500 m del tramo del escenario.
+    for fuente in (esc["fuente"], fuente_clima):
+        cursor.execute(
+            """
+            INSERT INTO observations (source_id, tipo, descripcion_original, geom)
+            VALUES (%s, 'corte_total', 'observacion de prueba',
+                    ST_GeogFromText('SRID=4326;POINT(-60.05 -33.05)'))
+            """,
+            (fuente,),
+        )
+
+    resumen = refrescar_vigilancia(cursor, cfg_ni=esc["cfg_ni"])
+
+    # LA ASERCION CENTRAL, y va acotada AL TRAMO DEL ESCENARIO por una razon que
+    # no es cosmetica: el tramo se creo dentro de esta transaccion, asi que nadie
+    # mas en el mundo puede escribir vigilancia sobre el. Sobre la tabla ENTERA no
+    # se puede afirmar nada: `job_impactos` del scheduler llama a
+    # `refrescar_vigilancia` cada 30 min con la config real y COMMITEA. Si ese job
+    # entra entre nuestro DELETE y esta lectura, sus filas —que nuestro DELETE ya
+    # no ve, porque en READ COMMITTED el statement se quedo con su snapshot— pasan
+    # a estar visibles y cualquier igualdad global se cae. Medido: el test pasaba
+    # solo y fallaba en la suite completa, siempre en la asercion global.
+    cursor.execute(
+        """
+        SELECT s.clave, v.via FROM tramo_vigilancia v
+          JOIN sources s ON s.id = v.source_id
+         WHERE v.tramo_id = %s
+        """,
+        (esc["tramo"],),
+    )
+    del_tramo = {(f["clave"], f["via"]) for f in cursor.fetchall()}
+    assert del_tramo == {(esc["clave"], "demostrada")}
+
+    # La de clima no quedo vigilando NADA, en ningun tramo. Tambien es a prueba de
+    # carreras: la fuente es propia de esta transaccion, ninguna otra corrida la
+    # puede insertar.
+    cursor.execute(
+        "SELECT count(*) AS n FROM tramo_vigilancia WHERE source_id = %s",
+        (fuente_clima,),
+    )
+    assert cursor.fetchone()["n"] == 0
+
+    # La original del archivo, sobre la tabla entera. Se conserva pero como red
+    # secundaria: sobrevive a la carrera de arriba porque las filas del scheduler
+    # tampoco pueden traer fuentes de clima (mismo codigo, misma config limpia).
+    # No convertirla en `==`: eso es lo que se rompe.
     cursor.execute(
         """
         SELECT DISTINCT s.clave
@@ -462,4 +541,7 @@ def test_refrescar_vigilancia_no_deja_fuentes_de_clima(cursor):
     )
     claves = {f["clave"] for f in cursor.fetchall()}
     assert not (claves & FUENTES_QUE_NO_MIRAN_LA_CALZADA)
+    assert clave_clima not in claves
+
     assert resumen["tramos_observables"] <= resumen["tramos_totales"]
+    assert resumen["tramos_observables"] >= 1
