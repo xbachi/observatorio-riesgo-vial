@@ -88,9 +88,23 @@ def test_los_titulos_no_letrados_no_cambian():
     assert ruta_del_titulo("AUTOPISTA CORDOBA- ROSARIO - RUTA NACIONAL 9") == ("RN9", "nacional")
     assert ruta_del_titulo("PROVINCIAL - 13") == ("RP13", "provincial")
     assert ruta_del_titulo("OBRAS - PROVINCIAL 10") == ("RP10", "provincial")
+
+
+def test_los_accesos_nacionales_no_llevan_el_prefijo_rn():
+    """`A019`/`A012`: accesos de la red nacional, no rutas numeradas.
+
+    Bug medido: `ruta_del_titulo` armaba `f"RNA0{...}"` -> `RNA019`, que
+    `core.geo.normalizar_ruta` no puede descomponer (exige digitos pegados al
+    prefijo) y devolvia intacto. Ese nombre no existe en `red_vial`. `A012` SI
+    esta en `mojones_km` (con km oficial) y perdia el refuerzo por progresiva
+    por este solo motivo; `A019` NO esta (hueco de red, no de nombre) y sigue
+    sin matchear despues del arreglo, pero ahora por la razon correcta.
+    """
     assert ruta_del_titulo(
         "AV. CIRCUNVALACION A019 - NACIONAL. AVENIDA CIRCUNVALACIÓN"
-    ) == ("RNA019", "nacional")
+    ) == ("A019", "nacional")
+    assert ruta_del_titulo("NACIONAL - ACCESO A012") == ("A012", "nacional")
+    assert normalizar_ruta("A012") == "A012"
 
 
 def test_los_paneles_informativos_siguen_sin_ruta():

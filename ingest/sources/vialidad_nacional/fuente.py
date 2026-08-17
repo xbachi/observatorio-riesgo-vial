@@ -11,6 +11,7 @@ import csv
 import io
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Iterable
@@ -94,6 +95,63 @@ PRIORIDAD_HABILITADA = 4  # confirmar un evento escondido es lo menos urgente
 PALABRAS_FUERTES = ("corte", "intransitable", "anegad", "restricci", "desvío", "desvio", "obra")
 # Mantenimiento de rutina que contiene una palabra fuerte pero no es evento.
 FRASES_EXCLUIDAS = ("corte de pasto", "corte de malezas", "corte de yuyos")
+
+# --------------------------------------------------------------------------
+# Columna "ruta" del sheet: no siempre es un numero de ruta nacional
+# --------------------------------------------------------------------------
+#
+# La columna trae ademas accesos (A005), variantes (1V09, V143, 1S40) y
+# complementarias (24CA): codigos alfanumericos que DNV numera SIN el prefijo
+# "RN" (verificado contra `mojones_km`, que los guarda tal cual: A002..A015,
+# 1V03..1V66, V143, 1S40, 24CA/24CB/24CJ). El codigo viejo asumia que TODA la
+# columna era una ruta nacional numerada y armaba `f"RN{ruta_cruda}"` a
+# ciegas: para "A005" eso da "RNA005", que `core.geo.normalizar_ruta` no
+# puede descomponer (su regex exige digitos pegados al prefijo) y su
+# fallback devuelve intacto -> "RNA005" nunca aparece en `red_vial`. Mismo
+# defecto para "1S40" -> "RN1S40".
+#
+# QUE ARREGLA ESTO Y QUE NO, medido y sin exagerar: los tres eventos
+# afectados hoy (RNA005, RNA012, RN1S40) siguen sin matchear DESPUES del
+# arreglo, y no por el nombre — es que ninguna de sus observaciones trae
+# `km_desde`. El sheet publica "extension del tramo", no progresiva
+# absoluta, y esta fuente no geocodifica (ver `_geom_de` mas abajo). Sin km
+# no hay refuerzo por progresiva posible aunque el nombre sea correcto, y
+# ese es OTRO hueco (falta de km) que no se tapa inventandolo.
+#
+# Lo que si cambia: el nombre guardado deja de ser un string inexistente y
+# pasa a ser el real, que en `red_vial` tiene tramos con `km_oficial = true`
+# (A012: 7 tramos, km 0-70) esperando la primera vez que este mismo corte se
+# reporte con progresiva. Y el defecto es ACTIVO: el scheduler sigue
+# corriendo esta fuente, asi que sin el arreglo cada novedad futura sobre
+# estas 22 rutas se sigue guardando con un nombre que no existe. Mismo
+# criterio que `4730ee3`, que tambien entrego 0 matches inmediatos.
+#
+# El propio sheet ademas no es prolijo: el mismo acceso aparece con guion
+# ("A-001", "A-017") o en minuscula ("1v09") en distintas filas. Por eso se
+# limpia todo signo antes de reconocer el codigo.
+#
+# Lo que NO se toca: nombres propios ("Au. Riccheri", "Compl A", "Ex 34") no
+# tienen un codigo DNV que se pueda reconstruir con certeza -> siguen el
+# camino viejo (nunca matchean, y no matcheaban antes tampoco). No es
+# posible saber a que ruta pertenece una "Compl A" sin mas contexto, y
+# Cordoba ya dejo el precedente de no inventar esa identidad.
+_RE_COD_DNV_VN = re.compile(r"^(?:[0-9]?[A-Z]\d{1,4}|\d{2}C[A-Z])$")
+
+
+def _ruta_vialidad_nacional(ruta_cruda: str) -> str | None:
+    """`'9'` -> `'RN9'`; `'A-005'`/`'1v09'` -> `'A005'`/`'1V09'` (codigo DNV
+    tal cual, sin el prefijo `RN` que no les corresponde); texto que no se
+    puede identificar como codigo DNV sigue el camino viejo (no matchea).
+    """
+    texto = ruta_cruda.strip().upper()
+    if not texto:
+        return None
+    if texto.isdigit():
+        return normalizar_ruta(f"RN {int(texto)}")
+    limpio = re.sub(r"[^0-9A-Z]", "", texto)
+    if _RE_COD_DNV_VN.fullmatch(limpio):
+        return limpio
+    return normalizar_ruta(f"RN{ruta_cruda}")
 
 
 class ErrorVialidadNacional(RuntimeError):
@@ -354,7 +412,7 @@ class FuenteVialidadNacional(FuenteBase):
             tipo, severidad = TipoEvento.OTRO, Severidad.BAJA
 
         ruta_cruda = (tramo.get(CLAVE_RUTA) or "").strip()
-        ruta = normalizar_ruta(f"RN{ruta_cruda}") if ruta_cruda else None
+        ruta = _ruta_vialidad_nacional(ruta_cruda) if ruta_cruda else None
         nombre_tramo = (tramo.get(CLAVE_TRAMO) or "").strip() or None
         km_desde, km_hasta = kms_en_texto(texto_obs)
 
@@ -564,7 +622,7 @@ class FuenteVialidadNacional(FuenteBase):
             return None
         provincia = (tramo.get(CLAVE_PROVINCIA) or "").strip() or None
         ruta_cruda = (tramo.get(CLAVE_RUTA) or "").strip()
-        ruta = normalizar_ruta(f"RN{ruta_cruda}") if ruta_cruda else None
+        ruta = _ruta_vialidad_nacional(ruta_cruda) if ruta_cruda else None
         nombre_tramo = (tramo.get(CLAVE_TRAMO) or "").strip() or None
         tipo = TipoEvento.OBRA if extraida.tipo == TipoEvento.OBRA else TipoEvento.OTRO
         km_desde, km_hasta = kms_en_texto(texto)

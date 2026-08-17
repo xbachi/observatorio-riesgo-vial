@@ -213,7 +213,8 @@ def _fecha_art(valor: str | None, respaldo: datetime) -> datetime:
 
 
 def ruta_del_titulo(titulo: str) -> tuple[str | None, str | None]:
-    """'NACIONAL - 36' -> ('RN36', 'nacional'); 'PROVINCIAL - E-55' -> ('RPE55', 'provincial').
+    """'NACIONAL - 36' -> ('RN36', 'nacional'); 'PROVINCIAL - E-55' -> ('RPE55', 'provincial');
+    'NACIONAL - A019' -> ('A019', 'nacional') (acceso, sin prefijo `RN`).
 
     Si el titulo no permite decidir la ruta devuelve (None, None): son paneles
     informativos del combo (observatorio hidro-meteorologico, eventos) que no
@@ -234,10 +235,19 @@ def ruta_del_titulo(titulo: str) -> tuple[str | None, str | None]:
         return normalizar_ruta_letrada(letra.group(1), letra.group(2)), "provincial"
 
     if "NACIONAL" in mayus:
-        # A019 / A012: accesos de la red nacional, no llevan numero suelto.
+        # A019 / A012: accesos de la red nacional, no llevan numero suelto ni
+        # el prefijo "RN" (DNV los numera aparte, ver `mojones_km`: A002..
+        # A015). El codigo viejo armaba `f"RNA0{...}"` -> "RNA019", que
+        # `normalizar_ruta` no puede descomponer (exige digitos pegados al
+        # prefijo) y devolvia intacto: ese nombre no existe en `red_vial`.
+        # Se reconstruye el codigo DNV directamente, zero-padded a 3 digitos
+        # (asi los guarda `mojones_km`: A002, A003... A015), sin pasar por
+        # `normalizar_ruta` porque ya no queda texto libre que parsear.
+        # A019 en particular NO esta en `mojones_km` (hueco de red, no de
+        # nombre): sigue sin matchear, y esta bien que asi sea.
         acceso = re.search(r"\bA\s*0?(\d{2,3})\b", mayus)
         if acceso:
-            return normalizar_ruta(f"RNA0{acceso.group(1)}"), "nacional"
+            return f"A{int(acceso.group(1)):03d}", "nacional"
         numeros = re.findall(r"\b(\d{1,3})\b", mayus)
         if numeros:
             return normalizar_ruta(f"RN{numeros[-1]}"), "nacional"

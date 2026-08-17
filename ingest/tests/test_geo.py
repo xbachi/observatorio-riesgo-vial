@@ -124,6 +124,54 @@ def test_normalizar_ruta_ceros_a_la_izquierda():
 
 
 # --------------------------------------------------------------------------
+# Accesos, variantes y complementarias (A0NN, 1VNN/VNNN/1SNN, NNCx)
+# --------------------------------------------------------------------------
+#
+# DNV numera estas rutas SIN el prefijo "RN"/"RP": `mojones_km` (de donde sale
+# el nombre que usa `red_vial` para la red nacional, ver
+# `sources/red_vial/carga.tramos_nacionales`, que copia `mojones_km.ruta` tal
+# cual) las guarda pelado: A002..A015 (accesos), 1V03..1V66/V143 (variantes),
+# 1S40 (variante), 24CA/24CB/24CJ (complementarias). `_RE_RUTA` no las puede
+# producir (exige digitos pegados al prefijo "RN"/"RP"/"AU"), asi que caen al
+# fallback ("sacar espacios y pasar a mayusculas"), que para estas SI da el
+# nombre correcto siempre y cuando nadie les haya pegado un prefijo "RN" antes
+# de llamar a `normalizar_ruta`. El bug medido (ver `vialidad_nacional` y
+# `vialidad_cordoba`) era exactamente eso: dos scrapers armaban `f"RN{codigo}"`
+# a ciegas asumiendo que toda la columna era una ruta nacional numerada.
+CODIGOS_MOJONES_KM = [
+    # accesos
+    "A002", "A003", "A004", "A005", "A008", "A009", "A010",
+    "A011", "A012", "A014", "A015",
+    # variantes
+    "1V03", "1V09", "1V11", "1V26", "1V38", "1V66", "V143", "1S40",
+    # complementarias
+    "24CA", "24CB", "24CJ",
+]
+
+
+@pytest.mark.parametrize("codigo", CODIGOS_MOJONES_KM)
+def test_normalizar_ruta_codigos_dnv_pelados(codigo):
+    """El codigo tal cual lo escribe `mojones_km` ya normaliza a si mismo."""
+    assert normalizar_ruta(codigo) == codigo
+
+
+@pytest.mark.parametrize("codigo", CODIGOS_MOJONES_KM)
+def test_normalizar_ruta_codigos_dnv_es_idempotente(codigo):
+    assert normalizar_ruta(normalizar_ruta(codigo)) == codigo
+
+
+def test_normalizar_ruta_no_alias_una_ruta_que_no_existe():
+    """Rutas letradas ausentes de `mojones_km` (A017, A019: hueco de red, no
+    de nombre) no se inventan: el fallback las deja tal cual, y el join
+    contra `red_vial` sigue sin encontrar nada. Ver medicion en el commit que
+    trajo este test: A017/A019 no estan en `mojones_km`.
+    """
+    for ausente in ("A017", "A019"):
+        assert ausente not in CODIGOS_MOJONES_KM
+        assert normalizar_ruta(ausente) == ausente  # no matchea nada, y no debe
+
+
+# --------------------------------------------------------------------------
 # Mojones km (logica pura; la parte SQL se prueba a mano contra la base)
 # --------------------------------------------------------------------------
 
