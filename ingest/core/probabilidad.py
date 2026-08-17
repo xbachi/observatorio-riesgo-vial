@@ -2878,6 +2878,231 @@ def eventos_sin_ubicacion_utilizable(cur) -> list[dict]:
     return filas
 
 
+# ---------------------------------------------------------------------------
+# El OTRO hueco: eventos que SI tienen ubicacion y aun asi no llegan a un tramo
+# ---------------------------------------------------------------------------
+#
+# `eventos_sin_ubicacion_utilizable` cuenta a los que no tenian donde caer.
+# Pero la resta no cerraba: sobre 274 eventos vivos matcheaban 220, o sea 54 se
+# caian, y solo 26 eran "sin ubicacion". Los otros 28 traen geometria o
+# progresiva —el dato ESTA— y tampoco llegan a ningun tramo. Ese hueco es de
+# otra naturaleza y se arregla en otro lugar, asi que se cuenta aparte y
+# desagregado por CAUSA: sin la causa el numero no dice donde mirar.
+#
+# Las causas son mutuamente excluyentes y suman el total, para que
+# `sin_ubicacion + con_ubicacion_sin_tramo + matcheados == vivos` cierre exacto.
+
+# Tiene `km_desde` pero no `ruta`: no hay ruta sobre la que interpretar el km.
+CAUSA_KM_SIN_RUTA = "km_sin_ruta"
+# La `ruta` del evento no existe en `red_vial` con ese nombre. Es un problema de
+# NOMBRE (o de una ruta que no cargamos), no de kilometro.
+CAUSA_RUTA_DESCONOCIDA = "ruta_desconocida"
+# La ruta existe en `red_vial` pero NINGUN tramo suyo tiene `km_oficial`, asi
+# que el match por progresiva esta vedado por diseño (ver el docstring de
+# `matchear_eventos_tramos`): en la red provincial el km de un tramo es un
+# desplazamiento sobre la traza, no una progresiva oficial, y aceptarlo pondria
+# "RP13 km 4" en la RP13 de las siete provincias que tienen una RP13.
+CAUSA_RUTA_SIN_KM_OFICIAL = "ruta_sin_km_oficial"
+# La ruta tiene tramos con `km_oficial` y el km del evento cae fuera de todos.
+CAUSA_KM_FUERA_DE_RANGO = "km_fuera_de_rango"
+# Tiene geometria y el tramo mas cercano esta a mas de `radio_geom_m`.
+CAUSA_GEOM_LEJOS = "geom_lejos"
+
+CAUSAS_SIN_TRAMO = (
+    CAUSA_GEOM_LEJOS,
+    CAUSA_RUTA_SIN_KM_OFICIAL,
+    CAUSA_RUTA_DESCONOCIDA,
+    CAUSA_KM_FUERA_DE_RANGO,
+    CAUSA_KM_SIN_RUTA,
+)
+
+# Tope para medir a que distancia quedo un evento del tramo mas cercano. NO es
+# un umbral de negocio: es un limite de COSTO. La distancia exacta a la red
+# entera cuesta ~2,8 s con una banda de 100 km y ~1,4 s con 25 km, porque las
+# geometrias de evento llegan a 11.000 vertices y `ST_Distance` sobre
+# `geography` es esferoidal. Con 25 km alcanza para separar las dos historias
+# que importan ("apenas afuera del radio" vs "no hay ruta ahi"). `distancia_m`
+# en NULL con geometria presente significa **mas lejos que el tope**, no
+# "sin dato".
+TOPE_DISTANCIA_DIAGNOSTICO_M = 25000
+
+SQL_EVENTOS_CON_UBICACION = """
+    SELECT e.id,
+           e.tipo::text      AS tipo,
+           e.severidad::text AS severidad,
+           e.estado::text    AS estado,
+           e.ruta,
+           e.provincia,
+           e.km_desde,
+           e.km_hasta,
+           e.resumen,
+           e.geom IS NOT NULL AS tiene_geom,
+           e.primera_vez_visto,
+           e.ultima_actualizacion,
+           coalesce(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
+                    '{}') AS fuentes
+      FROM events e
+      LEFT JOIN observations o ON o.event_id = e.id
+      LEFT JOIN sources s      ON s.id = o.source_id
+     WHERE e.estado IN """ + SQL_ESTADOS_QUE_ALIMENTAN + """
+       AND (e.geom IS NOT NULL OR e.km_desde IS NOT NULL)
+     GROUP BY e.id
+     ORDER BY e.ultima_actualizacion DESC, e.id
+"""
+
+
+def _causa_sin_tramo(fila: dict, rutas_red: set[str], rutas_con_km: set[str]) -> str:
+    """Por que este evento con ubicacion no llego a ningun tramo.
+
+    UNA causa por evento, para que los conteos sumen el total exacto. La via
+    del km gana sobre la de la geometria cuando el evento trae las dos, porque
+    es la mas especifica y la que dice donde esta el arreglo (un nombre de ruta,
+    una progresiva); el detalle igual lleva `distancia_m`, asi que el hecho de
+    que la geometria tambien quedo lejos no se pierde.
+    """
+    if fila["km_desde"] is not None:
+        if not fila["ruta"]:
+            return CAUSA_KM_SIN_RUTA
+        if fila["ruta"] not in rutas_red:
+            return CAUSA_RUTA_DESCONOCIDA
+        if fila["ruta"] not in rutas_con_km:
+            return CAUSA_RUTA_SIN_KM_OFICIAL
+        return CAUSA_KM_FUERA_DE_RANGO
+    return CAUSA_GEOM_LEJOS
+
+
+def eventos_con_ubicacion_sin_tramo(
+    cur, cfg: dict, ids_matcheados: set[int] | None = None
+) -> list[dict]:
+    """Los eventos que TIENEN ubicacion y aun asi no caen en ningun tramo.
+
+    El hueco que `eventos_sin_ubicacion_utilizable` no explicaba. Aca el dato
+    llego: hay geometria, o hay ruta y kilometro. Lo que falla es el puente
+    entre ese dato y `red_vial`, y falla de maneras distintas que se arreglan en
+    lugares distintos — por eso cada fila viene con su `causa`:
+
+      * `geom_lejos`           la geometria esta a mas de `radio_geom_m` del
+                               tramo mas cercano. Con `distancia_m` se separa
+                               "apenas afuera del radio" (un puerto fluvial a
+                               2,4 km, donde la ruta existe) de "no hay ruta
+                               ahi" (el centroide de una zona cordillerana a
+                               47 km, que es un hueco de la RED, no del match).
+      * `ruta_sin_km_oficial`  la ruta existe en `red_vial` pero ningun tramo
+                               suyo tiene `km_oficial`. No es un bug: es la
+                               contencion deliberada del match por progresiva.
+      * `ruta_desconocida`     el nombre de ruta no existe en `red_vial`.
+      * `km_fuera_de_rango`    la ruta tiene km oficial y el km cae fuera.
+      * `km_sin_ruta`          hay km y no hay ruta donde colgarlo.
+
+    MISMA FIGURA QUE `eventos_sin_ubicacion_utilizable`: se cuenta, no se
+    imputa. No se agranda el radio, no se normalizan nombres de ruta y no se
+    inventa geometria (`CLAUDE.md`: **nunca inferir km**). Cada una de esas
+    cosas podria ser un arreglo legitimo, pero es una DECISION —cambia que
+    eventos entran a la inferencia— y no puede colarse como efecto secundario
+    de querer que un numero baje.
+
+    `ids_matcheados` es una optimizacion, no una variante: `matchear_eventos_tramos`
+    ya calculo el match y lo pasa para no pagar dos veces la misma consulta
+    espacial (~9 s). Si no viene, se recalcula igual y el resultado es el mismo.
+    """
+    m = cfg.get("matching", {})
+    radio = int(m.get("radio_geom_m", 2000))
+    tol = float(m.get("tolerancia_km_refuerzo", 0))
+
+    if ids_matcheados is None:
+        ids_matcheados = _ids_eventos_matcheados(cur, radio, tol)
+
+    cur.execute(SQL_EVENTOS_CON_UBICACION)
+    huerfanos = [f for f in cur.fetchall() if f["id"] not in ids_matcheados]
+    if not huerfanos:
+        return []
+
+    # Las rutas que `red_vial` conoce, y de esas las que admiten match por
+    # progresiva. Dos sets chicos: separan "no existe esa ruta" de "existe pero
+    # no tiene km oficial", que son dos arreglos distintos.
+    cur.execute("SELECT DISTINCT ruta FROM red_vial WHERE ruta IS NOT NULL")
+    rutas_red = {f["ruta"] for f in cur.fetchall()}
+    cur.execute("SELECT DISTINCT ruta FROM red_vial WHERE km_oficial AND ruta IS NOT NULL")
+    rutas_con_km = {f["ruta"] for f in cur.fetchall()}
+
+    # Distancia al tramo mas cercano, solo para los que tienen geometria y solo
+    # dentro de `TOPE_DISTANCIA_DIAGNOSTICO_M` (ver la constante: es un limite
+    # de costo, no un umbral).
+    con_geom = [f["id"] for f in huerfanos if f["tiene_geom"]]
+    distancias: dict[int, float] = {}
+    if con_geom:
+        cur.execute(
+            """
+            SELECT e.id,
+                   (SELECT min(ST_Distance(e.geom, r.geom))
+                      FROM red_vial r
+                     WHERE r.geom IS NOT NULL
+                       AND ST_DWithin(e.geom, r.geom, %s)) AS distancia_m
+              FROM events e
+             WHERE e.id = ANY(%s)
+            """,
+            (TOPE_DISTANCIA_DIAGNOSTICO_M, con_geom),
+        )
+        distancias = {
+            f["id"]: float(f["distancia_m"])
+            for f in cur.fetchall()
+            if f["distancia_m"] is not None
+        }
+
+    for fila in huerfanos:
+        fila["fuentes"] = list(fila["fuentes"] or [])
+        fila["causa"] = _causa_sin_tramo(fila, rutas_red, rutas_con_km)
+        fila["distancia_m"] = distancias.get(fila["id"]) if fila["tiene_geom"] else None
+        fila["km_desde"] = float(fila["km_desde"]) if fila["km_desde"] is not None else None
+        fila["km_hasta"] = float(fila["km_hasta"]) if fila["km_hasta"] is not None else None
+    return huerfanos
+
+
+def _ids_eventos_matcheados(cur, radio: int, tol: float) -> set[int]:
+    """Los ids que SI llegan a algun tramo, por geometria o por progresiva.
+
+    Las mismas dos condiciones que `matchear_eventos_tramos`, pero devolviendo
+    solo el conjunto de eventos en vez de los pares (tramo, evento). Existe
+    para que `eventos_con_ubicacion_sin_tramo` se pueda usar sola —desde
+    `cli.py cobertura`— sin tener que construir el indice completo.
+    """
+    cur.execute(
+        f"""
+        SELECT DISTINCT e.id
+          FROM events e
+          JOIN red_vial r ON ST_DWithin(e.geom, r.geom, %s)
+         WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
+           AND e.geom IS NOT NULL AND r.geom IS NOT NULL
+        UNION
+        SELECT DISTINCT e.id
+          FROM events e
+          JOIN red_vial r
+            ON r.km_oficial
+           AND r.ruta = e.ruta
+           AND coalesce(e.km_hasta, e.km_desde) >= r.km_desde - %s
+           AND e.km_desde < r.km_hasta + %s
+         WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
+           AND e.ruta IS NOT NULL AND e.km_desde IS NOT NULL
+        """,
+        (radio, tol, tol),
+    )
+    return {f["id"] for f in cur.fetchall()}
+
+
+def contar_por_causa(filas: list[dict]) -> dict[str, int]:
+    """Conteo por causa, con las cinco claves siempre presentes.
+
+    Las claves en cero se dejan a proposito: un tablero que solo muestra las
+    causas que hoy tienen filas no permite ver que una causa APARECIO. Y el
+    orden es fijo (`CAUSAS_SIN_TRAMO`), no por frecuencia, para que la lectura
+    entre corridas sea comparable.
+    """
+    conteo = {causa: 0 for causa in CAUSAS_SIN_TRAMO}
+    for fila in filas:
+        conteo[fila["causa"]] = conteo.get(fila["causa"], 0) + 1
+    return conteo
+
+
 def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, str]]], dict]:
     """(tramo_id -> [(event_id, metodo)]) mas metricas de cobertura.
 
@@ -2940,9 +3165,13 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
     # Los que no entraron a NINGUNA de las dos consultas de arriba. Se cuentan
     # y se nombran; no se les inventa tramo (ver `eventos_sin_ubicacion_utilizable`).
     sin_ubicacion = eventos_sin_ubicacion_utilizable(cur)
+    # Y los que SI tenian ubicacion y tampoco llegaron. Se le pasa el conjunto
+    # ya matcheado para no repetir la consulta espacial, que es la parte cara.
+    matcheados = {e for _, e in pares}
+    sin_tramo = eventos_con_ubicacion_sin_tramo(cur, cfg, ids_matcheados=matcheados)
     metricas = {
         "eventos_activos": activos,
-        "eventos_matcheados": len({e for _, e in pares}),
+        "eventos_matcheados": len(matcheados),
         "eventos_solo_geom": len({e for (t, e), md in pares.items() if md == "geom"}),
         "eventos_por_km": len({e for (t, e), md in pares.items() if md in ("km", "geom+km")}),
         "eventos_sin_ubicacion": len(sin_ubicacion),
@@ -2954,6 +3183,22 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
                 "fuentes": f["fuentes"],
             }
             for f in sin_ubicacion
+        ],
+        # El otro hueco, desagregado por causa: sin la causa el numero no dice
+        # donde mirar (un nombre de ruta que no normaliza, una ruta provincial
+        # sin km oficial y un punto a 47 km de la red son tres problemas).
+        "eventos_con_ubicacion_sin_tramo": len(sin_tramo),
+        "sin_tramo_por_causa": contar_por_causa(sin_tramo),
+        "detalle_con_ubicacion_sin_tramo": [
+            {
+                "id": f["id"],
+                "tipo": f["tipo"],
+                "ruta": f["ruta"],
+                "causa": f["causa"],
+                "distancia_m": f["distancia_m"],
+                "fuentes": f["fuentes"],
+            }
+            for f in sin_tramo
         ],
         "pares": len(pares),
         "tramos_con_evento": len(indice),
@@ -4755,6 +5000,22 @@ def calcular_amenazas(
                 metricas["eventos_sin_ubicacion"],
                 metricas["eventos_activos"],
                 [f["id"] for f in metricas["detalle_sin_ubicacion"]],
+            )
+        # El otro hueco, y va POR CAUSA porque cada causa se arregla en otro
+        # lado: si esto se resumiera en un solo numero volveria a ser un dato
+        # que nadie puede accionar.
+        if metricas["eventos_con_ubicacion_sin_tramo"]:
+            log.warning(
+                "%s de %s eventos que alimentan el motor TIENEN ubicacion y no caen "
+                "en ningun tramo: %s. ids=%s",
+                metricas["eventos_con_ubicacion_sin_tramo"],
+                metricas["eventos_activos"],
+                ", ".join(
+                    f"{causa}={n}"
+                    for causa, n in metricas["sin_tramo_por_causa"].items()
+                    if n
+                ),
+                [f["id"] for f in metricas["detalle_con_ubicacion_sin_tramo"]],
             )
         puentes = _leer_tramos_con_puente(cur, cfg)
         base_por_tramo, dias_historia = _leer_tasa_base(cur, cfg)

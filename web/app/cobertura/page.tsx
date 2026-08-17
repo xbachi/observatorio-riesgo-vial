@@ -10,12 +10,18 @@ import {
 } from "@/components/ui/table";
 import { EstadoVacio } from "@/components/estado-vacio";
 import {
+  CAUSAS_SIN_TRAMO,
+  RADIO_GEOM_M,
+  TOPE_DISTANCIA_M,
+  coberturaEventosSinTramo,
   coberturaEventosSinUbicacion,
   coberturaFenomenoRol,
   coberturaFuentes,
   coberturaPeoresRutas,
   coberturaPorProvincia,
   resumenCoberturaRed,
+  type CausaSinTramo,
+  type CoberturaEventosSinTramo,
   type CoberturaEventosSinUbicacion,
   type CoberturaFuente,
   type FilaCoberturaFenomenoRol,
@@ -73,15 +79,23 @@ const FENOMENOS_COBERTURA = [
 const ROLES_COBERTURA = ["pronostico", "observacion", "reporte"] as const;
 
 export default async function PaginaCobertura() {
-  const [resumen, peoresRutas, porProvincia, fuentes, fenomenoRol, sinUbicacion] =
-    await Promise.all([
-      resumenCoberturaRed(),
-      coberturaPeoresRutas(12),
-      coberturaPorProvincia(),
-      coberturaFuentes(),
-      coberturaFenomenoRol(24),
-      coberturaEventosSinUbicacion(40),
-    ]);
+  const [
+    resumen,
+    peoresRutas,
+    porProvincia,
+    fuentes,
+    fenomenoRol,
+    sinUbicacion,
+    sinTramo,
+  ] = await Promise.all([
+    resumenCoberturaRed(),
+    coberturaPeoresRutas(12),
+    coberturaPorProvincia(),
+    coberturaFuentes(),
+    coberturaFenomenoRol(24),
+    coberturaEventosSinUbicacion(40),
+    coberturaEventosSinTramo(40),
+  ]);
 
   if (!resumen || resumen.tramos === 0) {
     return (
@@ -196,8 +210,10 @@ export default async function PaginaCobertura() {
         </CardContent>
       </Card>
 
-      {/* (a-bis) Eventos que no caen en ningún tramo */}
+      {/* (a-bis) Eventos que no caen en ningún tramo, en sus dos mitades: los
+          que no tenían dónde caer y los que sí lo tenían y no llegaron. */}
       <TarjetaEventosSinUbicacion datos={sinUbicacion} />
+      <TarjetaEventosSinTramo datos={sinTramo} />
 
       {/* (a-ter) Fenómeno × rol */}
       <TarjetaFenomenoRol filas={fenomenoRol} />
@@ -715,6 +731,235 @@ function TarjetaEventosSinUbicacion({
                 Se listan los {formatearNumero(eventos.length)} más recientes;
                 quedan {formatearNumero(recortados)} sin mostrar. El conteo de
                 arriba es sobre todos.
+              </p>
+            ) : null}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ------------ Eventos CON ubicación que tampoco llegan a un tramo (por causa)
+
+/**
+ * Qué significa cada causa, en una línea. La definición canónica vive en
+ * `core/probabilidad.py` (constantes `CAUSA_*`); esto es el rótulo de pantalla y
+ * el mismo texto que imprime `cli.py cobertura`.
+ */
+const GLOSA_CAUSA: Record<CausaSinTramo, React.ReactNode> = {
+  geom_lejos: (
+    <>
+      La geometría está a más de {RADIO_GEOM_M / 1000} km del tramo más cercano.
+      La columna «distancia» separa las dos historias: apenas afuera del radio la
+      ruta existe y no alcanzó; a decenas de kilómetros no hay ruta ahí, y eso es
+      un hueco de la <strong>red</strong>, no del matcheo.
+    </>
+  ),
+  ruta_sin_km_oficial: (
+    <>
+      La ruta existe en <code className="font-mono">red_vial</code> pero ninguno
+      de sus tramos tiene <code className="font-mono">km_oficial</code>, así que
+      el matcheo por progresiva está vedado. No es un bug: en la red provincial
+      el km de un tramo es un desplazamiento sobre la traza, no una progresiva
+      oficial, y aceptarlo pondría «RP13 km 4» en la RP13 de las siete provincias
+      que tienen una RP13.
+    </>
+  ),
+  ruta_desconocida: (
+    <>
+      Ese nombre de ruta no existe en{" "}
+      <code className="font-mono">red_vial</code>: o es una ruta que no
+      cargamos, o el nombre que publica la fuente no coincide con el nuestro.
+    </>
+  ),
+  km_fuera_de_rango: (
+    <>
+      La ruta tiene km oficial y el kilómetro del evento cae fuera de todos sus
+      tramos.
+    </>
+  ),
+  km_sin_ruta: (
+    <>
+      Hay <code className="font-mono">km_desde</code> y no hay{" "}
+      <code className="font-mono">ruta</code>: no hay ruta sobre la que
+      interpretar ese kilómetro.
+    </>
+  ),
+};
+
+/** Metros → texto corto. `null` con geometría = más lejos que el tope de medición. */
+function distanciaTexto(metros: number | null, tieneGeom: boolean): string {
+  if (!tieneGeom) return "—";
+  if (metros === null) return `> ${TOPE_DISTANCIA_M / 1000} km`;
+  return metros < 10000
+    ? `${(metros / 1000).toFixed(1)} km`
+    : `${Math.round(metros / 1000)} km`;
+}
+
+/**
+ * El otro hueco, el que la tarjeta de arriba no explicaba: la resta no cerraba.
+ * Acá el dato de ubicación **sí llegó** —hay geometría, o hay ruta y
+ * kilómetro— y el evento igual no cae en ningún tramo.
+ *
+ * Se muestra desagregado por CAUSA a propósito. El número agregado no es
+ * accionable, porque las causas se arreglan en lugares distintos: un nombre de
+ * ruta que no coincide es del scraper, una ruta provincial sin km oficial es una
+ * contención deliberada del motor, y un punto a 40 km de la red es un hueco de
+ * la red. Juntarlas en un solo «no matchea» borra exactamente la información que
+ * decide qué hacer.
+ *
+ * Como en la tarjeta de arriba: se cuenta, no se imputa. No se agranda el
+ * radio, no se normalizan nombres de ruta y no se inventa geometría — cada una
+ * de esas cosas cambiaría qué eventos entran a la inferencia, y eso se decide,
+ * no se cuela para que un número baje.
+ */
+function TarjetaEventosSinTramo({ datos }: { datos: CoberturaEventosSinTramo }) {
+  const { activos, matcheados, total, por_causa: porCausa, eventos } = datos;
+  const porcentaje = activos > 0 ? (total / activos) * 100 : 0;
+  const recortados = total - eventos.length;
+  const conCausa = CAUSAS_SIN_TRAMO.filter((c) => porCausa[c] > 0);
+
+  return (
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
+        <CardTitle className="text-sm">
+          Eventos con ubicación que no llegan a ningún tramo
+        </CardTitle>
+        <p className="text-[11px] leading-relaxed text-neutral-500">
+          El hueco de arriba no explicaba toda la diferencia. Estos eventos{" "}
+          <strong>sí traen el dato</strong> —geometría, o ruta más kilómetro— y
+          el puente hacia <code className="font-mono">red_vial</code> igual
+          falla. Con los dos contadores la resta cierra:{" "}
+          <strong>{formatearNumero(matcheados)}</strong> llegan a algún tramo y{" "}
+          <strong>{formatearNumero(activos - matcheados)}</strong> no, sobre{" "}
+          {formatearNumero(activos)} eventos que alimentan el motor. Va
+          desagregado por causa porque cada causa se arregla en otro lugar; el
+          número solo no dice dónde mirar. Tampoco se arregla acá: no se agranda
+          el radio, no se normalizan nombres de ruta, no se inventa geometría.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-3 px-4">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Metrica
+            titulo="Con ubicación y sin tramo"
+            valor={formatearNumero(total)}
+            detalle={`de ${formatearNumero(activos)} que alimentan el motor`}
+          />
+          <Metrica
+            titulo="Proporción de los activos"
+            valor={formatearPorcentaje(porcentaje)}
+            detalle="el dato está y no llega"
+          />
+          <Metrica
+            titulo="Causas distintas"
+            valor={`${conCausa.length} de ${CAUSAS_SIN_TRAMO.length}`}
+            detalle="cada una se arregla en otro lado"
+          />
+        </div>
+
+        {/* Las cinco causas siempre, las que están en cero incluidas: si sólo
+            se mostraran las que tienen filas, no se podría ver que una causa
+            apareció. */}
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="text-right">Eventos</TableHead>
+              <TableHead>Causa</TableHead>
+              <TableHead>Qué significa</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {CAUSAS_SIN_TRAMO.map((causa) => (
+              <TableRow
+                key={causa}
+                className={porCausa[causa] === 0 ? "text-neutral-400" : undefined}
+              >
+                <TableCell className="text-right font-mono tabular-nums font-medium">
+                  {formatearNumero(porCausa[causa])}
+                </TableCell>
+                <TableCell className="whitespace-nowrap font-mono text-[11px]">
+                  {causa}
+                </TableCell>
+                <TableCell className="max-w-[42rem] leading-relaxed">
+                  {GLOSA_CAUSA[causa]}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+
+        {total === 0 ? (
+          <EstadoVacio detalle="Todo evento con geometría o progresiva llega a algún tramo: este hueco está en cero." />
+        ) : (
+          <>
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="text-right">Evento</TableHead>
+                  <TableHead>Causa</TableHead>
+                  <TableHead>Tipo</TableHead>
+                  <TableHead>Ruta / km</TableHead>
+                  <TableHead className="text-right">Distancia</TableHead>
+                  <TableHead>Fuentes</TableHead>
+                  <TableHead>Resumen</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {eventos.map((e) => (
+                  <TableRow key={e.id}>
+                    <TableCell className="text-right font-mono tabular-nums text-neutral-500">
+                      #{e.id}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap font-mono text-[10px] text-neutral-600">
+                      {e.causa}
+                    </TableCell>
+                    <TableCell className="font-medium">
+                      {etiqueta(e.tipo)}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-neutral-600">
+                      {e.ruta ?? <span className="text-amber-700">sin ruta</span>}
+                      {e.km_desde !== null ? (
+                        <span className="ml-1 font-mono tabular-nums text-neutral-500">
+                          km {e.km_desde}
+                          {e.km_hasta !== null && e.km_hasta !== e.km_desde
+                            ? `–${e.km_hasta}`
+                            : ""}
+                        </span>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-right font-mono tabular-nums text-neutral-500">
+                      {distanciaTexto(e.distancia_m, e.tiene_geom)}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1">
+                        {e.fuentes.length === 0 ? (
+                          <span className="text-neutral-400">—</span>
+                        ) : (
+                          e.fuentes.map((f) => (
+                            <Badge
+                              key={f}
+                              variant="outline"
+                              className="border-neutral-200 bg-neutral-50 text-[10px] text-neutral-600"
+                            >
+                              {f}
+                            </Badge>
+                          ))
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="max-w-[24rem] text-neutral-600">
+                      <span className="line-clamp-2">{e.resumen ?? "—"}</span>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {recortados > 0 ? (
+              <p className="text-[11px] text-neutral-500">
+                Se listan {formatearNumero(eventos.length)}; quedan{" "}
+                {formatearNumero(recortados)} sin mostrar. Los conteos por causa
+                son sobre todos.
               </p>
             ) : null}
           </>

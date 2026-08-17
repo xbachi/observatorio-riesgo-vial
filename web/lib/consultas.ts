@@ -1921,6 +1921,220 @@ export async function coberturaEventosSinUbicacion(
   };
 }
 
+// ------------- Eventos CON ubicación que tampoco llegan a un tramo (por causa)
+
+/**
+ * Espejo de `matching.radio_geom_m` y `matching.tolerancia_km_refuerzo` de
+ * `ingest/config/reglas_probabilidad.yaml`, que es la fuente de verdad. Se
+ * duplican acá porque esta pantalla habla con Postgres directo y no lee el
+ * YAML — el mismo compromiso que `lib/formato.ts` ya toma con `ventanas_horas`
+ * y los umbrales.
+ *
+ * Si el YAML cambia y esto no, los números de `/cobertura` dejan de coincidir
+ * con los del motor. `test_cobertura_eventos.py` lo verifica leyendo este
+ * archivo, así que el desfasaje rompe la suite en vez de mentir en pantalla.
+ */
+export const RADIO_GEOM_M = 2000;
+const TOLERANCIA_KM_REFUERZO = 0;
+
+/**
+ * Tope de la medición de distancia, espejo de
+ * `probabilidad.TOPE_DISTANCIA_DIAGNOSTICO_M`. Es un límite de COSTO, no un
+ * umbral: `distancia_m` en `null` con geometría presente significa "más lejos
+ * que el tope", no "sin dato".
+ */
+export const TOPE_DISTANCIA_M = 25000;
+
+/** Las cinco causas, en el orden fijo de `probabilidad.CAUSAS_SIN_TRAMO`. */
+export const CAUSAS_SIN_TRAMO = [
+  "geom_lejos",
+  "ruta_sin_km_oficial",
+  "ruta_desconocida",
+  "km_fuera_de_rango",
+  "km_sin_ruta",
+] as const;
+
+export type CausaSinTramo = (typeof CAUSAS_SIN_TRAMO)[number];
+
+export type EventoConUbicacionSinTramo = {
+  id: number;
+  tipo: string;
+  ruta: string | null;
+  provincia: string | null;
+  km_desde: number | null;
+  km_hasta: number | null;
+  resumen: string | null;
+  estado: string;
+  causa: CausaSinTramo;
+  /** Metros al tramo más cercano; `null` = sin geometría o más lejos que el tope. */
+  distancia_m: number | null;
+  tiene_geom: boolean;
+  fuentes: string[];
+  ultima_actualizacion: Date;
+};
+
+export type CoberturaEventosSinTramo = {
+  /** Denominador: los eventos que alimentan el motor (`activo` + `dudoso`). */
+  activos: number;
+  /** Cuántos SÍ llegan a algún tramo. Sirve para que la resta cierre en pantalla. */
+  matcheados: number;
+  /** Conteo exacto, sin el `LIMIT` del detalle. */
+  total: number;
+  /** Las cinco causas siempre presentes, las que están en cero incluidas. */
+  por_causa: Record<CausaSinTramo, number>;
+  eventos: EventoConUbicacionSinTramo[];
+};
+
+/**
+ * El OTRO hueco, el que `coberturaEventosSinUbicacion` no explicaba.
+ *
+ * La resta no cerraba: de los eventos que alimentan el motor, los que no llegan
+ * a ningún tramo son bastantes más que los que no tienen ubicación. La
+ * diferencia son eventos que **sí traen el dato** —geometría, o ruta más
+ * kilómetro— y para los que el puente hacia `red_vial` igual falla. Es un hueco
+ * de otra naturaleza y por eso se cuenta aparte y **desagregado por causa**:
+ * el número agregado no dice dónde mirar, porque cada causa se arregla en un
+ * lugar distinto (el scraper que publica el nombre de ruta, la carga de la red,
+ * el radio de matcheo).
+ *
+ * NO SE ARREGLA ACÁ, se mide. No se agranda el radio, no se normalizan nombres
+ * de ruta y no se inventa geometría: cualquiera de esas cosas cambia qué
+ * eventos entran a la inferencia, y eso es una decisión, no un efecto
+ * secundario de querer que un número baje.
+ *
+ * Es la misma lógica que `probabilidad.eventos_con_ubicacion_sin_tramo` y que
+ * `cli.py cobertura`: las dos condiciones de match son las de
+ * `matchear_eventos_tramos` y la clasificación usa la misma precedencia (la vía
+ * del km gana sobre la de la geometría cuando el evento trae las dos). Los
+ * números tienen que coincidir; no tocar uno sin el otro.
+ */
+export async function coberturaEventosSinTramo(
+  limite = 40,
+): Promise<CoberturaEventosSinTramo> {
+  const filas = await sql<
+    (EventoConUbicacionSinTramo & { activos: number; matcheados: number })[]
+  >`
+    WITH vivos AS (
+      SELECT e.id, e.tipo::text AS tipo, e.estado::text AS estado,
+             e.ruta, e.provincia, e.km_desde, e.km_hasta, e.resumen,
+             e.geom, e.ultima_actualizacion
+        FROM events e
+       WHERE e.estado IN ('activo', 'dudoso')
+    ),
+    -- Las dos vías de matchear_eventos_tramos, como pruebas de existencia:
+    -- alcanza UN tramo para que el evento no sea un huérfano.
+    matcheados AS (
+      SELECT v.id
+        FROM vivos v
+       WHERE v.geom IS NOT NULL
+         AND EXISTS (SELECT 1 FROM red_vial r
+                      WHERE r.geom IS NOT NULL
+                        AND ST_DWithin(v.geom, r.geom, ${RADIO_GEOM_M}))
+      UNION
+      SELECT v.id
+        FROM vivos v
+       WHERE v.ruta IS NOT NULL AND v.km_desde IS NOT NULL
+         AND EXISTS (SELECT 1 FROM red_vial r
+                      WHERE r.km_oficial AND r.ruta = v.ruta
+                        AND COALESCE(v.km_hasta, v.km_desde)
+                              >= r.km_desde - ${TOLERANCIA_KM_REFUERZO}
+                        AND v.km_desde < r.km_hasta + ${TOLERANCIA_KM_REFUERZO})
+    ),
+    -- Tienen ubicación y aun así no llegaron. Los que no tienen NINGUNA de las
+    -- dos son el otro hueco (coberturaEventosSinUbicacion) y no entran acá.
+    huerfanos AS (
+      SELECT v.*
+        FROM vivos v
+       WHERE (v.geom IS NOT NULL OR v.km_desde IS NOT NULL)
+         AND v.id NOT IN (SELECT id FROM matcheados)
+    ),
+    -- MATERIALIZED no es decorativo. Sin él Postgres inlinea este CTE, el
+    -- LEFT JOIN con observations multiplica las filas y la subconsulta de
+    -- distancia se evalúa una vez por FILA JOINEADA (519 veces en vez de 28,
+    -- +6 s). Con MATERIALIZED se calcula una vez por evento, que es lo que es.
+    clasificados AS MATERIALIZED (
+      SELECT h.id::int AS id, h.tipo, h.estado, h.ruta, h.provincia,
+             h.km_desde::float8 AS km_desde,
+             h.km_hasta::float8 AS km_hasta,
+             h.resumen, h.ultima_actualizacion,
+             h.geom IS NOT NULL AS tiene_geom,
+             CASE
+               -- La vía del km primero: es la causa más específica y la que
+               -- dice dónde está el arreglo.
+               WHEN h.km_desde IS NOT NULL AND h.ruta IS NULL
+                 THEN 'km_sin_ruta'
+               WHEN h.km_desde IS NOT NULL AND NOT EXISTS (
+                      SELECT 1 FROM red_vial r WHERE r.ruta = h.ruta)
+                 THEN 'ruta_desconocida'
+               WHEN h.km_desde IS NOT NULL AND NOT EXISTS (
+                      SELECT 1 FROM red_vial r WHERE r.ruta = h.ruta AND r.km_oficial)
+                 THEN 'ruta_sin_km_oficial'
+               WHEN h.km_desde IS NOT NULL
+                 THEN 'km_fuera_de_rango'
+               ELSE 'geom_lejos'
+             END AS causa,
+             CASE WHEN h.geom IS NULL THEN NULL ELSE (
+               SELECT MIN(ST_Distance(h.geom, r.geom))::float8
+                 FROM red_vial r
+                WHERE r.geom IS NOT NULL
+                  AND ST_DWithin(h.geom, r.geom, ${TOPE_DISTANCIA_M})
+             ) END AS distancia_m
+        FROM huerfanos h
+    ),
+    -- Los denominadores en su propio CTE, y no como subconsultas escalares en
+    -- el SELECT de abajo: ahí Postgres las re-evaluaba por grupo y la consulta
+    -- pasaba de 6 s a 14 s. Un CTE se materializa una sola vez.
+    totales AS (
+      SELECT (SELECT COUNT(*)::int FROM vivos)                AS activos,
+             (SELECT COUNT(DISTINCT id)::int FROM matcheados) AS matcheados
+    )
+    SELECT c.*, t.activos, t.matcheados,
+           COALESCE(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
+                    '{}') AS fuentes
+      FROM clasificados c
+      CROSS JOIN totales t
+      LEFT JOIN observations o ON o.event_id = c.id
+      LEFT JOIN sources s      ON s.id = o.source_id
+     GROUP BY c.id, c.tipo, c.estado, c.ruta, c.provincia, c.km_desde, c.km_hasta,
+              c.resumen, c.ultima_actualizacion, c.tiene_geom, c.causa, c.distancia_m,
+              t.activos, t.matcheados
+     ORDER BY c.causa, c.distancia_m NULLS LAST, c.id
+  `;
+
+  // Las cinco claves siempre presentes: un tablero que sólo muestra las causas
+  // con filas no deja ver que una causa APARECIÓ.
+  const por_causa = Object.fromEntries(
+    CAUSAS_SIN_TRAMO.map((c) => [c, 0]),
+  ) as Record<CausaSinTramo, number>;
+  for (const f of filas) por_causa[f.causa] = (por_causa[f.causa] ?? 0) + 1;
+
+  // Los totales viajan repetidos en cada fila (subconsultas escalares); sin
+  // filas no hay de dónde leerlos. En ese caso este hueco es cero, así que
+  // `matcheados` sale de la identidad que la pantalla exhibe —matcheados + sin
+  // ubicación + con ubicación y sin tramo = total— sin repetir el join espacial.
+  let activos = filas[0]?.activos ?? 0;
+  let matcheados = filas[0]?.matcheados ?? 0;
+  if (filas.length === 0) {
+    const [t] = await sql<{ activos: number; sin_ubicacion: number }[]>`
+      SELECT COUNT(*)::int AS activos,
+             COUNT(*) FILTER (WHERE geom IS NULL AND km_desde IS NULL)::int
+               AS sin_ubicacion
+        FROM events
+       WHERE estado IN ('activo', 'dudoso')
+    `;
+    activos = t?.activos ?? 0;
+    matcheados = activos - (t?.sin_ubicacion ?? 0);
+  }
+
+  return {
+    activos,
+    matcheados,
+    total: filas.length,
+    por_causa,
+    eventos: filas.slice(0, limite),
+  };
+}
+
 // ---------------------------------------- Cobertura fenómeno × rol (motor v4)
 
 /**

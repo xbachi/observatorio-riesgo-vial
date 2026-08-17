@@ -418,6 +418,18 @@ def cmd_stats(args) -> int:
 # cobertura
 # --------------------------------------------------------------------------
 
+# Qué significa cada causa de "tiene ubicación y no cae en ningún tramo", en la
+# línea que le cabe a una tabla de terminal. La definición canónica está en
+# `core.probabilidad` (constantes `CAUSA_*`); esto es sólo el rótulo, y está acá
+# porque es texto de presentación.
+_EXPLICACION_CAUSA = {
+    "geom_lejos": "el tramo más cercano está a más de radio_geom_m (mirá dist_km)",
+    "ruta_sin_km_oficial": "la ruta existe en red_vial pero ningún tramo tiene km_oficial",
+    "ruta_desconocida": "ese nombre de ruta no existe en red_vial",
+    "km_fuera_de_rango": "la ruta tiene km oficial y el km del evento cae fuera",
+    "km_sin_ruta": "hay km_desde y no hay ruta donde colgarlo",
+}
+
 
 def cmd_cobertura(args) -> int:
     """Qué parte de la red y de las fuentes está efectivamente cubierta.
@@ -432,9 +444,18 @@ def cmd_cobertura(args) -> int:
     mismas que consume `/cobertura` en el dashboard: los dos números tienen que
     coincidir siempre.
 
-    El otro hueco que reporta es el simétrico: eventos que SÍ tenemos pero que
-    no caen en ningún tramo porque no traen ni geometría ni progresiva. No se
-    les inventa ubicación; se cuentan (ver `probabilidad.eventos_sin_ubicacion_utilizable`).
+    El otro hueco que reporta es el simétrico, y viene partido en dos porque
+    son dos problemas distintos con arreglos distintos:
+
+      * eventos sin ubicación utilizable — ni geometría ni progresiva, no hay
+        dónde caer (`probabilidad.eventos_sin_ubicacion_utilizable`);
+      * eventos CON ubicación que igual no caen en ningún tramo, desagregados
+        por causa (`probabilidad.eventos_con_ubicacion_sin_tramo`).
+
+    Los tres números cierran contra los eventos que alimentan el motor:
+    matcheados + sin ubicación + con ubicación y sin tramo = total. Que cierre
+    es la garantía de que no queda un cuarto grupo cayéndose en silencio.
+    A ninguno se le inventa ubicación.
     """
     con = obtener_conexion()
     try:
@@ -497,7 +518,12 @@ def cmd_cobertura(args) -> int:
             # `dudoso`), no el de "eventos vigentes": lo que se mide acá es qué
             # quiso usar el motor y no pudo ubicar.
             from core.probabilidad import (
+                CAUSAS_SIN_TRAMO,
                 SQL_ESTADOS_QUE_ALIMENTAN,
+                TOPE_DISTANCIA_DIAGNOSTICO_M,
+                cargar_reglas,
+                contar_por_causa,
+                eventos_con_ubicacion_sin_tramo,
                 eventos_sin_ubicacion_utilizable,
             )
 
@@ -529,6 +555,59 @@ def cmd_cobertura(args) -> int:
             )
             if len(sin_ubicacion) > args.limite:
                 print(f"({len(sin_ubicacion) - args.limite} más; subí --limite para verlos)")
+
+            # El OTRO hueco, y no es el mismo: acá el dato de ubicación SÍ
+            # llegó —hay geometría, o hay ruta y kilómetro— y el evento igual
+            # no cae en ningún tramo. Se muestra desagregado por causa porque
+            # cada causa se arregla en otro lado, y el número agregado no dice
+            # dónde mirar. Tampoco se arregla acá: no se agranda el radio, no
+            # se normalizan nombres de ruta, no se inventa geometría.
+            sin_tramo = eventos_con_ubicacion_sin_tramo(cur, cargar_reglas())
+            print(
+                f"\n== eventos CON ubicación que no llegan a ningún tramo: "
+                f"{len(sin_tramo)} de {activos} que alimentan el motor =="
+            )
+            print(
+                "El dato está (geom, o ruta + km) y el puente hacia `red_vial` falla. "
+                "Con los de arriba cierra la resta: "
+                f"{activos - len(sin_ubicacion) - len(sin_tramo)} matchean, "
+                f"{len(sin_ubicacion)} sin ubicación, {len(sin_tramo)} con ubicación y sin tramo."
+            )
+            # Se imprime a mano y no con `_tabla` porque ésta recorta cada celda
+            # a 18 caracteres y la explicación de la causa quedaba ilegible; la
+            # causa sin su explicación no le sirve a nadie.
+            por_causa = contar_por_causa(sin_tramo)
+            print("\n-- por causa (cada una se arregla en otro lugar) --")
+            for causa in CAUSAS_SIN_TRAMO:
+                print(f"  {por_causa[causa]:>4}  {causa:<20} {_EXPLICACION_CAUSA[causa]}")
+            _tabla(
+                "cuáles (para ir a mirarlos; no se les asigna tramo)",
+                [
+                    {
+                        "id": f["id"],
+                        "causa": f["causa"],
+                        "tipo": f["tipo"],
+                        "ruta": f["ruta"] or "—",
+                        "km": (
+                            f"{f['km_desde']:g}–{f['km_hasta']:g}"
+                            if f["km_desde"] is not None and f["km_hasta"] is not None
+                            else f"{f['km_desde']:g}" if f["km_desde"] is not None else "—"
+                        ),
+                        # NULL con geometría presente = más lejos que el tope
+                        # de medición, no "sin dato" (ver la constante).
+                        "dist_km": (
+                            round(f["distancia_m"] / 1000, 1)
+                            if f["distancia_m"] is not None
+                            else f">{TOPE_DISTANCIA_DIAGNOSTICO_M // 1000}" if f["tiene_geom"]
+                            else "—"
+                        ),
+                        "fuentes": ", ".join(f["fuentes"]) or "—",
+                    }
+                    for f in sin_tramo[: args.limite]
+                ],
+            )
+            if len(sin_tramo) > args.limite:
+                print(f"({len(sin_tramo) - args.limite} más; subí --limite para verlos)")
 
             # v4: la tabla fenomeno x rol VIVA, la metrica que ordena que fuente
             # sigue. Misma consulta que /cobertura (core.probabilidad); una
