@@ -6,7 +6,7 @@ import argparse
 import json
 import logging
 import sys
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from core.db import aplicar_migraciones, obtener_conexion
 from core.geo import cargar_corredores
@@ -1398,6 +1398,270 @@ def _imprimir_metricas_de_calidad(r: dict) -> None:
             print(f"    {etiqueta} no calculable: {','.join(bloque['motivos'])}")
 
 
+# --------------------------------------------------------------------------
+# itinerarios
+# --------------------------------------------------------------------------
+
+
+def cmd_itinerarios_listar(args) -> int:
+    """Los itinerarios cargados, con sus tramos y sus HUECOS.
+
+    El hueco se muestra siempre y no detrás de un flag: un itinerario con un
+    hueco no es inválido, es un itinerario con un hueco declarado, y esconderlo
+    haría creer que la ruta es continua cuando la red cargada no lo es.
+    """
+    from core.itinerarios import tramos_de_itinerario
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """
+                SELECT i.id, i.nombre, i.corredor_id, i.definido_por, i.creado_en,
+                       count(t.tramo_id) AS tramos
+                  FROM itinerarios i
+                  LEFT JOIN itinerario_tramo t ON t.itinerario_id = i.id
+                 GROUP BY i.id ORDER BY i.id
+                """
+            )
+            filas = cur.fetchall()
+            if not filas:
+                print("no hay itinerarios cargados "
+                      "(probá `cli.py itinerarios sembrar-corredores`)")
+                return 0
+            detalle = {f["id"]: tramos_de_itinerario(cur, f["id"]) for f in filas}
+    finally:
+        con.close()
+
+    _tabla(
+        "itinerarios",
+        [
+            {
+                "id": f["id"],
+                "nombre": f["nombre"],
+                "corredor": f["corredor_id"] or "—",
+                "tramos": f["tramos"],
+                "huecos": sum(1 for t in detalle[f["id"]] if t.get("hueco_antes")),
+                # Cuántos tramos del itinerario NO tienen progresiva oficial. Es
+                # el número que dice cuánto de la respuesta se apoya en un km que
+                # es desplazamiento sobre la traza y no progresiva de DNV.
+                "sin_km_of": sum(
+                    1 for t in detalle[f["id"]] if not t.get("km_oficial")
+                ),
+                "definido_por": f["definido_por"],
+            }
+            for f in filas
+        ],
+    )
+    if args.itinerario:
+        tramos = detalle.get(args.itinerario) or []
+        _tabla(
+            f"tramos del itinerario {args.itinerario} (en orden de recorrido)",
+            [
+                {
+                    "orden": t["orden"],
+                    "tramo": t["tramo_id"],
+                    "ruta": t.get("ruta") or "—",
+                    "km": f"{t.get('km_desde')}–{t.get('km_hasta')}",
+                    "offset_km": t.get("offset_desde_km"),
+                    "km_of": "sí" if t.get("km_oficial") else "NO",
+                    "hueco": (
+                        f"{round((t.get('distancia_hueco_m') or 0) / 1000, 1)} km"
+                        if t.get("hueco_antes") else "—"
+                    ),
+                }
+                for t in tramos
+            ],
+        )
+    return 0
+
+
+def cmd_itinerarios_sembrar(args) -> int:
+    """Da de alta un itinerario por cada corredor de `corredores`.
+
+    Idempotente: si el itinerario del corredor ya existe, no lo duplica.
+    """
+    from core.itinerarios import sembrar_corredores
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            resultado = sembrar_corredores(cur)
+        con.commit()
+    finally:
+        con.close()
+
+    _tabla(
+        "corredores sembrados como itinerarios",
+        [
+            {
+                "corredor": r.get("corredor_id"),
+                "itinerario": r.get("itinerario_id"),
+                "nombre": r.get("nombre"),
+                "tramos": r.get("tramos"),
+                "huecos": r.get("huecos"),
+                "estado": r.get("estado", "—"),
+            }
+            for r in resultado
+        ],
+    )
+    return 0
+
+
+# --------------------------------------------------------------------------
+# ruta: la consulta que el cliente compra
+# --------------------------------------------------------------------------
+
+
+def cmd_ruta_consultar(args) -> int:
+    """Itinerario + salida + duración ⇒ una decisión, con sus razones.
+
+    Es la cadena completa en un comando: `itinerarios` da los tramos en orden,
+    `consulta_ruta` cruza esos tramos con la ventana y trae la evidencia sin fuga
+    de futuro, y `decision` convierte eso en un estado cerrado.
+
+    NO existe un "salir" y no es un pendiente: sería la afirmación más fuerte
+    posible sostenida con la evidencia más débil disponible. El estado más benigno
+    (`sin_amenazas_consolidadas`) lleva la leyenda de que una ausencia de alerta
+    no autoriza el despacho, y eso es todo lo que el sistema puede decir hoy.
+    """
+    from core.consulta_ruta import consultar_ruta
+    from core.decision import decidir
+    from core.itinerarios import tramos_de_itinerario
+
+    salida = args.salida
+    if salida.tzinfo is None:
+        salida = salida.replace(tzinfo=timezone.utc)
+    llegada = salida + timedelta(hours=args.duracion)
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            filas = tramos_de_itinerario(cur, args.itinerario)
+            if not filas:
+                print(f"el itinerario {args.itinerario} no existe o no tiene tramos")
+                return 1
+            tramos = [f["tramo_id"] for f in filas]
+            consulta = consultar_ruta(cur, tramos, salida, llegada)
+        con.rollback()  # es una LECTURA: no escribe nada
+    finally:
+        con.close()
+
+    decision = decidir(consulta)
+
+    if args.json:
+        from dataclasses import asdict
+
+        print(json.dumps(
+            {"consulta": consulta, "decision": asdict(decision)},
+            indent=2, ensure_ascii=False, default=str,
+        ))
+        return 0
+
+    print(f"itinerario {args.itinerario}: {len(tramos)} tramos · "
+          f"salida {salida:%Y-%m-%d %H:%M} UTC · {args.duracion} h "
+          f"· llegada {llegada:%Y-%m-%d %H:%M} UTC")
+    print(f"\n>>> {decision.estado.upper()}")
+    print(f"    {decision.glosa}")
+    print(f"    vigente hasta {decision.vigente_hasta:%Y-%m-%d %H:%M} UTC")
+
+    if decision.razones:
+        print(f"\n-- razones ({len(decision.razones)}) --")
+        for r in decision.razones:
+            # El ORIGEN va primero y en mayúsculas: una razón que viene de una
+            # autoridad vial y una que sale del modelo son afirmaciones de
+            # naturaleza distinta, y hasta hoy se mezclaban en el mismo CRITICAL.
+            print(f"  [{r.origen.upper():9}] {r.tipo:28} {r.texto}")
+
+    if decision.limitaciones:
+        # Se AGRUPAN por tipo, con el conteo y los tramos. Sin esto, un itinerario
+        # con 15 tramos que nadie mira imprime 15 veces la misma frase: eso es
+        # ruido, y el ruido esconde igual que el silencio. El conteo es el dato
+        # ("15 de 49") y la frase se dice una vez.
+        print(f"\n-- limitaciones ({len(decision.limitaciones)}) --")
+        vistas: dict[str, dict] = {}
+        for lim in decision.limitaciones:
+            g = vistas.setdefault(lim.tipo, {"n": 0, "texto": lim.texto, "tramos": []})
+            g["n"] += 1
+            if lim.tramo_id is not None:
+                g["tramos"].append(lim.tramo_id)
+        for tipo, g in vistas.items():
+            cuantos = f" ×{g['n']}" if g["n"] > 1 else ""
+            print(f"  {tipo}{cuantos}")
+            print(f"      {g['texto']}")
+            if g["tramos"]:
+                muestra = ", ".join(str(t) for t in g["tramos"][:8])
+                resto = "" if len(g["tramos"]) <= 8 else f" (+{len(g['tramos']) - 8})"
+                print(f"      tramos: {muestra}{resto}")
+
+    # La cobertura va SIEMPRE, incluso cuando no hay nada que reportar: es la
+    # pieza que distingue "no encontramos nada" de "nadie miró", y sin ella las
+    # dos se leen igual.
+    cob = decision.cobertura
+    print("\n-- cobertura del itinerario --")
+    sin_fuente = cob.tramos_sin_ninguna_fuente
+    total = cob.tramos_itinerario or len(tramos)
+    print(f"  tramos que nadie mira: {sin_fuente if sin_fuente is not None else '?'}"
+          f" de {total}"
+          + (f"  ({100 * sin_fuente / total:.1f} %)"
+             if sin_fuente is not None and total else ""))
+    print(f"  fuentes ciegas al calcular: "
+          f"{', '.join(cob.fuentes_ciegas) if cob.fuentes_ciegas else 'ninguna'}")
+    print(f"  alguna amenaza con cobertura degradada: {cob.cobertura_degradada}")
+    print(f"  backtest calibrado: {cob.backtest_calibrado}"
+          + ("" if cob.backtest_calibrado
+             else "  <- ninguna de estas recomendaciones está validada contra la realidad"))
+
+    print(f"\n{decision.leyenda}")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# fallos de parseo (DLQ, migración 079)
+# --------------------------------------------------------------------------
+
+
+def cmd_fallos_listar(args) -> int:
+    """Los documentos cuyo parseo se rompió y todavía nadie arregló.
+
+    Sin esto la cola es invisible: el único aviso era un `log.warning` y el
+    `estado = 'parcial'` de la corrida, o sea lo mismo que la migración 079 cita
+    como insuficiente en su propia motivación.
+    """
+    from core.dlq import listar_pendientes
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            filas = listar_pendientes(cur, limite=args.limite)
+        con.rollback()
+    finally:
+        con.close()
+
+    if not filas:
+        print("no hay fallos de parseo pendientes")
+        return 0
+    _tabla(
+        f"fallos de parseo pendientes (los {len(filas)} más recientes)",
+        [
+            {
+                "id": f["id"],
+                "fuente": f.get("clave") or f.get("fuente") or "—",
+                "crudo": f["raw_document_id"],
+                "parser": f.get("version_parser"),
+                "tipo": f.get("tipo_error"),
+                "intentos": f.get("intentos"),
+                "visto": f.get("ultima_vez_visto"),
+                "detalle": (f.get("detalle_error") or "")[:60],
+            }
+            for f in filas
+        ],
+    )
+    print("\nPara reintentar uno: `cli.py reprocess --raw-document <crudo>`. "
+          "Si anda, el fallo queda resuelto solo.")
+    return 0
+
+
 def cmd_backtest_correr(args) -> int:
     """Precisión y recall del motor contra el catálogo de impactos.
 
@@ -1470,6 +1734,118 @@ def cmd_backtest_correr(args) -> int:
         print("  (los números de arriba están igual, y están mal: no los uses para decidir nada)")
     if r.get("id_corrida"):
         print(f"guardado en backtest_corridas id={r['id_corrida']}")
+    return 0
+
+
+def _instante_o_medianoche(d: date) -> datetime:
+    """Un `date` de argparse -> `datetime` UTC a medianoche.
+
+    Mismo criterio que `cmd_backtest_correr`/`cmd_impactos_backfill`: lo que
+    tipea un operador es un DIA, no un instante, y se ancla a medianoche UTC
+    para que `--desde 2026-08-01 --hasta 2026-08-08` cubra la semana entera
+    sin depender de en qué huso corre la CLI.
+    """
+    return datetime.combine(d, time.min, tzinfo=timezone.utc)
+
+
+def _imprimir_afirmacion(fila: dict) -> None:
+    aviso = ""
+    if fila.get("consumida_hoy") is False:
+        aviso = (
+            "  ADVERTENCIA: backtest.completitud_afirmada hoy sólo lee "
+            "alcance='global' — esta fila NO desbloquea ningún backtest todavía"
+        )
+    print(
+        f"afirmación #{fila['id']}  [{fila['desde'].isoformat()} .. "
+        f"{fila['hasta'].isoformat()})  alcance={fila['alcance']}  "
+        f"completo={fila['completo']}{aviso}"
+    )
+    print(f"  afirmado_por={fila['afirmado_por']}  afirmado_en={fila['afirmado_en'].isoformat()}")
+    print(f"  método: {fila['metodo']}")
+    if fila.get("nota"):
+        print(f"  nota: {fila['nota']}")
+
+
+def cmd_completitud_afirmar(args) -> int:
+    """Firma que el catálogo de impactos está (o no está) completo en una ventana.
+
+    Desbloquea `backtest.completitud_afirmada` y con eso las SEIS métricas del
+    backtest, no sólo el recall (`core/backtest.py`, `core/completitud.py`).
+    Ningún argumento tiene default: firmar sin querer no puede pasar por
+    accidente. Con `--alcance` distinto de `global` la fila queda escrita
+    igual, pero HOY no desbloquea nada (el consumidor sólo lee
+    `alcance='global'`); el comando avisa si eso pasa.
+    """
+    from core.completitud import afirmar
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            fila = afirmar(
+                cur,
+                desde=_instante_o_medianoche(args.desde),
+                hasta=_instante_o_medianoche(args.hasta),
+                alcance=args.alcance,
+                completo=(args.completo == "true"),
+                afirmado_por=args.afirmado_por,
+                metodo=args.metodo,
+                nota=args.nota,
+            )
+        con.commit()
+    finally:
+        con.close()
+    _imprimir_afirmacion(fila)
+    return 0
+
+
+def cmd_completitud_listar(args) -> int:
+    """Todas las afirmaciones, de la más nueva a la más vieja. Nunca se borran."""
+    from core.completitud import esta_vigente, listar
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            filas = listar(cur, alcance=args.alcance, limite=args.limite)
+            vigentes = {f["id"]: esta_vigente(cur, f) for f in filas}
+    finally:
+        con.close()
+
+    if not filas:
+        print("no hay ninguna afirmación de completitud todavía")
+        return 0
+    for f in filas:
+        _imprimir_afirmacion(f)
+        v = vigentes[f["id"]]
+        print(
+            "  vigente hoy para su propia ventana: "
+            + ("—" if v is None else ("sí" if v else "NO (una fila más nueva la reemplaza)"))
+        )
+    return 0
+
+
+def cmd_completitud_corregir(args) -> int:
+    """Revoca o corrige una afirmación agregando OTRA fila: nunca pisa ni borra la vieja."""
+    from core.completitud import corregir
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            fila = corregir(
+                cur,
+                corrige_id=args.corrige,
+                desde=_instante_o_medianoche(args.desde) if args.desde else None,
+                hasta=_instante_o_medianoche(args.hasta) if args.hasta else None,
+                alcance=args.alcance,
+                completo=(args.completo == "true"),
+                afirmado_por=args.afirmado_por,
+                metodo=args.metodo,
+                nota=args.nota,
+            )
+        con.commit()
+    finally:
+        con.close()
+    print(f"afirmación #{args.corrige} corregida por la nueva fila #{fila['id']}")
+    _imprimir_afirmacion(fila)
     return 0
 
 
@@ -1833,6 +2209,52 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_imp_ni.set_defaults(func=cmd_impactos_no_impactos)
 
+    # ----------------------------------------------------------------------
+    # itinerarios · ruta · fallos
+    # ----------------------------------------------------------------------
+    p_iti = sub.add_parser(
+        "itinerarios", help="rutas como secuencia ordenada de tramos (migración 081)"
+    )
+    sub_iti = p_iti.add_subparsers(dest="accion", required=True)
+    p_iti_lis = sub_iti.add_parser("listar", help="los itinerarios cargados y sus huecos")
+    p_iti_lis.add_argument(
+        "--itinerario", type=int, default=None, metavar="N",
+        help="además, el detalle tramo por tramo de este itinerario",
+    )
+    p_iti_lis.set_defaults(func=cmd_itinerarios_listar)
+    sub_iti.add_parser(
+        "sembrar-corredores",
+        help="dar de alta un itinerario por cada corredor (idempotente)",
+    ).set_defaults(func=cmd_itinerarios_sembrar)
+
+    p_ruta = sub.add_parser(
+        "ruta", help="la consulta que compra el cliente: itinerario × ventana ⇒ decisión"
+    )
+    sub_ruta = p_ruta.add_subparsers(dest="accion", required=True)
+    p_ruta_con = sub_ruta.add_parser(
+        "consultar", help="qué se cruza un viaje por este itinerario en esta ventana"
+    )
+    p_ruta_con.add_argument("--itinerario", type=int, required=True, metavar="N")
+    p_ruta_con.add_argument(
+        "--salida", type=datetime.fromisoformat, required=True,
+        metavar="YYYY-MM-DDTHH:MM",
+        help="cuándo sale (sin zona = UTC)",
+    )
+    p_ruta_con.add_argument(
+        "--duracion", type=float, required=True, metavar="HORAS",
+        help="cuánto dura el viaje, en horas",
+    )
+    p_ruta_con.add_argument("--json", action="store_true")
+    p_ruta_con.set_defaults(func=cmd_ruta_consultar)
+
+    p_fal = sub.add_parser(
+        "fallos", help="cola de fallos de parseo (DLQ, migración 079)"
+    )
+    sub_fal = p_fal.add_subparsers(dest="accion", required=True)
+    p_fal_lis = sub_fal.add_parser("listar", help="los que siguen sin resolver")
+    p_fal_lis.add_argument("--limite", type=int, default=50, metavar="N")
+    p_fal_lis.set_defaults(func=cmd_fallos_listar)
+
     p_bt = sub.add_parser(
         "backtest", help="precisión y recall del motor contra el catálogo de impactos"
     )
@@ -1856,6 +2278,74 @@ def construir_parser() -> argparse.ArgumentParser:
         "--no-guardar", action="store_true", help="no persistir en backtest_corridas"
     )
     p_bt_cor.set_defaults(func=cmd_backtest_correr)
+
+    p_com = sub.add_parser(
+        "completitud",
+        help="afirmación HUMANA de que `impactos` está completo (desbloquea el backtest)",
+    )
+    sub_com = p_com.add_subparsers(dest="sub", required=True)
+
+    p_com_af = sub_com.add_parser(
+        "afirmar",
+        help="firmar completitud de una ventana — sin defaults: hay que decidir todo",
+    )
+    p_com_af.add_argument(
+        "--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD",
+    )
+    p_com_af.add_argument(
+        "--hasta", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD",
+    )
+    p_com_af.add_argument(
+        "--completo", required=True, choices=["true", "false"],
+        help="'true' = revisé y el catálogo cubre todo lo que pasó; 'false' = "
+             "revisé y NO lo cubre (distinto de no afirmar nada)",
+    )
+    p_com_af.add_argument(
+        "--afirmado-por", dest="afirmado_por", required=True,
+        help="nombre de la PERSONA que firma; el sistema no puede firmar por sí mismo",
+    )
+    p_com_af.add_argument(
+        "--metodo", required=True,
+        help="cómo se verificó (partes cruzados a mano, llamado a la concesionaria...)",
+    )
+    p_com_af.add_argument(
+        "--alcance", required=True,
+        help="'global' (el único que hoy lee el backtest), 'corredor:<clave>' o "
+             "'tramo:<id>' — geográfico; no hay alcance por tipo de fenómeno",
+    )
+    p_com_af.add_argument("--nota")
+    p_com_af.set_defaults(func=cmd_completitud_afirmar)
+
+    p_com_ls = sub_com.add_parser("listar", help="todas las afirmaciones (nunca se borran)")
+    p_com_ls.add_argument("--alcance", default=None, help="default: todas")
+    p_com_ls.add_argument("--limite", type=int, default=50)
+    p_com_ls.set_defaults(func=cmd_completitud_listar)
+
+    p_com_cor = sub_com.add_parser(
+        "corregir",
+        help="revocar/corregir una afirmación agregando OTRA fila (nunca se pisa la vieja)",
+    )
+    p_com_cor.add_argument(
+        "--corrige", type=int, required=True, metavar="ID",
+        help="id de la afirmación que se corrige",
+    )
+    p_com_cor.add_argument("--completo", required=True, choices=["true", "false"])
+    p_com_cor.add_argument("--afirmado-por", dest="afirmado_por", required=True)
+    p_com_cor.add_argument("--metodo", required=True)
+    p_com_cor.add_argument(
+        "--nota", required=True,
+        help="por qué se corrige — obligatoria acá, a diferencia de 'afirmar'",
+    )
+    p_com_cor.add_argument(
+        "--desde", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+        help="default: la ventana de la afirmación original. Si se pasa, tiene "
+             "que ser IGUAL o MÁS ANCHA, nunca más chica",
+    )
+    p_com_cor.add_argument(
+        "--hasta", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+    )
+    p_com_cor.add_argument("--alcance", default=None, help="default: el mismo de la original")
+    p_com_cor.set_defaults(func=cmd_completitud_corregir)
 
     p_rea = sub.add_parser(
         "reanalisis",

@@ -424,3 +424,120 @@ def test_consulta_vacia_no_explota():
     assert d.estado == "sin_amenazas_consolidadas"
     assert d.razones == []
     assert d.cobertura.tramos_itinerario is None
+    # Y la falta de cobertura se DECLARA en vez de quedar en un `None` mudo: sin
+    # eso, "no encontramos nada" y "nadie miró" se leen igual, que es la
+    # distinción que este módulo existe para publicar.
+    assert "sin_cobertura" in {lim.tipo for lim in d.limitaciones}
+
+
+# ---------------------------------------------------------------------------
+# LA COSTURA CON `consulta_ruta`: los tres defectos que sólo se vieron al
+# correr la cadena entera
+# ---------------------------------------------------------------------------
+#
+# Los tests de arriba fijan la forma PLANA de `procedencia`, que es la que este
+# módulo definió cuando `consulta_ruta.py` todavía no existía. Cuando existió,
+# resultó que produce otra: `cobertura_red` anidada, y `cobertura_degradada` como
+# dict en vez de bool. Los tests seguían verdes porque probaban un contrato que
+# nadie usaba — eso es lo que los hacía inofensivos.
+#
+# Los cinco de acá abajo prueban la forma REAL, y cada uno es el guardián de un
+# defecto medido corriendo `cli.py ruta consultar --itinerario 1`.
+
+
+def _procedencia_real(nunca_observados: int = 15, afectadas: int = 0) -> dict:
+    """La forma que produce `core/consulta_ruta.py` de verdad."""
+    return {
+        "cobertura_red": {
+            "tramos_consultados": 49,
+            "tramos_nunca_observados": nunca_observados,
+            "pct_nunca_observados": round(100.0 * nunca_observados / 49, 1),
+            "detalle_nunca_observados": list(range(3362, 3362 + nunca_observados)),
+        },
+        "cobertura_degradada": {
+            "amenazas_afectadas": afectadas,
+            "de_total_cubriendo": 102,
+            "detalle": [],
+        },
+        "backtest_calibrado": False,
+    }
+
+
+def test_lee_la_cobertura_anidada_que_produce_consulta_ruta():
+    """DEFECTO 3: `decision` leía `procedencia["tramos_itinerario"]` y
+    `consulta_ruta` escribe `procedencia["cobertura_red"]["tramos_consultados"]`.
+
+    Nadie escribía las claves planas, así que la cobertura salía en `None` y la
+    pantalla imprimía "?" con 15 tramos sin observar medidos ahí al lado.
+    """
+    d = decidir(consulta(procedencia=_procedencia_real()))
+    assert d.cobertura.tramos_itinerario == 49
+    assert d.cobertura.tramos_sin_ninguna_fuente == 15
+    assert "cobertura_incompleta" in {lim.tipo for lim in d.limitaciones}
+
+
+def test_un_dict_de_cobertura_degradada_con_cero_afectadas_no_es_una_limitacion():
+    """DEFECTO 2, el error espejo: inventar una limitación que no existe.
+
+    `cobertura_degradada` llega como dict, y un dict con `amenazas_afectadas: 0`
+    **es truthy**. Con el `bool(...)` pelado que había, la decisión afirmaba "al
+    menos una fuente está ciega" sobre un itinerario donde el número medido decía
+    CERO. Una limitación falsa gasta la credibilidad de todas las demás.
+    """
+    d = decidir(consulta(procedencia=_procedencia_real(afectadas=0)))
+    assert d.cobertura.cobertura_degradada is False
+    assert "cobertura_degradada" not in {lim.tipo for lim in d.limitaciones}
+
+
+def test_un_dict_de_cobertura_degradada_con_afectadas_si_es_una_limitacion():
+    """El par del anterior: sin esto, un arreglo que devuelva siempre `False`
+    pasaría por aprobado y la limitación REAL desaparecería."""
+    d = decidir(consulta(procedencia=_procedencia_real(afectadas=7)))
+    assert d.cobertura.cobertura_degradada is True
+    assert "cobertura_degradada" in {lim.tipo for lim in d.limitaciones}
+
+
+def test_una_abstencion_desconocida_viaja_igual_y_no_se_descarta():
+    """DEFECTO 1, el más grave: este módulo ESCONDÍA lo que no entendía.
+
+    Los dos vocabularios se fijaron por separado y sólo se cruzaban en
+    `sin_continuidad_vial`. Ante un tipo desconocido,
+    `_limitaciones_de_abstenciones` avisaba en el log y descartaba la fila — así
+    que las 15 abstenciones `tramo_nunca_observado` del corredor c1 no llegaban a
+    la respuesta.
+
+    Un módulo cuyo trabajo es declarar lo que el sistema no sabe no puede tener,
+    como comportamiento por defecto ante lo que él mismo no entiende, esconderlo.
+    Que dos vocabularios se desincronicen es normal; que la limitación desaparezca
+    de la respuesta no.
+    """
+    from core.decision import TIPO_ABSTENCION_DESCONOCIDA
+
+    inventado = "un_tipo_que_esta_capa_no_conoce_todavia"
+    assert inventado not in TIPOS_ABSTENCION
+    d = decidir(
+        consulta(
+            abstenciones=[{"tipo": inventado, "tramo_id": 4821}],
+            procedencia=_procedencia_real(nunca_observados=0),
+        )
+    )
+    lims = [lim for lim in d.limitaciones if lim.tipo == TIPO_ABSTENCION_DESCONOCIDA]
+    assert len(lims) == 1, "la abstención desconocida se perdió"
+    # El tipo original tiene que estar en el texto: sin eso la limitación dice
+    # "no sabemos algo" sin dejar rastro de qué era, y no se puede arreglar.
+    assert inventado in lims[0].texto
+    assert lims[0].tramo_id == 4821
+    # Y el tipo de escape está en el vocabulario cerrado, así que un consumidor
+    # que ramifica sobre `TIPOS_LIMITACION` puede recibirlo sin romperse.
+    assert TIPO_ABSTENCION_DESCONOCIDA in TIPOS_LIMITACION
+
+
+def test_todas_las_abstenciones_declaradas_tienen_glosa():
+    """El guardián que evita que los vocabularios se vuelvan a desincronizar.
+
+    Si `consulta_ruta` agrega un tipo y alguien lo declara acá sin explicarlo, la
+    limitación sale con un nombre y sin sentido. Este test obliga a las dos cosas.
+    """
+    for tipo in TIPOS_ABSTENCION:
+        assert tipo in GLOSA_ABSTENCION, f"falta la glosa de {tipo!r}"
+        assert len(GLOSA_ABSTENCION[tipo]) > 40, f"la glosa de {tipo!r} no explica nada"
