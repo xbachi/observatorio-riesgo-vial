@@ -1,6 +1,10 @@
 import Link from "next/link";
 import type { CoberturaExposicion, MetaAmenazas } from "@/lib/consultas";
-import type { ConteoAmenazas, GrupoSenal } from "@/lib/amenazas";
+import type {
+  CoberturaAmenaza,
+  ConteoAmenazas,
+  GrupoSenal,
+} from "@/lib/amenazas";
 import {
   composicionDeGrupos,
   esGrupoHidrico,
@@ -11,6 +15,7 @@ import {
   formatearRiesgo,
   formatearTmda,
   fraseCorroboracion,
+  fraseFuenteCiega,
   frasePlural,
   glosaGrupo,
   notaPeso,
@@ -637,6 +642,89 @@ export function ComposicionAmenaza({
         ))}
       </p>
       <p className="mt-1.5 text-neutral-600">{notaPeso()}</p>
+    </div>
+  );
+}
+
+/**
+ * CON QUÉ OJOS SE MIRÓ (migración 072).
+ *
+ * Misma voz que la observación negativa y el modulador no aplicado: dice lo que
+ * NO se pudo ver, sin competir con el número. La distinción que sostiene el
+ * bloque entero está en el texto y no es decorativa: el motor **no cambió nada**
+ * por esto. El estado y la probabilidad de arriba son los mismos que si todas
+ * las fuentes estuvieran al día; lo único que cambia es que ahora se sabe que
+ * una de ellas no estaba publicando cuando se hizo la cuenta.
+ *
+ * Cuando la cobertura está sana también se dice, en una línea gris: "las 5
+ * fuentes al día". Sin esa línea, la ausencia del bloque sería ambigua —¿estaba
+ * todo bien, o esta amenaza es anterior a la 072 y nadie lo evaluó?—, y esa
+ * ambigüedad es justo la que la migración vino a cerrar.
+ */
+export function CoberturaAmenazaBloque({
+  cobertura,
+}: {
+  cobertura: CoberturaAmenaza | null;
+}) {
+  if (cobertura === null) {
+    return (
+      <p className="text-[11px] leading-relaxed text-neutral-500">
+        Cobertura de las fuentes: <strong>no evaluada</strong>. Esta amenaza se
+        calculó antes de que el motor mirara el atraso de sus fuentes, así que no
+        se puede afirmar que estuvieran al día — y eso no es lo mismo que decir
+        que lo estaban.
+      </p>
+    );
+  }
+  if (!cobertura.degradada) {
+    return (
+      <p className="text-[11px] leading-relaxed text-neutral-500">
+        Cobertura de las fuentes:{" "}
+        <strong>
+          {cobertura.fuentes_evaluadas.length}{" "}
+          {cobertura.fuentes_evaluadas.length === 1 ? "fuente" : "fuentes"} al día
+        </strong>
+        . Ninguna de las que sostienen estas señales superaba los{" "}
+        {formatearNumero(cobertura.tope_ciclos, 0)} ciclos de atraso cuando se
+        hizo la cuenta.
+      </p>
+    );
+  }
+  return (
+    <div className="rounded-md border border-slate-300 bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-800">
+      <p className="font-medium">
+        Se calculó a ciegas: {cobertura.fuentes.length} de{" "}
+        {cobertura.fuentes_evaluadas.length}{" "}
+        {cobertura.fuentes_evaluadas.length === 1 ? "fuente" : "fuentes"} sin
+        publicar
+      </p>
+      <ul className="mt-1.5 space-y-1">
+        {cobertura.fuentes.map((f) => (
+          <li key={f.clave}>
+            <span className="font-medium">{f.clave}</span>: {fraseFuenteCiega(f)}
+            {f.fenomenos.length > 0 ? (
+              <span className="text-slate-600">
+                {" "}
+                — alimenta {f.fenomenos.map(etiquetaGrupo).join(", ")}
+              </span>
+            ) : null}
+            {f.senales.length > 0 ? (
+              <span className="text-slate-500">
+                {" "}
+                ({f.senales.map(etiquetaSenal).join(", ")})
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1.5 text-slate-600">
+        <strong>El estado no cambió por esto.</strong> El motor declara el hueco,
+        no lo castiga: la probabilidad de arriba es la misma que sería con todas
+        las fuentes al día. Lo que no se puede saber es qué habrían dicho estas
+        fuentes si hubieran corrido — y su silencio se lee igual que “no pasa
+        nada”. Umbral: más de {formatearNumero(cobertura.tope_ciclos, 0)} ciclos
+        de su propia frecuencia.
+      </p>
     </div>
   );
 }

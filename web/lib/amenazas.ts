@@ -529,6 +529,81 @@ export function leerDesglose(crudo: unknown): Record<string, GrupoSenal> {
   return salida;
 }
 
+// ---------------------------------------------------------------------------
+// COBERTURA DEGRADADA (migración 072)
+// ---------------------------------------------------------------------------
+// Vive en `amenazas.procedencia->cobertura` y responde una pregunta que la
+// pantalla no podía hacerse: ¿este número se calculó mirando, o mirando para
+// otro lado? Una fuente que lleva más ciclos de atraso que el tope está ciega,
+// y sus señales callan igual que si no pasara nada.
+//
+// ⚠️ NO ES UN ESTADO PEOR. La amenaza marcada tiene exactamente el mismo estado
+// y la misma probabilidad que tendría sin la marca: el motor declara el hueco,
+// no lo castiga. La pantalla tiene que decirlo con esa misma voz, la de la
+// observación negativa y la del modulador no aplicado: información sobre lo que
+// no se pudo ver, no una alarma que compita con el número.
+
+/** Una fuente que alimenta la amenaza y lleva demasiados ciclos sin correr. */
+export type FuenteCiega = {
+  clave: string;
+  /** `atrasada` (superó el tope) o `sin_corridas` (nunca corrió). */
+  motivo: string | null;
+  atraso_ciclos: number | null;
+  frecuencia_minutos: number | null;
+  senales: string[];
+  fenomenos: string[];
+};
+
+export type CoberturaAmenaza = {
+  degradada: boolean;
+  tope_ciclos: number | null;
+  /** Todas las fuentes detrás de las señales, atrasadas o no: el denominador. */
+  fuentes_evaluadas: string[];
+  fuentes: FuenteCiega[];
+};
+
+/** Lee `amenazas.procedencia->cobertura` sin confiar en su forma. */
+export function leerCobertura(crudo: unknown): CoberturaAmenaza | null {
+  if (typeof crudo !== "object" || crudo === null) return null;
+  const raiz = (crudo as Record<string, unknown>).cobertura;
+  if (typeof raiz !== "object" || raiz === null) return null;
+  const o = raiz as Record<string, unknown>;
+  const textos = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  const fuentes = Array.isArray(o.fuentes) ? o.fuentes : [];
+  return {
+    degradada: o.degradada === true,
+    tope_ciclos: typeof o.tope_ciclos === "number" ? o.tope_ciclos : null,
+    fuentes_evaluadas: textos(o.fuentes_evaluadas),
+    fuentes: fuentes
+      .map((f): FuenteCiega | null => {
+        if (typeof f !== "object" || f === null) return null;
+        const x = f as Record<string, unknown>;
+        if (typeof x.clave !== "string") return null;
+        return {
+          clave: x.clave,
+          motivo: typeof x.motivo === "string" ? x.motivo : null,
+          atraso_ciclos: typeof x.atraso_ciclos === "number" ? x.atraso_ciclos : null,
+          frecuencia_minutos:
+            typeof x.frecuencia_minutos === "number" ? x.frecuencia_minutos : null,
+          senales: textos(x.senales),
+          fenomenos: textos(x.fenomenos),
+        };
+      })
+      .filter((f): f is FuenteCiega => f !== null),
+  };
+}
+
+/** "hace 4,2 ciclos (cada 30 min)" / "nunca corrió". */
+export function fraseFuenteCiega(f: FuenteCiega): string {
+  const cada =
+    f.frecuencia_minutos !== null ? ` (debería correr cada ${f.frecuencia_minutos} min)` : "";
+  if (f.atraso_ciclos === null || f.motivo === "sin_corridas") {
+    return `nunca corrió${cada}`;
+  }
+  return `${formatearNumero(f.atraso_ciclos, 1)} ciclos sin correr${cada}`;
+}
+
 /** Enumeración en castellano: "a, b y c". */
 function enumerar(partes: string[]) {
   if (partes.length <= 1) return partes[0] ?? "";

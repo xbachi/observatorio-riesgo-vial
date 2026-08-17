@@ -192,6 +192,16 @@ class Amenaza:
     # uno de Chubut (calibrado contra impacto) dejan de salir iguales.
     composicion: str = "con_senal_sin_declarar"
     procedencia: dict = field(default_factory=dict)
+    # ------------------------------------------------------------------
+    # CON QUE OJOS SE MIRO (ver `anotar_cobertura`, migracion 072).
+    # ------------------------------------------------------------------
+    # True = alguna fuente que alimenta estas señales lleva mas ciclos de
+    # atraso que `cobertura.atraso_maximo_ciclos`. **NO cambia `estado` ni
+    # `probabilidad`**: la amenaza es la misma, calculada con menos evidencia
+    # disponible. `None` = todavia no se evaluo (nadie le paso el atraso de las
+    # fuentes), que NO es lo mismo que "cobertura sana"; por eso la columna es
+    # nullable y no arranca en False.
+    cobertura_degradada: bool | None = None
 
 
 FENOMENOS = (
@@ -4386,6 +4396,191 @@ FUENTE_POR_SENAL = {
     "foco_calor": "viirs-firms",
 }
 
+# ---------------------------------------------------------------------------
+# COBERTURA DEGRADADA: "no pasa nada" vs. "no estamos mirando"
+# ---------------------------------------------------------------------------
+# `cobertura_fuentes.atraso_ciclos` (migracion 039) existia y nadie lo leia del
+# lado del calculo. Un tramo cuya unica fuente vial lleva diez ciclos sin correr
+# se calculaba igual que uno al dia.
+#
+# ⚠️ ESTO DECLARA, NO DECIDE. Una amenaza marcada tiene EXACTAMENTE el mismo
+# `estado` y la misma `probabilidad` que tendria sin la marca. Es el patron de
+# abstencion declarada que ya usan `aplicado = False`, `sin_umbral`,
+# `sin_fenomeno` y `eventos_sin_ubicacion`: el hueco se cuenta, no se tapa.
+
+#: Señal del motor -> claves de `sources` que la alimentan.
+#:
+#: ⚠️ NO ES `FUENTE_POR_SENAL` Y NO SE PUEDE REUSAR AQUELLA. Esa tabla tiene
+#: nombres de PROVEEDOR para la pantalla ("open-meteo", "viirs-firms",
+#: "glofas", "smn-tiepre"), que son ademas los valores de `weather_samples.fuente`
+#: y de los bloques del YAML. `sources.clave` —lo unico con lo que se puede
+#: mirar `ingestion_runs` y por lo tanto el atraso— es OTRO vocabulario:
+#: "open-meteo" es la fuente `clima`, "viirs-firms" es `focos_viirs`, "glofas"
+#: es `inundacion` (Open-Meteo Flood) y "snmf" como indice de peligro es la
+#: fuente `fwi` (la clave `snmf` es la de los incendios REPORTADOS, que entran
+#: por `evento_*` y no por `indice_fuego`). Cruzarlas daria atraso NULL en
+#: silencio: la marca nunca se prenderia y nadie se enteraria.
+#:
+#: Es una TUPLA por señal porque una lectura puede tener mas de un ojo: los
+#: niveles del INA llegan por la API a5 (`ina`, la que trae el umbral oficial) y
+#: por la capa WFS (`ina_wfs`, la que trae la densidad). Alcanza con que UNA
+#: este atrasada para que la lectura este degradada — no se puede saber cual de
+#: las dos aporto la fila concreta, y suponer que fue la sana seria la lectura
+#: optimista.
+#:
+#: `cierre_confirmado`, `alerta_smn` y la familia `evento_<tipo>` NO estan aca a
+#: proposito: sus fuentes viajan en `detalle["fuentes"]` (claves de `sources`
+#: reales, las que dedup consolido) y esa lista es mas precisa que cualquier
+#: mapeo estatico. `tasa_base` tampoco: es historia acumulada de `events`, no
+#: tiene una fuente viva que pueda atrasarse.
+CLAVE_FUENTE_POR_SENAL: dict[str, tuple[str, ...]] = {
+    "clima_lluvia": ("clima",),
+    "clima_rafaga": ("clima",),
+    "clima_nieve": ("clima",),
+    "clima_visibilidad": ("tiepre",),
+    "viento_observado": ("tiepre",),
+    "lluvia_observada": ("ina_pluviometros",),
+    "rio": ("ana",),
+    "rio_umbral": ("ina", "ina_wfs"),
+    "prior_crecida": ("ina", "ina_wfs"),
+    "caudal": ("inundacion",),
+    "indice_fuego": ("fwi",),
+    "foco_calor": ("focos_viirs",),
+}
+
+
+def _cobertura_cfg(cfg: dict) -> dict:
+    return cfg.get("cobertura") or {}
+
+
+def fuentes_de_aporte(ap: Aporte) -> set[str]:
+    """Claves de `sources` que alimentan este aporte.
+
+    Dos caminos y ninguno alcanza solo: el mapeo estatico para las señales
+    fijas, y `detalle["fuentes"]` para todo lo que nace de un evento (que ya
+    trae las claves reales que la dedup consolido, incluidas las que ninguna
+    tabla del codigo podria enumerar de antemano).
+    """
+    fuentes = set(CLAVE_FUENTE_POR_SENAL.get(ap.senal, ()))
+    fuentes |= {str(f) for f in (ap.detalle or {}).get("fuentes") or []}
+    return fuentes
+
+
+def fuentes_degradadas(
+    atrasos: dict[str, dict], claves: set[str], cfg: dict
+) -> dict[str, dict]:
+    """De `claves`, las que estan ciegas segun `cobertura.atraso_maximo_ciclos`.
+
+    Tres casos y los tres importan:
+
+    * atraso > tope ⇒ degradada. Estricto: el tope es "hasta aca es normal".
+    * `ultima_corrida IS NULL` (nunca corrio) ⇒ degradada si
+      `sin_corridas_es_degradada`. Es el caso `dvba`: activa, nombrada en las
+      reglas, cero corridas. Tratarla como sana seria la lectura al reves.
+    * `frecuencia_minutos = 0` o fuente inexistente ⇒ NO degradada. Una fuente
+      sin frecuencia declarada no tiene ciclo del que atrasarse (`reanalisis`
+      es un backfill, no un latido), y una clave que no esta en `sources` es un
+      problema de otra naturaleza: lo reporta `validar_reglas`.
+    """
+    tope = float(_cobertura_cfg(cfg).get("atraso_maximo_ciclos", 3))
+    sin_corridas = bool(_cobertura_cfg(cfg).get("sin_corridas_es_degradada", True))
+    ciegas: dict[str, dict] = {}
+    for clave in claves:
+        info = atrasos.get(clave)
+        if info is None or not info.get("frecuencia_minutos"):
+            continue
+        ciclos = info.get("atraso_ciclos")
+        if ciclos is None:
+            if sin_corridas and info.get("ultima_corrida") is None:
+                ciegas[clave] = dict(info) | {"motivo": "sin_corridas"}
+            continue
+        if float(ciclos) > tope:
+            ciegas[clave] = dict(info) | {"motivo": "atrasada"}
+    return ciegas
+
+
+def cobertura_de_aportes(
+    aportes: list[Aporte],
+    lecturas: list[Aporte],
+    atrasos: dict[str, dict],
+    cfg: dict,
+) -> dict:
+    """Que fuentes de esta amenaza estan ciegas, con que señales y fenomenos.
+
+    Las LECTURAS VERDES entran igual que los aportes: una estacion que midio y
+    no vio nada es justamente el caso donde importa saber si esa estacion sigue
+    publicando. Una lectura verde de una fuente caida no es "no pasa nada".
+    """
+    por_clave: dict[str, dict] = {}
+    for ap in list(aportes) + list(lecturas):
+        for clave in fuentes_de_aporte(ap):
+            item = por_clave.setdefault(clave, {"senales": set(), "fenomenos": set()})
+            item["senales"].add(ap.senal)
+            if ap.fenomeno:
+                item["fenomenos"].add(ap.fenomeno)
+
+    ciegas = fuentes_degradadas(atrasos, set(por_clave), cfg)
+    detalle = [
+        {
+            "clave": clave,
+            "motivo": info.get("motivo"),
+            "atraso_ciclos": (
+                float(info["atraso_ciclos"]) if info.get("atraso_ciclos") is not None else None
+            ),
+            "frecuencia_minutos": info.get("frecuencia_minutos"),
+            "ultima_corrida": info.get("ultima_corrida"),
+            "senales": sorted(por_clave[clave]["senales"]),
+            "fenomenos": sorted(por_clave[clave]["fenomenos"]),
+        }
+        for clave, info in sorted(ciegas.items())
+    ]
+    return {
+        "degradada": bool(detalle),
+        "tope_ciclos": float(_cobertura_cfg(cfg).get("atraso_maximo_ciclos", 3)),
+        # Todas las fuentes que alimentan la amenaza, atrasadas o no: sin el
+        # denominador, "1 fuente ciega" no dice si el tramo quedo a ciegas o si
+        # le falta uno de cinco ojos.
+        "fuentes_evaluadas": sorted(por_clave),
+        "fuentes": detalle,
+    }
+
+
+def anotar_cobertura(amenaza: Amenaza, atrasos: dict[str, dict], cfg: dict) -> Amenaza:
+    """Le cuelga a la amenaza YA CONSTRUIDA si se calculo con algun ojo cerrado.
+
+    Se aplica aca y no adentro de `evaluar_tramo` por la misma razon que
+    `anotar_riesgo`: es una anotacion SOBRE el resultado, no un insumo del
+    calculo. Que este fuera del camino de la probabilidad no es prolijidad, es
+    la garantia: `estado` y `probabilidad` ya estan decididos cuando esta
+    funcion corre y esta funcion no los toca.
+    """
+    cobertura = cobertura_de_aportes(amenaza.aportes, amenaza.lecturas, atrasos, cfg)
+    amenaza.cobertura_degradada = cobertura["degradada"]
+    # El detalle vive en `procedencia` (migracion 061), que ya es el lugar donde
+    # la amenaza dice de que esta hecha. Una tabla nueva para entre cero y tres
+    # claves de texto por fila no se paga.
+    amenaza.procedencia = dict(amenaza.procedencia or {}) | {"cobertura": cobertura}
+    return amenaza
+
+
+def _leer_atraso_fuentes(cur) -> dict[str, dict]:
+    """`{clave: {atraso_ciclos, frecuencia_minutos, ultima_corrida, activa}}`.
+
+    Sale de `cobertura_fuentes` (migracion 039) y no de una consulta propia a
+    proposito: el numero que el motor usa para marcar tiene que ser EL MISMO que
+    muestran `cli.py cobertura` y `/cobertura`. Dos definiciones del atraso
+    divergirian el dia que alguien cambie el criterio de `dry_run` en una sola.
+    """
+    cur.execute(
+        """
+        SELECT clave, activa, frecuencia_minutos, ultima_corrida,
+               atraso_min, atraso_ciclos
+          FROM cobertura_fuentes
+        """
+    )
+    return {f["clave"]: dict(f) for f in cur.fetchall()}
+
+
 #: La consulta de la tabla fenomeno x rol VIVA (v4). La comparte `cli.py
 #: cobertura` (via `tabla_fenomeno_rol_vigente`) y `/cobertura`
 #: (web/lib/consultas.ts): los dos numeros tienen que coincidir siempre.
@@ -4542,6 +4737,43 @@ def calcular_amenazas(
         # ventana ni entra en el calculo de la probabilidad.
         exposiciones, metricas_exp = _leer_exposicion_por_tramo(cur)
         resumen["exposicion"] = metricas_exp
+        # COBERTURA: hace cuantos ciclos que cada fuente no corre. No depende de
+        # la ventana ni del tramo, se lee una sola vez. No entra en ningun
+        # calculo: se le cuelga a la amenaza YA CONSTRUIDA, igual que el riesgo.
+        atrasos = _leer_atraso_fuentes(cur)
+        ciegas_ahora = fuentes_degradadas(atrasos, set(atrasos), cfg)
+        resumen["cobertura"] = {
+            "tope_ciclos": float(_cobertura_cfg(cfg).get("atraso_maximo_ciclos", 3)),
+            "fuentes_evaluadas": len(atrasos),
+            "fuentes_degradadas": sorted(ciegas_ahora),
+            "detalle": {
+                clave: {
+                    "motivo": info.get("motivo"),
+                    "atraso_ciclos": (
+                        float(info["atraso_ciclos"])
+                        if info.get("atraso_ciclos") is not None
+                        else None
+                    ),
+                    "frecuencia_minutos": info.get("frecuencia_minutos"),
+                    "ultima_corrida": info.get("ultima_corrida"),
+                }
+                for clave, info in sorted(ciegas_ahora.items())
+            },
+        }
+        # Que una fuente este ciega es un dato del observatorio, no un detalle
+        # de implementacion: se avisa en cada corrida (mismo criterio que
+        # `eventos_sin_ubicacion`), aunque ninguna amenaza termine marcada.
+        for clave, info in sorted(ciegas_ahora.items()):
+            log.warning(
+                "cobertura degradada: la fuente '%s' lleva %s ciclos sin correr "
+                "(frecuencia %s min, ultima corrida %s, motivo %s); las amenazas "
+                "que alimenta se calculan a ciegas",
+                clave,
+                info.get("atraso_ciclos"),
+                info.get("frecuencia_minutos"),
+                info.get("ultima_corrida"),
+                info.get("motivo"),
+            )
 
         for ventana in ventanas:
             hasta = ahora + timedelta(hours=ventana)
@@ -4614,6 +4846,10 @@ def calcular_amenazas(
                     humo=humos.get(tramo_id),
                 )
                 if amenaza is not None and _ORDEN_ESTADO[amenaza.estado] >= minimo:
+                    # DESPUES de que el estado esta decidido, y a proposito: la
+                    # cobertura declara, no decide. Si esta llamada moviera
+                    # `estado` o `probabilidad`, el punto entero se perderia.
+                    anotar_cobertura(amenaza, atrasos, cfg)
                     amenazas.append(amenaza)
 
             distribucion = {estado: 0 for estado in ESTADOS}
@@ -4783,6 +5019,35 @@ def calcular_amenazas(
                         for s in (a.procedencia or {}).get("senales_sin_declarar") or []
                     }
                 ),
+                # CON QUE OJOS SE MIRO ESTA VENTANA. Es el numero que dice
+                # cuanto de lo que afirmamos se afirmo a ciegas. Va junto al de
+                # composicion y por la misma razon: las dos preguntas son sobre
+                # la CALIDAD de la afirmacion, no sobre su magnitud.
+                #
+                # `watch_o_peor` aparte porque es el que importa: una INFO
+                # calculada con una fuente caida no cambia ninguna decision;
+                # una WATCH sostenida por el silencio de una fuente que no
+                # publica, si.
+                "cobertura_degradada": sum(1 for a in amenazas if a.cobertura_degradada),
+                "cobertura_degradada_watch_o_peor": sum(
+                    1
+                    for a in amenazas
+                    if a.cobertura_degradada
+                    and _ORDEN_ESTADO[a.estado] >= _ORDEN_ESTADO["WATCH"]
+                ),
+                # Que fuentes ciegas aparecen efectivamente colgadas de alguna
+                # amenaza. Es un subconjunto de `resumen["cobertura"]`: una
+                # fuente puede estar atrasada y no alimentar ningun tramo.
+                "fuentes_degradadas_en_uso": sorted(
+                    {
+                        f["clave"]
+                        for a in amenazas
+                        for f in ((a.procedencia or {}).get("cobertura") or {}).get(
+                            "fuentes"
+                        )
+                        or []
+                    }
+                ),
                 "con_riesgo": sum(1 for a in amenazas if a.riesgo is not None),
                 "sin_exposicion": sum(1 for a in amenazas if a.exposicion is None),
                 "riesgo_maximo": max(
@@ -4816,7 +5081,12 @@ def _ultimas_amenazas(cur, ventana: int) -> dict[int, dict]:
                (to_jsonb(amenazas.*) ->> 'riesgo') AS riesgo,
                -- Igual que `riesgo`: por `to_jsonb` para no romper contra un
                -- esquema anterior a la migracion 061.
-               (to_jsonb(amenazas.*) ->> 'composicion') AS composicion
+               (to_jsonb(amenazas.*) ->> 'composicion') AS composicion,
+               -- Idem, para la 072. Viaja como TEXTO ('true'/'false'/NULL) a
+               -- proposito: hay que poder distinguir los tres casos, y el
+               -- tercero —columna ausente o fila anterior a la migracion— es
+               -- "no evaluado", que no es "cobertura sana".
+               (to_jsonb(amenazas.*) ->> 'cobertura_degradada') AS cobertura_degradada
           FROM amenazas
          WHERE ventana_horas = %s
          ORDER BY tramo_id, calculado_en DESC
@@ -4867,6 +5137,20 @@ def cambio_significativo(
     # es una diferencia real y es la que dispara el backfill.
     if "composicion" in anterior and anterior["composicion"] != amenaza.composicion:
         return True
+    # Que el tramo PASE a calcularse a ciegas (o deje de estarlo) es un cambio
+    # en lo que sabemos, aunque la probabilidad no se mueva: la misma amenaza
+    # sostenida por una fuente que ya no publica afirma otra cosa. Sin esta
+    # linea habria que esperar al latido de 12 h para que la pantalla lo diga.
+    #
+    # Se compara como TEXTO tres-valuado ('true'/'false'/None) y no con `bool`:
+    # `None` es "fila anterior a la 072, no evaluada" y es distinto de `false`.
+    # Esa diferencia es la que hace que la migracion se pueble sola en la
+    # primera corrida, igual que hizo `composicion` con la 061.
+    if "cobertura_degradada" in anterior and anterior["cobertura_degradada"] != (
+        None if amenaza.cobertura_degradada is None
+        else ("true" if amenaza.cobertura_degradada else "false")
+    ):
+        return True
     delta = abs(float(anterior["probabilidad"]) - amenaza.probabilidad)
     if delta >= float(ret.get("delta_minimo", 0.05)):
         return True
@@ -4893,9 +5177,11 @@ def _persistir(
             INSERT INTO amenazas (tramo_id, ventana_horas, calculado_en, desde, hasta,
                                   probabilidad, estado, forzada_por_cierre, senales,
                                   version_reglas, composicion, procedencia,
+                                  cobertura_degradada,
                                   exposicion, vulnerabilidad, riesgo, riesgo_detalle)
             VALUES (%s, %s, %s, %s, %s, %s, %s::estado_amenaza, %s, %s::jsonb, %s,
                     %s, %s::jsonb,
+                    %s,
                     %s, %s, %s, %s::jsonb)
             ON CONFLICT (tramo_id, ventana_horas, calculado_en) DO NOTHING
             RETURNING id
@@ -4915,7 +5201,14 @@ def _persistir(
                 # reglas estan calibradas y por quien. Son dos preguntas y hasta
                 # hoy solo se respondia la primera.
                 a.composicion,
+                # El detalle de QUE fuentes estan ciegas viaja adentro de
+                # `procedencia` (clave `cobertura`), no en una tabla nueva:
+                # mismo patron que la 061, que ya es el lugar donde la amenaza
+                # dice de que esta hecha.
                 json.dumps(a.procedencia, default=str),
+                # NULL cuando nadie evaluo la cobertura. No se colapsa a False:
+                # "no miramos si estabamos mirando" no es "estabamos mirando".
+                a.cobertura_degradada,
                 # `exposicion` y `riesgo` viajan como NULL cuando no hay TMDA:
                 # es el dato, no un hueco que haya que rellenar con 0.
                 a.exposicion,

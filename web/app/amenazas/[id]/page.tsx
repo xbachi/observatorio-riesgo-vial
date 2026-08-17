@@ -5,6 +5,7 @@ import {
   BadgeEstadoAmenaza,
   BarraProbabilidad,
   CalibracionGrupo,
+  CoberturaAmenazaBloque,
   ComposicionAmenaza,
   Corroboracion,
   EtiquetasFenomenos,
@@ -19,6 +20,7 @@ import {
   formatearTmda,
   fraseModulador,
   glosaGrupo,
+  leerCobertura,
   leerDesglose,
   type GrupoSenal,
 } from "@/lib/amenazas";
@@ -88,6 +90,9 @@ export default async function PaginaAmenaza({
   // evidencia se cuelga de su fenómeno; las filas viejas, anteriores a la v3,
   // no lo traen y caen bajo su nombre de señal, que es lo que eran.
   const desglose = leerDesglose(amenaza.senales_detalle);
+  // Con qué ojos se miró: vive en `procedencia->cobertura` (migración 072).
+  // `null` es un tercer estado real —"nadie lo evaluó"— y el bloque lo dice.
+  const cobertura = leerCobertura(amenaza.procedencia);
   const claveDeEvidencia = (e: FilaEvidencia) => {
     const f = (e.detalle ?? {}) as Record<string, unknown>;
     return typeof f.fenomeno === "string" ? f.fenomeno : e.senal;
@@ -232,6 +237,11 @@ export default async function PaginaAmenaza({
           {/* De qué está hecho el número, antes del desglose y después del
               número grande de arriba: es contexto, no advertencia. */}
           <ComposicionAmenaza desglose={desglose} />
+          {/* Y con qué ojos se miró. Va junto a la composición porque las dos
+              responden por la CALIDAD de la afirmación, no por su magnitud: una
+              dice de qué está hecho el número, la otra qué no se pudo ver
+              mientras se lo calculaba. Ninguna de las dos cambia el estado. */}
+          <CoberturaAmenazaBloque cobertura={cobertura} />
           {grupos.length === 0 ? (
             <p className="text-xs text-neutral-500">
               La amenaza no registró señales. No debería pasar: el motor solo

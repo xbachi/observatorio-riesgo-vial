@@ -1618,6 +1618,56 @@ puentes:
   # hay, ruta+km cuando no).
   radio_m: 2000
 
+# ---------------------------------------------------------------------------
+# COBERTURA DEGRADADA: distinguir "no pasa nada" de "no estamos mirando"
+# ---------------------------------------------------------------------------
+# `cobertura_fuentes.atraso_ciclos` (migracion 039) dice cuantos ciclos de su
+# propia frecuencia lleva una fuente sin correr: 1,0 = justo a tiempo, 12,0 =
+# doce ciclos sin publicar. Se veia en `/cobertura` y NADIE lo leia del lado del
+# calculo, asi que un tramo cuya unica fuente vial estaba caida se calculaba
+# igual que uno al dia.
+#
+# ⚠️ ESTO NO DECIDE NADA. Una amenaza con cobertura degradada tiene EXACTAMENTE
+# el mismo estado y la misma probabilidad que tendria sin la marca. No hay
+# estado nuevo en el enum, no hay penalidad y no hay bloqueo: es abstencion
+# DECLARADA, el mismo patron que `aplicado = false` en los moduladores y que
+# `sin_umbral` / `sin_fenomeno`. Lo unico que cambia es que se sabe que ese
+# numero se calculo con un ojo cerrado.
+cobertura:
+  # Ciclos de atraso a partir de los cuales una fuente cuenta como CIEGA para
+  # las amenazas que alimenta. ESTRICTO: marca con atraso > tope.
+  #
+  # POR QUE 3, contra la distribucion real de la base (2026-08-16, 364 huecos
+  # entre corridas reales de 26 fuentes con frecuencia declarada, medidos en
+  # ciclos de la propia frecuencia de cada fuente):
+  #
+  #     p50 = 1,00   p90 = 2,18   p95 = 4,62   p99 = 11,76   max = 15,48
+  #
+  # Hay un corte limpio entre dos poblaciones. La banda de RUIDO NORMAL —el
+  # jitter del scheduler, un reinicio de launchd, el tick de 15 min de
+  # APScheduler— llega hasta ~2,2: las cinco fuentes mejor muestreadas
+  # (vialidad_nacional, medios, smn_alertas, pasos_ar, rutas_ra, todas con mas
+  # de 30 corridas) tienen p90 entre 1,47 y 1,96, o sea que "perder UNA corrida"
+  # es rutina. La cola de arriba es otra cosa: son las caidas reales del
+  # scheduler (huecos de 11 a 15,5 ciclos = el proceso abajo entre 5 y 8 horas).
+  #
+  # 2 caeria DENTRO del ruido (el 10 % de los ciclos normales lo cruzan) y la
+  # marca se prenderia tan seguido que nadie la miraria. 5 dejaria pasar caidas
+  # de mas de dos horas en las fuentes de 30 min. 3 = "perdio DOS corridas
+  # seguidas", que no le pasa a ninguna fuente sana.
+  #
+  # Ponderado por tiempo sobre el historico disponible, con tope 3 una fuente
+  # esta ciega el 22 % de los minutos observados (con 2 seria 29 %, con 5 el
+  # 13 %). No es un numero chico y no deberia serlo: el scheduler todavia no
+  # corre supervisado todo el tiempo, y esa es exactamente la informacion que
+  # esta marca existe para hacer visible.
+  atraso_maximo_ciclos: 3
+  # Una fuente que NUNCA corrio (`ultima_corrida IS NULL`, atraso incalculable)
+  # cuenta como degradada. Es el caso `dvba`: activa, declarada en las reglas y
+  # con cero corridas. `false` la trataria como sana, que es la lectura
+  # exactamente equivocada.
+  sin_corridas_es_degradada: true
+
 # Estado minimo que se persiste. INFO ya implica "hay algo cerca": un tramo sin
 # ninguna senal nunca genera fila. Subirlo a WATCH reduce el volumen de la tabla
 # a costa de perder el registro de lo que se descarto.

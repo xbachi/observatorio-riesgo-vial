@@ -785,6 +785,28 @@ def cmd_amenazas_calcular(args) -> int:
         f"rutas con subida de río {resumen['estaciones_con_subida']}"
         + (" | DRY-RUN (no escribe)" if resumen["dry_run"] else "")
     )
+    # COBERTURA: qué fuentes estaban ciegas mientras se calculaba. Se imprime
+    # siempre, también cuando no hay ninguna: "ninguna fuente atrasada" es una
+    # afirmación, y no decirla convierte el silencio en ambiguo.
+    cob = resumen["cobertura"]
+    if cob["fuentes_degradadas"]:
+        print(
+            f"cobertura: {len(cob['fuentes_degradadas'])} de {cob['fuentes_evaluadas']} "
+            f"fuentes con más de {cob['tope_ciclos']:g} ciclos de atraso — "
+            "las amenazas que alimentan se calculan a ciegas:"
+        )
+        for clave, d in sorted(cob["detalle"].items()):
+            ciclos = (
+                f"{d['atraso_ciclos']:.2f} ciclos"
+                if d["atraso_ciclos"] is not None
+                else "nunca corrió"
+            )
+            print(f"  {clave:<22} {ciclos} (cada {d['frecuencia_minutos']} min)")
+    else:
+        print(
+            f"cobertura: ninguna de las {cob['fuentes_evaluadas']} fuentes supera "
+            f"los {cob['tope_ciclos']:g} ciclos de atraso"
+        )
     for ventana, datos in sorted(resumen["ventanas"].items()):
         dist = " ".join(f"{k}={v}" for k, v in datos["distribucion"].items())
         print(
@@ -793,6 +815,13 @@ def cmd_amenazas_calcular(args) -> int:
             f"máx={datos['maxima']:.3f} "
             f"forzadas_por_cierre={datos['forzadas_por_cierre']} | {dist}"
         )
+        if datos["cobertura_degradada"]:
+            print(
+                f"  a ciegas: {datos['cobertura_degradada']} amenazas "
+                f"({datos['cobertura_degradada_watch_o_peor']} de WATCH o peor) "
+                f"por {', '.join(datos['fuentes_degradadas_en_uso'])}. "
+                "El estado NO cambia por esto: es lo que no se pudo mirar."
+            )
     return 0
 
 

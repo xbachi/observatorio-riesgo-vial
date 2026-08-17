@@ -1435,6 +1435,17 @@ export type AmenazaDetalle = FilaAmenaza & {
   senales_detalle: Record<string, unknown>;
   /** `{base, factor, tope, motivos: [...], exposicion, exposicion_desconocida}`. */
   riesgo_detalle: Record<string, unknown>;
+  /**
+   * De qué está hecha la amenaza (migración 061) y con qué ojos se la miró
+   * (migración 072, clave `cobertura`).
+   */
+  procedencia: Record<string, unknown>;
+  /**
+   * `true` = alguna fuente de estas señales llevaba demasiados ciclos sin
+   * correr. **No cambia el estado ni la probabilidad.** `null` = no evaluado
+   * (fila anterior a la migración 072), que NO es "cobertura sana".
+   */
+  cobertura_degradada: boolean | null;
 };
 
 export async function obtenerAmenaza(
@@ -1457,6 +1468,8 @@ export async function obtenerAmenaza(
       ${NOMBRES_SENALES}     AS senales,
       v.senales              AS senales_detalle,
       v.riesgo_detalle,
+      v.procedencia,
+      v.cobertura_degradada,
       v.desde,
       v.hasta,
       v.calculado_en,
