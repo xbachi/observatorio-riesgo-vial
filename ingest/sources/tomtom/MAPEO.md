@@ -126,9 +126,16 @@ Los 6 ciclos salen de combinar **dos cosas que viven en el scheduler**:
 1. `sources.frecuencia_minutos = 180` (migración `011_tomtom_frecuencia.sql`;
    el seed `010` ya deja 180 para instalaciones nuevas). APScheduler dispara el
    job cada 180 min.
-2. La **ventana horaria 05:00–21:00 ART**: `FuenteTomTom(respetar_ventana=True)`
-   —así lo instancia el scheduler— no llama a la API fuera de esa franja y solo
-   loguea. El CLI usa `respetar_ventana=False` para poder probar a cualquier hora.
+2. La **ventana horaria 05:00–21:00 ART**, declarada en
+   `sources.ventana_desde` / `sources.ventana_hasta` (migración `073`). Es el
+   dato del que salen las dos cosas que dependen del horario: el scheduler
+   saltea la corrida (`le_toca_correr`, sin nombres de fuente cableados) y
+   `cobertura_fuentes.atraso_ciclos` no cuenta como atraso las horas en que no
+   le tocaba correr — antes daba 3,5 ciclos a las 05 h con la fuente sana, por
+   encima del tope de `cobertura.atraso_maximo_ciclos`.
+   `FuenteTomTom(respetar_ventana=True)` queda como cerrojo local de la cuota:
+   no llama a la API fuera de la franja y sólo loguea. El CLI usa
+   `respetar_ventana=False` para poder probar a cualquier hora.
 
 16 h de ventana ÷ 3 h = 6 disparos útiles por día. A 60 min serían
 12 × 16 × 30 = 5.760 llamadas/mes, muy por encima del tope.

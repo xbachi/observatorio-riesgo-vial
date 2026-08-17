@@ -21,8 +21,6 @@ from core.db import obtener_conexion
 from core.dedup import marcar_vencidos
 from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
 from core.runner import ejecutar_fuente
-from sources.tomtom.fuente import VENTANA_HORARIA as VENTANA_TOMTOM
-from sources.tomtom.fuente import dentro_de_ventana as dentro_de_ventana_tomtom
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
@@ -75,9 +73,48 @@ def leer_fuentes_activas() -> list[dict]:
     return [f for f in filas if f["clave"] in implementadas]
 
 
+def le_toca_correr(clave: str) -> bool:
+    """¿La fuente está dentro de su ventana horaria declarada en `sources`?
+
+    La ventana vive en `sources.ventana_desde/hasta` (migración 073) y se
+    evalúa con la función SQL `dentro_de_ventana`, la MISMA que usa
+    `cobertura_fuentes.atraso_ciclos` para no contar como atraso las horas en
+    que a la fuente no le tocaba correr. Antes esto era
+    `if clave == "tomtom" and not dentro_de_ventana_tomtom()`: dos copias del
+    horario —una en Python, otra implícita en la métrica— que al separarse
+    dejaban la métrica mintiendo. Con el dato en la base, cambiar el horario de
+    `tomtom` o darle ventana a otra fuente es un UPDATE y nada más.
+
+    Ante una fuente sin fila (imposible, pero el scheduler no es lugar para
+    fallar por eso) devuelve True: no correr por las dudas es peor que correr
+    de más, y si la base está caída la corrida va a fallar sola.
+    """
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """SELECT dentro_de_ventana(now(), ventana_desde, ventana_hasta) AS toca,
+                          ventana_desde, ventana_hasta
+                     FROM sources WHERE clave = %s""",
+                (clave,),
+            )
+            fila = cur.fetchone()
+    finally:
+        con.close()
+    if fila is None:
+        return True
+    if not fila["toca"]:
+        log.info(
+            "%s fuera de su ventana horaria (%s-%s ART), salteo",
+            clave,
+            fila["ventana_desde"],
+            fila["ventana_hasta"],
+        )
+    return bool(fila["toca"])
+
+
 def job_fuente(clave: str, corredores: list[str]) -> None:
-    if clave == "tomtom" and not dentro_de_ventana_tomtom():
-        log.info("tomtom fuera de ventana 05-21 ART, salteo")
+    if not le_toca_correr(clave):
         return
     try:
         clase = obtener_fuente(clave)
@@ -90,7 +127,10 @@ def job_fuente(clave: str, corredores: list[str]) -> None:
     a_correr = list(corredores or []) if clase.itera_corredores else []
     for corredor in a_correr or [None]:
         try:
-            # tomtom respeta la ventana horaria cuando corre desde el scheduler.
+            # Segundo cerrojo, sólo para tomtom: su propia guarda interna
+            # (`respetar_ventana`) protege la cuota mensual de la API si alguna
+            # vez `le_toca_correr` dijera que sí por un desfasaje de reloj. El
+            # CLI la deja en False para poder probar a cualquier hora.
             fuente = clase(respetar_ventana=True) if clave == "tomtom" else clase()
             resultado = ejecutar_fuente(fuente, corredor=corredor)
             log.info("%s/%s -> %s", clave, corredor or "-", resultado["estado"])

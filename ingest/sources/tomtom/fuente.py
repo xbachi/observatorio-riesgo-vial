@@ -35,6 +35,12 @@ log = logging.getLogger(__name__)
 
 TZ_ART = ZoneInfo("America/Argentina/Buenos_Aires")
 # Ventana horaria de negocio: 05:00 inclusive - 21:00 exclusive, hora ART.
+# COPIA, no original: desde la migración 073 el horario vive en
+# `sources.ventana_desde/hasta` — de ahí lo leen el scheduler (para saltear la
+# corrida) y `cobertura_fuentes.atraso_ciclos` (para no contar como atraso las
+# horas en que no le tocaba correr). Este par queda como cerrojo local de la
+# cuota de la API cuando la fuente corre con `respetar_ventana=True`, y hay un
+# test (`tests/test_ventana_horaria.py`) que falla si se separa de la base.
 VENTANA_HORARIA = (5, 21)
 
 # iconCategory 6 = Jam. Solo se guarda si la demora declarada llega al umbral.
