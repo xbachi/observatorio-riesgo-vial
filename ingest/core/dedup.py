@@ -67,6 +67,22 @@ CATEGORIA_OFICIAL = "oficial"
 # deduplican por `localidad` normalizada. Ver el docstring del modulo.
 TIPOS_POR_LOCALIDAD = frozenset({"frontera_cerrada", "frontera_demora"})
 
+#: Prefijos de ruta PROVINCIAL, segun `core.geo.normalizar_ruta` y lo que hay
+#: cargado en `red_vial` (RP: 15.244 tramos, y las variantes RPS/RPE/RPA que
+#: empiezan igual). "RN" es nacional y "AU" autopista: los dos son unicos en
+#: todo el pais y por eso NO entran.
+PREFIJOS_RUTA_PROVINCIAL = ("RP",)
+
+
+def es_ruta_provincial(ruta: str | None) -> bool:
+    """True si el numero de ruta solo es unico DENTRO de una provincia.
+
+    Es la precondicion de la guarda de provincia de `son_mismo_evento`: "RP2" es
+    la RP2 de cada provincia, mientras que "RN34" es una sola RN34 en todo el
+    pais y cruza varias.
+    """
+    return bool(ruta) and ruta.upper().startswith(PREFIJOS_RUTA_PROVINCIAL)
+
 # TZ de negocio: el "dia" de la clave estable es el dia argentino, no UTC. Un
 # corte anunciado para las 22:00 ART del lunes es del lunes para cualquiera que
 # lea el dashboard, aunque en UTC ya sea martes.
@@ -198,16 +214,21 @@ def clave_estable_de_observacion(obs: Any, fuente: str | None = None) -> str | N
     -23,8 a -54,6, con km de 0 a 1.403: no es una ruta, es la union de la RP6 de
     cada provincia.
 
-    Consecuencia: un `corte_total` en la RP2 km 5 de Salta y otro en la RP2 km 5
-    de Buenos Aires el mismo dia dan LA MISMA clave y se consolidan en un solo
-    evento. `son_mismo_evento` tampoco los separa: solo mira provincia cuando
-    falta el km.
+    Consecuencia POTENCIAL: un `corte_total` en la RP2 km 5 de Salta y otro en la
+    RP2 km 5 de Buenos Aires el mismo dia darian LA MISMA clave.
 
-    **Hoy no paso**: solo 15 eventos tienen ruta provincial con km y ninguno
-    mezcla provincias. Es un agujero LATENTE, y lo despierta justo lo que esta en
-    curso — traer la traza provincial de las 20 vialidades por el WFS del IGN
-    (`sources/red_vial/ign_sombra.py`), que es lo que hace que empiecen a llegar
-    hechos con km provincial. Ver `docs/independencia_siname.md` §4.
+    **Medido el 2026-08-18, y el riesgo por ESTA via es teorico**: de los 777
+    eventos con clave, los 777 usan la forma `fuente:id_externo`, porque el
+    `if fuente and id_externo` de arriba corta primero y todas las fuentes vivas
+    publican un id propio. NINGUNO usa la forma de ruta. Decir que "se consolidan
+    en un solo evento" era exagerar: por esta funcion no pasa.
+
+    Por donde SI queda abierto es `son_mismo_evento`, que es el camino de la
+    dedup entre fuentes DISTINTAS (la clave solo engancha el re-reporte de la
+    misma fuente). Ahi la guarda de provincia existe pero solo corre cuando falta
+    el km — ver el comentario en esa funcion. Ese es el agujero real, y lo
+    despierta traer la traza provincial de las 20 vialidades por el WFS del IGN
+    (`sources/red_vial/ign_sombra.py`). Ver `docs/independencia_siname.md` §4.
     """
     fuente = fuente or _leer(obs, "src_clave") or _leer(obs, "fuente")
     id_externo = _leer(obs, "id_externo")
@@ -252,16 +273,51 @@ def son_mismo_evento(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
     if not _solapan_vigencias(a, b):
         return False
 
+    # PROVINCIAS DISTINTAS, LAS DOS CONOCIDAS: no es el mismo hecho, aunque la
+    # ruta y el km coincidan.
+    #
+    # `red_vial.ruta` no incluye la provincia y "RP2" nombra la RP2 de CADA
+    # provincia: 11.235 de 20.345 tramos comparten clave `(ruta, km_desde)` con
+    # otro, peor caso 17. Sin esta guarda, un corte en la RP2 km 5 de Salta y
+    # otro en la RP2 km 5 de Buenos Aires se consolidaban en un solo evento.
+    #
+    # La condicion exige las DOS provincias presentes y distintas, y esa forma
+    # es deliberada: sirve solo para SEPARAR lo que hoy se une, nunca para unir
+    # nada nuevo. Una provincia en NULL (la mayoria de las fuentes no la
+    # publica) deja el comportamiento exactamente como estaba — que es lo que
+    # hace seguro agregarla sin re-consolidar el historico.
+    #
+    # ⚠️ SOLO PARA RUTAS PROVINCIALES, y no es un detalle: la primera version de
+    # esta guarda la aplicaba a TODAS las rutas y **habria partido tres eventos
+    # reales**, medidos antes de shipearla — la obra 53715 en la RN11
+    # (Chaco | Santa Fe, 11 observaciones), la obra 53719 en la RN34
+    # (Jujuy | Salta, 12) y el accidente 118459 en la RN14 (Corrientes |
+    # Misiones, 6). Una ruta NACIONAL cruza provincias y su numero es unico en
+    # todo el pais: dos fuentes que le ponen provincias distintas al mismo tramo
+    # de RN34 describen el MISMO hecho. Una ruta PROVINCIAL, por definicion, no
+    # sale de su provincia.
+    #
+    # Con la guarda acotada: 0 eventos de ruta provincial tienen observaciones de
+    # dos provincias, o sea que no separa nada de lo ya consolidado. Es una
+    # guarda para lo que viene, y lo que viene es la traza provincial de las 20
+    # vialidades (ver `sources/red_vial/ign_sombra.py`).
+    prov_a_conocida = _normalizar_texto(_leer(a, "provincia"))
+    prov_b_conocida = _normalizar_texto(_leer(b, "provincia"))
+    if (
+        es_ruta_provincial(ruta_a)
+        and prov_a_conocida is not None
+        and prov_b_conocida is not None
+        and prov_a_conocida != prov_b_conocida
+    ):
+        return False
+
     km_a, km_b = _rango_km(a), _rango_km(b)
     if km_a is None or km_b is None:
-        # ⚠️ La guarda de provincia SOLO corre por esta rama, o sea cuando falta
-        # el km. Con km, alcanza con que coincida la `ruta` — y "RP2" nombra la
-        # RP2 de cada provincia (ver el aviso en `clave_estable`). Dos cortes en
-        # la RP2 km 5 de Salta y de Buenos Aires son el mismo evento para esta
-        # funcion. Latente hoy (15 eventos con ruta provincial y km, ninguno
-        # mezclado); lo despierta traer la traza provincial.
-        prov_a = _normalizar_texto(_leer(a, "provincia"))
-        prov_b = _normalizar_texto(_leer(b, "provincia"))
+        # Sin km, ademas de no contradecirse en provincia hace falta COINCIDIR
+        # en provincia o en localidad: con la ruta sola no alcanza para afirmar
+        # que es el mismo hecho.
+        prov_a = prov_a_conocida
+        prov_b = prov_b_conocida
         loc_a = _normalizar_texto(_leer(a, "localidad"))
         loc_b = _normalizar_texto(_leer(b, "localidad"))
         misma_prov = prov_a is not None and prov_a == prov_b

@@ -1,10 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from core.dedup import (
     buscar_evento_candidato,
     confianza_de_filas,
     detectar_contradicciones,
     eliminar_eventos_huerfanos,
+    es_ruta_provincial,
     marcar_vencidos,
     probabilidad_consolidada,
     probabilidad_de_ocurrencia,
@@ -977,3 +980,65 @@ def test_la_base_declara_el_linaje_de_cada_fuente(cursor):
     fila = cursor.fetchone()
     if fila is not None:  # la fuente puede no estar en una base recién creada
         assert fila["linaje_raiz"] == "dvba"
+
+
+# ---------------------------------------------------------------------------
+# La guarda de provincia en rutas provinciales
+# ---------------------------------------------------------------------------
+#
+# `red_vial.ruta` no incluye la provincia y "RP2" nombra la RP2 de CADA
+# provincia: 11.235 de 20.345 tramos comparten clave `(ruta, km_desde)` con
+# otro. Sin guarda, dos cortes en provincias distintas se consolidaban en uno.
+#
+# Y la mitad que importa tanto como la guarda: NO puede aplicarse a rutas
+# nacionales. La primera versión lo hacía y habría partido tres eventos reales
+# —RN11 Chaco|Santa Fe, RN34 Jujuy|Salta, RN14 Corrientes|Misiones—, medidos
+# contra la base antes de shipearla.
+
+def _hecho(ruta, provincia, km=5.0, tipo="corte_total"):
+    return {
+        "tipo": tipo,
+        "ruta": ruta,
+        "provincia": provincia,
+        "km_desde": km,
+        "km_hasta": km,
+        "vigencia_desde": datetime(2026, 8, 18, 6, tzinfo=timezone.utc),
+        "vigencia_hasta": datetime(2026, 8, 18, 20, tzinfo=timezone.utc),
+    }
+
+
+def test_dos_provincias_en_una_ruta_provincial_no_son_el_mismo_hecho():
+    a = _hecho("RP2", "Salta")
+    b = _hecho("RP2", "Buenos Aires")
+    assert son_mismo_evento(a, b) is False
+
+
+def test_dos_provincias_en_una_ruta_NACIONAL_si_son_el_mismo_hecho():
+    """La RN34 cruza Jujuy y Salta y su número es único en el país: dos fuentes
+    que le ponen provincias distintas al mismo km describen el mismo hecho.
+    Medido: la obra 53719 tiene 12 observaciones repartidas entre las dos."""
+    a = _hecho("RN34", "Jujuy")
+    b = _hecho("RN34", "Salta")
+    assert son_mismo_evento(a, b) is True
+
+
+def test_la_misma_provincia_en_ruta_provincial_sigue_uniendo():
+    assert son_mismo_evento(_hecho("RP2", "Salta"), _hecho("RP2", "Salta")) is True
+
+
+def test_una_provincia_desconocida_no_activa_la_guarda():
+    """La guarda sólo SEPARA lo que hoy se une, nunca al revés: con una provincia
+    en NULL el comportamiento queda exactamente como estaba. Es lo que la hace
+    segura de agregar sin re-consolidar el histórico."""
+    assert son_mismo_evento(_hecho("RP2", None), _hecho("RP2", "Salta")) is True
+    assert son_mismo_evento(_hecho("RP2", "Salta"), _hecho("RP2", None)) is True
+    assert son_mismo_evento(_hecho("RP2", None), _hecho("RP2", None)) is True
+
+
+@pytest.mark.parametrize(
+    "ruta,provincial",
+    [("RP2", True), ("rp2", True), ("RPS1", True), ("RPE9", True), ("RPA5", True),
+     ("RN9", False), ("AU1", False), ("", False), (None, False)],
+)
+def test_es_ruta_provincial(ruta, provincial):
+    assert es_ruta_provincial(ruta) is provincial

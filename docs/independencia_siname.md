@@ -255,6 +255,33 @@ de mis frases resistieron una segunda mirada y cuáles no.
   después de la corrida de `smn_alertas` de las 22:17, el test de auditoría
   (`ST_Equals`, polígono por polígono) pasa.
 
+### El caso más caro de la auditoría: una guarda que casi rompe tres eventos
+
+Al cerrar el agujero de identidad —dos cortes en la RP2 km 5 de provincias
+distintas se consolidaban en uno— escribí la guarda para **todas** las rutas y
+afirmé, sin medirlo, que "0 eventos tienen observaciones de dos provincias".
+Al medirlo aparecieron **tres**, y los tres eran correctos:
+
+| Evento | Ruta | Provincias | Observaciones |
+|---|---|---|---:|
+| 53715 | RN11 | Chaco \| Santa Fe | 11 |
+| 53719 | RN34 | Jujuy \| Salta | 12 |
+| 118459 | RN14 | Corrientes \| Misiones | 6 |
+
+Una obra en la RN34 entre Jujuy y Salta **es una sola obra**: la ruta nacional
+cruza provincias y su número es único en el país. Mi guarda la habría partido en
+dos eventos. La ruta PROVINCIAL es lo contrario: por definición no sale de su
+provincia, y ahí el número se repite. La guarda quedó acotada a `RP*`
+(`dedup.es_ruta_provincial`), y con ese alcance separa **cero** de lo ya
+consolidado.
+
+Y una precisión sobre el mismo agujero: dije que dos cortes en provincias
+distintas "dan la misma `clave_estable`". Medido, **ninguno de los 777 eventos
+con clave usa la forma de ruta** — todos usan `fuente:id_externo`, porque toda
+fuente viva publica un id propio y ese camino corta primero. El riesgo por esa
+vía era teórico; el real estaba en `son_mismo_evento`, que es la dedup entre
+fuentes distintas, y es el que quedó cerrado.
+
 **La lección metodológica**, porque es la que se repite: un número medido contra una
 base viva es una **foto con hora**, no una propiedad del sistema. Los que sostienen una
 decisión —«cero tramos con dos roles», «una sola fila `sin_impacto`», «cero CRITICAL no
