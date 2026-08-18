@@ -3,6 +3,13 @@
 Estado al **2026-08-17**. Todo lo de acá está medido contra la base y contra los
 endpoints en vivo ese día; lo que es supuesto está marcado como tal.
 
+**Estado de la migración: alcanzó su límite técnico, que no es lo mismo que estar
+completa.** Todo lo que tenía un canal público identificable ya se migró y está
+verificado; las 8 fuentes que siguen usando la credencial fueron probadas una por
+una contra su candidato público, y lo que las destraba no es más ingeniería sino
+una autorización de reuso (Res. 225/2023 Art. 8). Decir "completa" sería tapar esa
+diferencia.
+
 La pregunta que contesta este documento es una sola: **si mañana se corta la
 credencial `SINAME_USUARIO`/`SINAME_PASSWORD`, qué se pierde y qué de eso es
 irrecuperable.** No es lo mismo "deja de actualizarse" que "no se puede volver a

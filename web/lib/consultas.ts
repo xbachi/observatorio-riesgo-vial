@@ -895,6 +895,62 @@ export async function geojsonAmenazas(
   );
 }
 
+export type FilaMedicionAhora = {
+  fenomeno: string;
+  senal: string;
+  rol: string | null;
+  tramos: number;
+  magnitud_max: number | null;
+  peor_nivel: string | null;
+  umbral: string | null;
+  calculado: Date | null;
+};
+
+/**
+ * Qué están MIDIENDO las fuentes ahora mismo, por fenómeno y señal.
+ *
+ * **El hueco que llena.** El dashboard mostraba `events` y `amenazas` y nada
+ * más: ninguna de las 13 capas de medición aparecía en ninguna pantalla. Y la
+ * medición es un cuarto de lo que sostiene cada número del motor —258.058 filas
+ * de `amenaza_evidencia` contra 285.032 de hechos reportados—, así que quien
+ * miraba un 0,42 no tenía forma de ver de qué estaba hecho.
+ *
+ * El dato ya existía en `amenaza_evidencia.detalle`: `magnitud` (cuánto midió),
+ * `umbral_aplicado` (contra qué se compara) y `nivel_intensidad` (en qué escala
+ * del SMN cayó). Faltaba la pantalla, no el dato.
+ *
+ * **Qué NO es esto.** No es "lo que está pasando en la ruta": es lo que las
+ * fuentes midieron y con qué lo comparó el motor. Una medición sobre umbral no
+ * es un corte — es la razón por la que el motor sospecha que puede haberlo. La
+ * UI tiene que decirlo con esas palabras.
+ *
+ * Se filtra por `aporte > 0` a propósito: una señal que se leyó y no aportó
+ * nada (magnitud por debajo del umbral) no es lo que hay que mirar ahora.
+ * `evento_*` queda afuera porque eso ya lo muestra el feed.
+ */
+export async function medicionAhora(
+  ventanaHoras = 24,
+): Promise<FilaMedicionAhora[]> {
+  return sql<FilaMedicionAhora[]>`
+    SELECT ae.fenomeno,
+           ae.senal,
+           ae.rol,
+           count(DISTINCT av.tramo_id)::int                        AS tramos,
+           round(max((ae.detalle->>'magnitud')::numeric), 1)::float8 AS magnitud_max,
+           max(ae.detalle->>'nivel_intensidad')                    AS peor_nivel,
+           max(ae.detalle->>'umbral_aplicado')                     AS umbral,
+           max(av.calculado_en)                                    AS calculado
+      FROM amenazas_vigentes av
+      JOIN amenaza_evidencia ae ON ae.amenaza_id = av.id
+     WHERE av.ventana_horas = ${ventanaHoras}
+       AND ae.aporte > 0
+       AND ae.senal NOT LIKE 'evento_%'
+       AND ae.fenomeno IS NOT NULL
+     GROUP BY 1, 2, 3
+     ORDER BY 4 DESC
+  `;
+}
+
 // -------------------------------------------------------- Salud fuentes
 
 export type FilaFuente = {

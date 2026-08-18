@@ -1,5 +1,6 @@
 import { EstadoVacio } from "@/components/estado-vacio";
 import { FiltrosFeed } from "@/components/filtros-feed";
+import { MedicionAhora } from "@/components/medicion-ahora";
 import { ResumenAhora } from "@/components/resumen-ahora";
 import { ResumenTerritorio } from "@/components/resumen-territorio";
 import { TablaEventos } from "@/components/tabla-eventos";
@@ -7,6 +8,7 @@ import {
   eventosMasGraves,
   listarCorredores,
   listarEventos,
+  medicionAhora,
   resumenFronteras,
   resumenNaturaleza,
   resumenPorCorredor,
@@ -84,6 +86,7 @@ export default async function PaginaFeed({
     fronteras,
     porProvincia,
     porRuta,
+    medicion,
   ] = await Promise.all([
     listarEventos(filtros),
     listarCorredores(),
@@ -94,6 +97,9 @@ export default async function PaginaFeed({
     resumenFronteras(),
     resumenPorProvincia(10),
     resumenPorRuta(10),
+    // La MEDICIÓN que sostiene las inferencias: hasta ahora el dashboard
+    // mostraba hechos e inferencias y nada de lo que las arma.
+    medicionAhora(24),
   ]);
 
   // La agrupación por provincia trae la fila `null` (eventos sin provincia):
@@ -116,6 +122,10 @@ export default async function PaginaFeed({
         naturaleza={naturaleza}
         fronteras={fronteras}
       />
+
+      {/* La medición va DESPUÉS del resumen de hechos y ANTES del territorio:
+          es lo que sostiene las inferencias, no un hecho más. */}
+      <MedicionAhora filas={medicion} ventanaHoras={24} />
 
       <ResumenTerritorio
         porProvincia={provinciasConDato}
