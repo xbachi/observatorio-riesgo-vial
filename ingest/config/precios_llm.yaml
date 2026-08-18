@@ -16,3 +16,15 @@ modelos:
 roles:
   clasificar: claude-haiku-4-5
   extraer: claude-sonnet-4-6
+
+# Multiplicadores del prompt caching (TTL "ephemeral" 5 min, el default del
+# SDK cuando no se pide "1h"). Son los mismos para TODOS los modelos -- no
+# van por modelo, se aplican sobre `input_por_millon` de cada uno. Sin esto
+# `core.llm.costo_usd` subestima el gasto real apenas se activa
+# `cache_control` (core/llm.py::llamar_json): `cache_creation_input_tokens` y
+# `cache_read_input_tokens` NO son `input_tokens`, tienen precio propio, y el
+# presupuesto por corrida y el tope MENSUAL (core/cuotas.py) dependen de que
+# `costo_acumulado_usd` sea el gasto real, no una parte de él.
+cache:
+  escritura_multiplicador: 1.25   # escribir el cache cuesta MAS que input normal
+  lectura_multiplicador: 0.10     # leerlo cuesta MENOS: la mitad del ahorro de esta pieza

@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from core import cache_llm
 from core.db import conexion
 from core.geo import normalizar_ruta
 from core.llm import ClienteLLM, ExtraccionFallida, cargar_prompt
@@ -540,6 +541,16 @@ class FuenteVialidadNacional(FuenteBase):
         Devuelve una linea de resumen para el log y para `ingestion_runs.nota`.
         Al agotarse el presupuesto **no se corta la extraccion**: los tramos que
         quedan siguen con lo que dieron las reglas y se cuentan aparte.
+
+        Dos niveles de caché por texto (migración 100, `core/cache_llm.py`):
+        el `dict` en memoria de más abajo (primer nivel, muere con la corrida,
+        ya existía) y `cache_extraccion_llm` en Postgres (segundo nivel,
+        sobrevive entre corridas — es el que ahorra el ~95% del gasto real:
+        `vialidad_nacional` manda las MISMAS ~33 llamadas con el MISMO texto
+        corrida tras corrida). El caché de disco se consulta ANTES de mirar el
+        presupuesto: un hit no cuesta nada, así que no tiene que competir con
+        el presupuesto de la corrida ni con el tope mensual (eso lo aplica
+        `core/llm.py` sólo en un MISS real).
         """
         if not pendientes:
             return "Sin candidatos para el LLM."
@@ -555,38 +566,46 @@ class FuenteVialidadNacional(FuenteBase):
         prompt = cargar_prompt("extraer_evento")
         cache: dict[str, Observacion | None] = {}
         llamadas = 0
+        ahorradas = 0
         agotado = False
         sin_enriquecer = 0
         sin_confirmar = 0
 
-        for pendiente in sorted(pendientes, key=lambda p: p.orden):
-            if pendiente.texto not in cache:
-                if self.llm.costo_acumulado_usd >= presupuesto:
-                    if not agotado:
-                        agotado = True
-                        log.warning(
-                            "vialidad_nacional: presupuesto LLM agotado (US$%.4f de US$%.4f, "
-                            "%d llamadas). Sigo el resto solo con reglas.",
-                            self.llm.costo_acumulado_usd, presupuesto, llamadas,
-                        )
-                    if pendiente.obs is not None:
-                        sin_enriquecer += 1
+        with conexion() as con, con.cursor() as cur:
+            for pendiente in sorted(pendientes, key=lambda p: p.orden):
+                if pendiente.texto not in cache:
+                    hubo_hit, extraida_cacheada = self._buscar_en_cache(cur, prompt, pendiente.texto)
+                    if hubo_hit:
+                        ahorradas += 1
+                        cache[pendiente.texto] = extraida_cacheada
                     else:
-                        sin_confirmar += 1
-                    continue
-                llamadas += 1
-                cache[pendiente.texto] = self._extraer_con_llm(prompt, pendiente)
-            extraida = cache[pendiente.texto]
+                        if self.llm.costo_acumulado_usd >= presupuesto:
+                            if not agotado:
+                                agotado = True
+                                log.warning(
+                                    "vialidad_nacional: presupuesto LLM agotado (US$%.4f de "
+                                    "US$%.4f, %d llamadas). Sigo el resto solo con reglas.",
+                                    self.llm.costo_acumulado_usd, presupuesto, llamadas,
+                                )
+                            if pendiente.obs is not None:
+                                sin_enriquecer += 1
+                            else:
+                                sin_confirmar += 1
+                            continue
+                        llamadas += 1
+                        cache[pendiente.texto] = self._extraer_con_llm(prompt, pendiente, cur=cur)
+                extraida = cache[pendiente.texto]
 
-            if pendiente.obs is not None:
-                self._completar(pendiente.obs, extraida)
-            else:
-                nueva = self._observacion_confirmada(pendiente.tramo, pendiente.texto, extraida)
-                if nueva is not None:
-                    observaciones.append(nueva)
+                if pendiente.obs is not None:
+                    self._completar(pendiente.obs, extraida)
+                else:
+                    nueva = self._observacion_confirmada(pendiente.tramo, pendiente.texto, extraida)
+                    if nueva is not None:
+                        observaciones.append(nueva)
 
         resumen = (
-            f"LLM: {llamadas} llamadas sobre {len(pendientes)} candidatos, "
+            f"LLM: {llamadas} llamadas sobre {len(pendientes)} candidatos "
+            f"({ahorradas} ahorradas por caché en disco), "
             f"US${self.llm.costo_acumulado_usd:.4f} de US${presupuesto:.2f}."
         )
         if agotado:
@@ -596,7 +615,34 @@ class FuenteVialidadNacional(FuenteBase):
             )
         return resumen
 
-    def _extraer_con_llm(self, prompt: str, pendiente: _Pendiente) -> Observacion | None:
+    def _buscar_en_cache(
+        self, cur, prompt: str, texto: str
+    ) -> tuple[bool, Observacion | None]:
+        """Segundo nivel (disco). `(True, None)` es un HIT válido: el LLM ya
+        dijo "nada que extraer" para este texto (ver `core/cache_llm.py`)."""
+        hubo_hit, crudo = cache_llm.buscar(cur, self.clave, MODELO_EXTRACCION, prompt, texto)
+        if not hubo_hit:
+            return False, None
+        if crudo is None:
+            return True, None
+        resultado = ResultadoExtraccion.model_validate(crudo)
+        return True, (resultado.observaciones[0] if resultado.observaciones else None)
+
+    def _guardar_en_cache(
+        self, cur, prompt: str, texto: str, resultado: ResultadoExtraccion
+    ) -> None:
+        valor = resultado.model_dump(mode="json") if resultado.observaciones else None
+        if cur is not None:
+            cache_llm.guardar(cur, self.clave, MODELO_EXTRACCION, prompt, texto, valor)
+            return
+        # Sin cursor ambiente (p. ej. llamado directo, fuera de `_aplicar_llm`):
+        # abre su propia conexión, mismo patrón que `_anotar_fallo`.
+        with conexion() as con, con.cursor() as cur_nuevo:
+            cache_llm.guardar(cur_nuevo, self.clave, MODELO_EXTRACCION, prompt, texto, valor)
+
+    def _extraer_con_llm(
+        self, prompt: str, pendiente: _Pendiente, cur=None
+    ) -> Observacion | None:
         texto = pendiente.texto
         try:
             resultado, _, _ = self.llm.llamar_json(
@@ -609,8 +655,14 @@ class FuenteVialidadNacional(FuenteBase):
         except Exception as exc:  # red, cuota, key invalida: no tira la corrida
             log.warning("vialidad_nacional: fallo la llamada al LLM (%s), sigo con reglas", exc)
             return None
-        if resultado is None:  # dry-run
+        if resultado is None:  # dry-run: Sonnet no se llama nunca (ver ClienteLLM)
             return None
+        # En `--dry-run` se lee del caché (arriba) pero no se escribe: es la
+        # misma invariante de siempre, "dry-run no persiste". Acá nunca se
+        # llega con `dry_run=True` de todos modos (Sonnet no se llama), pero
+        # la guarda queda explícita por si algún día deja de ser cierto.
+        if not self.llm.dry_run:
+            self._guardar_en_cache(cur, prompt, texto, resultado)
         return resultado.observaciones[0] if resultado.observaciones else None
 
     def _anotar_fallo(

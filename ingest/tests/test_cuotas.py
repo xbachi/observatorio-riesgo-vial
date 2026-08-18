@@ -154,3 +154,87 @@ def test_reservar_llamada_al_llegar_al_tope_dispara_al_agotar(cursor):
     fila = cursor.fetchone()
     assert fila["pausada_hasta"] is not None
     assert fila["pausada_motivo"] == "cuota mensual agotada"
+
+
+# ---------------------------------------------------------------------------
+# gasto en DÓLARES (migración 100) — hermanas de las de arriba, otra unidad.
+# `core/llm.py` es el único consumidor hoy (clave compartida "llm").
+# ---------------------------------------------------------------------------
+
+_CLAVE_GASTO = "prueba_cuota_gasto"
+
+
+def _limpiar_gasto(cur, clave: str = _CLAVE_GASTO, periodo: str = _PERIODO) -> None:
+    cur.execute(
+        "DELETE FROM api_call_counters WHERE source_clave = %s AND periodo = %s",
+        (clave, periodo),
+    )
+
+
+def test_tope_usd_mensual_lee_la_env_generica(monkeypatch):
+    monkeypatch.setenv("TOPE_USD_MENSUAL_LLM", "15")
+    assert cuotas.tope_usd_mensual("llm") == 15.0
+
+
+def test_tope_usd_mensual_sin_env_devuelve_el_por_defecto(monkeypatch):
+    monkeypatch.delenv("TOPE_USD_MENSUAL_PRUEBA_INEXISTENTE", raising=False)
+    assert cuotas.tope_usd_mensual("prueba_inexistente", por_defecto=15.0) == 15.0
+    # Sin `por_defecto`: "sin tope configurado" es `None` de verdad, mismo
+    # criterio que `tope_mensual` (no cuotifica, no un tope infinito).
+    assert cuotas.tope_usd_mensual("prueba_inexistente") is None
+
+
+def test_tope_usd_mensual_invalido_cae_al_por_defecto(monkeypatch):
+    monkeypatch.setenv("TOPE_USD_MENSUAL_PRUEBA_INVALIDA", "no-es-un-numero")
+    assert cuotas.tope_usd_mensual("prueba_invalida", por_defecto=7.5) == 7.5
+
+
+def test_gasto_del_periodo_sin_fila_es_cero(cursor):
+    _limpiar_gasto(cursor)
+    assert cuotas.gasto_del_periodo(cursor, _CLAVE_GASTO, _PERIODO) == 0.0
+
+
+def test_registrar_gasto_acumula(cursor):
+    _limpiar_gasto(cursor)
+    total = cuotas.registrar_gasto(cursor, _CLAVE_GASTO, 0.5, periodo=_PERIODO)
+    assert total == 0.5
+    total = cuotas.registrar_gasto(cursor, _CLAVE_GASTO, 0.25, periodo=_PERIODO)
+    assert total == 0.75
+    assert cuotas.gasto_del_periodo(cursor, _CLAVE_GASTO, _PERIODO) == 0.75
+
+
+def test_registrar_gasto_no_aplica_ningun_tope_por_si_solo(cursor):
+    """A diferencia de `reservar_llamada`, que bloquea al llegar al tope,
+    `registrar_gasto` sólo acumula: el costo de una llamada al LLM se sabe
+    DESPUÉS de hacerla, no hay nada que "reservar" de antemano. Quien decide
+    "dejo de llamar" es `core/llm.py`, comparando el acumulado contra el
+    tope por su cuenta."""
+    _limpiar_gasto(cursor)
+    total = cuotas.registrar_gasto(cursor, _CLAVE_GASTO, 999.0, tope=15.0, periodo=_PERIODO)
+    assert total == 999.0  # se registra igual, no lo bloquea
+
+
+def test_registrar_gasto_deja_el_tope_por_auditoria(cursor):
+    _limpiar_gasto(cursor)
+    cuotas.registrar_gasto(cursor, _CLAVE_GASTO, 1.0, tope=15.0, periodo=_PERIODO)
+    cursor.execute(
+        "SELECT tope_usd FROM api_call_counters WHERE source_clave = %s AND periodo = %s",
+        (_CLAVE_GASTO, _PERIODO),
+    )
+    assert float(cursor.fetchone()["tope_usd"]) == 15.0
+
+
+def test_registrar_gasto_sin_tope_no_borra_el_tope_ya_guardado(cursor):
+    """Un `registrar_gasto` posterior que no pasa `tope` (por ejemplo porque
+    quien llama todavía no lo resolvió) no debe pisar el tope que ya quedó
+    escrito de una llamada anterior."""
+    _limpiar_gasto(cursor)
+    cuotas.registrar_gasto(cursor, _CLAVE_GASTO, 1.0, tope=15.0, periodo=_PERIODO)
+    cuotas.registrar_gasto(cursor, _CLAVE_GASTO, 1.0, periodo=_PERIODO)  # sin tope
+    cursor.execute(
+        "SELECT tope_usd, gasto_usd FROM api_call_counters WHERE source_clave = %s AND periodo = %s",
+        (_CLAVE_GASTO, _PERIODO),
+    )
+    fila = cursor.fetchone()
+    assert float(fila["tope_usd"]) == 15.0
+    assert float(fila["gasto_usd"]) == 2.0
