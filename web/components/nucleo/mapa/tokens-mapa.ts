@@ -120,6 +120,6 @@ export function leerTokensMapa(raiz: HTMLElement = document.documentElement): To
     seleccion: leerToken(raiz, '--mapa-seleccion', TOKENS_MAPA_RESPALDO.seleccion),
     hover: leerToken(raiz, '--mapa-hover', TOKENS_MAPA_RESPALDO.hover),
     fondo: leerToken(raiz, '--mapa-fondo', TOKENS_MAPA_RESPALDO.fondo),
-    foreground: leerToken(raiz, '--foreground', TOKENS_MAPA_RESPALDO.foreground),
+    foreground: leerToken(raiz, '--mapa-texto', TOKENS_MAPA_RESPALDO.foreground),
   };
 }

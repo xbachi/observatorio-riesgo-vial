@@ -91,6 +91,7 @@
   --mapa-seleccion: #2563eb;
   --mapa-hover: #1d4ed8;
   --mapa-fondo: #e5e7eb;
+  --mapa-texto: #111827; /* texto/glifos sobre el mapa; hex porque lo lee MapLibre */
 
   /* Densidad y tipografía de datos */
   --densidad-fila: 32px;
@@ -146,6 +147,7 @@
   --mapa-seleccion: #60a5fa;
   --mapa-hover: #93c5fd;
   --mapa-fondo: #111318;
+  --mapa-texto: #f3f4f6;
 }
 
 /* -------------------------------------------------------------------- */

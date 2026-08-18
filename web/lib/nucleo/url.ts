@@ -30,7 +30,11 @@ export function escribirParametros(cambios: Record<string, string | null>): void
       url.searchParams.set(clave, valor);
     }
   }
-  window.history.replaceState(window.history.state, "", url);
+  // `null` a propósito: si se pasa `window.history.state` (que trae las marcas
+  // internas de Next, `__NA`/`_N`), el router lo toma como una llamada propia y
+  // NO sincroniza `useSearchParams`. Con `null`, Next copia su estado interno
+  // y además propaga la URL nueva a los hooks.
+  window.history.replaceState(null, "", url);
 }
 
 /** Lee y escribe un único parámetro de la URL, reactivo a la navegación. */
