@@ -53,8 +53,9 @@ export function crearCorridas(fuentes: readonly FuenteNucleo[], ahora: Date, ale
 function ajustarPorFuente(corrida: CorridaIngesta, fuente: FuenteNucleo, indice: number): CorridaIngesta {
   switch (fuente.clave) {
     case 'tomtom': {
-      // las 13 corridas más recientes fallaron con 401 (AUTH); cortacircuito, sin reintentos
-      if (indice < 13) {
+      // TomTom dejó de responder hace 26 h (401 desde entonces); a 180 min/corrida
+      // son ~9 corridas 401 consecutivas, 8 de ellas dentro de las últimas 24 h
+      if (indice < 9) {
         return {
           ...corrida,
           estado: 'error',
@@ -68,8 +69,8 @@ function ajustarPorFuente(corrida: CorridaIngesta, fuente: FuenteNucleo, indice:
       return corrida;
     }
     case 'smn_cap': {
-      // corre OK pero hace 31 h que no entra nada nuevo
-      return { ...corrida, estado: 'ok', items_nuevos: 0, items_encontrados: corrida.items_encontrados ?? 0 };
+      // corre OK pero hace 32 h que no entra nada nuevo: re-emite las mismas 3 alertas CAP
+      return { ...corrida, estado: 'ok', items_nuevos: 0, items_encontrados: Math.max(1, corrida.items_encontrados ?? 0) };
     }
     case 'ina': {
       // la más reciente (indice 0) está sin cerrar

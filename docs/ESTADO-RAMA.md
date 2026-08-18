@@ -14,7 +14,7 @@ Escenarios de datos, conmutables con `?escenario=` o el selector del header:
 
 | Escenario | URL | Qué prueba |
 |---|---|---|
-| `base` (default) | `/nucleo?escenario=base` | los 12 casos obligatorios (ids 1–13 + relleno 14–17), fuente caída, fuente OK-sin-dato-nuevo, polígonos superpuestos en Rosario (ids 8, 9, 10) |
+| `base` (default) | `/nucleo?escenario=base` | los 12 casos obligatorios (ids 1–13 + relleno 14–17), fuente caída (`tomtom`), fuente OK-sin-dato-nuevo (`smn_cap`), polígonos superpuestos en Rosario (ids 8, 9, 10) |
 | `quinientos` | `/nucleo?escenario=quinientos&dev=1` | 517 eventos, panel de rendimiento (primer render, FPS del pan) |
 | `vacio` | `/nucleo?escenario=vacio` | cero eventos con fuentes al día → estado "Sin eventos activos" |
 | `apagon` | `/nucleo?escenario=apagon` | cero eventos con 5 fuentes caídas/atrasadas → "Sin datos suficientes", nunca "sin amenazas" |
@@ -56,7 +56,15 @@ Verificado (arnés headless): `/nucleo/eventos/1`, `/11`, `/4`, `/2`, `/7`, `/99
 
 Bug encontrado y arreglado en el mapa: un evento `Point` da una `caja` de área cero y `fitBounds` sin `maxZoom` dejaba el mapa en blanco.
 
-## Pantallas C, D — pendientes (en ese orden, una por commit, con OK entre medio)
+## Pantalla C — Fuentes (`/nucleo/fuentes`) + detalle (`/nucleo/fuentes/[id]`) — **hecha, a la espera de OK**
+
+Qué hay: resumen por estado (chips que filtran), búsqueda, orden (estado / latencia / nombre / último dato nuevo) y la tabla: fuente (nombre, clave, "repite a X" si es repetidora, "manual"), categoría, método de ingesta, **última ingesta** (última corrida OK), **último dato nuevo** (última vez que aportó algo que no teníamos), **latencia** contra la frecuencia esperada (barra con marcas 1×/2× + "atraso / frecuencia · ratio"), estado (insignia con forma + ícono + texto + detalle), observaciones de hoy, errores de parser en 24 h. **El caso clave**: `smn_cap` corre OK cada hora (última ingesta hace minutos) pero hace 32 h que no trae nada nuevo → fila ámbar, "hace 32 h" en negrita ámbar, insignia rombo "OK · sin dato nuevo": inconfundible con `sana`. Caída (`tomtom`, AUTH, pausada por el cortacircuito), atrasada, sin cerrar, pausada y apagada tienen cada una su forma. Detalle por fuente: encabezado con licencia/reuso (`desconocido` no es permitido), **las tres fechas separadas y rotuladas** (corrió / corrió OK / dato nuevo), corridas de 24 h como tira de cuadraditos (OK con dato nuevo ≠ OK sin dato nuevo ≠ parcial ≠ error ≠ sin cerrar) + últimas 8, errores de parser (DLQ) y corridas fallidas con `clase_fallo`, observaciones de hoy con salida a evento y crudo, último documento (con salida al visor), precisión histórica (barra apilada correcto / incorrecto / no es vial, sin score único), linaje (a quién repite / quién la repite).
+
+Fixture corregido por coherencia: las tres alertas CAP de `smn_cap` (eventos 2, 8, 14) entraron hace 32–34 h y el SMN viene re-emitiendo lo mismo desde entonces; TomTom está caída desde hace 26 h (9×401), su observación del evento 1 es de justo antes de caerse y el evento 1 se ve por primera vez hace 27 h (actualizado por DNV hace minutos).
+
+Verificado (arnés headless): `/nucleo/fuentes` en `base`, `apagon`, `vacio`, claro y oscuro; detalle de `smn_cap`, `tomtom`, `dnv`; click y Enter navegan a la fila; consola limpia; `tsc` + `eslint` en verde.
+
+## Pantalla D — pendiente (con OK entre medio)
 
 ## Decisiones tomadas por el camino
 
