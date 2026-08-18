@@ -34,7 +34,35 @@ FILTRO_VALIDEZ = "present,future"
 
 
 class ErrorTomTom(RuntimeError):
-    """Error no recuperable de la API de TomTom."""
+    """Error no recuperable de la API de TomTom.
+
+    `clase_fallo` implementa el protocolo de `core.http.clasificar_fallo`.
+
+    **Es el caso que motivó el cortacircuito y el que peor lo usaba.** El
+    transporte con reintentos devuelve la respuesta en vez de levantar
+    `HTTPStatusError`, así que un 401 llegaba envuelto en un `ErrorTomTom` sin
+    `__cause__` y se clasificaba `UNKNOWN` — que está en `CLASES_TRANSITORIAS`.
+    Resultado medido: 13 corridas seguidas con 401, ninguna pausa, y cada
+    intento gastando cuota mensual de la API. Con `AUTH` recibe la pausa larga
+    sin reintentos, que es lo que `CLAUDE.md` declara para este caso exacto.
+    """
+
+    def __init__(self, mensaje: str, clase_fallo: str | None = None):
+        super().__init__(mensaje)
+        self.clase_fallo = clase_fallo
+
+    @classmethod
+    def de_respuesta(cls, mensaje: str, status: int) -> "ErrorTomTom":
+        """Construye el error clasificando por el status de la respuesta."""
+        if status in (401, 403):
+            clase = "AUTH"
+        elif status == 429:
+            clase = "RATE_LIMIT"
+        elif 500 <= status < 600:
+            clase = "PROVIDER"
+        else:
+            clase = None  # 4xx que no es de acceso: que decida `clasificar_fallo`
+        return cls(mensaje, clase_fallo=clase)
 
 
 def leer_api_key() -> str:
@@ -109,8 +137,6 @@ def pedir_incidentes(bbox: dict, api_key: str | None = None) -> tuple[str, str]:
     except (httpx.TimeoutException, httpx.TransportError) as exc:
         raise ErrorTomTom(f"TomTom sin respuesta en bbox {bbox_param}: {exc}") from exc
 
-    if 400 <= respuesta.status_code < 500:
-        raise ErrorTomTom(_mensaje_error(respuesta))
-    if respuesta.status_code >= 500:
-        raise ErrorTomTom(_mensaje_error(respuesta))
+    if respuesta.status_code >= 400:
+        raise ErrorTomTom.de_respuesta(_mensaje_error(respuesta), respuesta.status_code)
     return respuesta.text, url_sin_key(bbox_param)

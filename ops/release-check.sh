@@ -106,7 +106,17 @@ paso "web: lint" bash -c "cd '$RAIZ/web' && pnpm lint"
 # El gate NO arranca un servidor: uno que se levanta y se baja tarda más que
 # todo el resto junto, y su ausencia no es una regresión del diff.
 URL_WEB="${URL_WEB:-http://localhost:3000}"
-if curl -fsS -o /dev/null --max-time 3 "$URL_WEB" 2>/dev/null; then
+# La guarda pregunta por `/fuentes`, no por `/`, y la diferencia importa: `/`
+# devuelve 200 desde cualquier cosa que esté escuchando en ese puerto —pasó, con
+# el dev server bajado y otro proceso contestando—, así que el gate se creía con
+# app y reportaba cinco pantallas en rojo que no eran del diff. Una ruta propia
+# de esta app es la única prueba de que la app es la que está atendiendo.
+# El tope de la GUARDA es 45 s y no 5: en un `pnpm dev` recién levantado la
+# primera visita a una ruta la compila, y con 5 s el gate concluía "no hay nada
+# escuchando" con la app perfectamente viva. Una guarda que se equivoca al
+# revés —saltear el smoke creyendo que no hay app— es peor que no tenerla,
+# porque el paso queda en gris y nadie lo mira.
+if curl -fsS -o /dev/null --max-time 45 "$URL_WEB/fuentes" 2>/dev/null; then
   # El tope es 60 s y no 20 porque el smoke pregunta "¿responde?", no "¿es
   # rápida?". Con 20 s, `/cobertura` daba FALLA en rojo estando en 200: medido
   # el 2026-08-17, tarda 21-23 s por `coberturaFenomenoRol`, que expande

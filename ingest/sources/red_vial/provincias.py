@@ -183,7 +183,7 @@ def construir_partes(cur) -> dict:
     return r
 
 
-def asignar_a_red_vial(cur, solo_faltantes: bool = True) -> dict:
+def asignar_a_red_vial(cur, solo_faltantes: bool = False) -> dict:
     """Resuelve `red_vial.provincia` por geometría, contra `provincias_partes`."""
     cur.execute("SELECT count(*) AS n FROM provincias_partes")
     if not cur.fetchone()["n"]:

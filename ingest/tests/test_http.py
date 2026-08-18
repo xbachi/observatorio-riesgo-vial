@@ -258,3 +258,76 @@ def test_el_primer_pedido_de_una_clave_nueva_nunca_espera():
         cliente.get("http://test/1")
 
     assert dormidas == []
+
+
+# ---------------------------------------------------------------------------
+# El protocolo `clase_fallo`: una excepción declara qué clase de fallo es
+# ---------------------------------------------------------------------------
+#
+# `core` no importa de `sources` —sería invertir las capas—, así que sin este
+# protocolo una fuente no tiene forma de decir "esto es un problema de
+# credenciales". El caso medido: sin `SINAME_USUARIO`/`SINAME_PASSWORD`, las 9
+# fuentes que entran por el portal fallaban con `UNKNOWN`, y `UNKNOWN` está en
+# `CLASES_TRANSITORIAS`, así que el cortacircuito las reintentaba CADA CICLO
+# para siempre en vez de pausarlas.
+
+
+class _ErrorQueSeDeclara(RuntimeError):
+    def __init__(self, clase):
+        super().__init__("x")
+        self.clase_fallo = clase
+
+
+def test_una_excepcion_puede_declarar_su_clase_como_enum():
+    assert clasificar_fallo(_ErrorQueSeDeclara(ClaseFallo.AUTH)) is ClaseFallo.AUTH
+
+
+def test_una_excepcion_puede_declarar_su_clase_como_texto():
+    """Las fuentes la declaran como string para no importar el enum de `core`."""
+    assert clasificar_fallo(_ErrorQueSeDeclara("AUTH")) is ClaseFallo.AUTH
+    assert clasificar_fallo(_ErrorQueSeDeclara("RATE_LIMIT")) is ClaseFallo.RATE_LIMIT
+
+
+def test_una_clase_declarada_que_no_existe_se_ignora_en_vez_de_romper():
+    """Falla segura: una fuente que declara cualquier cosa no puede tumbar la
+    clasificación de todas las demás."""
+    assert clasificar_fallo(_ErrorQueSeDeclara("NO_EXISTE")) is ClaseFallo.UNKNOWN
+    assert clasificar_fallo(_ErrorQueSeDeclara(42)) is ClaseFallo.UNKNOWN
+    assert clasificar_fallo(_ErrorQueSeDeclara(None)) is ClaseFallo.UNKNOWN
+
+
+def test_lo_declarado_gana_sobre_el_tipo():
+    """Un `ValueError` se clasifica `SCHEMA` por tipo, pero si la fuente dice
+    otra cosa manda la fuente: ella sabe qué pasó."""
+
+    class _Raro(ValueError):
+        clase_fallo = "AUTH"
+
+    assert clasificar_fallo(_Raro("x")) is ClaseFallo.AUTH
+
+
+def test_el_error_del_portal_siname_sin_credenciales_es_AUTH():
+    """Sin `SINAME_USUARIO`/`SINAME_PASSWORD` el cliente levanta `ErrorSiname`
+    sin código: es un problema de acceso, no de red."""
+    from sources.siname.cliente import ErrorSiname
+
+    assert clasificar_fallo(ErrorSiname("faltan credenciales")) is ClaseFallo.AUTH
+    assert clasificar_fallo(ErrorSiname("token required", 499)) is ClaseFallo.AUTH
+    assert clasificar_fallo(ErrorSiname("sin permiso", 403)) is ClaseFallo.AUTH
+    # Un 500 del portal SÍ es transitorio: no es la credencial.
+    assert clasificar_fallo(ErrorSiname("se cayó", 500)) is ClaseFallo.PROVIDER
+
+
+def test_el_401_de_tomtom_es_AUTH_y_no_UNKNOWN():
+    """El caso que motivó el cortacircuito y el que peor lo usaba: 13 corridas
+    seguidas con 401, ninguna pausa, y cada intento gastando cuota mensual.
+
+    El transporte con reintentos devuelve la respuesta en vez de levantar
+    `HTTPStatusError`, así que el 401 llegaba envuelto sin `__cause__`.
+    """
+    from sources.tomtom.cliente import ErrorTomTom
+
+    assert clasificar_fallo(ErrorTomTom.de_respuesta("x", 401)) is ClaseFallo.AUTH
+    assert clasificar_fallo(ErrorTomTom.de_respuesta("x", 403)) is ClaseFallo.AUTH
+    assert clasificar_fallo(ErrorTomTom.de_respuesta("x", 429)) is ClaseFallo.RATE_LIMIT
+    assert clasificar_fallo(ErrorTomTom.de_respuesta("x", 503)) is ClaseFallo.PROVIDER

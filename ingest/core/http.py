@@ -92,6 +92,27 @@ def _clasificar_directo(exc: BaseException) -> ClaseFallo | None:
     `clasificar_fallo` interpreta eso como "seguir mirando `__cause__`" y solo
     al final cae en `UNKNOWN`.
     """
+    # PROTOCOLO: una excepcion puede declarar su propia clase.
+    #
+    # `core` no importa de `sources` —seria invertir las capas—, asi que sin
+    # esto una fuente no tiene forma de decir "esto es un problema de
+    # credenciales". El caso medido: sin `SINAME_USUARIO`/`SINAME_PASSWORD`, las
+    # 9 fuentes que usan el portal fallaban con `UNKNOWN`, y `UNKNOWN` esta en
+    # `CLASES_TRANSITORIAS` (`salud_fuentes.py`), asi que el cortacircuito las
+    # reintentaba CADA CICLO para siempre en vez de pausarlas. Lo mismo con los
+    # 13x401 de tomtom que motivaron el cortacircuito.
+    #
+    # Se lee con `getattr` y se valida contra el enum: una excepcion que declare
+    # cualquier otra cosa se ignora en vez de romper la clasificacion.
+    declarada = getattr(exc, "clase_fallo", None)
+    if isinstance(declarada, ClaseFallo):
+        return declarada
+    if isinstance(declarada, str):
+        try:
+            return ClaseFallo(declarada)
+        except ValueError:
+            pass
+
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
         if status in (401, 403, 498, 499):

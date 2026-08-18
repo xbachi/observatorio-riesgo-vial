@@ -93,15 +93,25 @@ PROVINCIA_POR_FDC = {
 
 SQL_UPSERT = """
 INSERT INTO red_vial (ruta, km_desde, km_hasta, geom, jurisdiccion, provincia,
-                      km_oficial, origen)
+                      km_oficial, origen, provincia_origen)
 VALUES (%s, %s, %s,
         CASE WHEN %s::text IS NULL THEN NULL
              ELSE ST_GeogFromText('SRID=4326;' || %s::text) END,
-        %s, %s, %s, %s)
+        %s, %s, %s, %s,
+        -- Deja por escrito que esta provincia vino del ACRONIMO del organismo.
+        -- `provincias cargar` la pisa despues por geometria; sin esta marca, un
+        -- tramo cargado en una base nueva quedaba con provincia y sin decir de
+        -- donde salio, que es justo la confusion que la migracion 095 evita.
+        CASE WHEN %s::text IS NOT NULL THEN 'fdc' END)
 ON CONFLICT (ruta, km_desde, km_hasta, origen) DO UPDATE SET
     geom = EXCLUDED.geom,
     jurisdiccion = EXCLUDED.jurisdiccion,
-    provincia = EXCLUDED.provincia,
+    -- La provincia NO se pisa si ya la resolvio la geometria: el acronimo dice
+    -- quien publica, no donde esta, y 14 tramos medidos difieren.
+    provincia = CASE WHEN red_vial.provincia_origen = 'geom'
+                     THEN red_vial.provincia ELSE EXCLUDED.provincia END,
+    provincia_origen = CASE WHEN red_vial.provincia_origen = 'geom'
+                            THEN 'geom' ELSE EXCLUDED.provincia_origen END,
     km_oficial = EXCLUDED.km_oficial,
     cargado_en = now()
 RETURNING (xmax = 0) AS insertado
@@ -144,7 +154,9 @@ def tramos_nacionales(cur, largo_km: float = LARGO_TRAMO_KM) -> list[tuple]:
                 wkt = None
             # km_oficial=True: las progresivas de los mojones son las de DNV.
             filas.append(
-                (ruta, desde, hasta, wkt, wkt, "nacional", None, True, "mojones_km")
+                # El ultimo `None` repite `provincia` para el CASE de
+                # `provincia_origen` en SQL_UPSERT: los mojones de DNV no la traen.
+                (ruta, desde, hasta, wkt, wkt, "nacional", None, True, "mojones_km", None)
             )
     log.info("red_vial: %d tramos nacionales de %d rutas", len(filas), len(rutas))
     return filas
@@ -227,6 +239,7 @@ def tramos_provinciales(
     features,
     rutas_excluidas: set[str] | None = None,
     largo_km: float = LARGO_TRAMO_KM,
+    prefijo_origen: str = "rutas_ra",
 ) -> list[tuple]:
     """Tramos de la red provincial a partir de los features de `Rutas_RA`.
 
@@ -250,7 +263,7 @@ def tramos_provinciales(
     filas: list[tuple] = []
     for (ruta, fdc), lineas in sorted(grupos.items()):
         provincia = PROVINCIA_POR_FDC.get(fdc)
-        origen = f"rutas_ra:{fdc}"
+        origen = f"{prefijo_origen}:{fdc}"
         km_acumulado = 0.0
         for linea in _lineas_continuas(lineas):
             largo = _largo_km(linea)
@@ -273,6 +286,9 @@ def tramos_provinciales(
                         # que informa una fuente (ver la migracion 024).
                         False,
                         origen,
+                        # Repite `provincia` para el CASE de `provincia_origen`
+                        # en SQL_UPSERT: si vino del acronimo, queda marcada.
+                        provincia,
                     )
                 )
             km_acumulado = km_inicial + largo
@@ -488,12 +504,34 @@ def cargar_red_vial(
     largo_km: float = LARGO_TRAMO_KM,
     incluir_provinciales: bool = True,
     features_provinciales=None,
+    origen_provinciales: str = "ign",
 ) -> dict:
-    """Arma `red_vial` desde `mojones_km` y `Rutas_RA`. Idempotente.
+    """Arma `red_vial` desde `mojones_km` y la traza provincial. Idempotente.
 
     Si la tabla ya tiene filas y `forzar` es False, no hace nada (igual que
     `mojones cargar`). Con `forzar` vuelve a calcular todo y hace UPSERT: los
     tramos que ya existian conservan su `id`.
+
+    `origen_provinciales` decide de donde sale la traza provincial, que son
+    16.727 de los 20.345 tramos (82,2 %):
+
+    * `"ign"` (DEFAULT) — `ign:vial_provincial` del WFS publico del IGN, **sin
+      credencial**. Es el default porque el objetivo es que una base nueva se
+      pueda levantar sin `SINAME_USUARIO`/`SINAME_PASSWORD`.
+    * `"rutas_ra"` — la capa del portal del MinSeg, que necesita credencial.
+      Queda para contrastar.
+
+    Son la MISMA compilacion por dos puertas, y esta medido: el IGN reproduce el
+    **99,4 % de nuestros tramos provinciales a <=100 m, con mediana 0,0 m**, y
+    solo 67 (0,4 %) no tienen ninguna linea del IGN a menos de 2 km. Ver
+    `cli.py red-vial ign-sombra` y `docs/independencia_siname.md` §4.
+
+    ⚠️ **Cambiar de origen sobre una base YA cargada duplica la red provincial.**
+    La clave unica de `red_vial` es `(ruta, km_desde, km_hasta, origen)` e
+    incluye el origen, asi que las filas nuevas se agregan al lado de las viejas
+    en vez de actualizarlas. Por eso `cargar_red_vial` corta si detecta que la
+    tabla ya tiene tramos de otro origen: mezclarlos no es una decision que
+    pueda tomar un default.
     """
     con = obtener_conexion()
     try:
@@ -530,14 +568,30 @@ def cargar_red_vial(
 
             provinciales = 0
             if incluir_provinciales:
+                prefijo = f"{origen_provinciales}:"
+                cur.execute(
+                    "SELECT DISTINCT split_part(origen, ':', 1) AS o FROM red_vial "
+                    " WHERE origen LIKE '%:%'"
+                )
+                otros = {f["o"] for f in cur.fetchall()} - {origen_provinciales}
+                if otros:
+                    raise RuntimeError(
+                        f"`red_vial` ya tiene tramos provinciales de {sorted(otros)} y se "
+                        f"pidio cargar de '{origen_provinciales}'. La clave unica incluye "
+                        f"el origen, asi que esto NO actualizaria esas filas: agregaria "
+                        f"otra copia de la red provincial al lado. Si el cambio de origen "
+                        f"es a proposito, borrar primero los tramos del origen viejo."
+                    )
                 features = (
                     features_provinciales
                     if features_provinciales is not None
-                    else descargar_provinciales()
+                    else descargar_provinciales_de(origen_provinciales)
                 )
                 cur.execute("SELECT DISTINCT ruta FROM mojones_km")
                 con_mojones = {f["ruta"] for f in cur.fetchall()}
-                nuevas = tramos_provinciales(features, con_mojones, largo_km)
+                nuevas = tramos_provinciales(
+                    features, con_mojones, largo_km, prefijo_origen=origen_provinciales
+                )
                 provinciales = len(nuevas)
                 filas.extend(nuevas)
 

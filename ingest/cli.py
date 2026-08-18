@@ -872,6 +872,7 @@ def cmd_red_vial_cargar(args) -> int:
         forzar=args.forzar,
         largo_km=args.largo_km or LARGO_TRAMO_KM,
         incluir_provinciales=not args.solo_nacionales,
+        origen_provinciales=args.provinciales_de,
     )
     if resultado["estado"] == "ya_cargada":
         print(
@@ -949,7 +950,7 @@ def cmd_provincias_cargar(args) -> int:
                 pr = construir_partes(cur)
                 print(f"partes de provincia utilizables: {pr.get('partes')} "
                       f"(máx. {pr.get('max_vertices')} vértices cada una)")
-                a = asignar_a_red_vial(cur, solo_faltantes=not args.reasignar_todo)
+                a = asignar_a_red_vial(cur, solo_faltantes=args.solo_faltantes)
                 _tabla("provincia de cada tramo de red_vial", [{
                     "tramos": a.get("tramos"),
                     "por_geometria": a.get("por_geometria"),
@@ -2743,7 +2744,15 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_red_car.add_argument(
         "--solo-nacionales", action="store_true",
-        help="no bajar la capa provincial Rutas_RA (no requiere credenciales SINAME)",
+        help="no cargar la red provincial (sólo mojones de la DNV)",
+    )
+    p_red_car.add_argument(
+        "--provinciales-de", choices=("ign", "rutas_ra"), default="ign",
+        help="de dónde sale la traza provincial (82,2 %% de la red). `ign` es el "
+             "WFS público del IGN y NO requiere credencial SINAME (default); "
+             "`rutas_ra` es la capa del portal del MinSeg y sí la requiere. "
+             "Cambiar de origen sobre una base ya cargada corta con un error: la "
+             "clave única incluye el origen y duplicaría la red provincial",
     )
     p_red_car.set_defaults(func=cmd_red_vial_cargar)
 
@@ -2779,9 +2788,11 @@ def construir_parser() -> argparse.ArgumentParser:
         help="cargar las provincias y no tocar `red_vial.provincia`",
     )
     p_prov_car.add_argument(
-        "--reasignar-todo", action="store_true",
-        help="recalcular también los tramos que ya tienen provincia (por defecto "
-             "sólo se completan los que están en NULL)",
+        "--solo-faltantes", action="store_true",
+        help="completar sólo los tramos sin provincia, en vez de resolver TODOS "
+             "por geometría. Es más rápido pero deja la columna con dos métodos "
+             "mezclados: la provincia del acrónimo dice quién publica la traza, "
+             "no dónde está, y 14 tramos medidos difieren",
     )
     p_prov_car.set_defaults(func=cmd_provincias_cargar)
 

@@ -49,11 +49,32 @@ class ErrorSiname(RuntimeError):
     """Error del portal SINAME (credenciales, permisos, red).
 
     `codigo` es el código de error de ArcGIS cuando la respuesta lo trae.
+
+    `clase_fallo` implementa el protocolo de `core.http.clasificar_fallo`: la
+    excepción declara qué clase de fallo es, porque `core` no puede importar de
+    `sources` sin invertir las capas.
+
+    **Por qué importa.** Sin `SINAME_USUARIO`/`SINAME_PASSWORD`, las 9 fuentes
+    que entran por el portal fallaban con `clase_fallo = UNKNOWN`, y `UNKNOWN`
+    está en `CLASES_TRANSITORIAS` (`core/salud_fuentes.py`): el cortacircuito
+    las trataba como un problema pasajero y las **reintentaba cada ciclo, para
+    siempre**, en vez de pausarlas. Con `AUTH` reciben la pausa larga sin
+    reintentos que `CLAUDE.md` ya declaraba como la regla.
     """
 
-    def __init__(self, mensaje: str, codigo: int | None = None):
+    #: Códigos de ArcGIS que son un problema de credencial y no de red.
+    CODIGOS_AUTH = frozenset({403, 498, 499})
+
+    def __init__(self, mensaje: str, codigo: int | None = None,
+                 clase_fallo: str | None = None):
         super().__init__(mensaje)
         self.codigo = codigo
+        # Sin código (credenciales ausentes, token que no se pudo generar) el
+        # default es AUTH: este error sólo lo levanta el cliente del portal, y
+        # lo que no es un código de ArcGIS es un problema de acceso.
+        self.clase_fallo = clase_fallo or (
+            "AUTH" if codigo is None or codigo in self.CODIGOS_AUTH else "PROVIDER"
+        )
 
 
 def leer_credenciales() -> tuple[str, str]:
