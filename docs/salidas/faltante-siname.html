@@ -1,0 +1,97 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<title>Lo que todavía depende de la credencial SINAME</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm; }
+  body { font: 10.5pt/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; color:#1a1a1a; }
+  h1 { font-size: 19pt; margin:0 0 2mm; letter-spacing:-.3px; }
+  .sub { color:#555; font-size:9.5pt; margin:0 0 6mm; }
+  h2 { font-size: 12.5pt; margin:7mm 0 2.5mm; padding-bottom:1mm; border-bottom:2px solid #1a1a1a; }
+  h3 { font-size: 10.5pt; margin:4mm 0 1mm; }
+  table { width:100%; border-collapse:collapse; font-size:8.6pt; margin:2mm 0 4mm; }
+  th { background:#1a1a1a; color:#fff; text-align:left; padding:2mm 2mm; font-weight:600; }
+  td { padding:1.8mm 2mm; border-bottom:1px solid #ddd; vertical-align:top; }
+  tr:nth-child(even) td { background:#f7f7f7; }
+  .n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  code { font:8.4pt "SF Mono",Menlo,monospace; background:#eee; padding:.4mm 1mm; border-radius:2px; }
+  .tag { display:inline-block; padding:.5mm 1.6mm; border-radius:2.5px; font-size:7.6pt;
+         font-weight:700; letter-spacing:.2px; color:#fff; white-space:nowrap; }
+  .t-si  { background:#15803d; } .t-parc{ background:#b45309; }
+  .t-no  { background:#b91c1c; } .t-dec { background:#6d28d9; }
+  .caja { border-left:3px solid #1a1a1a; background:#f4f4f4; padding:2.5mm 3mm; margin:3mm 0; font-size:9pt; }
+  .pie { margin-top:6mm; padding-top:2mm; border-top:1px solid #ccc; color:#666; font-size:8pt; }
+  ul { margin:1mm 0 2mm; padding-left:5mm; } li { margin-bottom:1mm; }
+</style></head><body>
+
+<h1>Lo que todavía depende de la credencial SINAME</h1>
+<p class="sub">Observatorio de Riesgo Vial · estado al 18/08/2026 · todo medido contra la base y contra los endpoints en vivo</p>
+
+<div class="caja">
+<b>La pregunta que contesta este informe:</b> si mañana se corta la credencial
+<code>SINAME_USUARIO</code>/<code>SINAME_PASSWORD</code>, qué se pierde, qué dato es, y de dónde sale hoy.
+<br><br>
+<b>Ya no se pierde nada irrecuperable.</b> Una base entera se levanta sin la credencial: 20.488 tramos de red vial,
+24 provincias, 168 zonas meteorológicas y 27.143 mojones, todo de fuentes públicas. Lo que sigue abajo son las
+<b>9 fuentes vivas</b> que aún la usan para <i>actualizarse</i>.
+</div>
+
+<h2>Resumen</h2>
+<table>
+<tr><th>Fuente</th><th>Qué dato es</th><th class="n">Obs.</th><th>De dónde sale hoy</th><th>¿Reemplazable?</th></tr>
+<tr><td><code>smn_alertas</code></td><td>Alertas meteorológicas por zona (lluvia, viento, nieve, visibilidad), 4 días</td><td class="n">4.070</td><td>Portal MinSeg · capa <code>Alertas_SMN</code></td><td><span class="tag t-dec">DECISIÓN</span></td></tr>
+<tr><td><code>snmf</code></td><td>Incendios del Servicio Nacional de Manejo del Fuego</td><td class="n">200</td><td>Portal MinSeg · Formulario de Eventos</td><td><span class="tag t-no">NO</span></td></tr>
+<tr><td><code>smn_acp</code></td><td>Avisos meteorológicos a muy corto plazo (1–3 h)</td><td class="n">71</td><td>Portal MinSeg · <code>SMN_aviso_corto_plazo</code></td><td><span class="tag t-si">SÍ</span></td></tr>
+<tr><td><code>pasos_gna</code></td><td>Estado operativo de pasos fronterizos (Gendarmería)</td><td class="n">61</td><td>Portal MinSeg · <code>Pasos_Fronterizos_GNA</code></td><td><span class="tag t-parc">PARCIAL</span></td></tr>
+<tr><td><code>rutas_ra</code></td><td>Estado de rutas provinciales + traza de la red</td><td class="n">27</td><td>Portal MinSeg · <code>Rutas_RA</code></td><td><span class="tag t-parc">PARCIAL</span></td></tr>
+<tr><td><code>pna</code></td><td>Alturas de ríos en 90 puertos (Prefectura)</td><td class="n">0*</td><td>Portal MinSeg · <code>DSIG_Altura_Rios</code></td><td><span class="tag t-parc">PARCIAL</span></td></tr>
+<tr><td><code>aparcaderos</code></td><td>21 playas de camiones (Mendoza, Neuquén)</td><td class="n">0*</td><td>Portal MinSeg · <code>Aparcamiento_*</code></td><td><span class="tag t-no">NO</span></td></tr>
+<tr><td><code>orsep</code></td><td>Niveles de 21 presas</td><td class="n">0*</td><td>Portal MinSeg · <code>ORSEP_Presas</code></td><td><span class="tag t-no">NO</span></td></tr>
+<tr><td><code>siname_eventos</code></td><td>Eventos de Transporte del formulario SINAME</td><td class="n">0</td><td>Portal MinSeg · Formulario de Eventos</td><td><span class="tag t-no">NO</span></td></tr>
+</table>
+<p style="font-size:8.2pt;color:#555;margin-top:-2mm">* Escriben en tablas propias de medición (<code>alturas_pna</code>, <code>niveles_presa</code>, <code>aparcaderos</code>), no en <code>observations</code>. Cero ahí no significa que no traigan datos.</p>
+
+<h2>Una por una</h2>
+
+<h3>1. <code>smn_alertas</code> — la más grande del motor <span class="tag t-dec">DECISIÓN PENDIENTE</span></h3>
+<p><b>Qué es:</b> las alertas del Servicio Meteorológico Nacional proyectadas sobre sus 168 zonas, con nivel por fenómeno y 4 días de horizonte. Alimenta la señal <code>alerta_smn</code>, que son <b>372.096 filas de evidencia</b> — la mayor del motor por un orden de magnitud.</p>
+<p><b>Sustituto público:</b> <code>smn_cap</code>, los feeds CAP de <code>ssl.smn.gob.ar</code> (licencia CC BY 4.0), <b>ya implementado y corriendo</b>.</p>
+<p><b>Por qué no se migró:</b> medido con <code>cli.py smn comparar</code> — el portal marca <b>4.949 tramos</b> y el feed público <b>3.742</b>; <b>1.207 los marca sólo el portal y 0 sólo el público</b>. La cobertura pública es un subconjunto estricto.</p>
+<div class="caja">Eso <b>no</b> significa que el portal acierte más: <code>smn_alertas</code> pinta zonas enteras, así que si un aviso toca una punta de la zona quedan marcados todos sus tramos — sobre-marca por construcción. Cuál acierta es <b>precisión</b>, y contestarlo necesita verdad de campo: hoy hay <b>1 sola fila <code>sin_impacto</code></b> sobre 50.626 impactos. Migrar hoy sería cambiar cobertura por una corazonada.</div>
+
+<h3>2. <code>smn_acp</code> — reemplazable ya <span class="tag t-si">SÍ</span></h3>
+<p><b>Qué es:</b> avisos meteorológicos a muy corto plazo (tormentas, 1–3 h).</p>
+<p><b>Sustituto público:</b> el mismo producto está en <code>ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml</code>, que <b><code>smn_cap</code> ya baja</b>.</p>
+<p><b>Qué aporta hoy:</b> 4.250 filas de evidencia con <b>fenómeno NULL</b> y aporte ≤ 0,031 — mueve la probabilidad sin poder decir de qué fenómeno habla. El fenómeno sí es legible (campo <code>descriptio</code>) pero no se lee por un bug de una línea, y arreglarlo sin unificar el linaje contaría el mismo aviso del SMN como dos testigos independientes.</p>
+<p><b>Acción:</b> retirarlo o unificar su linaje con <code>smn_cap</code>. Es la baja más limpia de la lista.</p>
+
+<h3>3. <code>pna</code> — mayormente cubierto <span class="tag t-parc">PARCIAL</span></h3>
+<p><b>Qué es:</b> alturas de río en 90 puertos de Prefectura Naval, con umbrales de alerta y evacuación embebidos.</p>
+<p><b>Sustituto público:</b> el INA (<code>alerta.ina.gob.ar</code>), que <b>ya se consume</b> por tres fuentes públicas. Medido: <b>78 de los 90 puertos (86,7 %) tienen una estación del INA a menos de 5 km</b>; 84 (93,3 %) dentro de 20 km.</p>
+<p><b>Lo que falta:</b> 12 puertos sin estación del INA cerca, y la advertencia de que proximidad no es identidad — dos estaciones a 3 km pueden medir ríos distintos. El sitio público de Prefectura no expone un endpoint de datos (probado: 404).</p>
+
+<h3>4. <code>pasos_gna</code> — el que más cubre <span class="tag t-parc">PARCIAL</span></h3>
+<p><b>Qué es:</b> estado operativo de los pasos fronterizos según Gendarmería.</p>
+<p><b>Sustituto público:</b> <code>pasos_ar</code> (<code>argentina.gob.ar/seguridad/pasosinternacionales</code>) y <code>pasos_cl</code> (MOP Chile), <b>los dos ya consumidos</b>.</p>
+<p><b>Por qué no alcanza:</b> medido — <code>pasos_gna</code> ve <b>59 pasos</b>, <code>pasos_ar</code> <b>35</b> y <code>pasos_cl</code> 12; <b>49 pasos los ve sólo Gendarmería</b>. Retirarla perdería cobertura real.</p>
+
+<h3>5. <code>rutas_ra</code> — la traza ya migró <span class="tag t-parc">PARCIAL</span></h3>
+<p><b>Qué es:</b> dos cosas distintas en la misma capa. (a) La <b>traza</b> de la red provincial: 16.727 tramos, el 82,2 % de <code>red_vial</code>. (b) El <b>estado</b> de rutas provinciales: 27 observaciones.</p>
+<p><b>La traza: RESUELTA.</b> <code>ign:vial_provincial</code> del WFS público del IGN reproduce el <b>99,4 % de los tramos a ≤100 m, con mediana 0,0 m</b>; sólo 67 (0,4 %) no tienen línea del IGN a menos de 2 km. Ya es el <b>default</b> de <code>red-vial cargar</code>.</p>
+<p><b>El estado: sin equivalente único.</b> Para rutas nacionales <code>vialidad_nacional</code> es pública (Google Sheet, sin key). Para las provinciales habría que ir a las 20 vialidades por separado.</p>
+
+<h3>6–7. <code>snmf</code> y <code>siname_eventos</code> — no puede haber sustituto <span class="tag t-no">NO</span></h3>
+<p><b>Qué son:</b> los dos salen del <i>Formulario de Eventos SINAME v2</i>: incendios (<code>nivel1='Incendio'</code>) y hechos de transporte (<code>nivel1='Transporte'</code>).</p>
+<p><b>Por qué no hay upstream:</b> es dato que <b>SINAME recolecta</b>, no que redistribuye. El upstream son ellos. Lo público más cercano para fuego ya se consume: <code>focos_viirs</code> (NASA/Esri) y <code>fwi</code> (que responde anónimo).</p>
+
+<h3>8–9. <code>orsep</code> y <code>aparcaderos</code> — sin canal público <span class="tag t-no">NO</span></h3>
+<p><b><code>orsep</code>:</b> niveles de 21 presas. <code>argentina.gob.ar/orsep</code> no publica el dato, sólo prosa institucional. Y el lote que llega está <b>congelado desde junio de 2025</b>: más de un año sin actualizarse.</p>
+<p><b><code>aparcaderos</code>:</b> 21 playas de camiones en 3 provincias, con capacidad y ocupación. Las capas de Mendoza y Neuquén dan <code>499 Token Required</code>; no se identificó publicación provincial equivalente.</p>
+
+<h2>Qué se necesita, y no es técnico</h2>
+<p>Las 9 fuentes están marcadas <code>reuso_comercial = requiere_autorizacion</code>. Lo que las destraba es la <b>decisión D1</b>: pedir autorización de reuso al Ministerio de Seguridad. Sin eso no se puede facturar con esas fuentes adentro, tengan o no sustituto técnico.</p>
+<p>Mientras tanto el sistema <b>no se rompe sin credencial</b>: desde hoy, una fuente sin credencial se clasifica <code>AUTH</code> y el cortacircuito la pausa con motivo legible en vez de reintentarla cada ciclo para siempre.</p>
+
+<div class="pie">
+Generado desde mediciones reproducibles: <code>cli.py smn comparar</code> · <code>cli.py red-vial ign-sombra</code> ·
+<code>cli.py cobertura</code> · <code>docs/independencia_siname.md</code>
+</div>
+</body></html>
