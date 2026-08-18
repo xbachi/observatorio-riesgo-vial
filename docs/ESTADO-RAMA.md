@@ -48,7 +48,15 @@ Se implementaron los tres (`?tratamiento=a|b|c`, y desde el rail del mapa):
 
 Decisión de librería: **MapLibre GL 6.3** (ya estaba en el repo). No hubo motivo para cambiar a deck.gl: 500 rasgos en capas nativas `symbol/line/fill` es carga liviana; deck.gl se justifica arriba de decenas de miles.
 
-## Pantallas B, C, D — pendientes (en ese orden, una por commit, con OK entre medio)
+## Pantalla B — Ficha de evento (`/nucleo/eventos/[id]`) + visor de crudo (`/nucleo/documentos/[id]`) — **hecha, a la espera de OK**
+
+Qué hay: encabezado (símbolo, tipo · ruta/km, `#id`, situación/severidad/fenómeno, confianza, linajes independientes, naturaleza, primera vez visto / actualizado; "empieza en …" si es pronóstico); **mapa** con sólo ese evento, sus observaciones y las amenazas que lo usan (aviso explícito si no tiene geometría, ej. `#7`); **vigencia** en dos ejes sobre la misma escala ("el hecho" `ocurrido_*` + `publicado_en` vs "lo que supimos" `primera_vez_visto` → `ultima_actualizacion`, con la línea "ahora"); **evolución** (hitos: primera observación, segunda fuente, creación, confirmación, cambio de severidad/estado, extensión geográfica); **EVIDENCIA**: cada observación con fuente, hora, cómo se extrajo (`regla`/`llm` + modelo + confianza de lectura), restricciones y **link directo al documento crudo**; las **repetidoras van agrupadas bajo su originadora** por `linaje_raiz` ("Repetida por N fuentes — no cuenta como evidencia independiente", ej. `#11`); **conflicto como conflicto**: dos columnas iguales, ningún valor combinado, link al evento hermano (ej. `#4` ↔ `#13`); amenazas del motor que referencian el evento; historial de revisiones bitemporal; validación (confirmar/editar/descartar/combinar) si está pendiente. El visor de crudo muestra el `contenido_texto` tal cual, hash (copiable), URL original, metadatos y las observaciones/eventos que salieron de él. `#99999` → "no existe en el escenario actual".
+
+Verificado (arnés headless): `/nucleo/eventos/1`, `/11`, `/4`, `/2`, `/7`, `/99999`, `/nucleo/documentos/1`, claro y oscuro; consola limpia; `tsc` + `eslint` en verde. Al navegar de la lista a la ficha el escenario se mantiene aunque la URL no lleve `?escenario=` (el proveedor recuerda el último en `sessionStorage`).
+
+Bug encontrado y arreglado en el mapa: un evento `Point` da una `caja` de área cero y `fitBounds` sin `maxZoom` dejaba el mapa en blanco.
+
+## Pantallas C, D — pendientes (en ese orden, una por commit, con OK entre medio)
 
 ## Decisiones tomadas por el camino
 

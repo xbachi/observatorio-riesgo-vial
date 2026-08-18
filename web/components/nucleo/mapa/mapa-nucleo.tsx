@@ -347,7 +347,9 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
         container: contenedorRef.current,
         style: estiloBase(tema, tokens.fondo),
         bounds: encuadreInicial ?? CAJA_ARGENTINA,
-        fitBoundsOptions: { padding: 24 },
+        // `maxZoom` obligatorio: una caja degenerada (evento `Point`: oeste ===
+        // este) sin tope da zoom infinito y el mapa queda en blanco.
+        fitBoundsOptions: { padding: 24, maxZoom: 12 },
         attributionControl: { compact: true },
         interactive: interactivo,
         keyboard: true,

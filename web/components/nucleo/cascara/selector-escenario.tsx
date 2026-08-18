@@ -1,6 +1,6 @@
 "use client";
 
-import { NOMBRES_ESCENARIO, type NombreEscenario } from "@/data";
+import { NOMBRES_ESCENARIO, useInstantanea, type NombreEscenario } from "@/data";
 import { useParametroUrl } from "@/lib/nucleo/url";
 
 const ETIQUETAS: Record<NombreEscenario, string> = {
@@ -13,7 +13,11 @@ const ETIQUETAS: Record<NombreEscenario, string> = {
 
 /** Selector de escenario de fixtures + chip que aclara que esto no es dato real. */
 export function SelectorEscenario() {
-  const [escenario, setEscenario] = useParametroUrl("escenario", "base");
+  // Se muestra el escenario CARGADO (no el de la URL): en la ficha, sin
+  // `?escenario=`, el proveedor mantiene el último usado y el selector tiene
+  // que reflejar eso. Al cambiar sí se escribe la URL.
+  const [, setEscenario] = useParametroUrl("escenario", "base");
+  const escenario = useInstantanea().escenario;
 
   return (
     <div className="flex items-center gap-1.5">
