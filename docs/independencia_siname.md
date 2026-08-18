@@ -21,7 +21,7 @@ retiró `smn_acp` (migración 097). Ordenadas por lo que se pierde de verdad:
 | **Los 168 polígonos de zonas del SMN** | 21.916 pares `tramo_zona_smn`; sin ellos 20.282 tramos se quedan sin región y `umbrales_smn.yaml` deja de ser aplicable | **Resuelto para RECONSTRUIR**, que es lo que importaba: congelados en `ingest/config/zonas_smn_geom.geojson` y verificados cargando en una base limpia sin credencial. En producción la tabla la sigue pisando `smn/fuente.py:219` con el payload del portal cada 30 min; los dos coinciden (`ST_Equals`) y el test de auditoría del gate lo comprueba (§3) |
 | `pasos_gna` | 59 pasos distintos, sana (17 corridas ok, 0 errores al 2026-08-18 07:14) | **NO se puede retirar, y lo medí esperando lo contrario.** `pasos_ar` (público, `argentina.gob.ar/seguridad/pasosinternacionales/listado`) ve **35** pasos y `pasos_cl` 12; **49 pasos los ve sólo `pasos_gna`**. No es un duplicado del canal público: es el que más cubre |
 | `rutas_ra` (eventos) | 27 obs / 26 ev | Para rutas nacionales sí: `vialidad_nacional` (Google Sheet pública, 1 GET sin key). Para **provinciales no hay equivalente único** |
-| `snmf` · `siname_eventos` | 124 obs / 44 ev · 0 obs | **No, y no puede haberlo** (§5) |
+| `snmf` · `siname_eventos` | 200 obs / 44 ev · 0 obs | **No, y ahora está medido.** El sustituto candidato era `focos_viirs` (NASA/Esri, público, 1.545 focos): **sólo 5 de los 44 incendios del SNMF (11,4 %) tienen un foco de VIIRS a ≤20 km**. Son cosas distintas — VIIRS detecta anomalías térmicas desde el satélite y necesita que el fuego esté ardiendo en la pasada; el SNMF reporta el incidente. Además los dos salen del formulario que SINAME recolecta (§5) |
 | `pna` | 91 filas `alturas_pna` | No identificado |
 | `orsep` | 21 filas, lote congelado desde 2025-06 | No: `argentina.gob.ar/orsep` no publica el dato |
 | `aparcaderos` | playas de Mendoza y Neuquén | No identificado |
@@ -327,3 +327,22 @@ fuentes distintas, y es el que quedó cerrado.
 base viva es una **foto con hora**, no una propiedad del sistema. Los que sostienen una
 decisión —«cero tramos con dos roles», «una sola fila `sin_impacto`», «cero CRITICAL no
 forzados»— hay que elegirlos para que sean invariantes, no totales que crecen solos.
+
+
+## 8. Dos correcciones del 2026-08-18 (tarde)
+
+**`focos_viirs` no está roto.** Vi que ingiere 4.426 ítems y produce cero
+`events`, y estuve por reportarlo como un defecto. No lo es: es una capa de
+**medición**, escribe en `focos_calor` (1.545 filas) y su `extraer()` devuelve
+`[]` por contrato, igual que `sismos` o `alturas_pna`. Cero eventos es la
+conducta correcta.
+
+**Y la comparación `snmf` vs VIIRS que hice primero no medía nada.** Comparé los
+incendios del SNMF contra `events` de `focos_viirs` — un conjunto vacío por lo de
+arriba— y dio 0, que leí como "VIIRS no los cubre". Contra la tabla correcta
+(`focos_calor`) el número real es **5 de 44 (11,4 %) con un foco a ≤20 km**. La
+conclusión no cambia —`snmf` no es reemplazable por VIIRS— pero el primer número
+no la sostenía.
+
+Es la misma clase de error que aparece tres veces en este documento: **medir
+contra el conjunto equivocado y leer el cero como una respuesta.**
