@@ -981,6 +981,17 @@ export type FilaFuente = {
    * `"desconocido"` es el DEFAULT y NO significa "permitido": significa "no
    * relevado" — ver `docs/licencias_fuentes.md`. */
   reuso_comercial: "permitido" | "prohibido" | "requiere_autorizacion" | "desconocido";
+  /** `max(raw_documents.capturado_en)` de esta fuente; `null` si nunca trajo nada. */
+  ultimo_crudo_en: Date | null;
+  /** Corridas con `estado = 'ok'` en las últimas 24 h. */
+  runs_ok_24h: number;
+  /** Corre, no falla, y hace más de `max(3 ciclos, 12 h)` que no trae nada
+   * nuevo — no es error, es la señal que escondió el bug de hash de `rutas_ra`
+   * (68 h). El piso de 12 h existe porque con 3 ciclos a secas la regla marcaba
+   * 7 de 36 fuentes (medido 2026-08-18): `inpres` cada 15 min no tiene un sismo
+   * cada 45 min, ni `smn_cap` un aviso nuevo. Una marca que grita seguido se
+   * deja de mirar. La MISMA regla vive en `cli.py sources list`. */
+  estancada: boolean;
 };
 
 /** Una fila por fuente + su última corrida (LATERAL). */
@@ -1007,7 +1018,18 @@ export async function listarFuentes(): Promise<FilaFuente[]> {
       (s.pausada_hasta IS NOT NULL AND s.pausada_hasta > now()) AS pausada,
       s.pausada_hasta,
       s.pausada_motivo,
-      s.reuso_comercial
+      s.reuso_comercial,
+      c.ultimo_crudo_en,
+      c.runs_ok_24h,
+      (
+        s.activa
+        AND s.frecuencia_minutos < 1440
+        AND c.runs_ok_24h > 0
+        AND (
+          c.ultimo_crudo_en IS NULL
+          OR c.ultimo_crudo_en < now() - make_interval(mins => GREATEST(3 * s.frecuencia_minutos, 720))
+        )
+      ) AS estancada
     FROM sources s
     LEFT JOIN LATERAL (
       SELECT r.iniciada_en, r.terminada_en, r.estado, r.items_encontrados,
@@ -1017,6 +1039,16 @@ export async function listarFuentes(): Promise<FilaFuente[]> {
       ORDER BY r.iniciada_en DESC
       LIMIT 1
     ) u ON true
+    LEFT JOIN LATERAL (
+      SELECT
+        (SELECT max(capturado_en) FROM raw_documents WHERE source_id = s.id) AS ultimo_crudo_en,
+        (
+          SELECT count(*)::int FROM ingestion_runs r
+          WHERE r.source_id = s.id
+            AND r.estado = 'ok'
+            AND r.iniciada_en > now() - interval '24 hours'
+        ) AS runs_ok_24h
+    ) c ON true
     ORDER BY s.activa DESC, s.nombre
   `;
 }

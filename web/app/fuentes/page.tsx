@@ -14,6 +14,7 @@ import {
   clasesReusoComercial,
   etiqueta,
   formatearFechaHora,
+  formatearHace,
   formatearHora,
   formatearNumero,
   formatearPorcentaje,
@@ -32,6 +33,7 @@ export default async function PaginaFuentes() {
   ]);
 
   const pausadas = fuentes.filter((f) => f.pausada).length;
+  const estancadas = fuentes.filter((f) => f.estancada).length;
   const metricaPorId = new Map(metricas.map((m) => [m.source_id, m]));
   const corridasPorId = new Map<number, typeof corridas>();
   for (const c of corridas) {
@@ -60,7 +62,8 @@ export default async function PaginaFuentes() {
         </h1>
         <p className="text-xs text-neutral-500">
           {fuentes.length} fuente(s)
-          {pausadas > 0 ? ` · ${pausadas} pausada(s) por el cortacircuito` : ""} ·
+          {pausadas > 0 ? ` · ${pausadas} pausada(s) por el cortacircuito` : ""}
+          {estancadas > 0 ? ` · ${estancadas} estancada(s)` : ""} ·
           costo y corridas del mes calendario (ART) · falla = parcial, error o
           con mensaje de error
         </p>
@@ -144,6 +147,15 @@ export default async function PaginaFuentes() {
                         Pausada
                       </Badge>
                     ) : null}
+                    {f.estancada ? (
+                      <Badge
+                        variant="outline"
+                        className="border-orange-300 bg-orange-100 text-orange-800"
+                        title="Corre sin fallar pero hace más de 3 ciclos que no trae ningún documento nuevo"
+                      >
+                        Estancada
+                      </Badge>
+                    ) : null}
                   </span>
                 </CardTitle>
                 <p className="text-[11px] text-neutral-500">
@@ -162,6 +174,14 @@ export default async function PaginaFuentes() {
                     Pausada por el cortacircuito hasta{" "}
                     {f.pausada_hasta ? formatearHora(f.pausada_hasta) : "—"}
                     {f.pausada_motivo ? ` · ${f.pausada_motivo}` : ""}
+                  </p>
+                ) : null}
+                {f.estancada ? (
+                  <p className="text-[11px] text-orange-700">
+                    Corre ok pero no trae nada nuevo desde{" "}
+                    {formatearHace(f.ultimo_crudo_en)} (más de 3 ×{" "}
+                    {f.frecuencia_minutos} min). Puede ser que la fuente no
+                    cambió — o que dedupeamos mal.
                   </p>
                 ) : null}
               </CardHeader>
@@ -196,6 +216,9 @@ export default async function PaginaFuentes() {
                       <Par titulo="Encontrados / nuevos / repetidos">
                         {f.run_items_encontrados ?? 0} / {f.run_items_nuevos ?? 0}{" "}
                         / {f.run_items_repetidos ?? 0}
+                      </Par>
+                      <Par titulo="Último crudo nuevo">
+                        {f.ultimo_crudo_en ? formatearHace(f.ultimo_crudo_en) : "nunca"}
                       </Par>
                       <Par titulo="Error">
                         {f.run_error ? (
