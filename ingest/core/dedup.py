@@ -185,6 +185,29 @@ def clave_estable_de_observacion(obs: Any, fuente: str | None = None) -> str | N
     acierta, cae en `buscar_evento_candidato`, que sigue siendo la red de
     seguridad. La clave nunca fusiona menos que antes: solo agrega un enganche
     exacto que sobrevive al reproceso.
+
+    ⚠️ LO QUE ESTA CLAVE NO DISTINGUE, Y HAY QUE ARREGLAR ANTES DE TRAER DATOS
+    PROVINCIALES
+    -------------------------------------------------------------------------
+    La clave de un hecho de ruta **no incluye la provincia**, y `red_vial.ruta`
+    tampoco: "RP2" es un solo nombre para la RP2 de cada provincia. Medido el
+    2026-08-17: 964 nombres de ruta provincial distintos, `provincia` NULL en
+    10.268 de los 16.727 tramos provinciales, y **11.235 de 20.345 tramos
+    (55,2 %) comparten clave `(ruta, km_desde)` con otro** — peor caso, 17
+    tramos distintos para "RP2 km 0". `RP6` va de lon -71,5 a -55,1 y de lat
+    -23,8 a -54,6, con km de 0 a 1.403: no es una ruta, es la union de la RP6 de
+    cada provincia.
+
+    Consecuencia: un `corte_total` en la RP2 km 5 de Salta y otro en la RP2 km 5
+    de Buenos Aires el mismo dia dan LA MISMA clave y se consolidan en un solo
+    evento. `son_mismo_evento` tampoco los separa: solo mira provincia cuando
+    falta el km.
+
+    **Hoy no paso**: solo 15 eventos tienen ruta provincial con km y ninguno
+    mezcla provincias. Es un agujero LATENTE, y lo despierta justo lo que esta en
+    curso — traer la traza provincial de las 20 vialidades por el WFS del IGN
+    (`sources/red_vial/ign_sombra.py`), que es lo que hace que empiecen a llegar
+    hechos con km provincial. Ver `docs/independencia_siname.md` §4.
     """
     fuente = fuente or _leer(obs, "src_clave") or _leer(obs, "fuente")
     id_externo = _leer(obs, "id_externo")
@@ -231,6 +254,12 @@ def son_mismo_evento(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
 
     km_a, km_b = _rango_km(a), _rango_km(b)
     if km_a is None or km_b is None:
+        # ⚠️ La guarda de provincia SOLO corre por esta rama, o sea cuando falta
+        # el km. Con km, alcanza con que coincida la `ruta` — y "RP2" nombra la
+        # RP2 de cada provincia (ver el aviso en `clave_estable`). Dos cortes en
+        # la RP2 km 5 de Salta y de Buenos Aires son el mismo evento para esta
+        # funcion. Latente hoy (15 eventos con ruta provincial y km, ninguno
+        # mezclado); lo despierta traer la traza provincial.
         prov_a = _normalizar_texto(_leer(a, "provincia"))
         prov_b = _normalizar_texto(_leer(b, "provincia"))
         loc_a = _normalizar_texto(_leer(a, "localidad"))

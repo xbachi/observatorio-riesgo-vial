@@ -16,7 +16,7 @@ Nueve fuentes vivas más dos cargadores. Ordenadas por lo que se pierde de verda
 | Qué | Cuánto pesa | ¿Sustituto público? |
 |---|---|---|
 | **`smn_alertas`** | La señal `alerta_smn` son **358.764 filas de `amenaza_evidencia`** sobre ~205.000 amenazas: la más grande del motor, por lejos. Además 3.291 observaciones / 149 eventos | **Sí, y ya está andando**: `smn_cap`, feeds CAP de `ssl.smn.gob.ar` (44 avisos vivos al medir), `reuso_comercial = permitido` (CC BY 4.0). No es reemplazo directo: cambia la forma del dato (nivel por zona × 4 días → polígono por aviso) |
-| **Traza provincial de `red_vial`** | 16.727 de 20.345 tramos (**82,2 %**) | **Sí**: `ign:vial_provincial` por el WFS público del IGN — 12.928 features, verificado 200. Es **otra compilación**, no la misma (ver §4) |
+| **Traza provincial de `red_vial`** | 16.727 de 20.345 tramos (**82,2 %**) | **Sí, y medido**: `ign:vial_provincial` por el WFS público del IGN reproduce el **99,4 % de nuestros tramos a ≤ 100 m, mediana 0,0 m**; el costo son 67 tramos que el IGN no tiene (§4). Lo que falta es arreglar la identidad, no conseguir el dato |
 | **Los 168 polígonos de zonas del SMN** | 21.916 pares `tramo_zona_smn`; sin ellos 20.282 tramos se quedan sin región y `umbrales_smn.yaml` deja de ser aplicable | **Resuelto: ya no dependen.** Congelados en `ingest/config/zonas_smn_geom.geojson` (§3) |
 | `pasos_gna` | 61 obs / 59 ev — estado operativo de 99 pasos | Parcial: `pasos_ar` y `pasos_cl` ya se consumen y son públicos, pero aportan la geografía, no el estado que publica Gendarmería |
 | `rutas_ra` (eventos) | 27 obs / 26 ev | Para rutas nacionales sí: `vialidad_nacional` (Google Sheet pública, 1 GET sin key). Para **provinciales no hay equivalente único** |
@@ -131,6 +131,38 @@ Ese campo es lo que hace ejecutable la reconstrucción:
 | IDELaRioja | 221 | 28 | 1.979 |
 | IDE-TDF (Tierra del Fuego) | 61 | 19 | 519 |
 | IDECABA | 23 | 6 | 87 |
+
+### Medido: el IGN reproduce nuestra traza casi exactamente
+
+`uv run cli.py red-vial ign-sombra --cargar --comparar` (migración 094) baja las 12.928
+líneas de `ign:vial_provincial` a `red_vial_ign_sombra` y calcula, para cada tramo nuestro,
+la línea del IGN más cercana. Resultado del **2026-08-17**:
+
+| Distancia a la línea del IGN más cercana | Tramos | |
+|---|---:|---:|
+| ≤ 100 m | 16.628 | **99,4 %** |
+| ≤ 250 m | 16.633 | 99,4 % |
+| ≤ 500 m | 16.638 | 99,5 % |
+| ≤ 2.000 m (tope de búsqueda) | 16.660 | 99,6 % |
+| **El IGN no lo tiene** | **67** | **0,4 %** |
+
+**Mediana: 0,0 m.** No es "parecido": para la mayoría de los tramos es literalmente la
+misma línea. Y en la dirección inversa, **144 de las 12.928 líneas del IGN (1,1 %) no
+tienen ningún tramo nuestro a ≤ 250 m**.
+
+Por IDE de origen nada baja del 94 %: los peores son IDEJ (94,3 %), IDECAT (96,3 %) e
+IDELaRioja (96,4 %); nueve están en 100,0 %.
+
+**Esto contradice lo que suponía `docs/plan-observatorio-propio.md`** («es otra
+compilación, no la misma»). Son la misma compilación vista dos veces: `Rutas_RA` armó su
+capa de las mismas IDEs provinciales que el IGN, y por eso el `sag` de una y el `fdc` del
+otro nombran las mismas vialidades. La diferencia de nombres entre las dos listas
+—el IGN dice «Dirección de Vialidad Rionegrina» y nosotros no; nosotros decimos «IDELP» y
+el IGN no— **es de etiqueta, no de cobertura**: 250 de las 255 líneas rionegrinas del IGN
+tienen tramo nuestro cerca, y el 98,8 % de nuestros tramos IDELP tienen línea del IGN.
+
+**Conclusión: el reemplazo de la traza provincial es viable, y el costo son 67 tramos.**
+Lo que falta no es el dato sino la identidad (abajo).
 
 **Y un defecto de identidad que la reconstrucción tiene que arreglar, porque después no
 se puede.** `red_vial.ruta` no incluye la provincia:

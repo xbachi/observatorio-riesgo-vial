@@ -107,9 +107,17 @@ paso "web: lint" bash -c "cd '$RAIZ/web' && pnpm lint"
 # todo el resto junto, y su ausencia no es una regresión del diff.
 URL_WEB="${URL_WEB:-http://localhost:3000}"
 if curl -fsS -o /dev/null --max-time 3 "$URL_WEB" 2>/dev/null; then
+  # El tope es 60 s y no 20 porque el smoke pregunta "¿responde?", no "¿es
+  # rápida?". Con 20 s, `/cobertura` daba FALLA en rojo estando en 200: medido
+  # el 2026-08-17, tarda 21-23 s por `coberturaFenomenoRol`, que expande
+  # `amenaza_evidencia` (~640k filas) con un LATERAL sobre jsonb. Un gate que
+  # grita "roto" cuando algo está lento entrena a la gente a ignorarlo.
+  #
+  # Pero la lentitud no se esconde: se imprime el tiempo de cada página, así que
+  # una que se degrada se ve aunque siga dando 200.
   for ruta in / /amenazas /fuentes /cobertura /metricas /mapa; do
-    paso "web: GET $ruta == 200" \
-      curl -fsS -o /dev/null --max-time 20 "$URL_WEB$ruta"
+    paso "web: GET $ruta == 200" bash -c \
+      "curl -fsS -o /dev/null --max-time 60 -w '    (%{time_total}s)\n' '$URL_WEB$ruta'"
   done
 else
   SALTEADOS+=("smoke de pantallas (no hay nada escuchando en $URL_WEB)")

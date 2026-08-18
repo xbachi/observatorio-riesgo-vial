@@ -919,6 +919,112 @@ def cmd_red_vial_cargar(args) -> int:
     return 0
 
 
+def cmd_red_vial_ign_sombra(args) -> int:
+    """La traza provincial del IGN al lado de la nuestra (migración 094).
+
+    Es el paso que va ANTES de cualquier reemplazo: recargar `red_vial` reasigna
+    `evento_tramo`, `tramo_zona_smn`, `tramo_celda_clima`, `tramo_vigilancia` y
+    `amenazas`, así que descubrir después cuánto se movió es el orden equivocado.
+    """
+    from sources.red_vial.ign_sombra import (
+        TOPE_BUSQUEDA_M,
+        cargar,
+        comparar,
+        descargar,
+        resumen,
+    )
+
+    tope = args.tope_m or TOPE_BUSQUEDA_M
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            if args.cargar:
+                rasgos = descargar()
+                r = cargar(cur, rasgos)
+                con.commit()
+                print(f"cargadas {r['cargadas']} líneas del IGN ({r['km']} km), "
+                      f"{r['descartadas']} descartadas por venir sin geometría")
+
+            cur.execute("SELECT count(*) AS n FROM red_vial_ign_sombra")
+            if cur.fetchone()["n"] == 0:
+                print("`red_vial_ign_sombra` está vacía: correr con `--cargar` primero")
+                return 1
+
+            if args.comparar:
+                print("recalculando la cobertura (un KNN por tramo, ~4 min)…")
+                res = comparar(cur, tope_m=tope)
+                con.commit()
+            else:
+                # Leer NO recalcula: el paso caro se pide explícito.
+                cur.execute("SELECT count(*) AS n FROM red_vial_ign_cobertura")
+                if cur.fetchone()["n"] == 0:
+                    print("`red_vial_ign_cobertura` está vacía: correr con `--comparar`")
+                    return 1
+                res = resumen(cur, tope_m=tope)
+                con.rollback()
+    finally:
+        con.close()
+
+    p = res["provincial"]
+    total = p.get("tramos") or 0
+    if not total:
+        print("no hay tramos provinciales con geometría para comparar")
+        return 0
+
+    def _pct(n):
+        return f"{100.0 * (n or 0) / total:5.1f}%"
+
+    _tabla(
+        f"nuestros {total} tramos provinciales contra la traza del IGN "
+        f"(tope de búsqueda {res['tope_m']} m)",
+        [
+            {"distancia": "≤ 100 m", "tramos": p.get("a_100m"), "pct": _pct(p.get("a_100m"))},
+            {"distancia": "≤ 250 m", "tramos": p.get("a_250m"), "pct": _pct(p.get("a_250m"))},
+            {"distancia": "≤ 500 m", "tramos": p.get("a_500m"), "pct": _pct(p.get("a_500m"))},
+            {"distancia": f"≤ {res['tope_m']} m",
+             "tramos": p.get("con_linea_ign"), "pct": _pct(p.get("con_linea_ign"))},
+            {"distancia": "el IGN NO lo tiene",
+             "tramos": total - (p.get("con_linea_ign") or 0),
+             "pct": _pct(total - (p.get("con_linea_ign") or 0))},
+        ],
+    )
+    print(f"\nmediana de la distancia al IGN: {p.get('mediana_m')} m")
+
+    _tabla(
+        "por IDE de origen: cuántos de nuestros tramos reproduce el IGN (≤ 250 m)",
+        [
+            {
+                "ide": f["ide"][:26],
+                "tramos": f["tramos"],
+                "cubiertos": f["cubiertos"],
+                "pct": f"{100.0 * f['cubiertos'] / f['tramos']:.1f}%",
+                "veredicto": "HUECO" if f["cubiertos"] / f["tramos"] < 0.5 else "",
+            }
+            for f in res["por_ide"]
+        ],
+    )
+
+    _tabla(
+        "por vialidad del IGN: qué trae que nuestra red NO cubre (sin tramo a ≤250 m)",
+        [
+            {
+                "fdc": (f["fdc"] or "—")[:26],
+                "features": f["features"],
+                "km": f["km"],
+                "sin_cubrir": f["sin_tramo_cerca"],
+                "pct": f"{100.0 * f['sin_tramo_cerca'] / f['features']:.1f}%",
+            }
+            for f in res["por_fdc"]
+        ],
+    )
+    print(
+        "\nEsto NO decide el reemplazo: dice cuánto de nuestra traza reproduce el IGN "
+        "y dónde no llega. Recargar `red_vial` reasigna evento_tramo, tramo_zona_smn, "
+        "tramo_celda_clima, tramo_vigilancia y amenazas."
+    )
+    return 0
+
+
 # --------------------------------------------------------------------------
 # puentes
 # --------------------------------------------------------------------------
@@ -2584,6 +2690,26 @@ def construir_parser() -> argparse.ArgumentParser:
         help="no bajar la capa provincial Rutas_RA (no requiere credenciales SINAME)",
     )
     p_red_car.set_defaults(func=cmd_red_vial_cargar)
+
+    p_red_ign = sub_red.add_parser(
+        "ign-sombra",
+        help="la traza provincial del IGN (WFS público) al lado de la nuestra, para "
+             "poder decidir si se puede dejar de depender de la credencial SINAME",
+    )
+    p_red_ign.add_argument(
+        "--cargar", action="store_true",
+        help="bajar `ign:vial_provincial` del IGN y llenar red_vial_ign_sombra",
+    )
+    p_red_ign.add_argument(
+        "--comparar", action="store_true",
+        help="recalcular red_vial_ign_cobertura (tramo -> línea del IGN más cercana)",
+    )
+    p_red_ign.add_argument(
+        "--tope-m", type=int, default=None, metavar="M",
+        help="hasta dónde buscar la línea más cercana (default 2000). No es una "
+             "tolerancia de coincidencia: más lejos que esto es «el IGN no lo tiene»",
+    )
+    p_red_ign.set_defaults(func=cmd_red_vial_ign_sombra)
 
     p_pue = sub.add_parser("puentes", help="puentes limitados de la red nacional (dato estático)")
     sub_pue = p_pue.add_subparsers(dest="sub", required=True)

@@ -28,6 +28,15 @@ smn_cap:
 sigvial:
   timeout_s: 90
 
+# WFS publico del IGN (`ign:vial_nacional`, `ign:vial_provincial`,
+# `ign:pasos_de_fronteras_internacionales`). La capa provincial son 12.928
+# features y ~30 MB de GeoJSON: timeout alto porque la paginacion trae bloques
+# grandes, y ritmo suave porque es un servicio publico sin token que no nos debe
+# nada. No corre con el scheduler: se carga a mano.
+red_vial:
+  timeout_s: 180
+  intervalo_min_s: 1.0
+
 # Geoservicios WMS de la CONAE: GetFeatureInfo por celda, puede ser lento.
 conae:
   timeout_s: 60
