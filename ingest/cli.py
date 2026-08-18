@@ -920,6 +920,50 @@ def cmd_red_vial_cargar(args) -> int:
     return 0
 
 
+def cmd_catalogos_cargar(args) -> int:
+    """Carga catálogos congelados en el repo. SIN credencial SINAME.
+
+    Son la geografía y la identidad de fuentes que hoy sólo bajan con
+    credencial: dónde está cada presa, cada playa de camiones, cada puerto.
+    Congelarlos es lo que permite levantar una base nueva sin la credencial —
+    la medición sigue necesitándola, y eso no se disimula.
+    """
+    from sources.catalogos import CATALOGOS, cargar
+
+    nombres = [args.catalogo] if args.catalogo else sorted(CATALOGOS)
+    filas = []
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            for nombre in nombres:
+                filas.append(cargar(cur, nombre))
+        con.commit()
+    finally:
+        con.close()
+    _tabla("catálogos cargados desde el repo (sin credencial)", [
+        {"catalogo": f["catalogo"], "en_el_repo": f["en_el_repo"],
+         "en_la_tabla": f["en_la_tabla"], "congelado": f["congelado_en"]}
+        for f in filas
+    ])
+    return 0
+
+
+def cmd_catalogos_listar(_args) -> int:
+    """Qué catálogos hay congelados y de dónde salieron."""
+    from sources.catalogos import CATALOGOS, SOLO_REFERENCIA, cargar_archivo
+
+    for nombre in sorted(set(CATALOGOS) | set(SOLO_REFERENCIA)):
+        d = cargar_archivo(nombre)
+        print(f"\n== {nombre} ==")
+        print(f"  filas      : {len(d.get('filas') or [])}")
+        print(f"  congelado  : {d.get('_congelado_en')}")
+        print(f"  origen     : {d.get('_origen')}")
+        print(f"  qué es     : {d.get('_que_es')}")
+        if nombre in SOLO_REFERENCIA:
+            print(f"  ⚠️ NO se carga: {SOLO_REFERENCIA[nombre]}")
+    return 0
+
+
 def cmd_provincias_cargar(args) -> int:
     """Las 24 provincias del WFS público del IGN (migración 095). Sin credencial.
 
@@ -2775,6 +2819,21 @@ def construir_parser() -> argparse.ArgumentParser:
              "tolerancia de coincidencia: más lejos que esto es «el IGN no lo tiene»",
     )
     p_red_ign.set_defaults(func=cmd_red_vial_ign_sombra)
+
+    p_cat = sub.add_parser(
+        "catalogos",
+        help="catálogos congelados en el repo (presas, aparcaderos, puertos de "
+             "Prefectura): se cargan SIN credencial SINAME",
+    )
+    sub_cat = p_cat.add_subparsers(dest="sub", required=True)
+    p_cat_car = sub_cat.add_parser("cargar", help="escribir los catálogos en sus tablas")
+    p_cat_car.add_argument(
+        "--catalogo", help="uno solo, en vez de todos",
+    )
+    p_cat_car.set_defaults(func=cmd_catalogos_cargar)
+    sub_cat.add_parser(
+        "listar", help="qué hay congelado, de dónde salió y cuándo",
+    ).set_defaults(func=cmd_catalogos_listar)
 
     p_prov = sub.add_parser(
         "provincias",
