@@ -105,9 +105,11 @@ class FuentePasosGna(FuenteBase):
             "pasos_gna: %d pasos, marca mas fresca %s",
             len(props), mas_fresca.isoformat() if mas_fresca else "sin fecha",
         )
+        # Orden estable por `objectid`: ver la misma nota en rutas_ra/fuente.py.
+        coleccion["features"].sort(key=lambda f: str((f.get("properties") or {}).get("objectid") or ""))
         yield DocumentoCrudo(
             url=f"{URL_CAPA}/query?where=1=1",
-            contenido_texto=json.dumps(coleccion, ensure_ascii=False),
+            contenido_texto=json.dumps(coleccion, ensure_ascii=False, sort_keys=True),
             content_type="application/json",
             metadatos={
                 "capa": URL_CAPA,

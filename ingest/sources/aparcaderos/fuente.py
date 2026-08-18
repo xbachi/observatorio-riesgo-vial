@@ -111,9 +111,11 @@ class FuenteAparcaderos(FuenteBase):
                 continue
             cantidad = len(coleccion["features"])
             log.info("aparcaderos/%s: %d aparcaderos", definicion["capa"], cantidad)
+            # Orden estable por `fid`: ver la misma nota en rutas_ra/fuente.py.
+            coleccion["features"].sort(key=lambda f: str((f.get("properties") or {}).get("fid") or ""))
             yield DocumentoCrudo(
                 url=f"{definicion['url']}/query?where=1=1",
-                contenido_texto=json.dumps(coleccion, ensure_ascii=False),
+                contenido_texto=json.dumps(coleccion, ensure_ascii=False, sort_keys=True),
                 content_type="application/json",
                 metadatos={**definicion, "cantidad": cantidad},
             )
