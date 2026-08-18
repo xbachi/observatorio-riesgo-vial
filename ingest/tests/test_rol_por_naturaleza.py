@@ -223,3 +223,63 @@ def test_el_bono_sigue_valiendo_donde_si_hay_canal(cfg):
     assert corroborable is True
     assert factor > 1.0
     assert motivo == "corroborada_por_rol_independiente"
+
+
+# ---------------------------------------------------------------------------
+# El respaldo público de la señal del SMN
+# ---------------------------------------------------------------------------
+
+
+def _evento_smn(fuente, tipo="nieve_hielo", severidad="alta"):
+    return _evento("pronosticada", tipo=tipo, severidad=severidad, fuentes=[fuente])
+
+
+def test_un_aviso_del_smn_por_el_canal_publico_recibe_el_mismo_trato(cfg):
+    """Si la credencial se corta, el aviso sigue llegando por `smn_cap` — y hasta
+    que se cableó el respaldo entraba como un `evento_*` cualquiera, con el peso
+    genérico del tipo en vez del peso por NIVEL del SMN.
+
+    O sea: el corte no borraba la fuente, le bajaba el volumen en silencio.
+    """
+    por_portal = aporte_evento(_evento_smn("smn_alertas"), DESDE, HASTA, cfg, AHORA, "RN9")
+    por_publico = aporte_evento(_evento_smn("smn_cap"), DESDE, HASTA, cfg, AHORA, "RN9")
+    assert por_portal is not None and por_publico is not None
+    assert por_publico.senal == "alerta_smn" == por_portal.senal
+    assert por_publico.valor == por_portal.valor
+    assert por_publico.fenomeno == por_portal.fenomeno
+
+
+def test_los_dos_canales_del_mismo_aviso_no_inflan_ni_corroboran(cfg):
+    """La contracara, y es la que hace seguro tener los dos prendidos a la vez.
+
+    Dentro de un fenómeno el motor toma el MÁXIMO (`base = max(ap.valor ...)`,
+    no suma) y `roles` es un `set`, así que dos aportes `pronostico` colapsan en
+    uno solo y no hay bono de corroboración. Sin esas dos propiedades, tener
+    respaldo sería contar el mismo aviso del SMN dos veces — el bug que cerró
+    `e315ac6`.
+    """
+    a = aporte_evento(_evento_smn("smn_alertas"), DESDE, HASTA, cfg, AHORA, "RN9")
+    b = aporte_evento(_evento_smn("smn_cap"), DESDE, HASTA, cfg, AHORA, "RN9")
+    assert a.rol == b.rol == "pronostico"
+    assert len({a.rol, b.rol}) == 1, "dos pronósticos tienen que colapsar en un rol"
+    factor, _motivo, _corr = factor_corroboracion(a.fenomeno, sorted({a.rol, b.rol}), [a, b], cfg)
+    assert factor == 1.0, "el mismo aviso por dos canales no puede cobrar corroboración"
+
+
+def test_una_fuente_que_no_es_del_smn_no_entra_por_el_respaldo(cfg):
+    """El respaldo nombra una clave concreta, no 'cualquier cosa parecida'."""
+    otro = aporte_evento(_evento_smn("vialidad_nacional"), DESDE, HASTA, cfg, AHORA, "RN9")
+    assert otro is not None
+    assert otro.senal != "alerta_smn"
+
+
+def test_sin_respaldo_configurado_el_comportamiento_es_el_de_antes(cfg):
+    """Quitar la línea del YAML tiene que devolver exactamente la conducta vieja:
+    el respaldo es aditivo, no un cambio de semántica."""
+    import copy
+
+    sin = copy.deepcopy(cfg)
+    sin["alertas_smn"].pop("fuente_respaldo", None)
+    ap = aporte_evento(_evento_smn("smn_cap"), DESDE, HASTA, sin, AHORA, "RN9")
+    assert ap is not None
+    assert ap.senal != "alerta_smn"

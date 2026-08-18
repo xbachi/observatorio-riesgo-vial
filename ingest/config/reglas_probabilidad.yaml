@@ -818,6 +818,24 @@ procedencia:
 # no un hecho sobre la calzada.
 alertas_smn:
   fuente: smn_alertas
+  # RESPALDO PUBLICO de la senal `alerta_smn`.
+  #
+  # `smn_alertas` entra por el portal del MinSeg con credencial SINAME y es la
+  # senal mas grande del motor. `smn_cap` lee los feeds CAP publicos del MISMO
+  # SMN (CC BY 4.0) y ya esta andando. Con esta linea, un aviso del SMN recibe
+  # el mismo tratamiento —peso por NIVEL, no por tipo generico— venga por el
+  # canal que venga, asi que un corte de credencial DEGRADA en vez de borrar la
+  # senal.
+  #
+  # NO es la migracion: cual de los dos acierta es una pregunta de precision que
+  # necesita verdad de campo (ver `cli.py smn comparar`). Es que el corte no
+  # rompa.
+  #
+  # Seguro que los dos aporten a la vez: dentro de un fenomeno el motor toma el
+  # MAXIMO (no suma) y `roles` es un conjunto, asi que dos pronosticos colapsan
+  # en uno y no hay bono de corroboracion. `smn_cap` ademas declara
+  # `linaje_raiz = 'smn_alertas'`.
+  fuente_respaldo: smn_cap
   # `severidad` NO es un segundo criterio: es el nivel del SMN codificado por
   # `sources/smn/fuente.COLORES` al entrar. Esto lo DECODIFICA para volver al
   # nivel y buscar el peso en `peso_por_nivel`. Si esta tabla se desincroniza

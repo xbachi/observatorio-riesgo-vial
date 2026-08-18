@@ -1019,10 +1019,34 @@ def aporte_evento(
 
     antelacion = horas_antelacion(evento.get("ocurrido_desde"), ahora)
 
-    clave_smn = smn.get("fuente", "smn_alertas")
+    # La fuente de la señal `alerta_smn`, MÁS su respaldo público.
+    #
+    # `smn_alertas` entra por el portal del MinSeg con la credencial SINAME y es
+    # la señal más grande del motor. Si esa credencial se corta, hasta hoy la
+    # señal **desaparecía**: el evento del SMN seguía llegando por `smn_cap`
+    # —feed CAP público, CC BY 4.0— pero entraba como un `evento_*` cualquiera,
+    # con el peso genérico del tipo en vez del peso por NIVEL del SMN.
+    #
+    # Con el respaldo, el mismo aviso conserva su tratamiento venga por donde
+    # venga. No es la migración (esa decisión sigue abierta, ver
+    # `cli.py smn comparar`): es que el corte degrade en vez de romper.
+    #
+    # **Que los dos aporten a la vez es seguro, y está verificado en el código
+    # de al lado**: dentro de un fenómeno, `base = max(ap.valor ...)` —no suma,
+    # así que el mismo aviso por dos canales no infla nada— y `roles` es un
+    # `set`, así que los dos `pronostico` colapsan en uno y no hay bono de
+    # corroboración. Además `smn_cap` declara `linaje_raiz = 'smn_alertas'`.
+    #
+    # Y la decodificación de severidad sirve para los dos: medido el 2026-08-18,
+    # las dos fuentes usan el mismo vocabulario (`media`, `alta`), que es lo que
+    # `severidad_a_nivel` traduce a amarillo/naranja.
+    claves_smn = {smn.get("fuente", "smn_alertas")}
+    respaldo = smn.get("fuente_respaldo")
+    if respaldo:
+        claves_smn.add(respaldo)
     nivel_smn = None
     fenomeno_smn = None
-    if clave_smn in fuentes:
+    if claves_smn & fuentes:
         # La `severidad` de un evento de smn_alertas ES el nivel del SMN
         # codificado al entrar (`sources/smn/fuente.COLORES`). Se decodifica y
         # el peso sale de la MISMA tabla `peso_por_nivel` que usa la señal de
@@ -1038,7 +1062,23 @@ def aporte_evento(
         # tabla que elige la columna de `peso_por_nivel`: no hay dos criterios.
         # `otro` (temperaturas extremas) NO es un fenomeno vial y queda en None.
         fenomeno_aporte = fenomeno_smn if fenomeno_smn in FENOMENOS else None
-        rol = rol_de_senal(senal, cfg, "pronostico")
+        # El rol lo sigue decidiendo la VENTANA del evento, no la fuente.
+        #
+        # Esta rama antes forzaba `pronostico` para todo lo que entrara por
+        # `smn_alertas`, y daba igual porque esa capa sólo publica pronósticos.
+        # Al sumar `smn_cap` como respaldo dejó de dar igual: un CAP puede venir
+        # con `naturaleza_ventana = 'observada'`, y forzarlo a `pronostico`
+        # deshacía en silencio el arreglo de `ROL_POR_NATURALEZA` — el mismo que
+        # sacó del motor 28.098 filas de corroboración inventada.
+        #
+        # Se usa EXACTAMENTE la misma tabla que la rama de abajo, incluido su
+        # `None` para `desconocida`. Un default a `pronostico` habría deshecho
+        # la otra mitad del arreglo de ayer: **un evento que no dice cuándo pasa
+        # no puede ser el segundo ojo de nadie**, y darle rol lo habilita a
+        # corroborar. Medido antes de sacarlo: las dos fuentes del SMN declaran
+        # SIEMPRE su ventana (4.124 y 157 eventos, ninguno `desconocida`), así
+        # que el default no cubría ningún caso real y sólo abría el agujero.
+        rol = ROL_POR_NATURALEZA.get(str(evento.get("naturaleza_ventana") or ""))
     else:
         peso = float((ev.get("peso_por_tipo") or {}).get(tipo, ev.get("peso_por_defecto", 0.05)))
         senal = f"evento_{tipo}"
