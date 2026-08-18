@@ -6,3 +6,4 @@ export * from './hooks';
 export * from './geojson';
 export * from './orden';
 export * from './taxonomia';
+export { RUTAS_CONOCIDAS } from './fixtures/trazas-rutas';

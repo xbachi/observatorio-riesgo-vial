@@ -129,6 +129,10 @@ export const TRAZAS: Record<string, Traza> = {
   },
 };
 
+/** Claves de `TRAZAS`: rutas que el mock puede geolocalizar por (ruta, km). Usada por la carga
+ * manual (pantalla D) para el `<datalist>` de rutas conocidas — texto libre sigue permitido. */
+export const RUTAS_CONOCIDAS: readonly string[] = Object.keys(TRAZAS);
+
 /** Interpola linealmente entre los dos vértices que rodean `km`. `null` si la ruta no existe o el km está fuera de traza. */
 export function puntoEnKm(ruta: string, km: number): Posicion | null {
   const traza = TRAZAS[ruta];

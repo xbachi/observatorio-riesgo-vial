@@ -64,7 +64,20 @@ Fixture corregido por coherencia: las tres alertas CAP de `smn_cap` (eventos 2, 
 
 Verificado (arnés headless): `/nucleo/fuentes` en `base`, `apagon`, `vacio`, claro y oscuro; detalle de `smn_cap`, `tomtom`, `dnv`; click y Enter navegan a la fila; consola limpia; `tsc` + `eslint` en verde.
 
-## Pantalla D — pendiente (con OK entre medio)
+## Pantalla D — Carga manual (`/nucleo/carga`) — **hecha, a la espera de OK**
+
+Qué hay: no es "título y descripción": arma un `CargaManual` con la **misma forma que las observaciones automáticas** y lo entrega al repositorio (que crea `raw_document` + `observation` + `event` según la clase, como haría `POST /cargas`). Selector de **clase** (○ Observación · ○ Evento confirmado · ○ Predicción · ○ Reporte sin verificar) con la situación resultante a la vista; **qué** (tipo de amenaza → categoría/subcategoría/fenómeno de sólo lectura desde la taxonomía del sistema, severidad opcional, descripción original, causa); **dónde** (Pin · Coordenadas · Línea · Polígono · Ruta + km · Localidad, dibujando sobre un `MapaNucleo` embebido con contexto de los eventos actuales; click agrega vértice, doble click/Enter cierra, Backspace deshace, Esc limpia; rutas conocidas se geolocalizan, otras quedan sin geometría hasta que el backend las resuelva); **cuándo** (inicio/fin declarados; para predicción el inicio es futuro); **evidencia adjunta** (archivos PDF/imagen/video, URLs, notas de texto — sin subir a ningún lado, fixtures); **fuente/origen** (organismo · medio · operador interno · conductor · sensor + nombre + URL + "cargado por"); **así va a quedar** (resumen previo + qué falta) y tarjeta de resultado con salida al mapa, la ficha y el crudo. Validación nativa con mensajes propios y foco al primer error.
+
+Verificado (arnés headless): flujo completo → "Creado: observación #24 · evento #18 Sin confirmar · documento #24"; en `/nucleo` el contador PENDIENTES pasa de 3 a 4, el evento aparece en la lista como pendiente y sobrevive a F5; claro y oscuro; consola limpia; `tsc` + `eslint` + `next build` en verde.
+
+## Definición de terminado (las cuatro pantallas)
+
+- Funciona con todos los fixtures: 12 casos (`base`), 517 eventos (`quinientos`), cero eventos (`vacio`), fuentes caídas (`apagon`); modo claro y oscuro; datos faltantes (`null`) sin romper; **cero lógica de negocio en el front** (todo lo derivado viene del fixture y está pedido en `docs/REQUERIMIENTOS-BACKEND.md`); ninguna dependencia nueva; componentes re-tematizables por tokens CSS (`[data-vertical]`).
+- Pendiente de tu lado: FPS reales con GPU (`/nucleo?escenario=quinientos&dev=1` → "Medir pan").
+
+## E (futuro, pedido el 2026-08-18): ingesta desde grupos de WhatsApp (texto, fotos, audios)
+
+No se construye en esta rama; queda anotado para que lo que se hace hoy no lo cierre. Lo que ya lo contempla: `MetodoIngesta` incluye `social` (`web/data/tipos-front.ts`), `EvidenciaAdjunta` admite `imagen`/`video`/`texto`, `TipoOrigenCarga` incluye `conductor` (hoy la carga manual ya permite subir una foto que mandó un chofer). Lo que va a necesitar del backend (para `docs/REQUERIMIENTOS-BACKEND.md` cuando se decida): una `source` por grupo (`tipo_fuente` nuevo `social` — el enum hoy es `api|scraper|rss|pdf`), `raw_documents` con adjuntos (`contenido_binario_path` para fotos/audios, `metadatos` con remitente anonimizado, grupo, reenvío/original), extracción multimodal (foto → tipo/ubicación/hora, con `confianza_extraccion` y `extraido_por='llm'`), `linaje_raiz` para reenvíos de partes oficiales (un grupo que reenvía el parte de Vialidad no es evidencia independiente), y una decisión de licencia/consentimiento por grupo (`reuso_comercial`). En el front, E sería una vista de "bandeja social" (mensajes crudos → observación propuesta → validar/combinar) que reutiliza la cola de validación de la pantalla A y el visor de crudo de la B.
 
 ## Decisiones tomadas por el camino
 
