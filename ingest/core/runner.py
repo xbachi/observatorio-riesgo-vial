@@ -552,9 +552,14 @@ def _procesar_documento(
             # probado el arreglo (mismo motivo que el párrafo del dry-run
             # arriba). El tope filtra por `version_parser`, así que subir la
             # versión al arreglar el parser también libera el reintento real.
+            # Verificado al auditarlo: `reprocesar_raw_document` NO pasa por
+            # esta función, así que `cli.py reprocess --raw-document N` sigue
+            # siendo la salida manual cuando el tope se agota. El tope frena el
+            # reintento AUTOMÁTICO, no la posibilidad de reintentar.
             log.info(
-                "%s: crudo %d con el tope de reintentos agotado para parser %s; no se reintenta",
-                fuente.clave, raw_id, fuente.version_parser,
+                "%s: crudo %d con el tope de reintentos agotado para parser %s; no se "
+                "reintenta solo (sigue disponible `cli.py reprocess --raw-document %d`)",
+                fuente.clave, raw_id, fuente.version_parser, raw_id,
             )
             return {"resultado": "repetido", "raw_document_id": raw_id, "observaciones": [], "extra": None}
         return _extraer_y_persistir(

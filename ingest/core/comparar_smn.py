@@ -37,10 +37,14 @@ import logging
 
 log = logging.getLogger(__name__)
 
-#: Las dos claves que se comparan. `smn_acp` queda afuera a propósito: hoy es
-#: inerte (entra con `tipo='otro'` y `severidad NULL`, no aporta a ningún
-#: fenómeno) y arreglarlo sin unificar su linaje recrearía el bug de
-#: corroboración que cerró `e315ac6` — el mismo aviso contado como dos testigos.
+#: Las dos claves que se comparan. `smn_acp` queda afuera a propósito, y NO
+#: porque sea inerte: entra con `tipo='otro'` y `severidad NULL`, así que no
+#: alimenta ningún fenómeno, pero un aporte sin fenómeno igual se combina por
+#: noisy-OR (ver `probabilidad.py:599`) y empuja el número con hasta 0,031 en
+#: 4.250 filas de evidencia. Queda afuera porque su linaje es propio y su
+#: geometría no es comparable con la de una zona: meterlo acá mezclaría tres
+#: cosas. Arreglar su parseo sin unificar el linaje recrearía además el bug de
+#: corroboración de `e315ac6` — el mismo aviso contado como dos testigos.
 CLAVE_PORTAL = "smn_alertas"
 CLAVE_PUBLICA = "smn_cap"
 

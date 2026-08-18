@@ -15,23 +15,30 @@ Nueve fuentes vivas más dos cargadores. Ordenadas por lo que se pierde de verda
 
 | Qué | Cuánto pesa | ¿Sustituto público? |
 |---|---|---|
-| **`smn_alertas`** | La señal `alerta_smn` son **358.764 filas de `amenaza_evidencia`** sobre ~205.000 amenazas: la más grande del motor, por lejos. Además 3.291 observaciones / 149 eventos | **Sí, y ya está andando**: `smn_cap`, feeds CAP de `ssl.smn.gob.ar` (44 avisos vivos al medir), `reuso_comercial = permitido` (CC BY 4.0). No es reemplazo directo: cambia la forma del dato (nivel por zona × 4 días → polígono por aviso) |
+| **`smn_alertas`** | La señal `alerta_smn` es la más grande del motor, por lejos: **358.764 filas de `amenaza_evidencia` al 2026-08-17 20:00** y 372.096 dos horas después. El número crece con cada corrida — lo que no cambia es que es la mayor por un orden de magnitud | **Sí, y ya está andando**: `smn_cap`, feeds CAP de `ssl.smn.gob.ar` (44 avisos vivos al medir), `reuso_comercial = permitido` (CC BY 4.0). No es reemplazo directo: cambia la forma del dato (nivel por zona × 4 días → polígono por aviso) |
 | **Traza provincial de `red_vial`** | 16.727 de 20.345 tramos (**82,2 %**) | **Sí, y medido**: `ign:vial_provincial` por el WFS público del IGN reproduce el **99,4 % de nuestros tramos a ≤ 100 m, mediana 0,0 m**; el costo son 67 tramos que el IGN no tiene (§4). Lo que falta es arreglar la identidad, no conseguir el dato |
-| **Los 168 polígonos de zonas del SMN** | 21.916 pares `tramo_zona_smn`; sin ellos 20.282 tramos se quedan sin región y `umbrales_smn.yaml` deja de ser aplicable | **Resuelto: ya no dependen.** Congelados en `ingest/config/zonas_smn_geom.geojson` (§3) |
+| **Los 168 polígonos de zonas del SMN** | 21.916 pares `tramo_zona_smn`; sin ellos 20.282 tramos se quedan sin región y `umbrales_smn.yaml` deja de ser aplicable | **Resuelto para RECONSTRUIR**, que es lo que importaba: congelados en `ingest/config/zonas_smn_geom.geojson` y verificados cargando en una base limpia sin credencial. En producción la tabla la sigue pisando `smn/fuente.py:219` con el payload del portal cada 30 min; los dos coinciden (`ST_Equals`) y el test de auditoría del gate lo comprueba (§3) |
 | `pasos_gna` | 61 obs / 59 ev — estado operativo de 99 pasos | Parcial: `pasos_ar` y `pasos_cl` ya se consumen y son públicos, pero aportan la geografía, no el estado que publica Gendarmería |
 | `rutas_ra` (eventos) | 27 obs / 26 ev | Para rutas nacionales sí: `vialidad_nacional` (Google Sheet pública, 1 GET sin key). Para **provinciales no hay equivalente único** |
 | `snmf` · `siname_eventos` | 124 obs / 44 ev · 0 obs | **No, y no puede haberlo** (§5) |
 | `pna` | 91 filas `alturas_pna` | No identificado |
 | `orsep` | 21 filas, lote congelado desde 2025-06 | No: `argentina.gob.ar/orsep` no publica el dato |
 | `aparcaderos` | playas de Mendoza y Neuquén | No identificado |
-| `smn_acp` | 51 obs / 9 ev, **hoy inerte** (`tipo='otro'`, `severidad NULL`) | Sí: `smn_cap` consume el mismo feed de aviso a corto plazo |
+| `smn_acp` | 63 obs, todas `tipo='otro'` y `severidad NULL`. **No es inerte, y decirlo así estaba mal**: esas observaciones llegan al motor como `evento_otro` con `fenomeno = NULL`, y un grupo sin fenómeno SÍ se combina por noisy-OR (`probabilidad.py:599`). Son 4.250 filas de `amenaza_evidencia` con aporte de hasta **0,031** | Sí: `smn_cap` consume el mismo feed de aviso a corto plazo |
 
 ## 2. Lo que ya NO depende, verificado sin credencial el 2026-08-17
 
-Respondieron **200 sin token**: `kmRutaNacionales` (27.143 mojones),
-`Rutas_Provinciales` del IGN espejado en el portal (12.800), y por el WFS propio del
-IGN `ign:vial_nacional` (2.738) e `ign:vial_provincial` (12.928). `fwi` ya construye
-su cliente con usuario y password vacíos (`sources/fwi/fuente.py:239`).
+**Estar en `gis.minseg.gob.ar` no es lo mismo que estar detrás de la credencial**, y
+la primera versión de este documento los confundía. Respondieron **200 sin token**:
+`kmRutaNacionales` (27.143 mojones), `Rutas_Provinciales` del IGN espejado en el portal
+(12.800), y por el WFS propio del IGN `ign:vial_nacional` (2.738) e `ign:vial_provincial`
+(12.928).
+
+Dos casos concretos que no dependen aunque vivan en ese host:
+`sources/siname/mojones.py` usa un `httpx.Client` pelado y **no importa
+`ClienteSiname`**; `fwi` construye el cliente con usuario y password vacíos
+(`sources/fwi/fuente.py:239`) y sólo reintenta con credencial si el portal deja de
+contestar anónimo, dejándolo escrito en un `log.warning`.
 
 Y todo lo que entra por upstream propio desde siempre: `vialidad_nacional`,
 `pasos_ar`, `pasos_cl`, `ina`, `ina_wfs`, `ina_pluviometros`, `ina_pronostico`,
@@ -95,14 +102,26 @@ marcar y no agregaría ninguno.
 país—, así que sobre-marca por construcción: si el aviso toca una punta de la
 zona, quedan marcados todos los tramos de la zona. `smn_cap` trae el polígono del
 aviso. Cuál de los dos acierta es una pregunta de **precisión**, y contestarla
-necesita verdad de campo: hoy hay **1 fila `sin_impacto` sobre 38.006 impactos**,
-así que no se puede contestar. La decisión de migrar queda abierta a propósito.
+necesita verdad de campo: hay **1 sola fila `sin_impacto`** (sobre 38.006 impactos a las
+20:00 y 50.626 a las 22:20 — el total crece, el `sin_impacto` no), así que no se puede
+contestar. La decisión de migrar queda abierta a propósito.
 
 Lo que sí está resuelto: **la trampa de corroboración**. `smn_cap` declara
 `linaje_raiz = 'smn_alertas'` (migración 080), así que los dos canales del mismo
 aviso no se cuentan como testigos independientes. `smn_acp` sigue con linaje
-propio y hoy es inerte; arreglarlo sin unificar su linaje recrearía el bug que
-cerró `e315ac6`.
+propio. Y **no es inerte**, como decía la primera versión de este documento: no
+alimenta ningún fenómeno —sus 63 observaciones entran con `tipo='otro'` y
+`severidad NULL`— pero un aporte sin fenómeno igual se combina por noisy-OR
+(`probabilidad.py:599`, motivo `sin_fenomeno`), así que empuja el número con
+hasta 0,031 en 4.250 filas de evidencia. O sea: mueve la probabilidad sin poder
+decir de qué fenómeno habla.
+
+El fenómeno **sí es legible** —está en el campo `descriptio` de la capa— y no se
+lee por un bug de una línea (`fuente.py:546` hace `tipo_de_titulo(titulo or
+descripcion)` y `titulo` nunca está vacío). Arreglarlo sin unificar el linaje
+haría que el mismo aviso del SMN se cuente como dos testigos independientes con
+`smn_cap`: el bug que cerró `e315ac6`. Por eso la decisión correcta es antes —
+retirar `smn_acp` o unificar su linaje— y no arreglar el parseo.
 
 ## 4. La traza provincial: de dónde salió cada tramo
 
@@ -205,3 +224,38 @@ autorización de reuso. Mientras tanto esas fuentes están marcadas
 `docs/plan-observatorio-propio.md` · `docs/licencias_fuentes.md` ·
 `ingest/sources/siname/FUENTE.md` · `ingest/sources/smn/zonas.py` ·
 `ingest/tests/test_zonas_congeladas.py`
+
+## 7. Auditoría del 2026-08-17 (22:30): qué de lo que afirmé no era cierto
+
+Cada número que puse en un commit de hoy, re-medido contra la base. **Ninguna
+conclusión se cayó, pero cuatro afirmaciones estaban mal dichas** y una era
+directamente falsa. Se listan porque el próximo que lea esto merece saber cuáles
+de mis frases resistieron una segunda mirada y cuáles no.
+
+| Afirmación | Re-medición | Veredicto |
+|---|---|---|
+| 11.235 de 20.345 tramos con clave `(ruta, km_desde)` duplicada | 11.235 / 20.345 | ✅ exacto |
+| 15 eventos con ruta provincial y km, ninguno mezcla provincias | 15 | ✅ exacto |
+| 21.916 pares `tramo_zona_smn`, 20.282 tramos con región | 21.916 / 20.282 | ✅ exacto |
+| 67 tramos que el IGN no tiene, sobre 16.727 provinciales | 67 / 16.727 | ✅ exacto |
+| 823 tramos con bloqueo activo, **cero** con dos roles | 1.408 tramos, **cero** con dos roles | ⚠️ el total era una foto; **lo que sostenía el cambio (cero) se confirma**, y ahora también desde `amenaza_evidencia`: todo `bloqueo`/`conflicto` tiene rol `reporte` y ninguno `pronostico` |
+| `alerta_smn` = 358.764 filas de evidencia | 372.096 dos horas después | ⚠️ foto escrita como propiedad |
+| 38.006 impactos, 1 `sin_impacto` | 50.626 impactos, 1 `sin_impacto` | ⚠️ ídem; lo que importaba (**uno**) no se movió |
+| 303 de 308 CRITICAL forzados por cierre | **303 de 303**, y `amenazas calcular` da `CRITICAL=29, forzadas=29` | ⚠️ los 5 "propios" eran filas rancias de las 12:44, anteriores al arreglo de corroboración: **el motor no produce ninguna señal alta propia** |
+| `smn_acp` "hoy es inerte" | **Falso.** 4.250 filas de evidencia, `evento_otro`, `fenomeno = NULL`, aporte ≤ 0,031 | ❌ corregido en §1 y §3 bis |
+| Las 168 zonas "ya no dependen" | Cierto **para reconstruir**; en producción `smn/fuente.py:219` sigue escribiéndolas desde el portal cada 30 min | ⚠️ precisado en §1 |
+| El inventario de dependencias | Confundía **estar en el host del portal** con **usar la credencial**: `mojones` está en `gis.minseg.gob.ar` y no importa `ClienteSiname` | ⚠️ precisado en §2 |
+
+**Dos riesgos de regresión, verificados y descartados:**
+
+- El tope de reintentos del DLQ **no afecta a `reprocess`**: `reprocesar_raw_document`
+  no pasa por `_procesar_documento`, así que `cli.py reprocess --raw-document N` sigue
+  siendo la salida manual cuando el tope se agota. Queda dicho en el propio log.
+- El archivo congelado de zonas **sigue coincidiendo** con lo que escribe el portal:
+  después de la corrida de `smn_alertas` de las 22:17, el test de auditoría
+  (`ST_Equals`, polígono por polígono) pasa.
+
+**La lección metodológica**, porque es la que se repite: un número medido contra una
+base viva es una **foto con hora**, no una propiedad del sistema. Los que sostienen una
+decisión —«cero tramos con dos roles», «una sola fila `sin_impacto`», «cero CRITICAL no
+forzados»— hay que elegirlos para que sean invariantes, no totales que crecen solos.
