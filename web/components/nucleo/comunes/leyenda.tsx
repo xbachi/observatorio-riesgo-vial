@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -33,10 +36,25 @@ const COLOR_POR_CAPA: Record<CapaConceptual, string> = {
   crudos: 'bg-(--capa-crudo)',
 };
 
-/** Leyenda compacta y colapsable: situaciones, severidades y capas conceptuales. */
+const CLAVE_SESSION_STORAGE = 'nucleo.leyenda.abierta';
+
+function leerAbierta(): boolean {
+  if (typeof window === 'undefined') return true;
+  const crudo = window.sessionStorage.getItem(CLAVE_SESSION_STORAGE);
+  return crudo === null ? true : crudo === '1';
+}
+
+/** Leyenda compacta y colapsable: situaciones, severidades y capas conceptuales. Abierto/cerrado persiste en `sessionStorage`. */
 export function Leyenda({ className }: { className?: string }) {
+  const [abierta, setAbierta] = useState(leerAbierta);
+
+  function cambiarAbierta(valor: boolean) {
+    setAbierta(valor);
+    if (typeof window !== 'undefined') window.sessionStorage.setItem(CLAVE_SESSION_STORAGE, valor ? '1' : '0');
+  }
+
   return (
-    <Collapsible defaultOpen className={cn('rounded-lg border border-border bg-card text-xs', className)}>
+    <Collapsible open={abierta} onOpenChange={cambiarAbierta} className={cn('rounded-lg border border-border bg-card text-xs', className)}>
       <CollapsibleTrigger className="group flex w-full items-center justify-between px-3 py-2 font-medium text-foreground">
         Leyenda
         <ChevronDown className="size-3.5 transition-transform group-data-[panel-open]:rotate-180" aria-hidden="true" />

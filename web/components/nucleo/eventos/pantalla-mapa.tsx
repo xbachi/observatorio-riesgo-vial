@@ -23,12 +23,13 @@ import {
   useInstantanea,
   useSalud,
 } from '@/data';
-import type { CambiosEdicion, CapasVisibles, EventoNucleo, FiltrosEventos as FiltrosEventosValor, Subcategoria } from '@/data';
+import type { CambiosEdicion, CapasVisibles, CategoriaAmenaza, EventoNucleo, FiltrosEventos as FiltrosEventosValor, Subcategoria } from '@/data';
 import { useAtajos } from '@/lib/nucleo/atajos';
 import { useTema } from '@/lib/nucleo/tema';
 import { useParametroUrl } from '@/lib/nucleo/url';
 
 import { AvisoCobertura } from './aviso-cobertura';
+import type { ClaveBloque } from './bloque-eventos';
 import { DialogoCombinar } from './dialogo-combinar';
 import { DialogoEditar } from './dialogo-editar';
 import { EncabezadoSalud } from './encabezado-salud';
@@ -114,14 +115,28 @@ export function PantallaMapa() {
   );
 
   const { eventos: eventosFiltrados, total } = useEventos(filtrosEfectivos);
-  const eventosConGeom = useMemo(() => eventosFiltrados.filter((e) => e.geom !== null), [eventosFiltrados]);
-  const eventosSinGeom = useMemo(() => eventosFiltrados.filter((e) => e.geom === null), [eventosFiltrados]);
 
   const conteosSubcategoria = useMemo(() => {
     const conteos: Partial<Record<Subcategoria, number>> = {};
     for (const e of eventosFiltrados) conteos[e.subcategoria] = (conteos[e.subcategoria] ?? 0) + 1;
     return conteos;
   }, [eventosFiltrados]);
+
+  // Denominador de "visibles/total" en la cabecera de cada bloque: cuenta SIN filtrar, sobre `inst.eventos`.
+  const conteosPorCategoriaTotal = useMemo(() => {
+    const conteos: Partial<Record<ClaveBloque, number>> = {};
+    for (const e of inst.eventos) {
+      const clave: ClaveBloque = e.geom === null ? 'sin_geolocalizar' : e.categoria;
+      conteos[clave] = (conteos[clave] ?? 0) + 1;
+    }
+    return conteos;
+  }, [inst.eventos]);
+
+  const manejarFiltrarCategoria = useCallback((categoria: CategoriaAmenaza) => {
+    setFiltros((f) => ({ ...f, categorias: [categoria] }));
+  }, []);
+
+  const pendientesTotal = useMemo(() => inst.eventos.filter((e) => e.pendiente_validacion).length, [inst.eventos]);
 
   // El mapa refleja `filtros` en la capa de eventos; observaciones/crudos/amenazas son otra capa: todo el conjunto.
   const colecciones = useMemo(
@@ -245,14 +260,31 @@ export function PantallaMapa() {
   return (
     <div className="grid h-[calc(100dvh-2.75rem)] grid-cols-[320px_1fr] xl:grid-cols-[320px_1fr_360px]">
       <div className="flex min-h-0 flex-col border-r border-border">
-        <FiltrosEventos filtros={filtros} onCambiar={setFiltros} total={total} visibles={eventosFiltrados.length} soloEnVista={soloEnVista} onSoloEnVista={setSoloEnVista} refTexto={refTexto} />
+        <FiltrosEventos
+          filtros={filtros}
+          onCambiar={setFiltros}
+          total={total}
+          visibles={eventosFiltrados.length}
+          soloEnVista={soloEnVista}
+          onSoloEnVista={setSoloEnVista}
+          pendientes={pendientesTotal}
+          refTexto={refTexto}
+        />
         <div className="min-h-0 flex-1">
           {inst.cargando ? (
             <EstadoVacio variante="cargando" />
           ) : eventosFiltrados.length === 0 ? (
             <EstadoVacio variante={variante} fuentesConProblema={salud.fuentes_con_error} ultimaActualizacion={inst.ahora} onLimpiarFiltros={total > 0 ? () => setFiltros({}) : undefined} />
           ) : (
-            <ListaEventos eventos={eventosConGeom} seleccionadoId={eventoSeleccionado?.id ?? null} onSeleccionar={manejarSeleccionLista} onHover={manejarHoverFila} refLista={listaRef} sinGeom={eventosSinGeom} />
+            <ListaEventos
+              eventos={eventosFiltrados}
+              conteosTotal={conteosPorCategoriaTotal}
+              seleccionadoId={eventoSeleccionado?.id ?? null}
+              onSeleccionar={manejarSeleccionLista}
+              onHover={manejarHoverFila}
+              onFiltrarCategoria={manejarFiltrarCategoria}
+              refLista={listaRef}
+            />
           )}
         </div>
       </div>

@@ -8,27 +8,9 @@ import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import type { FiltrosEventos as FiltrosEventosValor, Severidad, Situacion } from '@/data';
-import { SEVERIDADES, SITUACIONES } from '@/data';
+import type { CategoriaAmenaza, FiltrosEventos as FiltrosEventosValor, Severidad, Situacion } from '@/data';
+import { ETIQUETA_CATEGORIA, ETIQUETA_SEVERIDAD, ETIQUETA_SITUACION, SEVERIDADES, SITUACIONES } from '@/data';
 
-const ETIQUETA_SITUACION: Record<Situacion, string> = {
-  ACTIVO: 'Activo',
-  PRONOSTICADO: 'Pronosticado',
-  SIN_CONFIRMAR: 'Sin confirmar',
-  EN_CONFLICTO: 'En conflicto',
-  VENCIDO: 'Vencido',
-  REVOCADO: 'Revocado',
-};
-
-const ETIQUETA_SEVERIDAD: Record<Severidad, string> = {
-  baja: 'Baja',
-  media: 'Media',
-  alta: 'Alta',
-  critica: 'Crítica',
-};
-
-const CLASE_CHIP_ICONO = 'h-7 w-7 min-w-7 rounded-md border border-transparent p-0 data-pressed:border-(--mapa-seleccion) data-pressed:bg-accent';
 const CLASE_CHIP_TEXTO = 'h-7 gap-1 rounded-md border border-transparent px-2.5 text-[11px] data-pressed:border-(--mapa-seleccion) data-pressed:bg-accent';
 
 interface FiltrosEventosProps {
@@ -38,15 +20,22 @@ interface FiltrosEventosProps {
   visibles: number;
   soloEnVista: boolean;
   onSoloEnVista: (valor: boolean) => void;
+  /** total de eventos pendientes de validar (sin filtrar): rótulo del chip "Pendientes (n)" */
+  pendientes: number;
   refTexto: RefObject<HTMLInputElement | null>;
 }
 
 /** Filtros de la lista/mapa de eventos: búsqueda siempre visible + panel colapsable (situación, severidad, vista/pendientes) + limpiar. */
-export function FiltrosEventos({ filtros, onCambiar, total, visibles, soloEnVista, onSoloEnVista, refTexto }: FiltrosEventosProps) {
+export function FiltrosEventos({ filtros, onCambiar, total, visibles, soloEnVista, onSoloEnVista, pendientes, refTexto }: FiltrosEventosProps) {
   const hayFiltrosActivos =
-    (filtros.situaciones?.length ?? 0) > 0 || (filtros.severidades?.length ?? 0) > 0 || !!filtros.soloPendientes || !!filtros.texto?.trim();
+    (filtros.situaciones?.length ?? 0) > 0 ||
+    (filtros.severidades?.length ?? 0) > 0 ||
+    (filtros.categorias?.length ?? 0) > 0 ||
+    !!filtros.soloPendientes ||
+    !!filtros.texto?.trim();
 
   const chipsVista = [soloEnVista ? 'vista' : null, filtros.soloPendientes ? 'pendientes' : null].filter((v): v is string => v !== null);
+  const categoriaUnica: CategoriaAmenaza | null = filtros.categorias?.length === 1 ? filtros.categorias[0] : null;
 
   function alternarVista(valores: string[]) {
     onSoloEnVista(valores.includes('vista'));
@@ -61,7 +50,7 @@ export function FiltrosEventos({ filtros, onCambiar, total, visibles, soloEnVist
           ref={refTexto}
           value={filtros.texto ?? ''}
           onChange={(e) => onCambiar({ ...filtros, texto: e.target.value || undefined })}
-          placeholder="ruta, localidad, id… (/)"
+          placeholder="Buscar ruta, localidad o número…"
           aria-label="Buscar eventos"
           className="h-8 pr-12 pl-7 text-[13px]"
         />
@@ -70,13 +59,24 @@ export function FiltrosEventos({ filtros, onCambiar, total, visibles, soloEnVist
         </span>
       </div>
 
+      {categoriaUnica && (
+        <button
+          type="button"
+          onClick={() => onCambiar({ ...filtros, categorias: undefined })}
+          className="flex w-fit items-center gap-1 rounded-full border border-(--mapa-seleccion) bg-accent px-2 py-0.5 text-[11px] text-foreground"
+        >
+          Categoría: {ETIQUETA_CATEGORIA[categoriaUnica]}
+          <X className="size-3" aria-hidden="true" />
+        </button>
+      )}
+
       <Collapsible defaultOpen>
         <CollapsibleTrigger className="group flex h-7 items-center gap-1.5 text-[11px] font-medium tracking-[0.04em] text-muted-foreground uppercase">
           Filtros
           <ChevronDown className="size-3.5 transition-transform group-data-[panel-open]:rotate-180" aria-hidden="true" />
           {hayFiltrosActivos && <span className="size-1.5 rounded-full bg-(--mapa-seleccion)" aria-hidden="true" />}
         </CollapsibleTrigger>
-        <CollapsibleContent className="flex flex-col gap-2.5 pt-1.5">
+        <CollapsibleContent className="flex max-h-[200px] flex-col gap-2.5 overflow-y-auto pt-1.5">
           <ToggleGroup
             multiple
             value={filtros.situaciones ?? []}
@@ -84,13 +84,10 @@ export function FiltrosEventos({ filtros, onCambiar, total, visibles, soloEnVist
             className="flex flex-wrap gap-1"
           >
             {SITUACIONES.map((s) => (
-              <Tooltip key={s}>
-                <TooltipTrigger render={<ToggleGroupItem value={s} aria-label={ETIQUETA_SITUACION[s]} className={CLASE_CHIP_ICONO} />}>
-                  <SimboloSituacion situacion={s} severidad="media" tamano={16} />
-                  <span className="sr-only">{ETIQUETA_SITUACION[s]}</span>
-                </TooltipTrigger>
-                <TooltipContent>{ETIQUETA_SITUACION[s]}</TooltipContent>
-              </Tooltip>
+              <ToggleGroupItem key={s} value={s} title={ETIQUETA_SITUACION[s]} aria-label={ETIQUETA_SITUACION[s]} className={CLASE_CHIP_TEXTO}>
+                <SimboloSituacion situacion={s} severidad="media" tamano={14} />
+                {ETIQUETA_SITUACION[s]}
+              </ToggleGroupItem>
             ))}
           </ToggleGroup>
 
@@ -98,27 +95,24 @@ export function FiltrosEventos({ filtros, onCambiar, total, visibles, soloEnVist
             multiple
             value={filtros.severidades ?? []}
             onValueChange={(v) => onCambiar({ ...filtros, severidades: v.length > 0 ? (v as Severidad[]) : undefined })}
-            className="flex gap-1"
+            className="flex flex-wrap gap-1"
           >
             {SEVERIDADES.map((sv) => (
-              <Tooltip key={sv}>
-                <TooltipTrigger render={<ToggleGroupItem value={sv} aria-label={ETIQUETA_SEVERIDAD[sv]} className={CLASE_CHIP_ICONO} />}>
-                  <GlifoSeveridad severidad={sv} tamano={12} />
-                  <span className="sr-only">{ETIQUETA_SEVERIDAD[sv]}</span>
-                </TooltipTrigger>
-                <TooltipContent>{ETIQUETA_SEVERIDAD[sv]}</TooltipContent>
-              </Tooltip>
+              <ToggleGroupItem key={sv} value={sv} title={ETIQUETA_SEVERIDAD[sv]} aria-label={ETIQUETA_SEVERIDAD[sv]} className={CLASE_CHIP_TEXTO}>
+                <GlifoSeveridad severidad={sv} tamano={10} />
+                {ETIQUETA_SEVERIDAD[sv]}
+              </ToggleGroupItem>
             ))}
           </ToggleGroup>
 
-          <ToggleGroup multiple value={chipsVista} onValueChange={alternarVista} className="flex gap-1">
+          <ToggleGroup multiple value={chipsVista} onValueChange={alternarVista} className="flex flex-wrap gap-1">
             <ToggleGroupItem value="vista" aria-label="Sólo en vista" className={CLASE_CHIP_TEXTO}>
               <Eye className="size-3" aria-hidden="true" />
               En vista
             </ToggleGroupItem>
             <ToggleGroupItem value="pendientes" aria-label="Pendientes de validar" className={CLASE_CHIP_TEXTO}>
               <ClipboardList className="size-3" aria-hidden="true" />
-              Pendientes
+              Pendientes ({pendientes})
             </ToggleGroupItem>
           </ToggleGroup>
         </CollapsibleContent>

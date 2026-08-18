@@ -32,6 +32,18 @@ Pasada de diseño (a pedido: "más lindo, no todo negro, no amontonado"): especi
 
 Verificado con el arnés headless (Chrome + CDP): `base`, `vacio`, `apagon`, `quinientos`, claro y oscuro, tratamientos a/b/c sobre Rosario, `?seleccionado=`, confirmar un pendiente (3 → 2) y F5 con la mutación persistida, navegación por teclado (↓ + Enter selecciona y escribe la URL), popover de tratamiento (escribe `?tratamiento=`); consola sin errores; `tsc` + `eslint` + `next build` en verde.
 
+### Segunda pasada de legibilidad (2026-08-18, a pedido: "que la lista esté separada por tipo con títulos y colores, colapsable, y que se entienda mucho mejor")
+
+La lista dejó de ser un chorro plano de filas. Ahora se agrupa en **bloques por categoría** (Ambiental, Geología, Hidrología, Incendios, Infraestructura, Meteorología, Seguridad, Transporte, y "Sin geolocalizar" siempre al final), cada uno con cabecera de color propio (`--cat-*` + fondo `--cat-*-suave`), ícono, **resumen de severidad** (una forma + conteo por severidad presente), conteo total —`visibles/total` cuando hay filtros activos— y chevron: la cabecera entera es el disparador del acordeón, así que abre y cierra con click, Enter o Espacio. El orden de los bloques es **alfabético fijo** a propósito: si se ordenaran por severidad, el mismo bloque cambiaría de lugar en cada corrida y se perdería la memoria espacial; la severidad ya se lee en el borde, en los puntos de la cabecera y en cada fila.
+
+Lo colapsado persiste en `sessionStorage['nucleo.bloques.colapsados']`, hay "Expandir todo · Colapsar todo", los bloques vacíos no se dibujan, y al seleccionar un evento desde el mapa o desde `?seleccionado=` su bloque se expande solo y la fila hace scroll a la vista. El recorrido con ↑↓ opera sobre las filas visibles aplanadas: salta de un bloque a otro sin pasar por las cabeceras. Cada cabecera tiene además un **filtro rápido** ("Ver sólo {categoría}", visible en hover/foco) que deja un chip removible bajo la búsqueda.
+
+La fila pasó a 56 px con dos líneas de lectura corrida: arriba **qué pasó** (tipo en 13 px semibold) — dónde (ruta y km en monoespaciada) — hace cuánto; abajo situación, severidad con su palabra, cantidad de fuentes y sólo las banderas que apliquen (Conflicto, Pendiente). El `resumen` salió de la fila (era ruido repetido) y vive en el `title` y en el panel lateral. Cuando el tipo es `otro` —que como título no dice nada y en `quinientos` se repetía en las 36 filas del bloque Ambiental— el título pasa a ser la ubicación y la provincia queda como dato secundario.
+
+Alrededor: los chips de filtro ahora llevan texto además del símbolo (el tooltip escondía la mitad de la interfaz), la tira de salud dejó las mayúsculas y habla en frases ("10 de 15 fuentes en línea", "3 pendientes de revisar"), los botones del rail muestran su rótulo (Capas / Leyenda / Estilo), la leyenda recuerda si estaba abierta, y el panel lateral abre con "{tipo} en {ubicación}" y un bloque **"Qué se sabe"** antes de los datos crudos, con los rótulos en castellano llano ("Cuándo ocurre", "Lo vimos por primera vez", "Tipo de ventana"). No se agregó el selector "Agrupar por": con un solo criterio de agrupación (categoría) sería una perilla sin uso.
+
+Verificado igual que la primera pasada: `base`, `quinientos`, `vacio`, `apagon`, claro y oscuro, colapsar/expandir por click y por teclado, persistencia tras F5, `?seleccionado=10` (bloque expandido y fila a la vista), filtro rápido y chip removible; consola limpia; `tsc`, `eslint` y `next build` en verde.
+
 ### Tratamiento elegido para polígonos superpuestos: **C**
 
 Se implementaron los tres (`?tratamiento=a|b|c`, y desde el rail del mapa):

@@ -86,6 +86,17 @@
   --cat-geologia: #9c6b40;
   --cat-ambiental: #35824c;
 
+  /* Fondo de cabecera de bloque (lista de eventos por categoría, /nucleo): un
+     tinte MUY sutil del color de categoría sobre --card, no un color plano. */
+  --cat-meteorologia-suave: color-mix(in srgb, var(--cat-meteorologia) 8%, var(--card));
+  --cat-hidrologia-suave: color-mix(in srgb, var(--cat-hidrologia) 8%, var(--card));
+  --cat-incendios-suave: color-mix(in srgb, var(--cat-incendios) 8%, var(--card));
+  --cat-transporte-suave: color-mix(in srgb, var(--cat-transporte) 8%, var(--card));
+  --cat-infraestructura-suave: color-mix(in srgb, var(--cat-infraestructura) 8%, var(--card));
+  --cat-seguridad-suave: color-mix(in srgb, var(--cat-seguridad) 8%, var(--card));
+  --cat-geologia-suave: color-mix(in srgb, var(--cat-geologia) 8%, var(--card));
+  --cat-ambiental-suave: color-mix(in srgb, var(--cat-ambiental) 8%, var(--card));
+
   /* Mapa */
   --mapa-halo: #ffffff;
   --mapa-seleccion: #2563eb;
@@ -94,7 +105,7 @@
   --mapa-texto: #111827; /* texto/glifos sobre el mapa; hex porque lo lee MapLibre */
 
   /* Densidad y tipografía de datos */
-  --densidad-fila: 44px;
+  --densidad-fila: 56px;
   --fuente-datos: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /* Fuente de UI del núcleo. `globals.css` declara `--font-sans: var(--font-sans)`
      (autorreferencia, nadie la define) y el body cae en Times; acá se resuelve
@@ -142,6 +153,15 @@
   --cat-seguridad: #c884b7;
   --cat-geologia: #c8a384;
   --cat-ambiental: #84c898;
+
+  --cat-meteorologia-suave: color-mix(in srgb, var(--cat-meteorologia) 14%, var(--card));
+  --cat-hidrologia-suave: color-mix(in srgb, var(--cat-hidrologia) 14%, var(--card));
+  --cat-incendios-suave: color-mix(in srgb, var(--cat-incendios) 14%, var(--card));
+  --cat-transporte-suave: color-mix(in srgb, var(--cat-transporte) 14%, var(--card));
+  --cat-infraestructura-suave: color-mix(in srgb, var(--cat-infraestructura) 14%, var(--card));
+  --cat-seguridad-suave: color-mix(in srgb, var(--cat-seguridad) 14%, var(--card));
+  --cat-geologia-suave: color-mix(in srgb, var(--cat-geologia) 14%, var(--card));
+  --cat-ambiental-suave: color-mix(in srgb, var(--cat-ambiental) 14%, var(--card));
 
   --mapa-halo: #0b0b0b;
   --mapa-seleccion: #60a5fa;

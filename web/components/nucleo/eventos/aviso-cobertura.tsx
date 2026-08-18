@@ -11,7 +11,7 @@ interface AvisoCoberturaProps {
   onAlternar: () => void;
 }
 
-const CLAUSULA = 'la ausencia de eventos en el mapa NO significa ausencia de amenazas';
+const CLAUSULA = 'Que no haya eventos en el mapa no significa que no haya riesgo: puede ser que estas fuentes todavía no lo hayan reportado.';
 
 /** Banner de cobertura degradada: una línea siempre visible + detalle opcional. */
 export function AvisoCobertura({ fuentes, expandido, onAlternar }: AvisoCoberturaProps) {
@@ -31,7 +31,7 @@ export function AvisoCobertura({ fuentes, expandido, onAlternar }: AvisoCobertur
           <strong className="font-medium text-foreground">
             {fuentes.length === 1 ? '1 fuente sin datos frescos' : `${fuentes.length} fuentes sin datos frescos`}
           </strong>{' '}
-          <span className="text-muted-foreground">— el mapa puede estar incompleto</span>
+          <span className="text-muted-foreground">— puede faltar información en el mapa</span>
         </button>
         <Link href="/nucleo/fuentes" className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
           Ver fuentes →
@@ -40,7 +40,7 @@ export function AvisoCobertura({ fuentes, expandido, onAlternar }: AvisoCobertur
 
       {expandido && (
         <div className="flex flex-col gap-1.5 border-t border-border px-2.5 py-2">
-          <p className="text-muted-foreground">{CLAUSULA[0].toUpperCase() + CLAUSULA.slice(1)}.</p>
+          <p className="text-muted-foreground">{CLAUSULA}</p>
           <div className="flex flex-wrap gap-x-4 gap-y-1.5">
             {fuentes.map((f) => (
               <span key={f.id} className="inline-flex items-center gap-1.5 text-muted-foreground">

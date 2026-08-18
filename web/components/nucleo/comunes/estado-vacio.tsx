@@ -49,18 +49,18 @@ export function EstadoVacio({ variante, fuentesConProblema = 0, ultimaActualizac
       {variante === 'sin-eventos' && (
         <>
           <CircleCheck className="size-8 text-(--salud-sana)" aria-hidden="true" />
-          <p className="text-sm font-medium text-foreground">Sin eventos activos</p>
+          <p className="text-sm font-medium text-foreground">No hay eventos activos ahora mismo.</p>
           <p className="text-xs text-muted-foreground">
-            Fuentes al día · <MarcaTiempo valor={ultimaActualizacion} modo="relativo" />
+            Fuentes al día (<MarcaTiempo valor={ultimaActualizacion} modo="relativo" />).
           </p>
         </>
       )}
       {variante === 'sin-datos' && (
         <>
           <Unplug className="size-8 text-(--salud-error)" aria-hidden="true" />
-          <p className="text-sm font-medium text-foreground">Sin datos suficientes</p>
+          <p className="text-sm font-medium text-foreground">No hay datos suficientes para mostrar eventos.</p>
           <p className="max-w-sm text-xs text-muted-foreground">
-            {fuentesConProblema} fuentes sin datos frescos — esto NO significa que no haya amenazas
+            {fuentesConProblema} fuentes están sin datos frescos: que el mapa esté vacío no significa que no pase nada.
           </p>
           <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/nucleo/fuentes" />}>
             Ver fuentes →
@@ -70,11 +70,10 @@ export function EstadoVacio({ variante, fuentesConProblema = 0, ultimaActualizac
       {variante === 'sin-resultados' && (
         <>
           <Filter className="size-8 text-muted-foreground" aria-hidden="true" />
-          <p className="text-sm font-medium text-foreground">Sin resultados</p>
-          <p className="max-w-sm text-xs text-muted-foreground">Ningún elemento coincide con los filtros aplicados.</p>
+          <p className="text-sm font-medium text-foreground">Ningún evento coincide con los filtros.</p>
           {onLimpiarFiltros && (
             <Button variant="outline" size="sm" onClick={onLimpiarFiltros}>
-              Limpiar filtros
+              Quitar filtros
             </Button>
           )}
         </>

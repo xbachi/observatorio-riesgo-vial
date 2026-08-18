@@ -4,10 +4,18 @@ import { X } from 'lucide-react';
 import { InsigniaSeveridad, InsigniaSituacion, MarcaTiempo, SimboloSituacion } from '@/components/nucleo/comunes';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
-import type { EventoNucleo, FuenteNucleo, ObservacionNucleo } from '@/data';
+import type { EventoNucleo, FuenteNucleo, NaturalezaVentana, ObservacionNucleo } from '@/data';
 import { etiqueta, formatearConfianza, formatearKm } from '@/lib/formato';
 
 import { PanelValidacion } from './panel-validacion';
+
+/** `glosaNaturaleza` (lib/formato) explica en una oración larga; acá el `dd` es corto: mapa local propio de esta ficha. */
+const ETIQUETA_TIPO_VENTANA: Record<NaturalezaVentana, string> = {
+  observada: 'hecho observado',
+  anunciada: 'anunciado por la fuente',
+  pronosticada: 'pronóstico',
+  desconocida: 'sin especificar',
+};
 
 interface PanelLateralProps {
   evento: EventoNucleo | null;
@@ -41,6 +49,8 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
   }
 
   const fuentePorClave = new Map(fuentes.map((f) => [f.clave, f]));
+  const ubicacion = evento.ruta ? `${evento.ruta} ${formatearKm(evento.km_desde, evento.km_hasta)}` : (evento.localidad ?? evento.provincia ?? '—');
+  const pctConfianza = Math.round(Math.max(0, Math.min(1, evento.confianza)) * 100);
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto p-3 text-sm">
@@ -52,13 +62,22 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
               <InsigniaSituacion situacion={evento.situacion} severidad={evento.severidad} />
               <InsigniaSeveridad severidad={evento.severidad} />
             </div>
-            <span className="text-[15px] font-semibold text-foreground">{etiqueta(evento.tipo)}</span>
+            <span className="text-[15px] font-semibold text-foreground">
+              {etiqueta(evento.tipo)} en {ubicacion}
+            </span>
           </div>
         </div>
         <Button variant="ghost" size="icon-sm" onClick={onCerrar} aria-label="Cerrar panel">
           <X className="size-4" aria-hidden="true" />
         </Button>
       </div>
+
+      {evento.resumen && (
+        <div className="flex flex-col gap-2">
+          <TituloBloque>Qué se sabe</TituloBloque>
+          <p className="text-sm leading-snug text-foreground">{evento.resumen}</p>
+        </div>
+      )}
 
       <div className="flex flex-col gap-2">
         <TituloBloque>Datos clave</TituloBloque>
@@ -71,17 +90,21 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
           <dd>{evento.localidad ?? '—'}</dd>
           <dt className="text-muted-foreground">Provincia</dt>
           <dd>{evento.provincia ?? '—'}</dd>
-          <dt className="text-muted-foreground">Confianza</dt>
-          <dd>{formatearConfianza(evento.confianza)}</dd>
+          <dt className="text-muted-foreground">Confianza {formatearConfianza(evento.confianza)}</dt>
+          <dd>
+            <span className="block h-1.5 w-16 rounded-full bg-muted">
+              <span className="block h-full rounded-full bg-(--mapa-seleccion)" style={{ width: `${pctConfianza}%` }} />
+            </span>
+          </dd>
           <dt className="text-muted-foreground">Fuentes</dt>
           <dd>{evento.cantidad_fuentes}</dd>
-          <dt className="text-muted-foreground">Naturaleza</dt>
-          <dd>{etiqueta(evento.naturaleza_ventana)}</dd>
-          <dt className="text-muted-foreground">Ocurrido</dt>
+          <dt className="text-muted-foreground">Tipo de ventana</dt>
+          <dd>{ETIQUETA_TIPO_VENTANA[evento.naturaleza_ventana]}</dd>
+          <dt className="text-muted-foreground">Cuándo ocurre</dt>
           <dd>
             <MarcaTiempo valor={evento.ocurrido_desde} /> → <MarcaTiempo valor={evento.ocurrido_hasta} />
           </dd>
-          <dt className="text-muted-foreground">Primera vez visto</dt>
+          <dt className="text-muted-foreground">Lo vimos por primera vez</dt>
           <dd>
             <MarcaTiempo valor={evento.primera_vez_visto} modo="ambos" />
           </dd>
@@ -91,8 +114,6 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
           </dd>
         </dl>
       </div>
-
-      {evento.resumen && <p className="text-xs text-muted-foreground">{evento.resumen}</p>}
 
       <div className="flex flex-col gap-2">
         <TituloBloque>Observaciones ({observaciones.length})</TituloBloque>
