@@ -345,6 +345,10 @@ class FuenteMedios(FuenteBase):
     """Un `DocumentoCrudo` por nota; 0..N `Observacion` por nota (via LLM)."""
 
     clave = "medios"
+    # El RSS repite la misma nota mientras sigue en el feed; que vuelva a
+    # aparecer no dice que el hecho vial que cuenta siga vigente (a diferencia
+    # de una fuente de estado como Rutas_RA o la Sheet de DNV).
+    repetido_reafirma = False
 
     def __init__(self, dry_run: bool = False):
         # El runner reescribe `llm.dry_run` con el flag real de la corrida y

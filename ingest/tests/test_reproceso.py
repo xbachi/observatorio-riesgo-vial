@@ -117,11 +117,12 @@ def _crudo(cur, source_id: int, sufijo: str, capturado_en: datetime | None = Non
     return cur.fetchone()["id"]
 
 
-def _observacion(id_externo: str) -> Observacion:
+def _observacion(id_externo: str, vigencia_hasta: datetime | None = None) -> Observacion:
     return Observacion(
         tipo=TipoEvento.CORTE_TOTAL,
         descripcion_original="corte de prueba de reproceso",
         id_externo=id_externo,
+        vigencia_hasta=vigencia_hasta,
     )
 
 
@@ -135,11 +136,22 @@ def _confianza(cur, event_id: int) -> float:
     return float(cur.fetchone()["confianza"])
 
 
-def _reinsertar(cur, raw_id: int, source_id: int, id_externo: str, creado_en=None) -> int:
+def _reinsertar(
+    cur,
+    raw_id: int,
+    source_id: int,
+    id_externo: str,
+    creado_en=None,
+    vigencia_hasta=None,
+) -> int:
     """Lo que hace `reprocesar_raw_document`: borra y vuelve a consolidar."""
     cur.execute("DELETE FROM observations WHERE raw_document_id = %s", (raw_id,))
     obs_id = _insertar_observacion(
-        cur, _observacion(id_externo), raw_id, source_id, creado_en=creado_en
+        cur,
+        _observacion(id_externo, vigencia_hasta=vigencia_hasta),
+        raw_id,
+        source_id,
+        creado_en=creado_en,
     )
     return consolidar_observacion(cur, obs_id)
 
@@ -175,6 +187,44 @@ def test_una_ingesta_normal_si_reabre(cursor):
 
     # sin `marcar_contexto`: es una corrida normal
     assert _reinsertar(cursor, raw_id, source_id, "reproc-2") == event_id
+    assert _estado(cursor, event_id) == "activo"
+
+
+def test_una_ingesta_normal_no_reabre_si_la_evidencia_no_lo_sostiene(cursor):
+    """El bug de `snmf`: una fuente de ventana rodante republica cada 6 h una
+    ventana de 15 días de focos, la mayoría ya extinguidos (`fhfin` pasado).
+    Que el DOCUMENTO llegue de nuevo no dice que ESTE hecho siga vigente. Sin
+    `marcar_contexto` (ingesta normal) pero con `vigencia_hasta` en el pasado,
+    la evidencia entrante no sostiene el evento y no se reabre."""
+    source_id = _source_id(cursor)
+    raw_id = _crudo(cursor, source_id, "no-reabre-sin-sostener")
+
+    event_id = _reinsertar(cursor, raw_id, source_id, "reproc-11")
+    cursor.execute("UPDATE events SET estado = 'vencido' WHERE id = %s", (event_id,))
+
+    ayer = datetime.now(timezone.utc) - timedelta(days=1)
+    # sin `marcar_contexto`: es una corrida normal, y aun así no reabre
+    assert (
+        _reinsertar(cursor, raw_id, source_id, "reproc-11", vigencia_hasta=ayer)
+        == event_id
+    )
+    assert _estado(cursor, event_id) == "vencido"
+
+
+def test_una_ingesta_normal_reabre_si_el_fin_se_extendio_a_futuro(cursor):
+    """El contraejemplo del test de arriba: si la evidencia nueva declara un
+    fin en el futuro, sí sostiene el evento y la reapertura sigue andando."""
+    source_id = _source_id(cursor)
+    raw_id = _crudo(cursor, source_id, "reabre-fin-futuro")
+
+    event_id = _reinsertar(cursor, raw_id, source_id, "reproc-12")
+    cursor.execute("UPDATE events SET estado = 'vencido' WHERE id = %s", (event_id,))
+
+    manana = datetime.now(timezone.utc) + timedelta(days=1)
+    assert (
+        _reinsertar(cursor, raw_id, source_id, "reproc-12", vigencia_hasta=manana)
+        == event_id
+    )
     assert _estado(cursor, event_id) == "activo"
 
 

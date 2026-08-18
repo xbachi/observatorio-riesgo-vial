@@ -57,7 +57,6 @@ from core.geo import (
     geom_por_ruta_km,
     normalizar_ruta,
 )
-from core.revisiones import es_reproceso
 
 log = logging.getLogger(__name__)
 
@@ -1022,12 +1021,16 @@ def evidencia_sostiene_el_evento(obs: Any, ahora: datetime, config: dict | None 
     REALMENTE leimos el documento (`raw_documents.capturado_en`) y no el del
     reproceso.
 
-    Sirve para una sola pregunta, la de `_evento_por_clave_estable`: en un
-    reproceso, ¿esta relectura alcanza para reabrir un evento vencido? El
-    criterio es "si reabrirlo con esta evidencia, ¿`marcar_vencidos` lo volveria
-    a cerrar en la proxima pasada?". Si la respuesta es si, reabrirlo no es una
-    correccion sino un parpadeo: dos revisiones de ruido y un evento que el
-    dashboard muestra vivo hasta la proxima corrida del scheduler.
+    Sirve para una sola pregunta, la de `_evento_por_clave_estable`: ¿esta
+    evidencia alcanza para reabrir un evento vencido? El criterio es "si
+    reabrirlo con esta evidencia, ¿`marcar_vencidos` lo volveria a cerrar en la
+    proxima pasada?". Si la respuesta es si, reabrirlo no es una correccion
+    sino un parpadeo: dos revisiones de ruido y un evento que el dashboard
+    muestra vivo hasta la proxima corrida del scheduler. Vale igual en un
+    reproceso que en una ingesta normal: `snmf` republica cada 6 h una ventana
+    de 15 dias de incendios ya extinguidos, y ahi la llegada del documento
+    tampoco es novedad sobre cada foco de adentro (medido: 382 cambios de
+    estado en 42 eventos en 48 h, ver `_evento_por_clave_estable`).
     """
     if obs is None:
         return False
@@ -1074,18 +1077,25 @@ def _evento_por_clave_estable(cur, clave: str | None, obs: Any = None) -> dict |
     cortes: volvimos a parsear un JSON del dia anterior. Un backtest habria
     contado tres cortes reabiertos que nunca se reabrieron.
 
-    La distincion no puede hacerse mirando el reloj de la corrida — en un
-    reproceso `now()` siempre es "recien" — asi que se mira la EVIDENCIA:
-    `evidencia_sostiene_el_evento` responde si esta observacion, con su
-    `creado_en` real (= `raw_documents.capturado_en`, ver
-    `runner.reprocesar_raw_document`), dejaria el evento activo segun las mismas
-    reglas de `marcar_vencidos`. Si no, el evento se REUSA igual (la observacion
-    se le cuelga, la identidad se mantiene, la evidencia queda auditable) pero
-    **el estado no se toca**.
+    **Y una ingesta normal reabria SIEMPRE, sin condicion, y eso tambien era un
+    bug.** El supuesto era "si el documento llega de nuevo, la llegada ES la
+    novedad", y para una fuente que publica un hecho a la vez eso es cierto.
+    Pero `snmf` republica cada 6 h una VENTANA RODANTE de 15 dias de incendios,
+    y la mayoria de esos focos ya estan extinguidos (`fhfin` en el pasado): que
+    el DOCUMENTO sea nuevo no dice nada sobre si un FOCO puntual adentro sigue
+    activo. Medido en 48 h: 382 cambios de estado en 42 eventos, todos
+    reabiertos por la sola llegada de la corrida siguiente y cerrados minutos
+    despues por `marcar_vencidos` — flapping puro, sin ningun hecho nuevo en el
+    mundo.
 
-    Una ingesta normal sigue reabriendo siempre, sin condicion: ahi la llegada
-    del documento SI es la novedad, y ese es el caso para el que se escribio la
-    reapertura.
+    La distincion no puede hacerse mirando si esto es o no un reproceso —el
+    bug de `snmf` pasaba en ingesta normal— asi que en los dos casos se mira la
+    EVIDENCIA: `evidencia_sostiene_el_evento` responde si esta observacion, con
+    su `creado_en` real (= `now()` en ingesta normal, `raw_documents.
+    capturado_en` en un reproceso, ver `runner.reprocesar_raw_document`),
+    dejaria el evento activo segun las mismas reglas de `marcar_vencidos`. Si
+    no, el evento se REUSA igual (la observacion se le cuelga, la identidad se
+    mantiene, la evidencia queda auditable) pero **el estado no se toca**.
     """
     if not clave:
         return None
@@ -1099,12 +1109,9 @@ def _evento_por_clave_estable(cur, clave: str | None, obs: Any = None) -> dict |
     if fila["estado"] != "vencido":
         return fila
 
-    if es_reproceso(cur) and not evidencia_sostiene_el_evento(
-        obs, datetime.now(timezone.utc)
-    ):
+    if not evidencia_sostiene_el_evento(obs, datetime.now(timezone.utc)):
         log.info(
-            "reproceso: el evento %s (clave %s) sigue vencido; releer un documento "
-            "no es un reporte nuevo",
+            "el evento %s (clave %s) sigue vencido: la evidencia entrante no lo sostiene",
             fila["id"], clave,
         )
         return fila
@@ -1496,3 +1503,18 @@ def marcar_vencidos(cur, ahora: datetime | None = None) -> int:
     # cierran si alguna `amenaza_evidencia` los apunta y se borran solo si no
     # los mira nadie. Ver `eliminar_eventos_huerfanos`.
     return vencidos + eliminar_eventos_huerfanos(cur)
+
+
+def reafirmar_eventos_del_crudo(cur, raw_document_id: int) -> int:
+    """Un documento que vuelve idéntico es la fuente diciendo lo mismo otra vez:
+    los eventos que sostiene siguen vigentes. Adelanta `ultima_actualizacion`
+    (que el trigger de `event_revisiones` excluye a propósito, migración 053) y
+    nada más: `observations.creado_en` no se toca, así que la confianza no gana
+    frescura. Sólo eventos vivos. Devuelve cuántos tocó."""
+    cur.execute("""
+        UPDATE events e SET ultima_actualizacion = now()
+          FROM observations o
+         WHERE o.raw_document_id = %s AND o.event_id = e.id
+           AND e.estado IN ('activo', 'dudoso')
+    """, (raw_document_id,))
+    return cur.rowcount or 0

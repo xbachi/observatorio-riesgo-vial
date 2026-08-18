@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Iterable
 
 from core.db import DIR_INGEST, obtener_conexion
-from core.dedup import consolidar_observacion
+from core.dedup import consolidar_observacion, reafirmar_eventos_del_crudo
 from core.dlq import (
     alcanzo_tope_reintentos,
     fingerprint_forma_payload,
@@ -107,6 +107,15 @@ class FuenteBase:
     # cerraria hoy lo que ese dia no estaba, y `reprocess` no cambia el estado
     # de ningun evento.
     persistir_extra_en_reproceso: bool = True
+
+    # Un documento que vuelve idéntico (mismo `contenido_hash`) reafirma los
+    # eventos que sostiene: `_procesar_documento` adelanta su
+    # `ultima_actualizacion` para que `marcar_vencidos` no cierre lo que la
+    # fuente sigue publicando igual. Vale para capas de ESTADO (Rutas_RA, GNA,
+    # la Sheet de DNV: "sigue cortada" dicho de nuevo). Una fuente donde repetir
+    # no reafirma nada lo apaga: un RSS que sigue listando la nota de hace tres
+    # días no dice que el hecho siga vigente.
+    repetido_reafirma: bool = True
 
     # Versión del PARSER de esta fuente (no del código en general). Se sube a
     # mano cuando alguien arregla `extraer()` tras un cambio de forma en el
@@ -523,6 +532,17 @@ def _procesar_documento(
     del crudo a `_extraer_y_persistir`: ahí está la explicación completa, con las
     tres consecuencias medidas de tratar una relectura como un hecho nuevo.
 
+    **Un repetido sin fallo pendiente reafirma los eventos que sostiene**
+    (`dedup.reafirmar_eventos_del_crudo`, si `fuente.repetido_reafirma`): la
+    fuente volvió a publicar exactamente lo mismo, y eso es la fuente diciendo
+    que el hecho sigue vigente, aunque el runner no inserte una observación
+    nueva. Sin esto, `marcar_vencidos` cerraba cortes que la fuente seguía
+    publicando idénticos porque nada tocaba `ultima_actualizacion` entre
+    corrida y corrida. No corre en `--dry-run` (no escribe nada, mismo criterio
+    que el resto del flujo) ni hace falta guardarlo contra un reproceso:
+    `reprocesar_raw_document` no pasa por esta función (verificado al
+    auditarlo, ver el comentario más abajo).
+
     El dry-run SÍ ejercita el reintento (llama a `extraer()` y no escribe nada),
     porque el flujo natural después de arreglar un parser es
     `run --source X --dry-run` para ver si anda. Si acá se saliera por "repetido",
@@ -542,6 +562,8 @@ def _procesar_documento(
     if existente is not None:
         raw_id = existente["id"]
         if not tiene_fallo_pendiente(cur, raw_document_id=raw_id):
+            if not dry_run and fuente.repetido_reafirma:
+                reafirmar_eventos_del_crudo(cur, raw_id)
             return {"resultado": "repetido", "raw_document_id": raw_id, "observaciones": [], "extra": None}
         if not dry_run and alcanzo_tope_reintentos(
             cur, raw_document_id=raw_id, version_parser=fuente.version_parser
