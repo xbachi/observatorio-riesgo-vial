@@ -919,6 +919,62 @@ def cmd_red_vial_cargar(args) -> int:
     return 0
 
 
+def cmd_provincias_cargar(args) -> int:
+    """Las 24 provincias del WFS público del IGN (migración 095). Sin credencial.
+
+    Resuelve `red_vial.provincia` por GEOMETRÍA, que hasta ahora salía a medias
+    de un diccionario de acrónimos de organismos (10 de 20 cubiertos).
+    """
+    from sources.red_vial.provincias import (
+        asignar_a_red_vial,
+        cargar,
+        construir_partes,
+        descargar,
+        discrepancias_fdc_vs_geom,
+    )
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = cargar(cur, descargar())
+            print(f"provincias en la tabla: {r['provincias']} "
+                  f"({r['escritas']} escritas, {r['descartadas']} descartadas)")
+            if r["provincias"] != 24:
+                print(f"⚠️  se esperaban 24 provincias y hay {r['provincias']}")
+
+            if not args.solo_capa:
+                # Sin las partes, el join contra el polígono de Tierra del Fuego
+                # (3.269.176 vértices con el reclamo antártico) tardaba más de
+                # 10 minutos. Ver migración 096.
+                pr = construir_partes(cur)
+                print(f"partes de provincia utilizables: {pr.get('partes')} "
+                      f"(máx. {pr.get('max_vertices')} vértices cada una)")
+                a = asignar_a_red_vial(cur, solo_faltantes=not args.reasignar_todo)
+                _tabla("provincia de cada tramo de red_vial", [{
+                    "tramos": a.get("tramos"),
+                    "por_geometria": a.get("por_geometria"),
+                    "por_acronimo": a.get("por_acronimo"),
+                    "sin_provincia": a.get("sin_provincia"),
+                    "tocados_ahora": a.get("tocados"),
+                }])
+                # La pregunta que el modelo hace posible: ¿el acrónimo y el
+                # polígono dicen lo mismo? Un UPDATE ciego la habría tapado.
+                disc = discrepancias_fdc_vs_geom(cur)
+                if disc:
+                    _tabla(
+                        "⚠️ tramos donde el acrónimo y la geometría discrepan",
+                        [{"por_acronimo": d["por_acronimo"],
+                          "por_geometria": d["por_geometria"],
+                          "tramos": d["tramos"]} for d in disc],
+                    )
+                else:
+                    print("\nel acrónimo y la geometría no discrepan en ningún tramo")
+        con.commit()
+    finally:
+        con.close()
+    return 0
+
+
 def cmd_red_vial_ign_sombra(args) -> int:
     """La traza provincial del IGN al lado de la nuestra (migración 094).
 
@@ -2710,6 +2766,24 @@ def construir_parser() -> argparse.ArgumentParser:
              "tolerancia de coincidencia: más lejos que esto es «el IGN no lo tiene»",
     )
     p_red_ign.set_defaults(func=cmd_red_vial_ign_sombra)
+
+    p_prov = sub.add_parser(
+        "provincias",
+        help="las 24 provincias del WFS público del IGN (sin credencial) y la "
+             "provincia de cada tramo, resuelta por geometría",
+    )
+    sub_prov = p_prov.add_subparsers(dest="sub", required=True)
+    p_prov_car = sub_prov.add_parser("cargar", help="bajar del IGN y asignar a red_vial")
+    p_prov_car.add_argument(
+        "--solo-capa", action="store_true",
+        help="cargar las provincias y no tocar `red_vial.provincia`",
+    )
+    p_prov_car.add_argument(
+        "--reasignar-todo", action="store_true",
+        help="recalcular también los tramos que ya tienen provincia (por defecto "
+             "sólo se completan los que están en NULL)",
+    )
+    p_prov_car.set_defaults(func=cmd_provincias_cargar)
 
     p_pue = sub.add_parser("puentes", help="puentes limitados de la red nacional (dato estático)")
     sub_pue = p_pue.add_subparsers(dest="sub", required=True)

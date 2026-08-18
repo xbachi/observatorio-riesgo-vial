@@ -18,7 +18,7 @@ Nueve fuentes vivas más dos cargadores. Ordenadas por lo que se pierde de verda
 | **`smn_alertas`** | La señal `alerta_smn` es la más grande del motor, por lejos: **358.764 filas de `amenaza_evidencia` al 2026-08-17 20:00** y 372.096 dos horas después. El número crece con cada corrida — lo que no cambia es que es la mayor por un orden de magnitud | **Sí, y ya está andando**: `smn_cap`, feeds CAP de `ssl.smn.gob.ar` (44 avisos vivos al medir), `reuso_comercial = permitido` (CC BY 4.0). No es reemplazo directo: cambia la forma del dato (nivel por zona × 4 días → polígono por aviso) |
 | **Traza provincial de `red_vial`** | 16.727 de 20.345 tramos (**82,2 %**) | **Sí, y medido**: `ign:vial_provincial` por el WFS público del IGN reproduce el **99,4 % de nuestros tramos a ≤ 100 m, mediana 0,0 m**; el costo son 67 tramos que el IGN no tiene (§4). Lo que falta es arreglar la identidad, no conseguir el dato |
 | **Los 168 polígonos de zonas del SMN** | 21.916 pares `tramo_zona_smn`; sin ellos 20.282 tramos se quedan sin región y `umbrales_smn.yaml` deja de ser aplicable | **Resuelto para RECONSTRUIR**, que es lo que importaba: congelados en `ingest/config/zonas_smn_geom.geojson` y verificados cargando en una base limpia sin credencial. En producción la tabla la sigue pisando `smn/fuente.py:219` con el payload del portal cada 30 min; los dos coinciden (`ST_Equals`) y el test de auditoría del gate lo comprueba (§3) |
-| `pasos_gna` | 61 obs / 59 ev — estado operativo de 99 pasos | Parcial: `pasos_ar` y `pasos_cl` ya se consumen y son públicos, pero aportan la geografía, no el estado que publica Gendarmería |
+| `pasos_gna` | 59 pasos distintos, sana (17 corridas ok, 0 errores al 2026-08-18 07:14) | **NO se puede retirar, y lo medí esperando lo contrario.** `pasos_ar` (público, `argentina.gob.ar/seguridad/pasosinternacionales/listado`) ve **35** pasos y `pasos_cl` 12; **49 pasos los ve sólo `pasos_gna`**. No es un duplicado del canal público: es el que más cubre |
 | `rutas_ra` (eventos) | 27 obs / 26 ev | Para rutas nacionales sí: `vialidad_nacional` (Google Sheet pública, 1 GET sin key). Para **provinciales no hay equivalente único** |
 | `snmf` · `siname_eventos` | 124 obs / 44 ev · 0 obs | **No, y no puede haberlo** (§5) |
 | `pna` | 91 filas `alturas_pna` | No identificado |
@@ -202,6 +202,46 @@ Salta y de Buenos Aires el mismo día son el mismo evento para el sistema.
 ninguno mezcla provincias. Es un agujero **latente**. Pero traer datos de 20 viales
 provinciales es exactamente lo que hace que empiecen a llegar hechos con km provincial,
 así que la Fase 3 lo despierta.
+
+## 4 bis. Las 24 provincias, del IGN y sin credencial (migración 095)
+
+`red_vial.provincia` estaba en NULL en 13.886 de 20.345 tramos. Salía de
+`PROVINCIA_POR_FDC`, un diccionario a mano que traduce el acrónimo del organismo
+que publicó la traza (`IDECOR` → Córdoba) y cubría **10 de los 20 acrónimos**; los
+que faltaban eran los ilegibles —`AVP`, `UNIDE`, `DPV`— y adivinarlos habría sido
+inventar.
+
+`ign:provincia` del WFS del IGN devuelve las 24 entidades **sin credencial**
+(verificado el 2026-08-18: 200, 24 features, con `nam`, `fna` e `in1` INDEC), así
+que ahora la provincia sale de la **geometría**. Resultado: **`sin_provincia` = 0**
+sobre los 20.282 tramos con geometría. Es además el puente que necesitaba la
+guarda de identidad de `dedup.son_mismo_evento` (§4).
+
+**El contraste encontró dos cosas distintas, y separarlas era el punto.**
+`cli.py provincias cargar` compara lo que dice el acrónimo contra lo que dice el
+polígono:
+
+- **84 tramos: la misma provincia con otra grafía.** `CABA` (23) contra `Ciudad
+  Autónoma de Buenos Aires`, y `Tierra del Fuego` (61) contra `Tierra del Fuego,
+  Antártida e Islas del Atlántico Sur`. No es un desacuerdo: es que quedaron dos
+  escrituras de la misma provincia en la misma columna, y cualquier
+  `GROUP BY provincia` las contaría como dos. El diccionario se normalizó a la
+  grafía del IGN y hay un test de auditoría que lo fija.
+- **14 tramos: desacuerdo real, y los dos tienen razón sobre cosas distintas.**
+  5 tramos publicados por la vialidad de Jujuy caen geográficamente en Salta,
+  7 de Córdoba en Santa Fe / Santiago del Estero, 1 de La Rioja en Catamarca,
+  1 de Salta en Jujuy. Son tramos de borde: el acrónimo dice **quién publica** y
+  la geometría dice **dónde está**. Sobre la ubicación manda la geometría.
+
+Por eso la columna quedó con **un solo método**: `provincia_origen = 'geom'` para
+todos los tramos con geometría, y el diccionario degradado a chequeo. Ese chequeo
+deriva su opinión de `red_vial.origen` (`rutas_ra:<fdc>`) y **no** del valor
+guardado — si se comparara contra lo guardado, se apagaría solo en cuanto
+cumpliera su función.
+
+Lo que esto **no** hace: reemplazar `zonas_smn`. Una provincia no es una región de
+umbrales — el SMN distingue cordillera de llanura dentro de la misma provincia, y
+por eso existen las 168 zonas.
 
 ## 5. El piso irreducible
 

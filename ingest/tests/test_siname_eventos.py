@@ -222,9 +222,35 @@ def test_severidad_alta_solo_si_declara_dano_vial_no_ferroviario():
     assert severidad_de(_props(danio_transporte="daño_interrupcióndesistemaferroviario")) is not Severidad.ALTA
 
 
-def test_severidad_media_por_heridos_o_fallecidos_sin_declaracion_de_dano():
-    assert severidad_de(_props(danio_transporte=None, personas_heridas_total=21)) is Severidad.MEDIA
-    assert severidad_de(_props(danio_transporte=None, personas_fallecidas_total=1)) is Severidad.MEDIA
+def test_la_severidad_NO_se_deduce_de_heridos_ni_fallecidos():
+    """Este test decía lo contrario y se dio vuelta a propósito.
+
+    La capa publica `personas_heridas_total` y `personas_fallecidas_total`, y una
+    versión anterior graduaba `MEDIA` cuando había víctimas. Se sacó, y los
+    campos ya ni se piden en `CAMPOS`:
+
+    * es dato de **emergencia y rescate**, que está fuera del alcance declarado
+      del observatorio — un choque con un herido y uno sin heridos cortan la ruta
+      por razones que no dependen de la cantidad de víctimas;
+    * son **datos personales sensibles** que no cambian ninguna decisión de
+      despacho, y pedirlos los deposita en `raw_documents`, que no se borra nunca;
+    * `danio_transporte` ya contesta lo que importa —si el hecho dañó la
+      infraestructura vial— y es un campo estructurado.
+
+    Efecto medido al sacarlo: `siname_eventos` produce 0 observaciones hoy, así
+    que no cambió ningún estado vigente.
+    """
+    assert severidad_de(_props(danio_transporte=None, personas_heridas_total=21)) is Severidad.BAJA
+    assert severidad_de(_props(danio_transporte=None, personas_fallecidas_total=1)) is Severidad.BAJA
+
+
+def test_no_se_piden_los_campos_de_personas():
+    """Que no se usen no alcanza: pedirlos ya los mete en el crudo."""
+    from sources.siname_eventos.fuente import CAMPOS
+
+    for campo in ("personas_heridas_total", "personas_fallecidas_total",
+                  "personas_aisladas_total"):
+        assert campo not in CAMPOS, f"{campo} sigue en CAMPOS"
 
 
 def test_severidad_no_se_deduce_del_texto_libre():

@@ -123,7 +123,6 @@ CAMPOS = (
     "globalid,id_evento,codigo_evento,nivel1,nivel2,provincia,departamento,"
     "lugar,otro_lugar,notalugar,region,latitud,longitud,status,fhinicio,fhfin,"
     "danio_transporte,observestado,description,notaafectacion,"
-    "personas_heridas_total,personas_fallecidas_total,personas_aisladas_total,"
     "fuente,created_date,last_edited_date"
 )
 
@@ -223,13 +222,28 @@ def severidad_de(props: dict) -> Severidad:
     """
     if hay_dano_vial(props.get("danio_transporte")):
         return Severidad.ALTA
-    heridos = props.get("personas_heridas_total")
-    fallecidos = props.get("personas_fallecidas_total")
-    if (isinstance(heridos, (int, float)) and heridos > 0) or (
-        isinstance(fallecidos, (int, float)) and fallecidos > 0
-    ):
-        return Severidad.MEDIA
     return Severidad.BAJA
+
+
+# NOTA — POR QUE NO SE MIRAN HERIDOS NI FALLECIDOS
+# ------------------------------------------------
+# La capa publica `personas_heridas_total`, `personas_fallecidas_total` y
+# `personas_aisladas_total`, y una version anterior de esta funcion graduaba
+# `MEDIA` cuando habia victimas. Se saco, y ya no se piden en `CAMPOS`:
+#
+# 1. **Es dato de emergencia, no de disrupcion vial**, y el alcance de este
+#    observatorio excluye la parte de emergencia y rescate. Un choque con un
+#    herido y uno sin heridos cortan la ruta igual o distinto por razones que no
+#    tienen que ver con la cantidad de victimas.
+# 2. **Son datos personales sensibles** que no aportan a ninguna decision de
+#    despacho: pedirlos los mete en `raw_documents`, que no se borra nunca.
+# 3. `danio_transporte` ya contesta la pregunta que importa —si el hecho daño
+#    la infraestructura vial— y es un campo estructurado, no una lectura de
+#    prosa.
+#
+# Efecto medido al sacarlo: `siname_eventos` produce 0 observaciones hoy, asi
+# que no cambia ningun estado vigente. Si algun dia produce, un evento sin
+# `danio_transporte` queda en `BAJA` en vez de `MEDIA`.
 
 
 def descripcion_de(props: dict) -> str:

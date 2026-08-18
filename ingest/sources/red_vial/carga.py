@@ -62,6 +62,22 @@ LARGO_MIN_LINEA_KM = 1.0
 # `fdc` de la capa Rutas_RA -> provincia, solo cuando el organismo que publica
 # la traza identifica una provincia sin ambiguedad. `OpenStreetMap` y `AVP`
 # cubren varias provincias: ahi la provincia queda en NULL antes que inventarla.
+#: Provincia segun el ACRONIMO del organismo que publico la traza.
+#:
+#: ⚠️ Dice QUIEN PUBLICA, no DONDE ESTA, y no es lo mismo: medido el 2026-08-18,
+#: 14 tramos caen geograficamente en otra provincia que la de su organismo (5 de
+#: IDEJ estan en Salta, 7 de IDECOR en Santa Fe / Santiago del Estero, 1 de
+#: IDELaRioja en Catamarca, 1 de IDESA en Jujuy). Son tramos de borde y la
+#: geometria tiene razon sobre la ubicacion.
+#:
+#: Por eso `red_vial.provincia` la resuelve `sources/red_vial/provincias.py`
+#: contra los poligonos publicos del IGN (migracion 095) y este diccionario
+#: quedo como CONTRASTE: `cli.py provincias cargar` reporta donde discrepan.
+#: Tambien cubria solo 10 de los 20 acronimos —los que faltan son ilegibles:
+#: "AVP", "UNIDE", "DPV"— y adivinarlos habria sido inventar.
+#:
+#: Los nombres son los de `provincias.nombre` (el `nam` del IGN) para que la
+#: columna no tenga dos grafias de la misma provincia.
 PROVINCIA_POR_FDC = {
     "IDECOR": "Córdoba",
     "IDESF": "Santa Fe",
@@ -69,8 +85,8 @@ PROVINCIA_POR_FDC = {
     "IDEJ": "Jujuy",
     "IDEF": "Formosa",
     "IDELaRioja": "La Rioja",
-    "IDE-TDF": "Tierra del Fuego",
-    "Infraestructura de Datos Espaciales CABA (IDECABA)": "CABA",
+    "IDE-TDF": "Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+    "Infraestructura de Datos Espaciales CABA (IDECABA)": "Ciudad Autónoma de Buenos Aires",
     "DVP Neuquén": "Neuquén",
     "DVP Chaco": "Chaco",
 }
@@ -278,6 +294,62 @@ def descargar_provinciales(cliente=None) -> list[dict]:
     features = coleccion.get("features") or []
     log.info("red_vial: %d features provinciales en Rutas_RA", len(features))
     return features
+
+
+#: De dónde sale la traza provincial. Son la MISMA compilación vista por dos
+#: puertas, y está medido: `ign:vial_provincial` reproduce el **99,4 % de
+#: nuestros 16.727 tramos provinciales a ≤ 100 m, con mediana 0,0 m**, y sólo 67
+#: (0,4 %) no tienen ninguna línea del IGN a menos de 2 km. Ver
+#: `docs/independencia_siname.md` §4 y `cli.py red-vial ign-sombra`.
+#:
+#: `ign` es el DEFAULT a propósito: es el único de los dos que no necesita la
+#: credencial `SINAME_USUARIO`/`SINAME_PASSWORD`, y el objetivo declarado es que
+#: una base nueva se pueda levantar sin ella. `rutas_ra` queda disponible para
+#: contrastar, igual que `--del-portal` en las zonas del SMN.
+ORIGENES_PROVINCIALES = ("ign", "rutas_ra")
+
+
+def descargar_provinciales_ign() -> list[dict]:
+    """Traza provincial desde el WFS público del IGN. **Sin credencial.**
+
+    Devuelve los features con la MISMA forma que espera `tramos_provinciales`,
+    que agrupa por `(ruta, fdc)`. Las dos capas traen `fdc` —la vialidad
+    provincial que produjo el dato— con los mismos valores, porque las dos lo
+    heredan del mismo relevamiento; lo único que cambia es el campo del número
+    de ruta: `Rutas_RA` usa `nrotext`/`nro` y el IGN usa `rtn`. Acá se traduce
+    `rtn -> nrotext` y nada más: no se normaliza ni se reinterpreta, para que
+    `ruta_provincial` siga siendo el único lugar donde se decide cómo se llama
+    una ruta provincial.
+    """
+    from .ign_sombra import descargar
+
+    crudos = descargar()
+    features = []
+    sin_numero = 0
+    for f in crudos:
+        props = dict(f.get("properties") or {})
+        rtn = (props.get("rtn") or "").strip()
+        if not rtn:
+            sin_numero += 1
+            continue
+        props["nrotext"] = rtn
+        features.append({**f, "properties": props})
+    if sin_numero:
+        log.warning("red_vial: %d features del IGN sin `rtn`, se descartan", sin_numero)
+    log.info("red_vial: %d features provinciales en ign:vial_provincial", len(features))
+    return features
+
+
+def descargar_provinciales_de(origen: str = "ign", cliente=None) -> list[dict]:
+    """La traza provincial por el origen elegido. Ver `ORIGENES_PROVINCIALES`."""
+    if origen not in ORIGENES_PROVINCIALES:
+        raise ValueError(
+            f"origen provincial desconocido: {origen!r} "
+            f"(opciones: {', '.join(ORIGENES_PROVINCIALES)})"
+        )
+    if origen == "ign":
+        return descargar_provinciales_ign()
+    return descargar_provinciales(cliente)
 
 
 # --------------------------------------------------------------------------
