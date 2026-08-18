@@ -11,7 +11,8 @@ las fuentes chicas mientras deja sin cubrir la única que importa.
 
 ## 1. Lo que usa la credencial hoy
 
-Nueve fuentes vivas más dos cargadores. Ordenadas por lo que se pierde de verdad:
+**Ocho** fuentes vivas más dos cargadores — eran nueve hasta el 2026-08-18, cuando se
+retiró `smn_acp` (migración 097). Ordenadas por lo que se pierde de verdad:
 
 | Qué | Cuánto pesa | ¿Sustituto público? |
 |---|---|---|
@@ -24,7 +25,7 @@ Nueve fuentes vivas más dos cargadores. Ordenadas por lo que se pierde de verda
 | `pna` | 91 filas `alturas_pna` | No identificado |
 | `orsep` | 21 filas, lote congelado desde 2025-06 | No: `argentina.gob.ar/orsep` no publica el dato |
 | `aparcaderos` | playas de Mendoza y Neuquén | No identificado |
-| `smn_acp` | 63 obs, todas `tipo='otro'` y `severidad NULL`. **No es inerte, y decirlo así estaba mal**: esas observaciones llegan al motor como `evento_otro` con `fenomeno = NULL`, y un grupo sin fenómeno SÍ se combina por noisy-OR (`probabilidad.py:599`). Son 4.250 filas de `amenaza_evidencia` con aporte de hasta **0,031** | Sí: `smn_cap` consume el mismo feed de aviso a corto plazo |
+| ~~`smn_acp`~~ **RETIRADA** | 63 obs, todas `tipo='otro'` y `severidad NULL`. **No era inerte, y decirlo así estaba mal**: esas observaciones llegan al motor como `evento_otro` con `fenomeno = NULL`, y un grupo sin fenómeno SÍ se combina por noisy-OR (`probabilidad.py:599`). Son 4.250 filas de `amenaza_evidencia` con aporte de hasta **0,031** | **Ya reemplazada.** `smn_cap` baja el mismo producto del feed CAP público: verificado sobre los crudos, **10 de los 157 documentos de `smn_cap` vienen del feed de corto plazo**. Retirada con `activa = false` y motivo escrito; no se borró ninguna fila histórica |
 
 ## 2. Lo que ya NO depende, verificado sin credencial el 2026-08-17
 

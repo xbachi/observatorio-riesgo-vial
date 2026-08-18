@@ -17,13 +17,14 @@
          font-weight:700; letter-spacing:.2px; color:#fff; white-space:nowrap; }
   .t-si  { background:#15803d; } .t-parc{ background:#b45309; }
   .t-no  { background:#b91c1c; } .t-dec { background:#6d28d9; }
+  .t-hecho{ background:#0f766e; }
   .caja { border-left:3px solid #1a1a1a; background:#f4f4f4; padding:2.5mm 3mm; margin:3mm 0; font-size:9pt; }
   .pie { margin-top:6mm; padding-top:2mm; border-top:1px solid #ccc; color:#666; font-size:8pt; }
   ul { margin:1mm 0 2mm; padding-left:5mm; } li { margin-bottom:1mm; }
 </style></head><body>
 
 <h1>Lo que todavía depende de la credencial SINAME</h1>
-<p class="sub">Observatorio de Riesgo Vial · estado al 18/08/2026 · todo medido contra la base y contra los endpoints en vivo</p>
+<p class="sub">Observatorio de Riesgo Vial · estado al 18/08/2026 · <b>8 fuentes</b> (era 9: <code>smn_acp</code> ya se retiró) · todo medido contra la base y contra los endpoints en vivo</p>
 
 <div class="caja">
 <b>La pregunta que contesta este informe:</b> si mañana se corta la credencial
@@ -31,7 +32,8 @@
 <br><br>
 <b>Ya no se pierde nada irrecuperable.</b> Una base entera se levanta sin la credencial: 20.488 tramos de red vial,
 24 provincias, 168 zonas meteorológicas y 27.143 mojones, todo de fuentes públicas. Lo que sigue abajo son las
-<b>9 fuentes vivas</b> que aún la usan para <i>actualizarse</i>.
+<b>8 fuentes vivas</b> que aún la usan para <i>actualizarse</i> — eran 9 hasta que
+<code>smn_acp</code> se retiró (migración 097), porque el mismo producto ya entraba por un feed público.
 </div>
 
 <h2>Resumen</h2>
@@ -39,7 +41,7 @@
 <tr><th>Fuente</th><th>Qué dato es</th><th class="n">Obs.</th><th>De dónde sale hoy</th><th>¿Reemplazable?</th></tr>
 <tr><td><code>smn_alertas</code></td><td>Alertas meteorológicas por zona (lluvia, viento, nieve, visibilidad), 4 días</td><td class="n">4.070</td><td>Portal MinSeg · capa <code>Alertas_SMN</code></td><td><span class="tag t-dec">DECISIÓN</span></td></tr>
 <tr><td><code>snmf</code></td><td>Incendios del Servicio Nacional de Manejo del Fuego</td><td class="n">200</td><td>Portal MinSeg · Formulario de Eventos</td><td><span class="tag t-no">NO</span></td></tr>
-<tr><td><code>smn_acp</code></td><td>Avisos meteorológicos a muy corto plazo (1–3 h)</td><td class="n">71</td><td>Portal MinSeg · <code>SMN_aviso_corto_plazo</code></td><td><span class="tag t-si">SÍ</span></td></tr>
+<tr style="opacity:.55"><td><code>smn_acp</code></td><td>Avisos meteorológicos a muy corto plazo (1–3 h)</td><td class="n">71</td><td><s>Portal MinSeg</s> → <code>smn_cap</code>, feed CAP público</td><td><span class="tag t-hecho">RETIRADA</span></td></tr>
 <tr><td><code>pasos_gna</code></td><td>Estado operativo de pasos fronterizos (Gendarmería)</td><td class="n">61</td><td>Portal MinSeg · <code>Pasos_Fronterizos_GNA</code></td><td><span class="tag t-parc">PARCIAL</span></td></tr>
 <tr><td><code>rutas_ra</code></td><td>Estado de rutas provinciales + traza de la red</td><td class="n">27</td><td>Portal MinSeg · <code>Rutas_RA</code></td><td><span class="tag t-parc">PARCIAL</span></td></tr>
 <tr><td><code>pna</code></td><td>Alturas de ríos en 90 puertos (Prefectura)</td><td class="n">0*</td><td>Portal MinSeg · <code>DSIG_Altura_Rios</code></td><td><span class="tag t-parc">PARCIAL</span></td></tr>
@@ -57,11 +59,16 @@
 <p><b>Por qué no se migró:</b> medido con <code>cli.py smn comparar</code> — el portal marca <b>4.949 tramos</b> y el feed público <b>3.742</b>; <b>1.207 los marca sólo el portal y 0 sólo el público</b>. La cobertura pública es un subconjunto estricto.</p>
 <div class="caja">Eso <b>no</b> significa que el portal acierte más: <code>smn_alertas</code> pinta zonas enteras, así que si un aviso toca una punta de la zona quedan marcados todos sus tramos — sobre-marca por construcción. Cuál acierta es <b>precisión</b>, y contestarlo necesita verdad de campo: hoy hay <b>1 sola fila <code>sin_impacto</code></b> sobre 50.626 impactos. Migrar hoy sería cambiar cobertura por una corazonada.</div>
 
-<h3>2. <code>smn_acp</code> — reemplazable ya <span class="tag t-si">SÍ</span></h3>
+<h3>2. <code>smn_acp</code> — RETIRADA el 18/08/2026 <span class="tag t-hecho">HECHO</span></h3>
 <p><b>Qué es:</b> avisos meteorológicos a muy corto plazo (tormentas, 1–3 h).</p>
 <p><b>Sustituto público:</b> el mismo producto está en <code>ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml</code>, que <b><code>smn_cap</code> ya baja</b>.</p>
 <p><b>Qué aporta hoy:</b> 4.250 filas de evidencia con <b>fenómeno NULL</b> y aporte ≤ 0,031 — mueve la probabilidad sin poder decir de qué fenómeno habla. El fenómeno sí es legible (campo <code>descriptio</code>) pero no se lee por un bug de una línea, y arreglarlo sin unificar el linaje contaría el mismo aviso del SMN como dos testigos independientes.</p>
-<p><b>Acción:</b> retirarlo o unificar su linaje con <code>smn_cap</code>. Es la baja más limpia de la lista.</p>
+<p><b>Qué se hizo:</b> se retiró con <code>activa = false</code> y motivo escrito (migración 097). No se borra nada:
+la fila de <code>sources</code>, sus corridas, sus crudos y sus observaciones históricas se quedan, y los eventos que
+abrió siguen su curso normal de vencimiento — un cambio nuestro de infraestructura no es un hecho del mundo.</p>
+<p><b>Verificación previa a la baja:</b> de los 157 crudos de <code>smn_cap</code>, <b>10 vienen del feed de corto
+plazo</b> y produjeron sus observaciones. No era un plan: ya estaba pasando. La migración además falla si
+<code>smn_cap</code> no está activa — retirar una fuente sin comprobar que la sustituta anda deja un hueco en silencio.</p>
 
 <h3>3. <code>pna</code> — mayormente cubierto <span class="tag t-parc">PARCIAL</span></h3>
 <p><b>Qué es:</b> alturas de río en 90 puertos de Prefectura Naval, con umbrales de alerta y evacuación embebidos.</p>
@@ -87,7 +94,7 @@
 <p><b><code>aparcaderos</code>:</b> 21 playas de camiones en 3 provincias, con capacidad y ocupación. Las capas de Mendoza y Neuquén dan <code>499 Token Required</code>; no se identificó publicación provincial equivalente.</p>
 
 <h2>Qué se necesita, y no es técnico</h2>
-<p>Las 9 fuentes están marcadas <code>reuso_comercial = requiere_autorizacion</code>. Lo que las destraba es la <b>decisión D1</b>: pedir autorización de reuso al Ministerio de Seguridad. Sin eso no se puede facturar con esas fuentes adentro, tengan o no sustituto técnico.</p>
+<p>Las 8 que quedan están marcadas <code>reuso_comercial = requiere_autorizacion</code>. Lo que las destraba es la <b>decisión D1</b>: pedir autorización de reuso al Ministerio de Seguridad. Sin eso no se puede facturar con esas fuentes adentro, tengan o no sustituto técnico.</p>
 <p>Mientras tanto el sistema <b>no se rompe sin credencial</b>: desde hoy, una fuente sin credencial se clasifica <code>AUTH</code> y el cortacircuito la pausa con motivo legible en vez de reintentarla cada ciclo para siempre.</p>
 
 <div class="pie">
