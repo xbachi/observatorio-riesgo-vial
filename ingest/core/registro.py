@@ -29,6 +29,7 @@ from sources.pna.fuente import FuentePna
 from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
 from sources.ruta0.fuente import FuenteRuta0
 from sources.rutas_ra.fuente import FuenteRutasRA
+from sources.sernageomin.fuente import FuenteSernageominAlertas
 from sources.shn.fuente import FuenteShn
 from sources.siname_eventos.fuente import FuenteSinameEventos
 from sources.smn.fuente import FuenteSmnAlertas
@@ -116,6 +117,11 @@ FUENTES: dict[str, type[FuenteBase]] = {
     "pna": FuentePna,
     "ruta0": FuenteRuta0,
     "rutas_ra": FuenteRutasRA,
+    # MEDICION: nivel de alerta viva de SERNAGEOMIN (Chile) sobre volcanes de
+    # la RNVV, incluidos los binacionales relevantes para rutas argentinas.
+    # No genera observations/events: escribe en `volcanes.nivel_alerta`.
+    # Paridad con SINAME sin credencial (ver sources/sernageomin/FUENTE.md).
+    "sernageomin_alertas": FuenteSernageominAlertas,
     # Unica fuente que CANCELA sus propias alertas: el CESE de CAP cierra el
     # evento en vez de dejarlo vencer por silencio (ver sources/shn/FUENTE.md).
     "shn": FuenteShn,
