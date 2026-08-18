@@ -14,16 +14,18 @@ const ID_CAPA_RASTER = 'osm';
 export const PINTURA_RASTER_CLARO: NonNullable<RasterLayerSpecification['paint']> = {};
 
 export const PINTURA_RASTER_OSCURO: NonNullable<RasterLayerSpecification['paint']> = {
-  'raster-saturation': -0.9,
-  'raster-brightness-max': 0.4,
-  'raster-contrast': 0.15,
+  'raster-saturation': -0.85,
+  'raster-brightness-min': 0.08,
+  'raster-brightness-max': 0.55,
+  'raster-contrast': 0.1,
 };
 
-const CLAVES_RASTER_TEMA = ['raster-saturation', 'raster-brightness-max', 'raster-contrast'] as const;
+const CLAVES_RASTER_TEMA = ['raster-saturation', 'raster-brightness-min', 'raster-brightness-max', 'raster-contrast'] as const;
 
 /** Valores neutros de la especificación: a qué vuelve una clave que el tema claro no toca. */
 const DEFECTO_RASTER: Record<(typeof CLAVES_RASTER_TEMA)[number], number> = {
   'raster-saturation': 0,
+  'raster-brightness-min': 0,
   'raster-brightness-max': 1,
   'raster-contrast': 0,
 };

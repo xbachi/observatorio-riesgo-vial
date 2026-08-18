@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AlertTriangle } from 'lucide-react';
 
 import { anunciar } from '@/components/nucleo/cascara/anunciador';
 import { PanelRendimiento } from '@/components/nucleo/cascara/panel-rendimiento';
 import type { MedicionRendimiento } from '@/components/nucleo/cascara/panel-rendimiento';
-import { EstadoVacio, HojaAtajos, Leyenda } from '@/components/nucleo/comunes';
+import { EstadoVacio, HojaAtajos } from '@/components/nucleo/comunes';
 import { CAJA_ARGENTINA, MapaNucleo } from '@/components/nucleo/mapa';
 import type { IdSeleccion, RefMapaNucleo, Tratamiento, VistaMapa } from '@/components/nucleo/mapa';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
@@ -27,7 +28,6 @@ import { useAtajos } from '@/lib/nucleo/atajos';
 import { useTema } from '@/lib/nucleo/tema';
 import { useParametroUrl } from '@/lib/nucleo/url';
 
-import { ArbolCapas } from './arbol-capas';
 import { AvisoCobertura } from './aviso-cobertura';
 import { DialogoCombinar } from './dialogo-combinar';
 import { DialogoEditar } from './dialogo-editar';
@@ -35,6 +35,7 @@ import { EncabezadoSalud } from './encabezado-salud';
 import { FiltrosEventos } from './filtros-eventos';
 import { ListaEventos } from './lista-eventos';
 import { PanelLateral } from './panel-lateral';
+import { RailMapa } from './rail-mapa';
 
 const VISIBLES_INICIAL: CapasVisibles = {
   conceptuales: { eventos: true, observaciones: true, predicciones: true, crudos: false },
@@ -86,7 +87,7 @@ export function PantallaMapa() {
     return Number.isFinite(id) ? { capa: 'evento', id } : null;
   });
 
-  const [tratamientoUrl] = useParametroUrl('tratamiento', 'c');
+  const [tratamientoUrl, setTratamientoUrl] = useParametroUrl('tratamiento', 'c');
   const tratamiento: Tratamiento = esTratamientoValido(tratamientoUrl) ? tratamientoUrl : 'c';
   const [devUrl] = useParametroUrl('dev', '0');
   const dev = devUrl === '1' || inst.escenario === 'quinientos';
@@ -263,9 +264,10 @@ export function PantallaMapa() {
           ahora={inst.ahora}
           onFiltrarPendientes={() => setFiltros((f) => ({ ...f, soloPendientes: true }))}
           onVerFuentes={() => setAvisoExpandido(true)}
+          cargando={inst.cargando}
         />
         {fuentesConProblema.length > 0 && <AvisoCobertura fuentes={fuentesConProblema} expandido={avisoExpandido} onAlternar={() => setAvisoExpandido((v) => !v)} />}
-        <div className={`relative min-h-0 flex-1 ${fuentesConProblema.length > 0 ? 'outline outline-2 outline-dashed outline-(--salud-error)' : ''}`}>
+        <div className="relative min-h-0 flex-1">
           <MapaNucleo
             ref={mapaRef}
             colecciones={colecciones}
@@ -280,8 +282,24 @@ export function PantallaMapa() {
             ariaLabel="Mapa de eventos viales"
             className="absolute inset-0"
           />
-          <ArbolCapas visibles={visibles} onCambiar={setVisibles} conteos={conteosSubcategoria} className="absolute top-2 left-2 z-20" />
-          <Leyenda className="absolute right-2 bottom-2 z-20" />
+          {fuentesConProblema.length > 0 && (
+            <>
+              <div className="patron-rayado-error absolute inset-x-0 top-0 z-10 h-[3px]" aria-hidden="true" />
+              <div
+                className="absolute top-2 right-12 z-20 flex size-6 items-center justify-center rounded-full bg-(--salud-error) shadow-[var(--sombra-flotante)]"
+                title="Cobertura degradada"
+              >
+                <AlertTriangle className="size-3.5 text-(--mapa-halo)" aria-hidden="true" />
+              </div>
+            </>
+          )}
+          <RailMapa
+            visibles={visibles}
+            onCambiarVisibles={setVisibles}
+            conteos={conteosSubcategoria}
+            tratamiento={tratamiento}
+            onCambiarTratamiento={(t) => setTratamientoUrl(t)}
+          />
           {dev && <PanelRendimiento primerRenderMs={primerRenderMs} ultimaMedicion={ultimaMedicion} midiendo={midiendo} onMedir={manejarMedirPan} />}
         </div>
       </div>

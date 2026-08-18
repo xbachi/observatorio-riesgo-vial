@@ -405,7 +405,7 @@ function capasSeleccion(tokens: TokensMapa): AddLayerObject[] {
         source,
         filter: SIN_SELECCION,
         layout: { 'line-cap': 'round' },
-        paint: { 'line-color': tokens.seleccion, 'line-width': 8, 'line-opacity': 0.45 },
+        paint: { 'line-color': tokens.seleccion, 'line-width': 10, 'line-opacity': 0.45 },
       };
     }
     return {
@@ -413,7 +413,7 @@ function capasSeleccion(tokens: TokensMapa): AddLayerObject[] {
       type: 'circle',
       source,
       filter: SIN_SELECCION,
-      paint: { 'circle-radius': 18, 'circle-color': tokens.seleccion, 'circle-opacity': 0.3 },
+      paint: { 'circle-radius': 20, 'circle-color': tokens.seleccion, 'circle-opacity': 0.3 },
     };
   }
 

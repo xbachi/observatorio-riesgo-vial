@@ -48,7 +48,8 @@ function forzarEstadoSalud(fuentes: readonly FuenteNucleo[], mapa: Record<string
   });
 }
 
-function calcularSalud(datos: Omit<DatosEscenario, 'salud'>): SaludSistema {
+/** Agregación que en producción haría el endpoint `/salud`; el mock la recalcula tras cada mutación. */
+export function calcularSalud(datos: Omit<DatosEscenario, 'salud'>): SaludSistema {
   const fuentesConProblema = datos.fuentes.filter((f) => f.estado_salud !== 'sana' && f.estado_salud !== 'apagada');
   return {
     calculado_en: datos.ahora,

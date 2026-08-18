@@ -1,0 +1,71 @@
+# Estado de la rama `ui-ux` — dashboard del núcleo
+
+Actualizado: 2026-08-18. Todo corre **contra fixtures** (`web/data/`), sin ningún fetch a backend real. Rutas nuevas bajo `/nucleo`; las páginas viejas (`/`, `/mapa`, `/fuentes`…) no se tocaron salvo un link en la nav y `suppressHydrationWarning` en `<html>`.
+
+## Cómo verlo
+
+```bash
+cd web && pnpm dev          # copia el worker de MapLibre a public/maplibre y levanta Next
+# login con DASHBOARD_PASSWORD (.env), o para probar sin auth:
+# DASHBOARD_PASSWORD= OBSERVATORIO_SIN_AUTH=1 pnpm exec next dev -H 127.0.0.1 -p 3001
+```
+
+Escenarios de datos, conmutables con `?escenario=` o el selector del header:
+
+| Escenario | URL | Qué prueba |
+|---|---|---|
+| `base` (default) | `/nucleo?escenario=base` | los 12 casos obligatorios (ids 1–13 + relleno 14–17), fuente caída, fuente OK-sin-dato-nuevo, polígonos superpuestos en Rosario (ids 8, 9, 10) |
+| `quinientos` | `/nucleo?escenario=quinientos&dev=1` | 517 eventos, panel de rendimiento (primer render, FPS del pan) |
+| `vacio` | `/nucleo?escenario=vacio` | cero eventos con fuentes al día → estado "Sin eventos activos" |
+| `apagon` | `/nucleo?escenario=apagon` | cero eventos con 5 fuentes caídas/atrasadas → "Sin datos suficientes", nunca "sin amenazas" |
+| `sano` | `/nucleo?escenario=sano` | base con todas las fuentes sanas |
+
+Parámetros extra: `?seleccionado=<id>` (evento seleccionado, sincronizado con la URL), `?tratamiento=a|b|c` (tratamiento de polígonos superpuestos), `?dev=1` (panel de rendimiento), `?vertical=logistica` (ejemplo de re-tematización por CSS). Tema: botón sol/luna del header (persistido en `localStorage['nucleo:tema']`; **claro por defecto**).
+
+Las mutaciones (confirmar / editar / descartar / combinar / carga manual) se persisten en `sessionStorage` por escenario y sobreviven a F5. Cambiar de escenario las mantiene por escenario.
+
+## Pantalla A — Mapa + eventos (`/nucleo`) — **hecha, a la espera de OK**
+
+Qué hay: lista ordenada (severidad → urgencia → certeza → confianza, el orden viene de la capa de datos) sincronizada en ambos sentidos con el mapa (hover imperativo con `setFeatureState`, selección con halo y encuadre, "sólo en vista" con `queryRenderedFeatures`); seis situaciones distinguibles sin leer (forma + patrón + color + tamaño, mismo dibujo en lista y sprite del mapa); un **rail** sobre el mapa con tres paneles a demanda: capas conceptuales (Eventos · Observaciones · Predicciones = amenazas del motor · Datos crudos) con árbol categoría → subcategoría, leyenda, y el selector de tratamiento de superposición; filtros compactos (búsqueda con contador, situación y severidad como chips con tooltip, "En vista" / "Pendientes"); tira de salud (5 métricas, tono sólo cuando hay problema); aviso de cobertura cuando hay fuentes con problema (banner de una línea + franja rayada + insignia sobre el mapa: un mapa sin eventos por falta de datos no se lee como "sin amenazas"); panel lateral por bloques (datos clave, resumen, observaciones con link al crudo, conflicto en dos columnas) y **cola de validación** al pie (confirmar / editar / descartar / combinar con eventos existentes, atajos `c/e/d/m`); estados vacío / sin datos / sin resultados / cargando (skeleton); atajos de teclado (`?` los lista); modo claro (default) y oscuro gris azulado con superficies diferenciadas.
+
+Pasada de diseño (a pedido: "más lindo, no todo negro, no amontonado"): especificación de un agente de UI/UX aplicada casi completa (superficies por nivel, tipografía 13/11 px, filas de 44 px con barra de severidad en vez de pill, rail en lugar de paneles fijos que tapaban el mapa, banner de 32 px, contraste ≥ 5,1:1 verificado con script). Queda para después: unificar micro-etiquetas en `arbol-capas`/`leyenda`.
+
+Verificado con el arnés headless (Chrome + CDP): `base`, `vacio`, `apagon`, `quinientos`, claro y oscuro, tratamientos a/b/c sobre Rosario, `?seleccionado=`, confirmar un pendiente (3 → 2) y F5 con la mutación persistida, navegación por teclado (↓ + Enter selecciona y escribe la URL), popover de tratamiento (escribe `?tratamiento=`); consola sin errores; `tsc` + `eslint` + `next build` en verde.
+
+### Tratamiento elegido para polígonos superpuestos: **C**
+
+Se implementaron los tres (`?tratamiento=a|b|c`, y desde el rail del mapa):
+
+- **A** relleno semitransparente por severidad + contorno fino. Barato, pero en la intersección los colores se mezclan (amarillo + rojo = naranja falso) y para daltonismo no dice nada.
+- **B** relleno casi nulo + contorno grueso escalonado + trama por **categoría**. Se ve el cruce de tramas, pero a zoom país se ensucia y la severidad sigue viviendo sólo en el color del contorno.
+- **C (elegido)** `fill-sort-key` por severidad (la más alta se dibuja arriba y nunca queda tapada), relleno tenue, trama diagonal cuya **densidad** codifica severidad (crítica densa → baja sin trama), contorno con inset escalonado para que dos bordes coincidentes no se pisen, glifo de fenómeno en el centroide. Motivo: la severidad queda legible por color **y** por trama **y** por orden de apilado, y el fenómeno por glifo; funciona en deuteranopía. Costo: una capa `fill-pattern` extra (16 imágenes de 16×16 generadas por canvas).
+
+### Rendimiento con 500 eventos
+
+- Headless (Chrome + SwiftShader, sin GPU, sólo sirve como cota inferior): 517 eventos, 812 rasgos en la source, ~460 renderizados a zoom país; primer render ≈ 11,7 s y pan a ~3 fps — **no representativo** (render por software).
+- Chrome real con GPU: **pendiente — es un click tuyo**: abrí `/nucleo?escenario=quinientos&dev=1` con la ventana visible y apretá "Medir pan" en el panel de rendimiento (el pan es un `easeTo` lineal de 3 s con contador de `requestAnimationFrame`; el panel también muestra el primer render). No pude medirlo yo porque Chrome estaba en segundo plano durante toda la sesión y con la ventana oculta el navegador congela los frames.
+- La lista usa `content-visibility: auto` y filas `React.memo`; el hover no re-renderiza React (atributo `data-hover` + `setFeatureState`).
+
+Decisión de librería: **MapLibre GL 6.3** (ya estaba en el repo). No hubo motivo para cambiar a deck.gl: 500 rasgos en capas nativas `symbol/line/fill` es carga liviana; deck.gl se justifica arriba de decenas de miles.
+
+## Pantallas B, C, D — pendientes (en ese orden, una por commit, con OK entre medio)
+
+## Decisiones tomadas por el camino
+
+- **Todo el estado derivado de negocio viene del fixture** (`situacion`, `urgencia`/`certeza` CAP, `estado_salud`, categoría/subcategoría/fenómeno, `pendiente_validacion`, hitos): el front no lo calcula. Cada campo está en `docs/REQUERIMIENTOS-BACKEND.md` con propuesta de derivación.
+- Polígonos superpuestos = **eventos** con geometría `Polygon` (como persiste `smn_cap`), no un campo inventado en amenazas; las amenazas se dibujan por tramo (línea), fiel a la DB.
+- Sin `text-field` en el mapa (el estilo raster no tiene `glyphs`): rótulos en tooltip HTML y en la lista.
+- Los tokens de color del núcleo están en **hex** (no oklch) porque MapLibre los lee con `getComputedStyle`; una vertical se re-tematiza con `[data-vertical="…"]` (ejemplo `verticales/logistica.css`).
+- El cascarón viejo (header/footer del root layout) se oculta desde `nucleo.css` con `body:has([data-nucleo])`; único toque al root layout: `suppressHydrationWarning` en `<html>` por la clase `.dark` que pone el script anti-destello.
+- Fuente de UI del núcleo: `--fuente-ui` en `nucleo.css`, porque `globals.css` declara `--font-sans: var(--font-sans)` (autorreferencia) y el body cae en Times.
+- Chrome no pinta MapLibre con la ventana oculta/minimizada (rAF congelado): para verificar sin depender de la ventana hay un arnés headless por CDP (`scratchpad/captura.js`, no forma parte del repo).
+
+## Bugs vistos, no arreglados (fuera de mi alcance)
+
+1. **`/mapa` (mapa viejo) tiene el worker de MapLibre muerto**: MapLibre ≥ 6 bajo webpack resuelve la URL del worker desde `import.meta.url` (no es `http`), crea un *module worker* desde la URL de la página y el servidor responde HTML (`Failed to load module script: MIME "text/html"`). Ninguna fuente GeoJSON llega a dibujarse: el mapa muestra tiles pero ni eventos ni amenazas ni corredores. El núcleo lo resuelve con `components/nucleo/mapa/worker-maplibre.ts` (`setWorkerUrl('/maplibre/maplibre-gl-worker.mjs')`, archivos copiados por `scripts/copiar-worker-maplibre.mjs` en `dev`/`build`). Arreglar el viejo es una línea: llamar `configurarWorkerMapLibre()` antes de `new maplibregl.Map(...)` en `components/mapa-cliente.tsx`.
+2. **Tipografía global**: `globals.css` define `--font-sans: var(--font-sans)` (autorreferencia) y nada carga una fuente, así que todo el dashboard viejo se renderiza en Times/serif. Fix de una línea en `:root` de `globals.css` (p. ej. `--font-sans: ui-sans-serif, system-ui, …`); no lo toqué por ser compartido con la otra rama.
+3. Enum `tipo_fuente` no tiene `manual|sensor|social` (la carga manual no se puede distinguir en `sources`); ver `docs/REQUERIMIENTOS-BACKEND.md`.
+
+## Cómo conectar la API real
+
+Reemplazar **sólo** `web/data/repositorio-mock.ts` por una implementación de `Repositorio` (`web/data/repositorio.ts`) con `fetch`; los hooks de `web/data/hooks.ts` pueden pasar a `useEffect + fetch` sin tocar componentes. Contrato de campos y endpoints: `docs/REQUERIMIENTOS-BACKEND.md`.

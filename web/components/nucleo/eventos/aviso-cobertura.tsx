@@ -11,36 +11,47 @@ interface AvisoCoberturaProps {
   onAlternar: () => void;
 }
 
-/** Banner de cobertura degradada: la ausencia de eventos en el mapa nunca se lee como ausencia de amenazas. */
+const CLAUSULA = 'la ausencia de eventos en el mapa NO significa ausencia de amenazas';
+
+/** Banner de cobertura degradada: una línea siempre visible + detalle opcional. */
 export function AvisoCobertura({ fuentes, expandido, onAlternar }: AvisoCoberturaProps) {
   if (fuentes.length === 0) return null;
 
   return (
-    <div role="status" aria-live="polite" className="flex items-stretch overflow-hidden border-b border-border bg-card text-xs">
-      <div className="patron-rayado-error w-1.5 shrink-0" aria-hidden="true" />
-      <div className="flex flex-1 flex-col gap-2 px-3 py-2">
-        <button type="button" onClick={onAlternar} aria-expanded={expandido} className="flex w-full items-center gap-2 text-left">
-          <AlertTriangle className="size-4 shrink-0 text-(--salud-error)" aria-hidden="true" />
-          <span className="font-medium text-foreground">{fuentes.length === 1 ? '1 fuente sin datos frescos' : `${fuentes.length} fuentes sin datos frescos`}</span>
-          <span className="text-muted-foreground">— el mapa puede estar incompleto: la ausencia de eventos NO significa ausencia de amenazas</span>
+    <div role="status" aria-live="polite" className="flex flex-col border-b border-l-2 border-border border-l-(--salud-error) bg-(--salud-error-suave) text-[12px]">
+      <div className="flex h-8 items-center gap-2 px-2.5">
+        <AlertTriangle className="size-3.5 shrink-0 text-(--salud-error)" aria-hidden="true" />
+        <button
+          type="button"
+          onClick={onAlternar}
+          aria-expanded={expandido}
+          title={CLAUSULA}
+          className="flex-1 truncate text-left"
+        >
+          <strong className="font-medium text-foreground">
+            {fuentes.length === 1 ? '1 fuente sin datos frescos' : `${fuentes.length} fuentes sin datos frescos`}
+          </strong>{' '}
+          <span className="text-muted-foreground">— el mapa puede estar incompleto</span>
         </button>
-        {expandido && (
-          <div className="flex flex-col gap-1.5 border-t border-border pt-2">
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-              {fuentes.map((f) => (
-                <span key={f.id} className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <InsigniaSalud estado={f.estado_salud} compacta />
-                  <span className="text-foreground">{f.nombre}</span>
-                  <MarcaTiempo valor={f.ultima_corrida_ok} modo="relativo" className="dato-mono" />
-                </span>
-              ))}
-            </div>
-            <Link href="/nucleo/fuentes" className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-              Ver todas las fuentes →
-            </Link>
-          </div>
-        )}
+        <Link href="/nucleo/fuentes" className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
+          Ver fuentes →
+        </Link>
       </div>
+
+      {expandido && (
+        <div className="flex flex-col gap-1.5 border-t border-border px-2.5 py-2">
+          <p className="text-muted-foreground">{CLAUSULA[0].toUpperCase() + CLAUSULA.slice(1)}.</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {fuentes.map((f) => (
+              <span key={f.id} className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <InsigniaSalud estado={f.estado_salud} compacta />
+                <span className="text-foreground">{f.nombre}</span>
+                <MarcaTiempo valor={f.ultima_corrida_ok} modo="relativo" className="dato-mono" />
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

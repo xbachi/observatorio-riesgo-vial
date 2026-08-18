@@ -20,12 +20,10 @@ export function EncabezadoNucleo() {
     <header className="flex h-11 shrink-0 items-center gap-4 border-b border-border bg-card px-3">
       <div className="flex items-baseline gap-2">
         <span className="text-sm font-semibold tracking-tight text-foreground">Núcleo</span>
-        <span className="hidden text-xs text-muted-foreground sm:inline">
-          Inteligencia territorial · fixtures
-        </span>
+        <span className="hidden text-xs text-muted-foreground sm:inline">Inteligencia territorial</span>
       </div>
 
-      <nav className="flex items-center gap-1">
+      <nav className="flex h-full items-center gap-1">
         {ENLACES_NUCLEO.map((enlace) => {
           const activo = enlace.href === "/nucleo" ? ruta === "/nucleo" : ruta.startsWith(enlace.href);
           return (
@@ -34,10 +32,10 @@ export function EncabezadoNucleo() {
               href={enlace.href}
               aria-current={activo ? "page" : undefined}
               className={cn(
-                "rounded px-2 py-1 text-sm transition-colors",
+                "flex h-full items-center border-b-2 px-2 text-sm transition-colors",
                 activo
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                  ? "border-(--mapa-seleccion) font-medium text-foreground"
+                  : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
               )}
             >
               {enlace.etiqueta}

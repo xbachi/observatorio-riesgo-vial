@@ -3,7 +3,7 @@ export { DatoMono } from './dato-mono';
 export { EstadoVacio } from './estado-vacio';
 export { IconoFenomeno } from './icono-fenomeno';
 export { InsigniaSalud } from './insignia-salud';
-export { InsigniaSeveridad } from './insignia-severidad';
+export { GlifoSeveridad, InsigniaSeveridad } from './insignia-severidad';
 export { InsigniaSituacion } from './insignia-situacion';
 export { Leyenda } from './leyenda';
 export { MarcaTiempo } from './marca-tiempo';

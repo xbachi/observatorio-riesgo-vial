@@ -10,20 +10,37 @@ const CLASES_TONO: Record<TonoDato, string> = {
   error: 'text-(--salud-error)',
 };
 
+type VarianteDato = 'tarjeta' | 'linea';
+
 interface DatoMonoProps {
   etiqueta: string;
   valor: string | number;
   unidad?: string;
   icono?: LucideIcon;
   tono?: TonoDato;
+  /** `tarjeta` (default): tile con borde propio. `linea`: fila inline para tiras densas (encabezado de salud). */
+  variante?: VarianteDato;
   className?: string;
 }
 
-/** Tile denso para el encabezado de salud: valor grande en mono tabular + etiqueta chica. */
-export function DatoMono({ etiqueta, valor, unidad, icono: Icono, tono = 'neutro', className }: DatoMonoProps) {
+/** Dato denso: valor en mono tabular + etiqueta chica. `variante="tarjeta"` es un tile con borde; `"linea"` es inline. */
+export function DatoMono({ etiqueta, valor, unidad, icono: Icono, tono = 'neutro', variante = 'tarjeta', className }: DatoMonoProps) {
+  if (variante === 'linea') {
+    return (
+      <div className={cn('flex items-center gap-1.5', className)}>
+        {Icono && <Icono className={cn('size-3.5', CLASES_TONO[tono])} aria-hidden="true" />}
+        <span className={cn('dato-mono text-sm font-semibold', CLASES_TONO[tono])}>
+          {valor}
+          {unidad && <span className="ml-0.5 text-xs font-normal text-muted-foreground">{unidad}</span>}
+        </span>
+        <span className="text-[11px] font-medium tracking-[0.04em] text-muted-foreground uppercase">{etiqueta}</span>
+      </div>
+    );
+  }
+
   return (
     <div className={cn('flex flex-col gap-0.5 rounded-lg border border-border bg-card px-3 py-2', className)}>
-      <div className="flex items-center gap-1 text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
+      <div className="flex items-center gap-1 text-[11px] font-medium tracking-[0.04em] text-muted-foreground uppercase">
         {Icono && <Icono className="size-3" aria-hidden="true" />}
         <span>{etiqueta}</span>
       </div>

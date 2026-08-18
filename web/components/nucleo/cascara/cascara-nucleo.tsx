@@ -5,14 +5,14 @@ import { useEffect } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Anunciador } from "@/components/nucleo/cascara/anunciador";
 import { EncabezadoNucleo } from "@/components/nucleo/cascara/encabezado-nucleo";
-import { aplicarTema, leerTemaGuardado, quitarTemaDelDocumento, temaDelSistema } from "@/lib/nucleo/tema";
+import { aplicarTema, leerTemaGuardado, quitarTemaDelDocumento } from "@/lib/nucleo/tema";
 import { useParametroUrl } from "@/lib/nucleo/url";
 
 export function CascaraNucleo({ children }: { children: React.ReactNode }) {
   const [vertical] = useParametroUrl("vertical", null);
 
   useEffect(() => {
-    aplicarTema(leerTemaGuardado() ?? temaDelSistema());
+    aplicarTema(leerTemaGuardado() ?? "claro");
     // Al salir del núcleo (navegación a una página vieja sin remount del
     // layout, o desmontaje) sacamos `.dark` de <html> para que esas
     // páginas nunca queden oscuras: no leen estos tokens ni las prevén.

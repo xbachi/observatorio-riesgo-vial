@@ -21,40 +21,71 @@ const CLASES_FONDO: Record<ClaveSeveridad, string> = {
   desconocida: 'bg-(--sev-desconocida) text-(--sev-desconocida-texto)',
 };
 
-/** Forma por severidad: además del color, cada nivel tiene una silueta propia. */
-function FormaSeveridad({ severidad }: { severidad: ClaveSeveridad }) {
+/** Forma por severidad: además del color, cada nivel tiene una silueta propia. `tamano` en px (default: el histórico de cada forma). */
+export function FormaSeveridad({ severidad, tamano }: { severidad: ClaveSeveridad; tamano?: number }) {
   switch (severidad) {
     case 'baja':
       return (
-        <svg viewBox="0 0 12 12" width="8" height="8" aria-hidden="true">
+        <svg viewBox="0 0 12 12" width={tamano ?? 8} height={tamano ?? 8} aria-hidden="true">
           <circle cx="6" cy="6" r="5" fill="currentColor" />
         </svg>
       );
     case 'media':
       return (
-        <svg viewBox="0 0 12 12" width="9" height="9" aria-hidden="true">
+        <svg viewBox="0 0 12 12" width={tamano ?? 9} height={tamano ?? 9} aria-hidden="true">
           <polygon points="6,1 11,10 1,10" fill="currentColor" />
         </svg>
       );
     case 'alta':
       return (
-        <svg viewBox="0 0 12 12" width="9" height="9" aria-hidden="true">
+        <svg viewBox="0 0 12 12" width={tamano ?? 9} height={tamano ?? 9} aria-hidden="true">
           <polygon points="6,1 11,6 6,11 1,6" fill="currentColor" />
         </svg>
       );
     case 'critica':
       return (
-        <svg viewBox="0 0 12 12" width="8" height="8" aria-hidden="true">
+        <svg viewBox="0 0 12 12" width={tamano ?? 8} height={tamano ?? 8} aria-hidden="true">
           <rect x="1.5" y="1.5" width="9" height="9" fill="currentColor" />
         </svg>
       );
     default:
       return (
-        <svg viewBox="0 0 12 12" width="8" height="8" aria-hidden="true">
+        <svg viewBox="0 0 12 12" width={tamano ?? 8} height={tamano ?? 8} aria-hidden="true">
           <circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2 1.5" />
         </svg>
       );
   }
+}
+
+/** Color de texto por severidad (para `GlifoSeveridad`, que pinta con `currentColor` y no lleva fondo). */
+const CLASES_COLOR: Record<ClaveSeveridad, string> = {
+  baja: 'text-(--sev-baja)',
+  media: 'text-(--sev-media)',
+  alta: 'text-(--sev-alta)',
+  critica: 'text-(--sev-critica)',
+  desconocida: 'text-(--sev-desconocida)',
+};
+
+interface GlifoSeveridadProps {
+  severidad: Severidad | null;
+  tamano?: number;
+  className?: string;
+}
+
+/** La misma silueta de `InsigniaSeveridad`, sin badge ni fondo: para filas densas (lista de eventos). */
+export function GlifoSeveridad({ severidad, tamano = 8, className }: GlifoSeveridadProps) {
+  const clave: ClaveSeveridad = severidad ?? 'desconocida';
+  const etiqueta = ETIQUETAS[clave];
+  return (
+    <span
+      role="img"
+      aria-label={etiqueta}
+      title={etiqueta}
+      className={cn('inline-flex shrink-0 items-center justify-center', CLASES_COLOR[clave], className)}
+    >
+      <FormaSeveridad severidad={clave} tamano={tamano} />
+    </span>
+  );
 }
 
 interface InsigniaSeveridadProps {

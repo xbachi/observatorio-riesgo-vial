@@ -41,7 +41,12 @@ function patronPorCategoria(): ExpressionSpecification {
   return ['concat', 'hatch-cat-', ['get', 'categoria']] as ExpressionSpecification;
 }
 
-/** Crítica densa, alta media, media rala; baja/desconocida sin patrón (imagen vacía = MapLibre no dibuja nada). */
+/**
+ * Crítica densa, alta media, media rala; baja/desconocida sin patrón. El "sin
+ * patrón" es una imagen transparente registrada (`hatch-ninguno`): una cadena
+ * vacía o `null` hace que MapLibre loguee "Image null could not be loaded" por
+ * cada rasgo.
+ */
 function patronPorDensidadSeveridad(): ExpressionSpecification {
   return [
     'case',
@@ -51,7 +56,7 @@ function patronPorDensidadSeveridad(): ExpressionSpecification {
     'hatch-sev-alta',
     ['==', ['get', 'severidad'], 'media'],
     'hatch-sev-media',
-    '',
+    'hatch-ninguno',
   ] as ExpressionSpecification;
 }
 
@@ -180,8 +185,19 @@ function agregarPatron(mapa: MapaLibre, nombre: string, color: string, separacio
   mapa.addImage(nombre, datos, { pixelRatio: PIXEL_RATIO_PATRON });
 }
 
-/** Registra `hatch-sev-critica|alta|media` y `hatch-cat-<categoria>` (8). Reemplaza si ya existían (tema/tokens cambiaron). */
+/** Imagen 4×4 totalmente transparente: el "sin patrón" explícito de baja/desconocida. */
+function imagenTransparente(): ImageData {
+  const lienzo = document.createElement('canvas');
+  lienzo.width = 4;
+  lienzo.height = 4;
+  const ctx = lienzo.getContext('2d');
+  if (!ctx) throw new Error('canvas 2d no disponible');
+  return ctx.getImageData(0, 0, 4, 4);
+}
+
+/** Registra `hatch-sev-critica|alta|media`, `hatch-ninguno` y `hatch-cat-<categoria>` (8). Reemplaza si ya existían (tema/tokens cambiaron). */
 export function registrarPatrones(mapa: MapaLibre, tokens: TokensMapa): void {
+  if (!mapa.hasImage('hatch-ninguno')) mapa.addImage('hatch-ninguno', imagenTransparente(), { pixelRatio: PIXEL_RATIO_PATRON });
   for (const severidad of Object.keys(SEPARACION_POR_SEVERIDAD) as (keyof typeof SEPARACION_POR_SEVERIDAD)[]) {
     agregarPatron(mapa, `hatch-sev-${severidad}`, tokens.sev[severidad], SEPARACION_POR_SEVERIDAD[severidad]);
   }

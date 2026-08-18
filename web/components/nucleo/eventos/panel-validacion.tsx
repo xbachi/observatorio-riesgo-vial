@@ -26,8 +26,8 @@ export function PanelValidacion({ evento, onConfirmar, onEditar, onDescartar, on
   }
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-2">
-      <p className="text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">Pendiente de validar</p>
+    <div className="sticky bottom-0 -mx-3 flex flex-col gap-2 border-t border-border bg-card/95 px-3 pt-2 pb-3 backdrop-blur-sm">
+      <p className="text-[11px] font-medium tracking-[0.04em] text-muted-foreground uppercase">Pendiente de validar</p>
       <div className="flex flex-wrap gap-1.5">
         <Button size="sm" variant="outline" onClick={onConfirmar} aria-label={`Confirmar evento #${evento.id}`} className="gap-1.5">
           <Check className="size-3.5" aria-hidden="true" />

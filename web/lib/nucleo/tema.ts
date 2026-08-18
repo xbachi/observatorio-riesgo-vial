@@ -19,12 +19,6 @@ export function leerTemaGuardado(): Tema | null {
   }
 }
 
-/** Preferencia del sistema operativo, sin tocar localStorage. */
-export function temaDelSistema(): Tema {
-  if (typeof window === "undefined") return "claro";
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro";
-}
-
 /** Aplica el tema al documento, lo persiste y avisa a quien esté escuchando. */
 export function aplicarTema(tema: Tema): void {
   if (typeof document === "undefined") return;
@@ -49,11 +43,8 @@ function leerTemaActual(): Tema {
 
 function suscribirTema(cb: () => void): () => void {
   window.addEventListener(EVENTO_TEMA, cb);
-  const media = window.matchMedia("(prefers-color-scheme: dark)");
-  media.addEventListener("change", cb);
   return () => {
     window.removeEventListener(EVENTO_TEMA, cb);
-    media.removeEventListener("change", cb);
   };
 }
 

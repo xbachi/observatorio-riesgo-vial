@@ -69,7 +69,7 @@ export function ListaEventos({ eventos, seleccionadoId, onSeleccionar, onHover, 
 
       {sinGeom.length > 0 && (
         <Collapsible className="mt-1 border-t border-border">
-          <CollapsibleTrigger className="group flex w-full items-center justify-between px-2 py-1.5 text-xs font-medium text-muted-foreground">
+          <CollapsibleTrigger className="group flex w-full items-center justify-between bg-muted/30 px-2 py-2 text-[11px] font-medium tracking-[0.04em] text-muted-foreground uppercase">
             Sin geolocalizar ({sinGeom.length})
             <ChevronDown className="size-3.5 transition-transform group-data-[panel-open]:rotate-180" aria-hidden="true" />
           </CollapsibleTrigger>

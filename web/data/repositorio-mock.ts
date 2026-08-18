@@ -8,7 +8,7 @@ import * as bitacora from './bitacora';
 import { crearHitosPorEvento } from './fixtures/eventos-base';
 import { hashFalso } from './fixtures/documentos-base';
 import { cajaDe, puntoEnKm, provinciaAproximada, segmentoEntreKm } from './fixtures/trazas-rutas';
-import { crearEscenario } from './escenarios';
+import { calcularSalud, crearEscenario } from './escenarios';
 import { compararEventos } from './orden';
 import { TAXONOMIA_POR_TIPO } from './taxonomia';
 import type { Repositorio } from './repositorio';
@@ -505,6 +505,11 @@ function aplicarCarga(inst: Instantanea, carga: CargaManual, en: string): { inst
   return { instantanea, resultado: { observacion, evento, documento } };
 }
 
+/** Toda mutación pasa por acá: `salud` es agregación (haría el endpoint `/salud`), no un campo que se edite a mano. */
+function conSaludRecalculada(inst: Instantanea): Instantanea {
+  return { ...inst, salud: calcularSalud(inst) };
+}
+
 function reaplicarBitacora(inst: Instantanea): Instantanea {
   const mutaciones = bitacora.leer(inst.escenario);
   let actual = inst;
@@ -542,7 +547,7 @@ export const repositorio: Repositorio = {
 
     const datos = crearEscenario(nombre, ahora);
     const sinReaplicar: Instantanea = { ...datos, cargando: false, version: 0 };
-    const instantanea = reaplicarBitacora(sinReaplicar);
+    const instantanea = conSaludRecalculada(reaplicarBitacora(sinReaplicar));
 
     almacen.mutar(() => instantanea);
     await Promise.resolve();
@@ -614,7 +619,7 @@ export const repositorio: Repositorio = {
       const inst = almacen.leer();
       const en = inst.ahora;
       const siguiente = aplicarConfirmar(inst, id, nota ?? null, en);
-      almacen.mutar(() => siguiente);
+      almacen.mutar(() => conSaludRecalculada(siguiente));
       bitacora.registrar(inst.escenario, { tipo: 'confirmar', eventoId: id, nota: nota ?? null, en });
       await Promise.resolve();
       return siguiente.eventos.find((e) => e.id === id)!;
@@ -624,7 +629,7 @@ export const repositorio: Repositorio = {
       const inst = almacen.leer();
       const en = inst.ahora;
       const siguiente = aplicarEditar(inst, id, cambios, en);
-      almacen.mutar(() => siguiente);
+      almacen.mutar(() => conSaludRecalculada(siguiente));
       bitacora.registrar(inst.escenario, { tipo: 'editar', eventoId: id, cambios, en });
       await Promise.resolve();
       return siguiente.eventos.find((e) => e.id === id)!;
@@ -634,7 +639,7 @@ export const repositorio: Repositorio = {
       const inst = almacen.leer();
       const en = inst.ahora;
       const siguiente = aplicarDescartar(inst, id, veredicto, nota ?? null, en);
-      almacen.mutar(() => siguiente);
+      almacen.mutar(() => conSaludRecalculada(siguiente));
       bitacora.registrar(inst.escenario, { tipo: 'descartar', eventoId: id, veredicto, nota: nota ?? null, en });
       await Promise.resolve();
       return siguiente.eventos.find((e) => e.id === id)!;
@@ -644,7 +649,7 @@ export const repositorio: Repositorio = {
       const inst = almacen.leer();
       const en = inst.ahora;
       const siguiente = aplicarCombinar(inst, idOrigen, idDestino, en);
-      almacen.mutar(() => siguiente);
+      almacen.mutar(() => conSaludRecalculada(siguiente));
       bitacora.registrar(inst.escenario, { tipo: 'combinar', idOrigen, idDestino, en });
       await Promise.resolve();
       return siguiente.eventos.find((e) => e.id === idDestino)!;
@@ -655,7 +660,7 @@ export const repositorio: Repositorio = {
     const inst = almacen.leer();
     const en = inst.ahora;
     const { instantanea, resultado } = aplicarCarga(inst, carga, en);
-    almacen.mutar(() => instantanea);
+    almacen.mutar(() => conSaludRecalculada(instantanea));
     bitacora.registrar(inst.escenario, { tipo: 'carga', carga, en });
     await Promise.resolve();
     return resultado;

@@ -17,8 +17,11 @@ export function SelectorEscenario() {
 
   return (
     <div className="flex items-center gap-1.5">
-      <span className="rounded border border-border px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground">
-        FIXTURES
+      <span
+        className="rounded border border-border px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+        title="Datos de prueba: ningún dato de esta pantalla viene de una fuente real"
+      >
+        Fixtures
       </span>
       <select
         aria-label="Escenario de datos"
