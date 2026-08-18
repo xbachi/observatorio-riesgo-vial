@@ -16,6 +16,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Iterable
 from zoneinfo import ZoneInfo
 
+from core.geoservicios import serializar_estable
 from core.modelos import (
     ExtraidoPor,
     NaturalezaVentana,
@@ -183,11 +184,11 @@ class FuenteSmnAlertas(FuenteBase):
         coleccion = consultar_geojson(cliente, URL_CAPA, where="1=1")
         cantidad = len(coleccion["features"])
         log.info("smn_alertas: %d zonas", cantidad)
-        # Orden estable por `id` de zona: ver la misma nota en rutas_ra/fuente.py.
-        coleccion["features"].sort(key=lambda f: str((f.get("properties") or {}).get("id") or ""))
+        # Orden estable por `id` de zona: ver `serializar_estable`.
+        texto = serializar_estable(coleccion, clave=lambda f: (f.get("properties") or {}).get("id"))
         yield DocumentoCrudo(
             url=f"{URL_CAPA}/query?where=1=1",
-            contenido_texto=json.dumps(coleccion, ensure_ascii=False, sort_keys=True),
+            contenido_texto=texto,
             content_type="application/json",
             metadatos={"capa": URL_CAPA, "cantidad_zonas": cantidad},
         )

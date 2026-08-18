@@ -7,13 +7,20 @@ la red.
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import httpx
 import pytest
 
 from core.cap import fecha_cap, poligono_cap_a_geojson
-from core.geoservicios import ErrorArcgis, arcgis_conteo, arcgis_geojson, wfs_getfeature
+from core.geoservicios import (
+    ErrorArcgis,
+    arcgis_conteo,
+    arcgis_geojson,
+    serializar_estable,
+    wfs_getfeature,
+)
 
 URL_CAPA = "https://ejemplo.test/server/rest/services/Hosted/X/FeatureServer/0"
 URL_WFS = "https://ejemplo.test/geoserver/ows"
@@ -219,6 +226,84 @@ def test_wfs_getfeature_parametros_extra_se_mergean():
         srsName="EPSG:4326",
     )
     assert capturado["srsName"] == "EPSG:4326"
+
+
+# --------------------------------------------------------------------------
+# serializar_estable
+# --------------------------------------------------------------------------
+
+
+def _clave_fid(f: dict) -> str | None:
+    return (f.get("properties") or {}).get("fid")
+
+
+def test_serializar_estable_ignora_orden_de_features_y_de_claves():
+    """Mismas features, en orden inverso y con las `properties` de cada una
+    en distinto orden de inserción -> mismo texto -> mismo sha256."""
+    coleccion_a = {
+        "type": "FeatureCollection",
+        "features": [
+            {"properties": {"fid": 1, "estado": "corte total"}},
+            {"properties": {"fid": 2, "estado": "corte parcial"}},
+        ],
+    }
+    coleccion_b = {
+        "type": "FeatureCollection",
+        "features": [
+            {"properties": {"estado": "corte parcial", "fid": 2}},
+            {"properties": {"estado": "corte total", "fid": 1}},
+        ],
+    }
+
+    texto_a = serializar_estable(coleccion_a, clave=_clave_fid)
+    texto_b = serializar_estable(coleccion_b, clave=_clave_fid)
+
+    assert texto_a == texto_b
+    assert hashlib.sha256(texto_a.encode()).hexdigest() == hashlib.sha256(texto_b.encode()).hexdigest()
+
+    # Un tercer caso con una propiedad distinta da un texto distinto (que el
+    # resultado no sea trivialmente constante).
+    coleccion_c = {
+        "type": "FeatureCollection",
+        "features": [
+            {"properties": {"fid": 1, "estado": "corte parcial"}},  # antes "corte total"
+            {"properties": {"fid": 2, "estado": "corte parcial"}},
+        ],
+    }
+    texto_c = serializar_estable(coleccion_c, clave=_clave_fid)
+    assert texto_c != texto_a
+
+
+def test_serializar_estable_no_muta_la_entrada():
+    coleccion = {
+        "type": "FeatureCollection",
+        "features": [
+            {"properties": {"fid": 2}},
+            {"properties": {"fid": 1}},
+        ],
+    }
+    original = json.loads(json.dumps(coleccion))  # copia profunda para comparar
+
+    serializar_estable(coleccion, clave=_clave_fid)
+
+    assert coleccion == original
+    assert [f["properties"]["fid"] for f in coleccion["features"]] == [2, 1]
+
+
+def test_serializar_estable_solo_features_devuelve_lista_ordenada():
+    coleccion = {
+        "type": "FeatureCollection",
+        "features": [
+            {"properties": {"fid": "b"}},
+            {"properties": {"fid": "a"}},
+        ],
+    }
+
+    texto = serializar_estable(coleccion, clave=_clave_fid, solo_features=True)
+    decodificado = json.loads(texto)
+
+    assert isinstance(decodificado, list)
+    assert [f["properties"]["fid"] for f in decodificado] == ["a", "b"]
 
 
 # --------------------------------------------------------------------------

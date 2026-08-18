@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Callable
+from typing import Any, Callable
 
 import httpx
 
@@ -243,9 +243,48 @@ def _parsear_wfs(respuesta) -> dict:
     return respuesta or {}
 
 
+# --------------------------------------------------------------------------
+# Serializacion estable (para `DocumentoCrudo.contenido_texto`)
+# --------------------------------------------------------------------------
+
+
+def serializar_estable(
+    coleccion: dict,
+    clave: Callable[[dict], Any],
+    *,
+    solo_features: bool = False,
+) -> str:
+    """Serializa una `FeatureCollection` de forma determinista.
+
+    `DocumentoCrudo.hash()` es sha256 de `contenido_texto`, y es lo que
+    dedupea descargas. ArcGIS y GeoServer no garantizan el orden de las filas
+    ni el de las claves de cada `properties` entre dos pedidos: sin esto, dos
+    descargas identicas dan hashes distintos (una corrida guarda un crudo
+    nuevo por nada) o, peor, una descarga nueva coincide por casualidad con un
+    hash viejo y se toma como "repetido" (medido: `rutas_ra`, 68 h "sin
+    novedad" con 25 cortes reales activos, 2026-08-18).
+
+    `clave` tiene que ser el id REAL y unico de la capa (no siempre
+    `objectid`: en Rutas_RA es `fid`). No muta `coleccion`: arma una copia con
+    `features` reordenadas y hace `json.dumps(..., sort_keys=True)`.
+
+    `solo_features=True` devuelve la lista ordenada (como JSON) en vez del
+    dict completo, para fuentes que ya guardaban solo la lista de features.
+    """
+    features = sorted(
+        coleccion.get("features") or [],
+        key=lambda f: str(clave(f) if clave(f) is not None else ""),
+    )
+    if solo_features:
+        return json.dumps(features, ensure_ascii=False, sort_keys=True)
+    ordenada = {**coleccion, "features": features}
+    return json.dumps(ordenada, ensure_ascii=False, sort_keys=True)
+
+
 __all__ = [
     "ErrorArcgis",
     "arcgis_conteo",
     "arcgis_geojson",
+    "serializar_estable",
     "wfs_getfeature",
 ]

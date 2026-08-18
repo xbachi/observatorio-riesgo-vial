@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Iterable
 
 from core.geo import normalizar_ruta
+from core.geoservicios import serializar_estable
 from core.modelos import (
     ExtraidoPor,
     NaturalezaVentana,
@@ -132,14 +133,13 @@ class FuenteRutasRA(FuenteBase):
         cantidad = len(coleccion["features"])
         log.info("rutas_ra: %d tramos con estado cargado", cantidad)
         # Orden estable por `fid` (el OID real y unico de la capa, no
-        # `objectid` — ver la nota en `extraer`): sin esto, dos corridas que
-        # ven el mismo contenido pueden devolver las filas o las claves de
-        # cada feature en distinto orden (ArcGIS no lo garantiza) y el
-        # `contenido_hash` cambia aunque nada haya cambiado de verdad.
-        coleccion["features"].sort(key=lambda f: str((f.get("properties") or {}).get("fid") or ""))
+        # `objectid` — ver la nota en `extraer`): ver `serializar_estable`.
+        texto = serializar_estable(
+            coleccion, clave=lambda f: (f.get("properties") or {}).get("fid")
+        )
         yield DocumentoCrudo(
             url=f"{URL_CAPA}/query?where={WHERE}",
-            contenido_texto=json.dumps(coleccion, ensure_ascii=False, sort_keys=True),
+            contenido_texto=texto,
             content_type="application/json",
             metadatos={"capa": URL_CAPA, "where": WHERE, "cantidad_tramos": cantidad},
         )

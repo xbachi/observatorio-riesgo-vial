@@ -31,6 +31,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Iterable
 
+from core.geoservicios import serializar_estable
 from core.modelos import (
     ExtraidoPor,
     NaturalezaVentana,
@@ -105,11 +106,13 @@ class FuentePasosGna(FuenteBase):
             "pasos_gna: %d pasos, marca mas fresca %s",
             len(props), mas_fresca.isoformat() if mas_fresca else "sin fecha",
         )
-        # Orden estable por `objectid`: ver la misma nota en rutas_ra/fuente.py.
-        coleccion["features"].sort(key=lambda f: str((f.get("properties") or {}).get("objectid") or ""))
+        # Orden estable por `objectid`: ver `serializar_estable`.
+        texto = serializar_estable(
+            coleccion, clave=lambda f: (f.get("properties") or {}).get("objectid")
+        )
         yield DocumentoCrudo(
             url=f"{URL_CAPA}/query?where=1=1",
-            contenido_texto=json.dumps(coleccion, ensure_ascii=False, sort_keys=True),
+            contenido_texto=texto,
             content_type="application/json",
             metadatos={
                 "capa": URL_CAPA,
