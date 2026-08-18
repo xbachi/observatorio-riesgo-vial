@@ -1,0 +1,230 @@
+/**
+ * Tokens del núcleo — única fuente de verdad de color, tipografía de datos
+ * y densidad para las pantallas /nucleo/**. Se importa desde
+ * app/(nucleo)/layout.tsx, NUNCA desde globals.css: las rutas viejas
+ * (bajo el root layout) no tienen que heredar esta escala.
+ *
+ * Todo en HEX, nunca oklch(): el componente de mapa lee estos valores con
+ * getComputedStyle(...).getPropertyValue() para pintar capas de MapLibre, y
+ * su parser de color no entiende oklch(). Los tokens `--background`,
+ * `--foreground`, `--accent`, `--ring`, etc. siguen viniendo de
+ * app/globals.css (oklch, shadcn): ese archivo ya se aplica a todo el
+ * documento porque lo importa el root layout, que envuelve a este grupo.
+ *
+ * Ratios de contraste WCAG de cada token: docs/nucleo-sistema-visual.md.
+ */
+
+:root {
+  /* ------------------------------------------------------------------ */
+  /* Severidad — alineada a la escala Meteoalarm (verde/amarillo/naranja/
+     rojo), oscurecida sobre el hex "de libro" para llegar a AA con texto
+     encima. Todos los pares clave/-texto miden ≥4.5:1 (ver doc). */
+  /* ------------------------------------------------------------------ */
+  --sev-baja: #2e7d32;
+  --sev-baja-texto: #ffffff;
+  --sev-baja-suave: color-mix(in srgb, var(--sev-baja) 14%, transparent);
+
+  --sev-media: #e6b800;
+  /* El amarillo NUNCA lleva texto blanco: no llega a 3:1. */
+  --sev-media-texto: #1a1a1a;
+  --sev-media-suave: color-mix(in srgb, var(--sev-media) 14%, transparent);
+
+  --sev-alta: #c43e00;
+  --sev-alta-texto: #ffffff;
+  --sev-alta-suave: color-mix(in srgb, var(--sev-alta) 14%, transparent);
+
+  --sev-critica: #b71c1c;
+  --sev-critica-texto: #ffffff;
+  --sev-critica-suave: color-mix(in srgb, var(--sev-critica) 14%, transparent);
+
+  --sev-desconocida: #6b7280;
+  --sev-desconocida-texto: #ffffff;
+  --sev-desconocida-suave: color-mix(in srgb, var(--sev-desconocida) 14%, transparent);
+
+  /* Amenazas (inferencia propia): misma escala que severidad — lo que
+     distingue "lo que estimamos" de "lo que reportaron" es la forma
+     (badge/ícono), nunca el color. */
+  --amenaza-info: var(--sev-baja);
+  --amenaza-watch: var(--sev-media);
+  --amenaza-warning: var(--sev-alta);
+  --amenaza-critical: var(--sev-critica);
+
+  /* Salud de fuentes */
+  --salud-sana: var(--sev-baja);
+  --salud-atencion: var(--sev-media);
+  --salud-error: var(--sev-critica);
+  --salud-neutra: var(--sev-desconocida);
+
+  /* Situación de presentación. vencido/revocado son grises de baja
+     saturación A PROPÓSITO (un evento vencido se desvanece, no compite con
+     la escala de severidad activa) — no llegan a 4.5:1 contra el fondo y
+     no tienen que: nunca cargan texto encima, van con ícono + etiqueta de
+     texto en `--foreground`. Ver nota en el doc. */
+  --situacion-vencido: #9ca3af;
+  --situacion-revocado: #6b7280;
+
+  /* Contradicción entre fuentes: la única categoría que no vive en la
+     escala rojo/ámbar/verde, para que no se confunda con severidad. */
+  --conflicto: #7c3aed;
+  --conflicto-texto: #ffffff;
+
+  /* Capas conceptuales (mapa/timeline): hecho confirmado, dato crudo de una
+     fuente, inferencia propia, documento sin procesar. */
+  --capa-evento: #111827;
+  --capa-observacion: #0e7490;
+  --capa-prediccion: #5b21b6;
+  --capa-crudo: #525252;
+
+  /* Categoría de amenaza: tinte de ícono de baja saturación. NUNCA porta
+     severidad — para eso están los tokens --sev-… y --amenaza-…. */
+  --cat-meteorologia: #4376a3;
+  --cat-hidrologia: #358280;
+  --cat-incendios: #a35f43;
+  --cat-transporte: #4346a3;
+  --cat-infraestructura: #8a7138;
+  --cat-seguridad: #a3438b;
+  --cat-geologia: #9c6b40;
+  --cat-ambiental: #35824c;
+
+  /* Mapa */
+  --mapa-halo: #ffffff;
+  --mapa-seleccion: #2563eb;
+  --mapa-hover: #1d4ed8;
+  --mapa-fondo: #e5e7eb;
+
+  /* Densidad y tipografía de datos */
+  --densidad-fila: 32px;
+  --fuente-datos: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Fuente de UI del núcleo. `globals.css` declara `--font-sans: var(--font-sans)`
+     (autorreferencia, nadie la define) y el body cae en Times; acá se resuelve
+     para el núcleo y sus portales sin tocar el root. */
+  --fuente-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+.dark {
+  --sev-baja: #4caf50;
+  --sev-baja-texto: #0b0b0b;
+  --sev-baja-suave: color-mix(in srgb, var(--sev-baja) 22%, transparent);
+
+  --sev-media: #f2c230;
+  --sev-media-texto: #0b0b0b;
+  --sev-media-suave: color-mix(in srgb, var(--sev-media) 22%, transparent);
+
+  --sev-alta: #ff8a3d;
+  --sev-alta-texto: #0b0b0b;
+  --sev-alta-suave: color-mix(in srgb, var(--sev-alta) 22%, transparent);
+
+  --sev-critica: #ef5350;
+  --sev-critica-texto: #0b0b0b;
+  --sev-critica-suave: color-mix(in srgb, var(--sev-critica) 22%, transparent);
+
+  --sev-desconocida: #9ca3af;
+  --sev-desconocida-texto: #0b0b0b;
+  --sev-desconocida-suave: color-mix(in srgb, var(--sev-desconocida) 22%, transparent);
+
+  --situacion-vencido: #6b7280;
+  --situacion-revocado: #9ca3af;
+
+  --conflicto: #a78bfa;
+  --conflicto-texto: #0b0b0b;
+
+  --capa-evento: #e5e7eb;
+  --capa-observacion: #67e8f9;
+  --capa-prediccion: #c4b5fd;
+  --capa-crudo: #a3a3a3;
+
+  --cat-meteorologia: #84a8c8;
+  --cat-hidrologia: #84c8c5;
+  --cat-incendios: #c89884;
+  --cat-transporte: #8486c8;
+  --cat-infraestructura: #c8b384;
+  --cat-seguridad: #c884b7;
+  --cat-geologia: #c8a384;
+  --cat-ambiental: #84c898;
+
+  --mapa-halo: #0b0b0b;
+  --mapa-seleccion: #60a5fa;
+  --mapa-hover: #93c5fd;
+  --mapa-fondo: #111318;
+}
+
+/* -------------------------------------------------------------------- */
+/* Ocultar el cascarón del root layout SIN tocar app/layout.tsx (otra rama
+   lo usa). Cuando la pantalla activa es del núcleo, el body tiene un
+   [data-nucleo] colgando de <main>: usamos :has() para apagar el header y
+   el footer viejos y sacarle el padding a <main>. */
+/* -------------------------------------------------------------------- */
+body:has([data-nucleo]) > header,
+body:has([data-nucleo]) > footer {
+  display: none;
+}
+
+body:has([data-nucleo]) > main {
+  padding: 0;
+}
+
+/* Gana a las utilities `bg-neutral-50 text-neutral-900` del body del root
+   layout porque el selector `body:has(...)` es más específico que la clase
+   sola. Si algún día deja de ganar, agregar !important acá, no en el JSX. */
+body:has([data-nucleo]) {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--fuente-ui);
+}
+
+[data-nucleo] {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* -------------------------------------------------------------------- */
+/* Utilidades */
+/* -------------------------------------------------------------------- */
+
+.dato-mono {
+  font-family: var(--fuente-datos);
+  font-variant-numeric: tabular-nums;
+}
+
+.patron-conflicto {
+  background-image: repeating-linear-gradient(45deg, var(--conflicto) 0 3px, transparent 3px 7px);
+}
+
+.patron-rayado-error {
+  background-image: repeating-linear-gradient(45deg, var(--sev-critica) 0 3px, transparent 3px 7px);
+}
+
+[data-hover] {
+  background: var(--accent);
+}
+
+@keyframes nucleo-destello {
+  0% {
+    background-color: var(--accent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+[data-cambio] {
+  animation: nucleo-destello 2s ease-out;
+}
+
+[data-nucleo] :focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-nucleo] * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* MapLibre importa su propio CSS (maplibre-gl/dist/maplibre-gl.css) desde
+   el componente de mapa, no desde acá. */

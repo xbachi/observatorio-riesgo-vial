@@ -22,7 +22,7 @@ export default async function RootLayout({
   }
 
   return (
-    <html lang="es">
+    <html lang="es" suppressHydrationWarning>
       <body className="min-h-screen bg-neutral-50 text-neutral-900 antialiased">
         <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white">
           <div className="flex items-center gap-4 px-4 py-2">
