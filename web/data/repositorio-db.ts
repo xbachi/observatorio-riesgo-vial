@@ -1,0 +1,294 @@
+'use client';
+
+/**
+ * Implementación de `Repositorio` contra la API real (`/api/nucleo/*`), que a
+ * su vez lee las vistas de la migración 112.
+ *
+ * FORMA: se conserva `almacen.ts` como caché de cliente y `useSyncExternalStore`
+ * como mecanismo de notificación, igual que con el mock. Lo que cambia es de
+ * dónde sale la instantánea: en vez de generarse en memoria, se hidrata de
+ * `/api/nucleo/instantanea` y se refresca cada 60 s (y al volver a foco).
+ *
+ * QUÉ *NO* TRAE la instantánea: observaciones, documentos y revisiones
+ * completos (11.768 / 14.488 / >100.000 filas). Esos tres arreglos quedan
+ * vacíos y se llenan por detalle, así que `armarDetalle*` NO puede derivarlos
+ * de la instantánea como hace el mock: acá cada detalle es un fetch propio con
+ * caché por id.
+ */
+import * as almacen from './almacen';
+import { filtrarYOrdenar } from './filtros';
+import type { Repositorio } from './repositorio';
+import type {
+  AmenazaNucleo,
+  CambiosEdicion,
+  CargaManual,
+  DetalleDocumento,
+  DetalleEvento,
+  DetalleFuente,
+  EventoNucleo,
+  FiltrosEventos,
+  FuenteNucleo,
+  Instantanea,
+  NombreEscenario,
+  ObservacionNucleo,
+  ResultadoCarga,
+  SaludSistema,
+} from './tipos-front';
+import type { DocumentoCrudo, EstadoAmenaza, VentanaHoras } from './tipos';
+
+const BASE = '/api/nucleo';
+const MS_REFRESCO = 60_000;
+
+async function pedir<T>(ruta: string, init?: RequestInit): Promise<T> {
+  const respuesta = await fetch(`${BASE}${ruta}`, {
+    cache: 'no-store',
+    ...init,
+    headers: init?.body ? { 'content-type': 'application/json', ...init?.headers } : init?.headers,
+  });
+  if (!respuesta.ok) {
+    let detalle = `${respuesta.status}`;
+    try {
+      const cuerpo = (await respuesta.json()) as { error?: string };
+      if (cuerpo?.error) detalle = cuerpo.error;
+    } catch {
+      // el cuerpo no era JSON; alcanza con el código
+    }
+    throw new Error(`${ruta}: ${detalle}`);
+  }
+  return (await respuesta.json()) as T;
+}
+
+/** 404 ⇒ `null` (no existe), cualquier otro error se propaga. */
+async function pedirOpcional<T>(ruta: string): Promise<T | null> {
+  const respuesta = await fetch(`${BASE}${ruta}`, { cache: 'no-store' });
+  if (respuesta.status === 404) return null;
+  if (!respuesta.ok) throw new Error(`${ruta}: ${respuesta.status}`);
+  return (await respuesta.json()) as T;
+}
+
+// ---------------------------------------------------------------------------
+// Cachés de detalle
+// ---------------------------------------------------------------------------
+
+/**
+ * `undefined` = todavía no se pidió o está en vuelo; `null` = la API dijo que
+ * no existe. La distinción no es cosmética: `null` pinta un "no encontrado" y
+ * mostrarlo mientras la respuesta viaja sería mentir.
+ */
+const detallesEvento = new Map<number, DetalleEvento | null>();
+const detallesFuente = new Map<number, DetalleFuente | null>();
+const detallesDocumento = new Map<number, DetalleDocumento | null>();
+const enVuelo = new Set<string>();
+
+/** Guarda el detalle y despierta a los suscriptores sin tocar la instantánea. */
+function guardar<T>(mapa: Map<number, T | null>, id: number, valor: T | null): void {
+  mapa.set(id, valor);
+  almacen.mutar((anterior) => anterior);
+}
+
+function traerUnaVez(clave: string, trabajo: () => Promise<void>): void {
+  if (enVuelo.has(clave)) return;
+  enVuelo.add(clave);
+  void trabajo().finally(() => enVuelo.delete(clave));
+}
+
+/**
+ * Estos tres tienen la firma `(inst, id)` del mock para que `hooks.ts` no
+ * sepa contra qué backend está corriendo. `inst` no se usa para derivar nada
+ * —la instantánea no trae las partes— pero sí importa que el hook dependa de
+ * `inst.version`: es lo que lo vuelve a ejecutar cuando el fetch aterriza.
+ */
+export function armarDetalleEvento(_inst: Instantanea, id: number): DetalleEvento | null | undefined {
+  if (detallesEvento.has(id)) return detallesEvento.get(id);
+  traerUnaVez(`evento:${id}`, async () => {
+    guardar(detallesEvento, id, await pedirOpcional<DetalleEvento>(`/eventos/${id}`));
+  });
+  return undefined;
+}
+
+export function armarDetalleFuente(_inst: Instantanea, id: number): DetalleFuente | null | undefined {
+  if (detallesFuente.has(id)) return detallesFuente.get(id);
+  traerUnaVez(`fuente:${id}`, async () => {
+    guardar(detallesFuente, id, await pedirOpcional<DetalleFuente>(`/fuentes/${id}`));
+  });
+  return undefined;
+}
+
+export function armarDetalleDocumento(_inst: Instantanea, id: number): DetalleDocumento | null | undefined {
+  if (detallesDocumento.has(id)) return detallesDocumento.get(id);
+  traerUnaVez(`documento:${id}`, async () => {
+    guardar(detallesDocumento, id, await pedirOpcional<DetalleDocumento>(`/documentos/${id}`));
+  });
+  return undefined;
+}
+
+export { filtrarYOrdenar };
+
+// ---------------------------------------------------------------------------
+// Hidratación
+// ---------------------------------------------------------------------------
+
+let temporizador: ReturnType<typeof setInterval> | null = null;
+
+async function hidratar(): Promise<void> {
+  const instantanea = await pedir<Instantanea>('/instantanea');
+  // Una recarga de la instantánea invalida los detalles: si un evento cambió
+  // de estado, su ficha abierta tiene que enterarse.
+  detallesEvento.clear();
+  detallesFuente.clear();
+  detallesDocumento.clear();
+  almacen.mutar(() => ({ ...instantanea, cargando: false }));
+}
+
+function programarRefresco(): void {
+  if (temporizador !== null || typeof window === 'undefined') return;
+  temporizador = setInterval(() => void hidratar().catch(() => {}), MS_REFRESCO);
+  // Volver a la pestaña después de un rato es el momento en que el dato viejo
+  // más se nota; el intervalo solo dejaría hasta 60 s de desfasaje visible.
+  window.addEventListener('focus', () => void hidratar().catch(() => {}));
+}
+
+/** Actualiza un evento ya presente en la instantánea (respuesta de una mutación). */
+function reemplazarEvento(evento: EventoNucleo): void {
+  almacen.mutar((anterior) => ({
+    ...anterior,
+    eventos: anterior.eventos.some((e) => e.id === evento.id)
+      ? anterior.eventos.map((e) => (e.id === evento.id ? evento : e))
+      : [...anterior.eventos, evento],
+  }));
+  detallesEvento.delete(evento.id);
+}
+
+// ---------------------------------------------------------------------------
+// Repositorio
+// ---------------------------------------------------------------------------
+
+export const repositorio: Repositorio = {
+  /**
+   * `nombre` se ignora a propósito: con datos reales no hay escenarios. El
+   * selector de escenario sólo se muestra con `NUCLEO_DATOS=mock`.
+   */
+  async cargarEscenario(_nombre: NombreEscenario): Promise<void> {
+    await hidratar();
+    programarRefresco();
+  },
+
+  async listarEventos(filtros?: FiltrosEventos): Promise<EventoNucleo[]> {
+    return filtrarYOrdenar(almacen.leer(), filtros);
+  },
+
+  async obtenerEvento(id: number): Promise<DetalleEvento | null> {
+    const detalle = await pedirOpcional<DetalleEvento>(`/eventos/${id}`);
+    guardar(detallesEvento, id, detalle);
+    return detalle;
+  },
+
+  async listarObservaciones(f?: { eventId?: number; sourceId?: number; desde?: string }): Promise<ObservacionNucleo[]> {
+    // La instantánea no trae observaciones; las únicas que se pueden listar
+    // sin inventar un endpoint nuevo son las de un evento o las de una fuente.
+    if (f?.eventId !== undefined) {
+      const detalle = await this.obtenerEvento(f.eventId);
+      return (detalle?.observaciones ?? []).filter((o) => (f.desde === undefined ? true : o.creado_en >= f.desde));
+    }
+    if (f?.sourceId !== undefined) {
+      const detalle = await this.obtenerFuente(f.sourceId);
+      return (detalle?.observaciones_hoy ?? []).filter((o) => (f.desde === undefined ? true : o.creado_en >= f.desde));
+    }
+    return [];
+  },
+
+  async listarAmenazas(f?: { ventana?: VentanaHoras; estados?: EstadoAmenaza[] }): Promise<AmenazaNucleo[]> {
+    const amenazas = f?.ventana !== undefined && f.ventana !== 24
+      ? await pedir<AmenazaNucleo[]>(`/amenazas?ventana=${f.ventana}`)
+      : almacen.leer().amenazas;
+    if (!f?.estados || f.estados.length === 0) return amenazas;
+    const estados = f.estados;
+    return amenazas.filter((a) => estados.includes(a.estado));
+  },
+
+  async listarFuentes(): Promise<FuenteNucleo[]> {
+    return almacen.leer().fuentes;
+  },
+
+  async obtenerFuente(id: number): Promise<DetalleFuente | null> {
+    const detalle = await pedirOpcional<DetalleFuente>(`/fuentes/${id}`);
+    guardar(detallesFuente, id, detalle);
+    return detalle;
+  },
+
+  async listarDocumentosCrudos(f?: { sourceId?: number; limite?: number }): Promise<DocumentoCrudo[]> {
+    // Sin endpoint de listado de crudos: lo único que el panel necesita es el
+    // último documento de una fuente, y eso viaja en su detalle.
+    if (f?.sourceId === undefined) return [];
+    const detalle = await this.obtenerFuente(f.sourceId);
+    return detalle?.ultimo_documento ? [detalle.ultimo_documento] : [];
+  },
+
+  async obtenerDocumentoCrudo(id: number): Promise<DetalleDocumento | null> {
+    const detalle = await pedirOpcional<DetalleDocumento>(`/documentos/${id}`);
+    guardar(detallesDocumento, id, detalle);
+    return detalle;
+  },
+
+  async saludSistema(): Promise<SaludSistema> {
+    return almacen.leer().salud;
+  },
+
+  validacion: {
+    async confirmar(id: number, nota?: string): Promise<EventoNucleo> {
+      const evento = await pedir<EventoNucleo>(`/eventos/${id}/confirmar`, {
+        method: 'POST',
+        body: JSON.stringify({ nota: nota ?? null }),
+      });
+      reemplazarEvento(evento);
+      return evento;
+    },
+
+    async editar(id: number, cambios: CambiosEdicion): Promise<EventoNucleo> {
+      const evento = await pedir<EventoNucleo>(`/eventos/${id}/editar`, {
+        method: 'POST',
+        body: JSON.stringify({ cambios }),
+      });
+      reemplazarEvento(evento);
+      return evento;
+    },
+
+    async descartar(id: number, veredicto: 'incorrecto' | 'no_es_vial', nota?: string): Promise<EventoNucleo> {
+      const evento = await pedir<EventoNucleo>(`/eventos/${id}/descartar`, {
+        method: 'POST',
+        body: JSON.stringify({ veredicto, nota: nota ?? null }),
+      });
+      reemplazarEvento(evento);
+      return evento;
+    },
+
+    async combinar(idOrigen: number, idDestino: number): Promise<EventoNucleo> {
+      const destino = await pedir<EventoNucleo>(`/eventos/${idOrigen}/combinar`, {
+        method: 'POST',
+        body: JSON.stringify({ idDestino }),
+      });
+      reemplazarEvento(destino);
+      // El origen quedó `desmentido` del otro lado; se relee entero en vez de
+      // adivinar su nueva situación acá.
+      await hidratar();
+      return destino;
+    },
+  },
+
+  async crearCargaManual(carga: CargaManual): Promise<ResultadoCarga> {
+    const resultado = await pedir<ResultadoCarga>('/cargas', {
+      method: 'POST',
+      body: JSON.stringify(carga),
+    });
+    if (resultado.evento) reemplazarEvento(resultado.evento);
+    return resultado;
+  },
+
+  suscribir(cb: () => void): () => void {
+    return almacen.suscribir(cb);
+  },
+
+  instantanea(): Instantanea {
+    return almacen.leer();
+  },
+};

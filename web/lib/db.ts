@@ -93,6 +93,33 @@ function validarDatabaseUrl(urlConexion: string): void {
 const urlConexion = process.env.DATABASE_URL || URL_POR_DEFECTO;
 validarDatabaseUrl(urlConexion);
 
+/**
+ * `bigint` (int8) como `number` y no como el string que postgres.js devuelve
+ * por defecto.
+ *
+ * El default es defendible en abstracto —int8 no entra en un double— y es un
+ * desastre acá: TODOS los id del modelo son `bigint`, `web/data/tipos.ts` los
+ * declara `id: number`, y el front compara con `===` por todos lados
+ * (`fuentes.find((f) => f.id === id)`). Un id string no rompe: SILENCIA. La
+ * ficha queda vacía, la lista no encuentra nada y no hay ningún error que
+ * mirar.
+ *
+ * La alternativa era castear `::int` en cada vista, y se probó: el cast anula
+ * el índice de la clave primaria (`WHERE id::int = 674010` no lo usa) y una
+ * lectura de 3 filas de `amenazas_nucleo` pasó de milisegundos a 1,5 s. Es el
+ * mismo error de forma que el cast `geography`→`geometry` que CLAUDE.md
+ * prohíbe en los cruces contra `red_vial`.
+ *
+ * La pérdida de precisión empieza en 2^53; la tabla más grande del proyecto
+ * ronda las decenas de millones de filas.
+ */
+const INT8_COMO_NUMERO = {
+  to: 20,
+  from: [20],
+  serialize: (x: number | string) => x.toString(),
+  parse: (x: string) => Number(x),
+};
+
 // En desarrollo Next.js recarga los módulos: guardamos el cliente en globalThis
 // para no abrir un pool nuevo en cada recarga.
 const almacenGlobal = globalThis as unknown as {
@@ -105,6 +132,7 @@ export const sql: postgres.Sql =
     max: 5,
     idle_timeout: 20,
     connect_timeout: 10,
+    types: { int8: INT8_COMO_NUMERO },
   });
 
 if (process.env.NODE_ENV !== "production") {

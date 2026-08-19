@@ -39,11 +39,11 @@ export const CERTEZAS = ['observada', 'probable', 'posible', 'improbable', 'desc
 export type Certeza = (typeof CERTEZAS)[number];
 
 /** @requerimiento-backend */
-export const CATEGORIAS_AMENAZA = ['meteorologia', 'hidrologia', 'incendios', 'transporte', 'infraestructura', 'seguridad', 'geologia', 'ambiental'] as const;
+export const CATEGORIAS_AMENAZA = ['meteorologia', 'hidrologia', 'incendios', 'transporte', 'infraestructura', 'seguridad', 'geologia', 'ambiental', 'sin_clasificar'] as const;
 export type CategoriaAmenaza = (typeof CATEGORIAS_AMENAZA)[number];
 
 /** @requerimiento-backend */
-export const SUBCATEGORIAS = ['lluvia', 'viento', 'nieve_hielo', 'visibilidad', 'tormenta', 'crecida', 'agua_sobre_calzada', 'incendio', 'humo', 'corte', 'obra', 'accidente', 'frontera', 'puerto', 'restriccion', 'puente', 'servicio', 'manifestacion', 'conflicto', 'sismo', 'volcan', 'remocion_masa', 'cenizas', 'contaminacion'] as const;
+export const SUBCATEGORIAS = ['lluvia', 'viento', 'nieve_hielo', 'visibilidad', 'tormenta', 'crecida', 'agua_sobre_calzada', 'incendio', 'humo', 'corte', 'obra', 'accidente', 'frontera', 'puerto', 'restriccion', 'puente', 'servicio', 'manifestacion', 'conflicto', 'sismo', 'volcan', 'remocion_masa', 'cenizas', 'contaminacion', 'sin_clasificar'] as const;
 export type Subcategoria = (typeof SUBCATEGORIAS)[number];
 
 /** Existe en el backend (reglas_probabilidad.yaml → fenomeno_por_tipo_evento), no como columna. */
@@ -71,6 +71,7 @@ export const SUBCATEGORIAS_POR_CATEGORIA: Record<CategoriaAmenaza, readonly Subc
   seguridad: ['manifestacion', 'conflicto'],
   geologia: ['sismo', 'volcan', 'remocion_masa'],
   ambiental: ['cenizas', 'contaminacion'],
+  sin_clasificar: ['sin_clasificar'],
 };
 
 // ---------------------------------------------------------------------------

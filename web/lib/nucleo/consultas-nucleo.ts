@@ -1,0 +1,777 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import { sql } from "@/lib/db";
+import type {
+  AmenazaNucleo,
+  CambiosEdicion,
+  CargaManual,
+  DetalleDocumento,
+  DetalleEvento,
+  DetalleFuente,
+  EventoNucleo,
+  FiltrosEventos,
+  FuenteNucleo,
+  Instantanea,
+  ObservacionNucleo,
+  ResultadoCarga,
+  SaludSistema,
+} from "@/data/tipos-front";
+import type {
+  CorridaIngesta,
+  DocumentoCrudo,
+  EventoRevision,
+  VentanaHoras,
+} from "@/data/tipos";
+
+/**
+ * Lectura y escritura del dashboard del núcleo contra Postgres.
+ *
+ * TODO lo derivado (`situacion`, `urgencia`, `certeza`, `categoria`,
+ * `estado_salud`, `caja`, …) viene YA CALCULADO de las vistas de la migración
+ * 112 — `docs/REQUERIMIENTOS-BACKEND.md` es explícito en que el front no
+ * deriva regla de negocio. Este módulo traduce filas a los tipos de
+ * `web/data`, y nada más.
+ *
+ * `server-only`: importa `@/lib/db`, que abre el pool de Postgres. Si esto
+ * entrara a un bundle de cliente, la cadena de conexión viajaría al navegador.
+ */
+
+// ---------------------------------------------------------------------------
+// Normalización de filas
+// ---------------------------------------------------------------------------
+
+/**
+ * postgres.js devuelve `Date` para `timestamptz` y `string` para `numeric`.
+ * Los tipos de `web/data` declaran `string` ISO para las fechas, y el front
+ * compara y ordena esas fechas COMO TEXTO (`o.creado_en < f.desde`,
+ * `b.capturado_en.localeCompare(...)`). Con dos formatos distintos conviviendo
+ * esas comparaciones dan cualquier cosa en silencio, así que todo instante
+ * sale de acá en ISO-8601 UTC, igual que el `toISOString()` del mock.
+ *
+ * Los `numeric` se castean a `float8` en las vistas (112) y en las consultas
+ * de este archivo; no se arreglan acá.
+ */
+function aIso(valor: unknown): unknown {
+  if (valor instanceof Date) return valor.toISOString();
+  if (Array.isArray(valor)) return valor.map(aIso);
+  if (valor !== null && typeof valor === "object") {
+    const salida: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(valor as Record<string, unknown>)) {
+      salida[k] = aIso(v);
+    }
+    return salida;
+  }
+  return valor;
+}
+
+function fila<T>(f: unknown): T {
+  return aIso(f) as T;
+}
+
+function filas<T>(fs: readonly unknown[]): T[] {
+  return fs.map((f) => aIso(f)) as T[];
+}
+
+// ---------------------------------------------------------------------------
+// Constantes
+// ---------------------------------------------------------------------------
+
+/**
+ * Mismo tope que el mapa viejo (`TOPE_RASGOS_MAPA`), por la misma razón: el
+ * navegador no dibuja 20.000 rasgos, y el recorte es por cantidad con orden
+ * por gravedad, no por viewport (el deslizador temporal filtra en el cliente
+ * y un recorte espacial lo dejaría inconsistente con lo cargado).
+ */
+export const TOPE_EVENTOS = 1500;
+
+/** Orden de presentación acordado (espejo exacto de `web/data/orden.ts`). */
+const ORDEN_EVENTOS = sql`
+  CASE severidad WHEN 'critica' THEN 4 WHEN 'alta' THEN 3
+                 WHEN 'media' THEN 2 WHEN 'baja' THEN 1 ELSE 0 END DESC,
+  CASE urgencia  WHEN 'inmediata' THEN 4 WHEN 'esperada' THEN 3
+                 WHEN 'futura' THEN 2 WHEN 'desconocida' THEN 1 ELSE 0 END DESC,
+  CASE certeza   WHEN 'observada' THEN 4 WHEN 'probable' THEN 3
+                 WHEN 'posible' THEN 2 WHEN 'desconocida' THEN 1 ELSE 0 END DESC,
+  confianza DESC,
+  id ASC
+`;
+
+/**
+ * Qué eventos entran a la instantánea del tablero.
+ *
+ * Es la MISMA regla que `geojsonEventos` de `web/lib/consultas.ts`, y no la
+ * del plan ("activos + pronosticados"), a propósito: el deslizador temporal
+ * del mapa mira hasta 24 h atrás, así que un corte que terminó hace 3 h es
+ * parte de lo que pasaba a −6 h. Con "sólo activos" la lista y el deslizador
+ * mostrarían universos distintos.
+ */
+const EVENTOS_VIGENTES = sql`
+  estado <> 'desmentido'
+  AND (estado <> 'vencido' OR ultima_actualizacion >= now() - interval '24 hours')
+`;
+
+// ---------------------------------------------------------------------------
+// Eventos
+// ---------------------------------------------------------------------------
+
+export async function listarEventosNucleo(
+  filtros: FiltrosEventos = {},
+): Promise<EventoNucleo[]> {
+  const situaciones = filtros.situaciones?.length ? filtros.situaciones : null;
+  const severidades = filtros.severidades?.length ? filtros.severidades : null;
+  const categorias = filtros.categorias?.length ? filtros.categorias : null;
+  const subcategorias = filtros.subcategorias?.length ? filtros.subcategorias : null;
+  const texto = filtros.texto?.trim() ? `%${filtros.texto.trim()}%` : null;
+
+  const rows = await sql`
+    SELECT * FROM eventos_nucleo
+    WHERE ${EVENTOS_VIGENTES}
+      AND (${situaciones}::text[] IS NULL OR situacion = ANY (${situaciones}::text[]))
+      AND (${severidades}::text[] IS NULL OR severidad::text = ANY (${severidades}::text[]))
+      AND (${categorias}::text[] IS NULL OR categoria = ANY (${categorias}::text[]))
+      AND (${subcategorias}::text[] IS NULL OR subcategoria = ANY (${subcategorias}::text[]))
+      AND (${filtros.soloPendientes ?? false}::boolean = false OR pendiente_validacion)
+      -- sin_acentos (migración 112) y no unaccent: la extensión no está
+      -- instalada. Baja a minúsculas los dos lados, así que va LIKE y no ILIKE.
+      AND (${texto}::text IS NULL OR (
+            sin_acentos(ruta) LIKE sin_acentos(${texto})
+         OR sin_acentos(localidad) LIKE sin_acentos(${texto})
+         OR sin_acentos(provincia) LIKE sin_acentos(${texto})
+         OR sin_acentos(resumen) LIKE sin_acentos(${texto})
+         OR id::text LIKE ${texto}))
+    ORDER BY ${ORDEN_EVENTOS}
+    LIMIT ${TOPE_EVENTOS}
+  `;
+  return filas<EventoNucleo>(rows);
+}
+
+export async function obtenerDetalleEvento(
+  id: number,
+): Promise<DetalleEvento | null> {
+  const [evento] = await sql`SELECT * FROM eventos_nucleo WHERE id = ${id}`;
+  if (!evento) return null;
+
+  // Tres viajes en paralelo: el detalle es un round-trip para el front
+  // (REQUERIMIENTOS §2) pero no tiene por qué serlo contra la base.
+  const [observaciones, revisiones, amenazas, hitos] = await Promise.all([
+    sql`SELECT * FROM observaciones_nucleo WHERE event_id = ${id}
+        ORDER BY creado_en, id`,
+    sql`SELECT id, event_id, conocido_desde, conocido_hasta, motivo,
+               campos_cambiados, ingestion_run_id, tipo, severidad, estado,
+               naturaleza_ventana, ruta, km_desde::float8 AS km_desde,
+               km_hasta::float8 AS km_hasta, confianza::float8 AS confianza,
+               probabilidad_ocurrencia::float8 AS probabilidad_ocurrencia,
+               cantidad_fuentes, contradicho, ocurrido_desde, ocurrido_hasta,
+               publicado_en, primera_vez_visto, ultima_actualizacion
+          FROM event_revisiones WHERE event_id = ${id}
+         ORDER BY conocido_desde, id`,
+    // Sólo las amenazas cuya EVIDENCIA nombra a este evento: es el "por qué"
+    // del motor, no las amenazas que casualmente caen cerca.
+    sql`SELECT a.* FROM amenazas_nucleo a
+         WHERE a.estado <> 'INFO'
+           AND EXISTS (SELECT 1 FROM amenaza_evidencia ae
+                        WHERE ae.amenaza_id = a.id AND ae.event_id = ${id})
+         ORDER BY a.calculado_en DESC, a.id
+         LIMIT 200`,
+    sql`SELECT hitos_evento(${id}) AS hitos`,
+  ]);
+
+  const idsDocumento = [
+    ...new Set(
+      observaciones
+        .map((o) => o.raw_document_id as number | null)
+        .filter((v): v is number => v !== null),
+    ),
+  ];
+  const idsFuente = [...new Set(observaciones.map((o) => o.source_id as number))];
+
+  const [documentos, fuentes] = await Promise.all([
+    idsDocumento.length
+      ? sql`SELECT * FROM raw_documents WHERE id = ANY (${idsDocumento}::bigint[])
+             ORDER BY capturado_en DESC`
+      : Promise.resolve([]),
+    idsFuente.length
+      ? sql`SELECT * FROM fuentes_nucleo WHERE id = ANY (${idsFuente}::bigint[])
+             ORDER BY clave`
+      : Promise.resolve([]),
+  ]);
+
+  return {
+    evento: fila<EventoNucleo>(evento),
+    observaciones: filas<ObservacionNucleo>(observaciones),
+    documentos: filas<DocumentoCrudo>(documentos),
+    revisiones: filas<EventoRevision>(revisiones),
+    amenazas: filas<AmenazaNucleo>(amenazas),
+    hitos: fila<DetalleEvento["hitos"]>(hitos[0]?.hitos ?? []),
+    fuentes: filas<FuenteNucleo>(fuentes),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Amenazas
+// ---------------------------------------------------------------------------
+
+/**
+ * Amenazas VIGENTES de una ventana, sólo ≥ WATCH.
+ *
+ * "Vigente" = la fila más nueva de cada par (tramo, ventana). El rodeo por
+ * `pares` es el mismo de `geojsonAmenazas` y por el mismo motivo: un
+ * `DISTINCT ON` sobre las 749.000 filas de `amenazas` tarda segundos para
+ * quedarse con ~960, mientras que mirar sólo los pares que tienen ALGUNA fila
+ * no-INFO usa el índice parcial y da el mismo conjunto.
+ */
+export async function listarAmenazasNucleo(
+  ventana: VentanaHoras = 24,
+): Promise<AmenazaNucleo[]> {
+  const rows = await sql`
+    WITH pares AS (
+      SELECT DISTINCT a.tramo_id FROM amenazas a
+       WHERE a.estado <> 'INFO' AND a.ventana_horas = ${ventana}
+    ),
+    vigentes AS (
+      SELECT u.id FROM pares p
+      CROSS JOIN LATERAL (
+        SELECT a.id, a.estado FROM amenazas a
+         WHERE a.tramo_id = p.tramo_id AND a.ventana_horas = ${ventana}
+         ORDER BY a.calculado_en DESC LIMIT 1
+      ) u
+      WHERE u.estado IN ('WATCH', 'WARNING', 'CRITICAL')
+    )
+    SELECT n.* FROM amenazas_nucleo n
+     WHERE n.id IN (SELECT id FROM vigentes)
+     ORDER BY CASE n.estado WHEN 'CRITICAL' THEN 3 WHEN 'WARNING' THEN 2 ELSE 1 END DESC,
+              n.probabilidad DESC, n.id
+     LIMIT ${TOPE_EVENTOS}
+  `;
+  return filas<AmenazaNucleo>(rows);
+}
+
+// ---------------------------------------------------------------------------
+// Fuentes
+// ---------------------------------------------------------------------------
+
+export async function listarFuentesNucleo(): Promise<FuenteNucleo[]> {
+  const rows = await sql`SELECT * FROM fuentes_nucleo ORDER BY clave`;
+  return filas<FuenteNucleo>(rows);
+}
+
+const COLUMNAS_CORRIDA = sql`
+  id, source_id, iniciada_en, terminada_en, estado, items_encontrados,
+  items_nuevos, items_repetidos, error_mensaje, duracion_ms,
+  costo_llm_usd::float8 AS costo_llm_usd, clase_fallo, dry_run
+`;
+
+export async function obtenerDetalleFuente(
+  id: number,
+): Promise<DetalleFuente | null> {
+  const [fuente] = await sql`SELECT * FROM fuentes_nucleo WHERE id = ${id}`;
+  if (!fuente) return null;
+
+  const clave = fuente.clave as string;
+  const linaje = fuente.linaje_raiz as string;
+
+  const [corridas, ultimoDocumento, observacionesHoy, repetidoras, originadora] =
+    await Promise.all([
+      sql`SELECT ${COLUMNAS_CORRIDA} FROM ingestion_runs
+           WHERE source_id = ${id} ORDER BY iniciada_en DESC LIMIT 50`,
+      sql`SELECT * FROM raw_documents WHERE source_id = ${id}
+           ORDER BY capturado_en DESC, id DESC LIMIT 1`,
+      sql`SELECT * FROM observaciones_nucleo
+           WHERE source_id = ${id}
+             AND creado_en >= date_trunc('day', now() AT TIME ZONE 'America/Argentina/Buenos_Aires')
+                              AT TIME ZONE 'America/Argentina/Buenos_Aires'
+           ORDER BY creado_en DESC LIMIT 500`,
+      // Repetidoras: las que declaran a ésta como raíz. Una fuente que se
+      // apunta a sí misma es la originadora, no su propia repetidora.
+      sql`SELECT * FROM fuentes_nucleo
+           WHERE linaje_raiz = ${clave} AND clave <> ${clave} ORDER BY clave`,
+      clave === linaje
+        ? Promise.resolve([])
+        : sql`SELECT * FROM fuentes_nucleo WHERE clave = ${linaje} LIMIT 1`,
+    ]);
+
+  return {
+    fuente: fila<FuenteNucleo>(fuente),
+    corridas: filas<CorridaIngesta>(corridas),
+    ultimo_documento: ultimoDocumento[0]
+      ? fila<DocumentoCrudo>(ultimoDocumento[0])
+      : null,
+    observaciones_hoy: filas<ObservacionNucleo>(observacionesHoy),
+    repetidoras: filas<FuenteNucleo>(repetidoras),
+    originadora: originadora[0] ? fila<FuenteNucleo>(originadora[0]) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Documentos crudos
+// ---------------------------------------------------------------------------
+
+export async function obtenerDetalleDocumento(
+  id: number,
+): Promise<DetalleDocumento | null> {
+  const [documento] = await sql`SELECT * FROM raw_documents WHERE id = ${id}`;
+  if (!documento) return null;
+
+  const [fuente] = await sql`
+    SELECT * FROM fuentes_nucleo WHERE id = ${documento.source_id}
+  `;
+  const observaciones = await sql`
+    SELECT * FROM observaciones_nucleo WHERE raw_document_id = ${id}
+     ORDER BY creado_en, id
+  `;
+  const idsEvento = [
+    ...new Set(
+      observaciones
+        .map((o) => o.event_id as number | null)
+        .filter((v): v is number => v !== null),
+    ),
+  ];
+  const eventos = idsEvento.length
+    ? await sql`SELECT * FROM eventos_nucleo WHERE id = ANY (${idsEvento}::bigint[])
+                 ORDER BY ${ORDEN_EVENTOS}`
+    : [];
+
+  return {
+    documento: fila<DocumentoCrudo>(documento),
+    fuente: fila<FuenteNucleo>(fuente),
+    observaciones: filas<ObservacionNucleo>(observaciones),
+    eventos: filas<EventoNucleo>(eventos),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Salud
+// ---------------------------------------------------------------------------
+
+/** Espejo exacto de `calcularSalud` (`web/data/escenarios.ts`). */
+export async function saludSistema(): Promise<SaludSistema> {
+  const [fuentes, [agregados]] = await Promise.all([
+    sql`SELECT * FROM fuentes_nucleo ORDER BY clave`,
+    sql`SELECT
+          (SELECT count(*)::int FROM events WHERE estado = 'activo') AS eventos_activos,
+          (SELECT count(*)::int FROM observations
+            WHERE creado_en >= now() - interval '24 hours')          AS observaciones_24h,
+          (SELECT count(*)::int FROM eventos_nucleo
+            WHERE pendiente_validacion)                              AS pendientes_revision`,
+  ]);
+
+  const todas = filas<FuenteNucleo>(fuentes);
+  const conProblema = todas.filter(
+    (f) => f.estado_salud !== "sana" && f.estado_salud !== "apagada",
+  );
+
+  return {
+    calculado_en: new Date().toISOString(),
+    eventos_activos: agregados.eventos_activos as number,
+    fuentes_online: todas.filter((f) => f.estado_salud === "sana").length,
+    fuentes_con_error: todas.filter((f) =>
+      ["caida", "atrasada", "ok_sin_dato_nuevo", "sin_cerrar"].includes(
+        f.estado_salud,
+      ),
+    ).length,
+    fuentes_total: todas.length,
+    observaciones_24h: agregados.observaciones_24h as number,
+    pendientes_revision: agregados.pendientes_revision as number,
+    fuentes_con_problema: conProblema,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Instantánea inicial
+// ---------------------------------------------------------------------------
+
+/**
+ * Lo que el tablero necesita para pintar sin pedir nada más.
+ *
+ * NO trae observaciones, documentos ni revisiones completos: son 11.768,
+ * 14.488 y >100.000 filas. Esos tres arreglos quedan vacíos y se llenan por
+ * detalle (`obtenerDetalleEvento`), que es exactamente el caso en que se
+ * necesitan.
+ */
+export async function instantaneaInicial(): Promise<Instantanea> {
+  const [eventos, amenazas, fuentes, corridas, salud] = await Promise.all([
+    listarEventosNucleo(),
+    listarAmenazasNucleo(24),
+    listarFuentesNucleo(),
+    sql`SELECT ${COLUMNAS_CORRIDA} FROM ingestion_runs
+         WHERE iniciada_en >= now() - interval '24 hours'
+         ORDER BY iniciada_en DESC LIMIT 1000`,
+    saludSistema(),
+  ]);
+
+  return {
+    // Con datos reales no hay escenarios; el selector sólo se muestra con el
+    // mock (`NUCLEO_DATOS=mock`).
+    escenario: "base",
+    cargando: false,
+    version: 0,
+    ahora: new Date().toISOString(),
+    eventos,
+    observaciones: [],
+    documentos: [],
+    revisiones: [],
+    amenazas,
+    fuentes,
+    corridas: filas<CorridaIngesta>(corridas),
+    salud,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Mutaciones
+// ---------------------------------------------------------------------------
+
+/**
+ * Ninguna de estas funciones escribe `event_revisiones`: eso lo hace el
+ * trigger `tr_events_revision`, en la misma transacción, como cualquier otro
+ * cambio sobre `events` (CLAUDE.md). Escribirla desde acá produciría filas
+ * duplicadas o inconsistentes con las que deja la ingesta.
+ */
+
+async function eventoNucleo(id: number): Promise<EventoNucleo> {
+  const [e] = await sql`SELECT * FROM eventos_nucleo WHERE id = ${id}`;
+  if (!e) throw new Error(`no existe el evento ${id}`);
+  return fila<EventoNucleo>(e);
+}
+
+export async function confirmarEvento(
+  id: number,
+  nota: string | null = null,
+): Promise<EventoNucleo> {
+  await sql`
+    UPDATE events
+       SET revisado_por_humano = true,
+           veredicto_humano = 'correcto',
+           revisado_en = now(),
+           notas_revision = COALESCE(${nota}::text, notas_revision)
+     WHERE id = ${id}
+  `;
+  return eventoNucleo(id);
+}
+
+export async function descartarEvento(
+  id: number,
+  veredicto: "incorrecto" | "no_es_vial",
+  nota: string | null = null,
+): Promise<EventoNucleo> {
+  await sql`
+    UPDATE events
+       SET estado = 'desmentido',
+           revisado_por_humano = true,
+           veredicto_humano = ${veredicto},
+           revisado_en = now(),
+           notas_revision = COALESCE(${nota}::text, notas_revision)
+     WHERE id = ${id}
+  `;
+  return eventoNucleo(id);
+}
+
+/** Los únicos campos editables a mano (`CambiosEdicion`). */
+const CAMPOS_EDITABLES = [
+  "tipo",
+  "severidad",
+  "ruta",
+  "km_desde",
+  "km_hasta",
+  "localidad",
+  "provincia",
+  "resumen",
+  "ocurrido_desde",
+  "ocurrido_hasta",
+  "sentido",
+] as const;
+
+export async function editarEvento(
+  id: number,
+  cambios: CambiosEdicion,
+): Promise<EventoNucleo> {
+  const entradas = Object.entries(cambios).filter(
+    ([k, v]) =>
+      (CAMPOS_EDITABLES as readonly string[]).includes(k) && v !== undefined,
+  );
+  if (entradas.length === 0) return eventoNucleo(id);
+
+  const parche = Object.fromEntries(entradas);
+  const tocaUbicacion = entradas.some(([k]) =>
+    ["ruta", "km_desde", "km_hasta"].includes(k),
+  );
+
+  await sql.begin(async (tx) => {
+    await tx`
+      UPDATE events SET ${tx(parche, ...Object.keys(parche))},
+             ultima_actualizacion = now()
+       WHERE id = ${id}
+    `;
+    if (tocaUbicacion) {
+      // Reubicar por ruta+km es `core.geo.geom_por_ruta_km`: interpola entre
+      // los dos mojones que encierran el km y ABANDONA si el más cercano está
+      // a más de `UMBRAL_MOJON_KM`. Acá se hace lo mismo contra `mojones_km`;
+      // si no alcanza, la geometría vieja queda como está y `geom_derivada`
+      // no se toca. No inventamos posiciones.
+      await tx`
+        WITH nueva AS (SELECT geom_por_ruta_km_nucleo(ruta, km_desde, km_hasta) AS g
+                         FROM events WHERE id = ${id})
+        UPDATE events e
+           SET geom = (SELECT g FROM nueva), geom_derivada = true
+          WHERE e.id = ${id} AND (SELECT g FROM nueva) IS NOT NULL
+      `;
+    }
+  });
+  return eventoNucleo(id);
+}
+
+/**
+ * Combinar: las observaciones del origen pasan al destino, el destino recalcula
+ * `cantidad_fuentes` por LINAJES distintos (no por `source_id`: cuatro
+ * republicaciones de la misma fuente no son cuatro fuentes) y el origen queda
+ * `desmentido`.
+ */
+export async function combinarEventos(
+  idOrigen: number,
+  idDestino: number,
+): Promise<EventoNucleo> {
+  if (idOrigen === idDestino) throw new Error("origen y destino son el mismo evento");
+  await sql.begin(async (tx) => {
+    await tx`UPDATE observations SET event_id = ${idDestino} WHERE event_id = ${idOrigen}`;
+    await tx`
+      UPDATE events e
+         SET cantidad_fuentes = COALESCE((
+               SELECT count(DISTINCT s.linaje_raiz)::int
+                 FROM observations o JOIN sources s ON s.id = o.source_id
+                WHERE o.event_id = ${idDestino}), 0),
+             ultima_actualizacion = now()
+       WHERE e.id = ${idDestino}
+    `;
+    await tx`
+      UPDATE events
+         SET estado = 'desmentido',
+             notas_revision = COALESCE(notas_revision || E'\n', '')
+                              || ${`Combinado con el evento ${idDestino}`}
+       WHERE id = ${idOrigen}
+    `;
+  });
+  return eventoNucleo(idDestino);
+}
+
+// ---------------------------------------------------------------------------
+// Carga manual
+// ---------------------------------------------------------------------------
+
+function contentTypeDeEvidencia(carga: CargaManual): string {
+  switch (carga.evidencia[0]?.tipo) {
+    case "pdf":
+      return "application/pdf";
+    case "imagen":
+      return "image/*";
+    case "url":
+      return "text/uri-list";
+    case "video":
+      return "video/*";
+    default:
+      return "text/plain";
+  }
+}
+
+/**
+ * `contenido_hash` es sha256 de un JSON con las claves ORDENADAS, no de los
+ * bytes que mandó el formulario: es el mismo motivo por el que toda fuente que
+ * reserializa JSON pasa por `core.geoservicios.serializar_estable` (CLAUDE.md).
+ * Sin orden estable, dos cargas idénticas dan hashes distintos y el `UNIQUE`
+ * de `raw_documents` deja de significar "el mismo documento".
+ *
+ * NO lleva la hora adentro, a propósito: si la llevara, el hash sería único
+ * siempre y el UNIQUE dejaría de detectar nada. Cargar dos veces exactamente
+ * el mismo parte es un doble submit, y el error que devuelve es la respuesta
+ * correcta.
+ */
+function hashEstable(valor: unknown): string {
+  const orden = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(orden);
+    if (v !== null && typeof v === "object") {
+      return Object.fromEntries(
+        Object.entries(v as Record<string, unknown>)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([k, x]) => [k, orden(x)]),
+      );
+    }
+    return v;
+  };
+  return createHash("sha256").update(JSON.stringify(orden(valor))).digest("hex");
+}
+
+/** WKT/GeoJSON de la ubicación declarada en el formulario. */
+function geomDeUbicacion(carga: CargaManual): {
+  geojson: string | null;
+  ruta: string | null;
+  km_desde: number | null;
+  km_hasta: number | null;
+  localidad: string | null;
+  provincia: string | null;
+} {
+  const vacio = {
+    ruta: null,
+    km_desde: null,
+    km_hasta: null,
+    localidad: null,
+    provincia: null,
+  };
+  const u = carga.ubicacion;
+  switch (u.modo) {
+    case "pin":
+    case "punto":
+      return {
+        ...vacio,
+        geojson: JSON.stringify({ type: "Point", coordinates: u.coordenadas }),
+      };
+    case "linea":
+      return {
+        ...vacio,
+        geojson: JSON.stringify({ type: "LineString", coordinates: u.coordenadas }),
+      };
+    case "poligono": {
+      const a = u.anillo;
+      const cerrado =
+        a.length > 0 && a[0]![0] === a[a.length - 1]![0] && a[0]![1] === a[a.length - 1]![1]
+          ? a
+          : [...a, a[0]!];
+      return {
+        ...vacio,
+        geojson: JSON.stringify({ type: "Polygon", coordinates: [cerrado] }),
+      };
+    }
+    case "ruta_km":
+      // La geometría no se arma acá: la resuelve `geom_por_ruta_km_nucleo`
+      // contra `mojones_km`, igual que la ingesta.
+      return {
+        geojson: null,
+        ruta: u.ruta,
+        km_desde: u.km_desde,
+        km_hasta: u.km_hasta,
+        localidad: null,
+        provincia: null,
+      };
+    case "localidad":
+      return {
+        ...vacio,
+        geojson: null,
+        localidad: u.localidad,
+        provincia: u.provincia,
+      };
+  }
+}
+
+/** Violación de UNIQUE en Postgres. */
+const HASH_REPETIDO = "23505";
+
+export async function crearCargaManual(
+  carga: CargaManual,
+): Promise<ResultadoCarga> {
+  const ubic = geomDeUbicacion(carga);
+  const sentido =
+    carga.ubicacion.modo === "ruta_km" ? carga.ubicacion.sentido : "desconocido";
+  const urls = carga.evidencia
+    .map((e) => e.url)
+    .filter((u): u is string => u !== null);
+
+  // La situación por clase la fija el backend con las MISMAS reglas de la
+  // vista `eventos_nucleo`, no una regla aparte para cargas manuales
+  // (REQUERIMIENTOS §2). Acá sólo se eligen las columnas de entrada que hacen
+  // que esa vista devuelva la situación esperada:
+  //   evento_confirmado    → revisado por humano ⇒ ACTIVO
+  //   prediccion           → ventana pronosticada a futuro ⇒ PRONOSTICADO
+  //   reporte_sin_verificar→ 1 fuente y confianza < 0,5 ⇒ SIN_CONFIRMAR
+  const confirmado = carga.clase === "evento_confirmado";
+  const prediccion = carga.clase === "prediccion";
+  const confianza = confirmado ? 0.9 : prediccion ? 0.6 : 0.3;
+  const naturaleza = prediccion
+    ? "pronosticada"
+    : carga.ocurrido_desde
+      ? "observada"
+      : "desconocida";
+
+  const ids = await sql
+    .begin(async (tx) => {
+      const [fuente] = await tx`SELECT id FROM sources WHERE clave = 'manual'`;
+      if (!fuente) throw new Error("falta la fuente 'manual' (migración 112)");
+
+      // `tx.json` tipa su argumento como JSON plano y `EvidenciaAdjunta[]` no
+      // encaja en esa firma aunque sea serializable; el cast es sobre el tipo,
+      // no sobre el valor.
+      const metadatos = {
+        cargado_por: carga.cargado_por,
+        origen: carga.origen,
+        clase: carga.clase,
+        // Los adjuntos van al jsonb tal como los declaró el formulario. No se
+        // sube ningún archivo: `url` y `texto` es lo único que persiste.
+        evidencia: carga.evidencia,
+      };
+      const [doc] = await tx`
+        INSERT INTO raw_documents (source_id, url, contenido_hash, contenido_texto,
+                                   capturado_en, content_type, metadatos)
+        VALUES (${fuente.id}, ${urls[0] ?? null},
+                ${hashEstable(carga)},
+                ${[carga.descripcion, ...urls].join(" | ")},
+                now(), ${contentTypeDeEvidencia(carga)}, ${tx.json(metadatos as never)})
+        RETURNING id
+      `;
+
+      const geom = ubic.geojson
+        ? tx`ST_GeogFromGeoJSON(${ubic.geojson})`
+        : tx`geom_por_ruta_km_nucleo(${ubic.ruta}, ${ubic.km_desde}, ${ubic.km_hasta})`;
+
+      const [obs] = await tx`
+        INSERT INTO observations (raw_document_id, source_id, tipo, ruta, km_desde,
+                                  km_hasta, sentido, localidad, provincia, causa,
+                                  descripcion_original, severidad, extraido_por,
+                                  geom, creado_en, ocurrido_desde, ocurrido_hasta,
+                                  publicado_en, naturaleza_ventana)
+        VALUES (${doc.id}, ${fuente.id}, ${carga.tipo}, ${ubic.ruta}, ${ubic.km_desde},
+                ${ubic.km_hasta}, ${sentido}, ${ubic.localidad}, ${ubic.provincia},
+                ${carga.causa}, ${carga.descripcion}, ${carga.severidad}, 'regla',
+                ${geom}, now(), ${carga.ocurrido_desde}, ${carga.ocurrido_hasta},
+                now(), ${naturaleza})
+        RETURNING id
+      `;
+
+      // `clase = 'observacion'` NO crea evento: es material crudo que la dedup
+      // va a enganchar (o no) a un hecho existente.
+      let eventoId: number | null = null;
+      if (carga.clase !== "observacion") {
+        const [ev] = await tx`
+          INSERT INTO events (tipo, ruta, km_desde, km_hasta, sentido, localidad,
+                              provincia, causa, resumen, severidad, estado,
+                              confianza, cantidad_fuentes, geom, geom_derivada,
+                              revisado_por_humano, veredicto_humano, revisado_en,
+                              ocurrido_desde, ocurrido_hasta, publicado_en,
+                              naturaleza_ventana, clave_estable)
+          VALUES (${carga.tipo}, ${ubic.ruta}, ${ubic.km_desde}, ${ubic.km_hasta},
+                  ${sentido}, ${ubic.localidad}, ${ubic.provincia}, ${carga.causa},
+                  ${carga.descripcion}, ${carga.severidad}, 'activo',
+                  ${confianza}, 1, ${geom}, ${ubic.geojson === null},
+                  ${confirmado}, ${confirmado ? "correcto" : null},
+                  ${confirmado ? tx`now()` : null},
+                  ${carga.ocurrido_desde}, ${carga.ocurrido_hasta}, now(),
+                  ${naturaleza}, ${`manual:${doc.id}`})
+          RETURNING id
+        `;
+        eventoId = ev.id as number;
+        await tx`UPDATE observations SET event_id = ${eventoId} WHERE id = ${obs.id}`;
+      }
+      return { docId: doc.id as number, obsId: obs.id as number, eventoId };
+    })
+    .catch((e: unknown) => {
+      if ((e as { code?: string })?.code === HASH_REPETIDO) {
+        throw new Error("esta carga ya está registrada (mismo contenido)");
+      }
+      throw e;
+    });
+
+  const [documento] = await sql`SELECT * FROM raw_documents WHERE id = ${ids.docId}`;
+  const [observacion] = await sql`SELECT * FROM observaciones_nucleo WHERE id = ${ids.obsId}`;
+
+  return {
+    documento: fila<DocumentoCrudo>(documento),
+    observacion: fila<ObservacionNucleo>(observacion),
+    evento: ids.eventoId === null ? null : await eventoNucleo(ids.eventoId),
+  };
+}

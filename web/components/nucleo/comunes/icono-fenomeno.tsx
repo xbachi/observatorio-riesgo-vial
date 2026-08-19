@@ -22,6 +22,7 @@ const ETIQUETAS_CATEGORIA: Record<CategoriaAmenaza, string> = {
   seguridad: 'Seguridad',
   geologia: 'Geología',
   ambiental: 'Ambiental',
+  sin_clasificar: 'Sin clasificar',
 };
 
 // Clases literales por categoría (no interpoladas) para que Tailwind las detecte.
@@ -34,6 +35,7 @@ const COLOR_POR_CATEGORIA: Record<CategoriaAmenaza, string> = {
   seguridad: 'text-(--cat-seguridad)',
   geologia: 'text-(--cat-geologia)',
   ambiental: 'text-(--cat-ambiental)',
+  sin_clasificar: 'text-(--cat-sin_clasificar)',
 };
 
 interface IconoFenomenoProps {

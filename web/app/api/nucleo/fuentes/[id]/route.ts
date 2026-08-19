@@ -1,0 +1,28 @@
+import { NextResponse } from "next/server";
+import { obtenerDetalleFuente } from "@/lib/nucleo/consultas-nucleo";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(
+  _: unknown,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  try {
+    const { id } = await params;
+    const idNum = Number(id);
+
+    if (!Number.isFinite(idNum)) {
+      return NextResponse.json({ error: "id debe ser un número" }, { status: 400 });
+    }
+
+    const resultado = await obtenerDetalleFuente(idNum);
+    if (!resultado) {
+      return NextResponse.json({ error: "no encontrado" }, { status: 404 });
+    }
+
+    return NextResponse.json(resultado);
+  } catch (error) {
+    const mensaje = error instanceof Error ? error.message : "error desconocido";
+    return NextResponse.json({ error: mensaje }, { status: 500 });
+  }
+}

@@ -85,6 +85,9 @@
   --cat-seguridad: #a3438b;
   --cat-geologia: #9c6b40;
   --cat-ambiental: #35824c;
+  /* "Sin clasificar" no es una amenaza sino la ausencia de clasificación: gris
+     neutro, nunca un color de categoría real. */
+  --cat-sin_clasificar: #6b7280;
 
   /* Fondo de cabecera de bloque (lista de eventos por categoría, /nucleo): un
      tinte MUY sutil del color de categoría sobre --card, no un color plano. */
@@ -96,6 +99,7 @@
   --cat-seguridad-suave: color-mix(in srgb, var(--cat-seguridad) 8%, var(--card));
   --cat-geologia-suave: color-mix(in srgb, var(--cat-geologia) 8%, var(--card));
   --cat-ambiental-suave: color-mix(in srgb, var(--cat-ambiental) 8%, var(--card));
+  --cat-sin_clasificar-suave: color-mix(in srgb, var(--cat-sin_clasificar) 8%, var(--card));
 
   /* Mapa */
   --mapa-halo: #ffffff;
@@ -162,6 +166,7 @@
   --cat-seguridad-suave: color-mix(in srgb, var(--cat-seguridad) 14%, var(--card));
   --cat-geologia-suave: color-mix(in srgb, var(--cat-geologia) 14%, var(--card));
   --cat-ambiental-suave: color-mix(in srgb, var(--cat-ambiental) 14%, var(--card));
+  --cat-sin_clasificar-suave: color-mix(in srgb, var(--cat-sin_clasificar) 14%, var(--card));
 
   --mapa-halo: #0b0b0b;
   --mapa-seleccion: #60a5fa;

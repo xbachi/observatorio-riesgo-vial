@@ -1,7 +1,8 @@
 export * from './tipos';
 export * from './tipos-front';
 export type { Repositorio } from './repositorio';
-export { repositorio } from './repositorio-mock';
+export { repositorio, USA_MOCK } from './repositorio-activo';
+export { filtrarYOrdenar } from './filtros';
 export * from './hooks';
 export * from './geojson';
 export * from './orden';

@@ -21,7 +21,7 @@ export const TAXONOMIA_POR_TIPO: Record<TipoEvento, { categoria: CategoriaAmenaz
   frontera_demora: { categoria: 'transporte', subcategoria: 'frontera', fenomeno: 'bloqueo' },
   manifestacion_en_curso: { categoria: 'seguridad', subcategoria: 'manifestacion', fenomeno: 'conflicto' },
   conflicto_anunciado: { categoria: 'seguridad', subcategoria: 'conflicto', fenomeno: 'conflicto' },
-  otro: { categoria: 'ambiental', subcategoria: 'contaminacion', fenomeno: null },
+  otro: { categoria: 'sin_clasificar', subcategoria: 'sin_clasificar', fenomeno: null },
 };
 
 export const ETIQUETA_CATEGORIA: Record<CategoriaAmenaza, string> = {
@@ -33,6 +33,7 @@ export const ETIQUETA_CATEGORIA: Record<CategoriaAmenaza, string> = {
   seguridad: 'Seguridad',
   geologia: 'Geología',
   ambiental: 'Ambiental',
+  sin_clasificar: 'Sin clasificar',
 };
 
 export const ETIQUETA_SUBCATEGORIA: Record<Subcategoria, string> = {
@@ -60,6 +61,7 @@ export const ETIQUETA_SUBCATEGORIA: Record<Subcategoria, string> = {
   remocion_masa: 'Remoción en masa',
   cenizas: 'Cenizas',
   contaminacion: 'Contaminación',
+  sin_clasificar: 'Sin clasificar',
 };
 
 export const ETIQUETA_SITUACION: Record<Situacion, string> = {

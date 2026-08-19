@@ -290,6 +290,8 @@ export function svgGlifoCategoria(categoria: CategoriaAmenaza, color: string, ta
       return `${enc}${formaMontana(color)}</svg>`;
     case 'ambiental':
       return `${enc}${formaHoja(color)}</svg>`;
+    case 'sin_clasificar':
+      return `${enc}<circle cx="16" cy="16" r="10" fill="none" stroke="${color}" stroke-width="2.4" /></svg>`;
     default: {
       const _exhaustivo: never = categoria;
       return _exhaustivo;

@@ -15,7 +15,7 @@ import type { EstadoVisibilidad } from './visibilidad-categorias';
 export type ClaveBloque = CategoriaAmenaza | 'sin_geolocalizar';
 
 /** Orden de los bloques: alfabético por el rótulo en castellano (memoria espacial fija), "Sin geolocalizar" siempre al final. */
-export const ORDEN_BLOQUES_CATEGORIA: CategoriaAmenaza[] = ['ambiental', 'geologia', 'hidrologia', 'incendios', 'infraestructura', 'meteorologia', 'seguridad', 'transporte'];
+export const ORDEN_BLOQUES_CATEGORIA: CategoriaAmenaza[] = ['ambiental', 'geologia', 'hidrologia', 'incendios', 'infraestructura', 'meteorologia', 'seguridad', 'sin_clasificar', 'transporte'];
 
 const ORDEN_SEVERIDAD: Severidad[] = ['critica', 'alta', 'media', 'baja'];
 
@@ -29,6 +29,7 @@ const BORDE_POR_CATEGORIA: Record<CategoriaAmenaza, string> = {
   seguridad: 'border-(--cat-seguridad)',
   geologia: 'border-(--cat-geologia)',
   ambiental: 'border-(--cat-ambiental)',
+  sin_clasificar: 'border-(--cat-sin_clasificar)',
 };
 
 const FONDO_SUAVE_POR_CATEGORIA: Record<CategoriaAmenaza, string> = {
@@ -40,6 +41,7 @@ const FONDO_SUAVE_POR_CATEGORIA: Record<CategoriaAmenaza, string> = {
   seguridad: 'bg-(--cat-seguridad-suave)',
   geologia: 'bg-(--cat-geologia-suave)',
   ambiental: 'bg-(--cat-ambiental-suave)',
+  sin_clasificar: 'bg-(--cat-sin_clasificar-suave)',
 };
 
 function resumenPorSeveridad(eventos: readonly EventoNucleo[]): Array<{ severidad: Severidad; cantidad: number }> {

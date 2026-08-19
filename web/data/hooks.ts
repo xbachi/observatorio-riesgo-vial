@@ -1,14 +1,17 @@
 'use client';
 
 /**
- * Hooks de lectura sobre `repositorio`. Como el mock es síncrono por dentro, leen la
- * instantánea vía `useSyncExternalStore` y computan con los helpers puros exportados por
- * `repositorio-mock.ts` — así no duplican lógica y la API real puede reemplazar cada hook
- * por `useEffect + fetch` sin tocar componentes.
+ * Hooks de lectura sobre `repositorio`. Leen la instantánea vía `useSyncExternalStore` y
+ * computan con los helpers que expone `repositorio-activo.ts`, que es quien elige entre el
+ * mock y Postgres. Por eso ningún componente sabe contra qué backend está corriendo.
+ *
+ * Contra Postgres los tres hooks de detalle devuelven `undefined` mientras el fetch viaja
+ * (`null` significa "no existe"); el re-render lo dispara `inst.version`, que el repositorio
+ * incrementa cuando el detalle aterriza.
  */
 import { useMemo, useSyncExternalStore } from 'react';
-import { repositorio } from './repositorio-mock';
-import { armarDetalleDocumento, armarDetalleEvento, armarDetalleFuente, filtrarYOrdenar } from './repositorio-mock';
+import { repositorio } from './repositorio-activo';
+import { armarDetalleDocumento, armarDetalleEvento, armarDetalleFuente, filtrarYOrdenar } from './repositorio-activo';
 import type { AmenazaNucleo, DetalleDocumento, DetalleEvento, DetalleFuente, FiltrosEventos, FuenteNucleo, Instantanea, SaludSistema } from './tipos-front';
 import type { EstadoAmenaza, VentanaHoras } from './tipos';
 

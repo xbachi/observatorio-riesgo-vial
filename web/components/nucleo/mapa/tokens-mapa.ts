@@ -70,6 +70,7 @@ export const TOKENS_MAPA_RESPALDO: TokensMapa = {
     seguridad: '#DC2626',
     geologia: '#92400E',
     ambiental: '#16A34A',
+    sin_clasificar: '#9CA3AF',
   },
   seleccion: '#2563EB',
   hover: '#1D4ED8',
