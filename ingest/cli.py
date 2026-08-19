@@ -1280,6 +1280,306 @@ def cmd_peligros_cargar(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# pasos — reparación de los eventos fusionados por el objectid de GNA
+# --------------------------------------------------------------------------
+#
+# `pasos_gna.id_externo` era el `objectid` de la capa ArcGIS. El 2026-08-18 el
+# portal pasó de 99 a 98 registros y **renumeró la capa entera**: San Francisco
+# dejó de ser el 89 y el 89 pasó a ser San Sebastián, a 2.900 km. Como
+# `dedup._evento_por_id_externo` re-vincula por `(source_id, id_externo)`, cada
+# paso heredó el evento del que antes tenía su número: **14 eventos
+# `frontera_cerrada` con un MULTIPOINT que abarca dos pasos** (6 activos), y de
+# ahí **4 tramos forzados a CRITICAL sobre pasos que GNA daba abiertos** (RN3 en
+# Tierra del Fuego, RN7 en Mendoza).
+#
+# `sources/pasos/gna.py` ya no usa el objectid, pero eso arregla lo que viene,
+# no lo que quedó: las observaciones viejas siguen colgadas del evento
+# equivocado y su geometría sigue entrando en el `ST_Union` del evento. Esto lo
+# separa.
+#
+# QUÉ HACE, EN ORDEN:
+#   1. Reescribe `observations.id_externo` de TODA observación de `pasos_gna`
+#      con el nombre canónico (`comun.clave_paso`). Sin esto la identidad vieja
+#      sigue viva en la base y el próximo `_evento_por_id_externo` vuelve a
+#      pegar por número de fila. Es idempotente: si ya está normalizado, no
+#      escribe.
+#   2. Para cada evento con observaciones de más de un paso, deja el paso
+#      DOMINANTE (el que nombra `events.localidad`, o el de la observación más
+#      reciente) y **mueve** las observaciones de los otros al evento que les
+#      corresponde: el que ya tiene esa `clave_estable`, o uno nuevo.
+#   3. Recalcula los dos lados (`recalcular_evento`) y corre `marcar_vencidos`
+#      **sólo sobre los eventos tocados**: un evento creado a partir de
+#      observaciones de hace tres días nace `vencido`, no `activo`, o la
+#      reparación estaría inventando 14 cortes nuevos.
+#
+# LO QUE NO PUEDE SEPARAR, Y LO DICE: dos observaciones cuya `localidad` da la
+# MISMA clave (el caso `Hua Hum` / `Hua Hum (Fluvial)`: la distinción está en el
+# nombre publicado, que no se guardó). Esas se cuentan aparte como
+# `no_separables`; el evento del cruce fluvial lo crea la primera corrida con el
+# código nuevo y el resto envejece solo.
+
+
+def _clave_de_paso_de_fila(fila: dict):
+    """`(tipo, clave canónica del paso)` de una observación, o None.
+
+    La identidad de un evento de frontera son las dos cosas: el dedup separa
+    por `tipo` (Pino Hachado puede estar `frontera_cerrada` para GNA y
+    `frontera_demora` para Chile: son dos eventos, y eso es a propósito).
+    """
+    from sources.pasos.comun import clave_paso
+
+    clave = clave_paso(fila.get("localidad"))
+    return (str(fila["tipo"]), clave) if clave else None
+
+
+SQL_EVENTOS_CON_PASOS_GNA = """
+    SELECT e.id, e.tipo::text AS tipo, e.localidad, e.estado::text AS estado,
+           e.clave_estable
+      FROM events e
+     WHERE e.estado <> 'desmentido'
+       AND EXISTS (
+            SELECT 1 FROM observations o JOIN sources s ON s.id = o.source_id
+             WHERE o.event_id = e.id AND s.clave = 'pasos_gna')
+     ORDER BY e.id
+"""
+
+SQL_OBS_DEL_EVENTO_DE_PASO = """
+    SELECT o.id, o.localidad, o.id_externo, o.creado_en, o.tipo::text AS tipo,
+           s.clave AS src_clave
+      FROM observations o JOIN sources s ON s.id = o.source_id
+     WHERE o.event_id = %s
+     ORDER BY o.creado_en, o.id
+"""
+
+
+def _evento_canonico_del_paso(cur, tipo: str, clave: str, filas: list[dict]):
+    """El evento que le corresponde a `(tipo, paso)`. Lo crea si no existe.
+
+    Orden de búsqueda, y cada paso está por una razón distinta:
+
+    1. **`clave_estable = 'pasos_gna:<clave>'`** — la identidad nueva. Si ya
+       existe, es esa y no se discute (la columna es UNIQUE).
+    2. **`localidad` normalizada + mismo tipo**, en CUALQUIER estado menos
+       `desmentido`, prefiriendo los vivos y después el más reciente. Que un
+       `vencido` sea elegible es deliberado: el evento de Cristo Redentor
+       existía (10275, cerrado el 18/08) y crear uno nuevo al lado habría
+       dejado dos identidades para el mismo paso, que es el bug que esto
+       repara. Adoptarlo tampoco lo reabre: `recalcular_evento` sólo mueve
+       entre `activo` y `dudoso`, y el estado se recalcula al final con las
+       reglas de siempre.
+    3. Crear uno, con la fecha real de las observaciones que lo van a sostener
+       (no `now()`: el evento no nace hoy, nació cuando la fuente lo publicó).
+    """
+    from sources.pasos.comun import clave_paso, nombre_canonico
+
+    estable = f"pasos_gna:{clave}"
+    cur.execute("SELECT id FROM events WHERE clave_estable = %s", (estable,))
+    fila = cur.fetchone()
+    if fila is not None:
+        return fila["id"], False
+
+    cur.execute(
+        """
+        SELECT id, localidad FROM events
+         WHERE tipo = %s::tipo_evento AND localidad IS NOT NULL
+           AND estado <> 'desmentido'
+         ORDER BY (estado IN ('activo', 'dudoso')) DESC, ultima_actualizacion DESC
+        """,
+        (tipo,),
+    )
+    for candidato in cur.fetchall():
+        if clave_paso(candidato["localidad"]) == clave:
+            return candidato["id"], False
+
+    cur.execute(
+        """
+        INSERT INTO events (tipo, localidad, clave_estable,
+                            primera_vez_visto, ultima_actualizacion)
+        VALUES (%s::tipo_evento, %s, %s, %s, %s)
+        ON CONFLICT (clave_estable) DO UPDATE
+            SET ultima_actualizacion = events.ultima_actualizacion
+        RETURNING id
+        """,
+        (
+            tipo,
+            nombre_canonico(clave),
+            estable,
+            min(f["creado_en"] for f in filas),
+            max(f["creado_en"] for f in filas),
+        ),
+    )
+    return cur.fetchone()["id"], True
+
+
+def cmd_pasos_reparar_fusionados(args) -> int:
+    """Separa los eventos de `pasos_gna` que el `objectid` inestable fusionó."""
+    from core.dedup import marcar_vencidos, recalcular_evento
+    from sources.pasos.comun import clave_paso
+
+    con = obtener_conexion()
+    tocados: set[int] = set()
+    creados = 0
+    movidas = 0
+    mezclados = 0
+    renombradas = 0
+    reclaves = 0
+    no_separables: list[int] = []
+    detalle: list[str] = []
+    try:
+        with con.cursor() as cur:
+            # ---------------------------------------------------------------
+            # 1. La identidad vieja (el número de fila) sale de la base.
+            #    Sin esto `_evento_por_id_externo` vuelve a pegar por objectid
+            #    en la próxima corrida y deshace la reparación.
+            # ---------------------------------------------------------------
+            cur.execute(
+                """
+                SELECT o.id, o.localidad, o.id_externo
+                  FROM observations o JOIN sources s ON s.id = o.source_id
+                 WHERE s.clave = 'pasos_gna'
+                """
+            )
+            for fila in cur.fetchall():
+                nueva = clave_paso(fila["localidad"])
+                if nueva and fila["id_externo"] != nueva:
+                    cur.execute(
+                        "UPDATE observations SET id_externo = %s WHERE id = %s",
+                        (nueva, fila["id"]),
+                    )
+                    renombradas += 1
+
+            # ---------------------------------------------------------------
+            # 2. Qué observaciones habla de qué paso, por evento.
+            # ---------------------------------------------------------------
+            cur.execute(SQL_EVENTOS_CON_PASOS_GNA)
+            eventos = cur.fetchall()
+            grupos: dict[tuple[str, str], list[dict]] = {}
+            origen_de: dict[tuple[str, str], set[int]] = {}
+            for evento in eventos:
+                cur.execute(SQL_OBS_DEL_EVENTO_DE_PASO, (evento["id"],))
+                filas = cur.fetchall()
+                claves_del_evento = set()
+                for fila in filas:
+                    llave = _clave_de_paso_de_fila(fila)
+                    if llave is None:
+                        continue
+                    claves_del_evento.add(llave)
+                    grupos.setdefault(llave, []).append(fila)
+                    origen_de.setdefault(llave, set()).add(evento["id"])
+                if len(claves_del_evento) > 1:
+                    mezclados += 1
+
+            # ---------------------------------------------------------------
+            # 3. Cada paso a su evento. Un paso cuyas observaciones ya viven
+            #    todas en un solo evento no se toca: la reparación tiene que
+            #    poder correrse dos veces y no hacer nada la segunda.
+            # ---------------------------------------------------------------
+            for (tipo, clave), filas in sorted(grupos.items()):
+                destino, es_nuevo = _evento_canonico_del_paso(cur, tipo, clave, filas)
+                creados += int(es_nuevo)
+                sueltas = [f for f in filas if f["id"] is not None]
+                cur.execute(
+                    "SELECT id FROM observations WHERE id = ANY(%s) AND event_id IS DISTINCT FROM %s",
+                    ([f["id"] for f in sueltas], destino),
+                )
+                a_mover = [f["id"] for f in cur.fetchall()]
+                if not a_mover and not es_nuevo:
+                    continue
+                if a_mover:
+                    cur.execute(
+                        "UPDATE observations SET event_id = %s WHERE id = ANY(%s)",
+                        (destino, a_mover),
+                    )
+                    movidas += len(a_mover)
+                tocados.add(destino)
+                tocados.update(origen_de[(tipo, clave)])
+                detalle.append(
+                    f"  {tipo}/{clave}: {len(a_mover)} obs -> evento {destino}"
+                    f"{' NUEVO' if es_nuevo else ''} (venían de "
+                    f"{sorted(origen_de[(tipo, clave)])})"
+                )
+
+                # La clave estable deja de ser un número de fila. Sólo si está
+                # libre: la columna es UNIQUE y una clave ya asignada no se
+                # reescribe nunca (ver `dedup._adoptar_clave_estable`).
+                cur.execute(
+                    """
+                    UPDATE events e SET clave_estable = %(nueva)s
+                     WHERE e.id = %(id)s
+                       AND (e.clave_estable IS NULL
+                            OR e.clave_estable ~ '^pasos_gna:[0-9]+$')
+                       AND NOT EXISTS (
+                            SELECT 1 FROM events x WHERE x.clave_estable = %(nueva)s)
+                    """,
+                    {"nueva": f"pasos_gna:{clave}", "id": destino},
+                )
+                reclaves += cur.rowcount or 0
+
+            # Dos observaciones cuyo nombre publicado difería pero cuya
+            # `localidad` guardada da la MISMA clave no se pueden separar desde
+            # la base: el dato que las distinguía (el paréntesis de modalidad)
+            # no se guardó. Es el caso `Hua Hum` / `Hua Hum (Fluvial)`. Se
+            # cuentan y se dicen; el evento del cruce fluvial lo crea la primera
+            # corrida con el código nuevo.
+            # La señal es que UN MISMO documento (una foto del padrón, donde
+            # cada paso aparece una vez) produjo dos observaciones con la misma
+            # clave: eso no es un re-reporte, es un choque de identidad.
+            cur.execute(
+                """
+                SELECT DISTINCT o.event_id, o.id_externo
+                  FROM observations o JOIN sources s ON s.id = o.source_id
+                 WHERE s.clave = 'pasos_gna' AND o.event_id IS NOT NULL
+                 GROUP BY o.event_id, o.id_externo, o.raw_document_id
+                HAVING count(*) > 1
+                """
+            )
+            no_separables = [(f["event_id"], f["id_externo"]) for f in cur.fetchall()]
+
+            # ---------------------------------------------------------------
+            # 4. Los dos lados quedan consistentes y en el estado que les toca.
+            #    `marcar_vencidos` acotado a lo tocado: un evento reconstruido a
+            #    partir de observaciones de hace tres días nace `vencido`, no
+            #    `activo`, o la reparación estaría inventando cortes nuevos.
+            # ---------------------------------------------------------------
+            for event_id in sorted(tocados):
+                cur.execute("SELECT 1 FROM events WHERE id = %s", (event_id,))
+                if cur.fetchone() is not None:
+                    recalcular_evento(cur, event_id, propagar=False)
+            resueltos = marcar_vencidos(cur, event_ids=sorted(tocados)) if tocados else 0
+
+            print(f"pasos reparar-fusionados ({'dry-run' if args.dry_run else 'EN FIRME'})")
+            print(f"  observaciones de pasos_gna con id_externo normalizado: {renombradas}")
+            print(f"  eventos que mezclaban más de un paso: {mezclados}")
+            print(f"  observaciones re-vinculadas: {movidas}")
+            print(f"  eventos creados: {creados}")
+            print(f"  clave_estable que dejó de ser un objectid: {reclaves}")
+            print(f"  eventos tocados: {len(tocados)}")
+            print(f"  vencidos/huérfanos resueltos entre los tocados: {resueltos}")
+            if no_separables:
+                print(
+                    "  NO separables desde la base (dos filas del MISMO parte con "
+                    "la misma clave; el paréntesis de modalidad no se guardó en "
+                    "`localidad`). Las separa la primera corrida con el código "
+                    f"nuevo: {sorted(set(no_separables))}"
+                )
+            for linea in detalle:
+                print(linea)
+
+            if args.dry_run:
+                con.rollback()
+                print("\n[dry-run] nada escrito.")
+            else:
+                con.commit()
+                print("\nlisto.")
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+    return 0
+
+
+# --------------------------------------------------------------------------
 # pasos-ign
 # --------------------------------------------------------------------------
 #
@@ -1859,19 +2159,29 @@ def cmd_impactos_vigilancia(args) -> int:
 
     Es la precondición de la mitad negativa del catálogo. Sin esto,
     `impactos no-impactos` no escribe nada (y hace bien).
+
+    A mano SIEMPRE es el rebuild COMPLETO (~20 s): el scheduler ya hace el
+    incremental cada 30 min, así que el único motivo para correr esto a mano es
+    querer el entero. `--incremental` deja pedir el rápido para comparar.
     """
     from core.impactos import refrescar_vigilancia
 
     con = obtener_conexion()
     try:
         with con.cursor() as cur:
-            r = refrescar_vigilancia(cur)
+            r = refrescar_vigilancia(cur, completo=not args.incremental)
         con.commit()
     finally:
         con.close()
 
     obs, tot = r["tramos_observables"], r["tramos_totales"]
     pct = (100.0 * obs / tot) if tot else 0.0
+    print(
+        f"modo: {r['modo']}"
+        + (f" ({r['motivo_completo']})" if r["motivo_completo"] else "")
+        + f" — {r['pares_tocados']} pares escritos, observaciones "
+          f"{r['desde_observacion_id']}→{r['hasta_observacion_id']}"
+    )
     print(f"vigilancia vial: {r['pares']} pares (tramo, fuente) de {r['fuentes']} fuentes")
     print(f"tramos observables: {obs}/{tot} ({pct:.1f}%), "
           f"de los cuales {r['tramos_declarados']} por cobertura declarada")
@@ -2738,6 +3048,94 @@ def cmd_sources_reanudar(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# cuotas (`api_call_counters`)
+# --------------------------------------------------------------------------
+
+
+def _imprimir_cuota(clave: str, d: dict, real: float | None = None) -> None:
+    tope = d["tope_usd"]
+    pct = f" ({100.0 * d['total'] / tope:.0f}% del tope)" if tope else ""
+    print(f"{clave} {d.get('periodo', '')}: US${d['total']:.6f} gastado{pct}")
+    print(f"  medido en vivo por el contador : US${d['medido']:.6f}")
+    print(f"  semilla (reconstruida)         : US${d['semilla']:.6f}")
+    if d["semilla_hasta"]:
+        print(f"    corte de la semilla: {d['semilla_hasta'].isoformat()}")
+    if d["semilla_motivo"]:
+        print(f"    motivo: {d['semilla_motivo']}")
+    print(f"  tope mensual                   : "
+          f"{'US$%.2f' % tope if tope else 'sin tope configurado'}")
+    if real is not None:
+        # El contraste que descubrió el bug: el contador decía US$1,31 y las
+        # corridas sumaban US$6,98. La diferencia LEGÍTIMA es al revés (el
+        # contador ve además el gasto del CLI, que no escribe `ingestion_runs`);
+        # si el contador quedara por DEBAJO, falta sembrar.
+        print(f"  suma de ingestion_runs del mes : US${real:.6f}"
+              f"  → diferencia US${d['total'] - real:+.6f}")
+        if d["total"] + 1e-9 < real:
+            print("  AVISO: el contador va por DEBAJO de lo que registraron las "
+                  "corridas: el tope está mirando menos gasto del real. "
+                  "Correr `cli.py cuotas sembrar`.")
+
+
+def _suma_corridas_del_mes(cur, periodo: str) -> float:
+    cur.execute(
+        """SELECT coalesce(sum(costo_llm_usd), 0) AS t FROM ingestion_runs
+            WHERE costo_llm_usd IS NOT NULL
+              AND to_char(iniciada_en AT TIME ZONE 'America/Argentina/Buenos_Aires',
+                          'YYYY-MM') = %s""",
+        (periodo,),
+    )
+    return float((cur.fetchone() or {}).get("t") or 0)
+
+
+def cmd_cuotas_estado(args) -> int:
+    """Cuánto lleva gastado el mes y contra qué tope se está comparando."""
+    from core import cuotas
+
+    periodo = args.periodo or cuotas.periodo_actual()
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            d = cuotas.desglose_gasto(cur, args.clave, periodo)
+            d["periodo"] = periodo
+            real = _suma_corridas_del_mes(cur, periodo) if args.clave == "llm" else None
+    finally:
+        con.close()
+    _imprimir_cuota(args.clave, d, real)
+    return 0
+
+
+def cmd_cuotas_sembrar(args) -> int:
+    """Reconstruye desde `ingestion_runs` el gasto que el contador no vio.
+
+    El contador de gasto (`api_call_counters.gasto_usd`, migración 100) nació el
+    2026-08-18 19:28 y arrancó de cero a mitad de mes: el tope de US$15 se
+    comparaba contra US$1,31 cuando `ingestion_runs` ya sumaba US$6,98 de
+    agosto. Sembrar deja esa parte en `gasto_semilla_usd`, separada de lo
+    medido, y es idempotente (setea, no acumula).
+    """
+    from core import cuotas
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            d = cuotas.sembrar_gasto_desde_corridas(
+                cur, args.clave, periodo=args.periodo, corte=args.corte
+            )
+            real = _suma_corridas_del_mes(cur, d["periodo"]) if args.clave == "llm" else None
+        if args.dry_run:
+            con.rollback()
+        else:
+            con.commit()
+    finally:
+        con.close()
+    if args.dry_run:
+        print("[dry-run] nada escrito")
+    _imprimir_cuota(args.clave, d, real)
+    return 0
+
+
+# --------------------------------------------------------------------------
 # fallos, segunda mitad: los incidentes de drift (migración 084)
 #
 # `cmd_fallos_listar` vive arriba y es UNO SOLO a propósito: las dos sesiones
@@ -2847,6 +3245,28 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_rea.add_argument("--clave", required=True)
     p_rea.set_defaults(func=cmd_sources_reanudar)
+
+    p_cuo = sub.add_parser("cuotas", help="topes de gasto y de llamadas (`api_call_counters`)")
+    sub_cuo = p_cuo.add_subparsers(dest="sub", required=True)
+    p_cuo_est = sub_cuo.add_parser("estado", help="cuánto lleva el mes y contra qué tope")
+    p_cuo_est.add_argument("--clave", default="llm", help="clave de cuota (default: llm)")
+    p_cuo_est.add_argument("--periodo", default=None, metavar="YYYY-MM",
+                           help="período (default: el mes en curso, hora ART)")
+    p_cuo_est.set_defaults(func=cmd_cuotas_estado)
+    p_cuo_sem = sub_cuo.add_parser(
+        "sembrar",
+        help="reconstruir desde ingestion_runs el gasto anterior al contador (idempotente)",
+    )
+    p_cuo_sem.add_argument("--clave", default="llm", help="clave de cuota (default: llm)")
+    p_cuo_sem.add_argument("--periodo", default=None, metavar="YYYY-MM",
+                           help="período (default: el mes en curso, hora ART)")
+    p_cuo_sem.add_argument(
+        "--corte", default=None, type=datetime.fromisoformat, metavar="ISO8601",
+        help="hasta qué `iniciada_en` cubre la semilla (default: el corte ya guardado, "
+             "o cuándo se aplicó la migración 100)",
+    )
+    p_cuo_sem.add_argument("--dry-run", action="store_true", help="calcular sin escribir")
+    p_cuo_sem.set_defaults(func=cmd_cuotas_sembrar)
 
     p_moj = sub.add_parser("mojones", help="mojones km de rutas nacionales (dato estático)")
     sub_moj = p_moj.add_subparsers(dest="sub", required=True)
@@ -2988,6 +3408,18 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_pel_car.set_defaults(func=cmd_peligros_cargar)
 
+    p_pas = sub.add_parser("pasos", help="reparaciones sobre eventos de pasos fronterizos")
+    sub_pas = p_pas.add_subparsers(dest="sub", required=True)
+    p_pas_rep = sub_pas.add_parser(
+        "reparar-fusionados",
+        help="separar los eventos que el objectid inestable de GNA fusionó",
+    )
+    p_pas_rep.add_argument(
+        "--dry-run", action="store_true",
+        help="contar qué se movería y hacer rollback (no escribe nada)",
+    )
+    p_pas_rep.set_defaults(func=cmd_pasos_reparar_fusionados)
+
     p_pig = sub.add_parser(
         "pasos-ign", help="diff de pasos fronterizos del IGN contra el catálogo propio"
     )
@@ -3072,10 +3504,15 @@ def construir_parser() -> argparse.ArgumentParser:
         help="fecha desde la que re-derivar (por fin de la ventana del hecho)",
     )
     p_imp_bf.set_defaults(func=cmd_impactos_backfill)
-    sub_imp.add_parser(
+    p_imp_vig = sub_imp.add_parser(
         "vigilancia",
         help="recalcular qué fuentes VIALES cubren cada tramo (precondición de la mitad negativa)",
-    ).set_defaults(func=cmd_impactos_vigilancia)
+    )
+    p_imp_vig.add_argument(
+        "--incremental", action="store_true",
+        help="sólo las observaciones nuevas (lo que hace el scheduler); default: completo",
+    )
+    p_imp_vig.set_defaults(func=cmd_impactos_vigilancia)
     p_imp_ni = sub_imp.add_parser(
         "no-impactos",
         help="mitad NEGATIVA: se cruzó el umbral oficial del SMN y no pasó nada",
