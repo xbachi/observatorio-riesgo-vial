@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { responderAlerta } from "@/app/amenazas/acciones";
 import {
   AYUDA_CONSECUENCIA,
@@ -20,7 +20,8 @@ import {
   type Decision,
 } from "@/components/alertas-decisiones";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { BotonMultiEstado } from "@/components/ui/boton-multiestado";
+import { useAvisos } from "@/components/ui/avisos";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { etiquetaGrupo, etiquetaRol } from "@/lib/amenazas";
@@ -167,19 +168,34 @@ export function TarjetaAlerta({ a }: { a: FilaAlerta }) {
   const [decision, setDecision] = useState<Decision | null>(
     (a.decision as Decision) ?? null,
   );
-  const [enviando, iniciarTransicion] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const { avisar } = useAvisos();
 
-  function guardar(d: Decision, quePaso: Consecuencia | null) {
+  // Se relanza: el botón sólo puede decir "guardado" si de verdad se guardó.
+  async function guardar(d: Decision, quePaso: Consecuencia | null) {
     setError(null);
     setDecision(d);
-    iniciarTransicion(async () => {
-      try {
-        await responderAlerta(a.id, d, quePaso, notas);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "No se pudo guardar");
-      }
-    });
+    try {
+      await responderAlerta(a.id, d, quePaso, notas);
+      avisar({
+        estado: "INFO",
+        clave: `alerta-respondida-${a.id}`,
+        titulo: `Alerta #${a.id} respondida`,
+        detalle: quePaso
+          ? "Queda verdad de campo con origen manual."
+          : "Falta decir qué pasó en la calzada.",
+      });
+    } catch (e) {
+      const mensaje = e instanceof Error ? e.message : "No se pudo guardar";
+      setError(mensaje);
+      avisar({
+        estado: "WARNING",
+        clave: `alerta-error-${a.id}`,
+        titulo: `No se guardó la respuesta de #${a.id}`,
+        detalle: mensaje,
+      });
+      throw e;
+    }
   }
 
   return (
@@ -362,19 +378,21 @@ export function TarjetaAlerta({ a }: { a: FilaAlerta }) {
           </p>
           <div className="flex flex-wrap gap-1.5">
             {DECISIONES.map((d) => (
-              <Button
+              <BotonMultiEstado
                 key={d}
-                size="sm"
-                variant="outline"
-                disabled={enviando}
-                onClick={() => guardar(d, (a.que_paso as Consecuencia) ?? null)}
-                title={AYUDA_DECISION[d]}
-                className={`${CLASES_DECISION[d]} ${
+                tamano="sm"
+                etiqueta={ETIQUETA_DECISION[d]}
+                titulo={AYUDA_DECISION[d]}
+                etiquetaCargando="Guardando…"
+                etiquetaHecho="Guardado"
+                etiquetaError="No se guardó"
+                clasesListo={`border bg-white ${CLASES_DECISION[d]} ${
                   decision === d ? "ring-1 ring-neutral-500" : ""
                 }`}
-              >
-                {ETIQUETA_DECISION[d]}
-              </Button>
+                onAccion={() =>
+                  guardar(d, (a.que_paso as Consecuencia) ?? null)
+                }
+              />
             ))}
           </div>
         </div>
@@ -390,23 +408,24 @@ export function TarjetaAlerta({ a }: { a: FilaAlerta }) {
           </p>
           <div className="flex flex-wrap gap-1.5">
             {CONSECUENCIAS.map((c) => (
-              <Button
+              <BotonMultiEstado
                 key={c}
-                size="sm"
-                variant="outline"
-                disabled={enviando || decision === null}
-                onClick={() => guardar(decision ?? "sin_accion", c)}
-                title={
+                tamano="sm"
+                deshabilitado={decision === null}
+                etiqueta={ETIQUETA_CONSECUENCIA[c]}
+                titulo={
                   decision === null
                     ? "Primero contestá qué hiciste con el aviso"
                     : AYUDA_CONSECUENCIA[c]
                 }
-                className={`${CLASES_CONSECUENCIA[c]} ${
+                etiquetaCargando="Guardando…"
+                etiquetaHecho="Guardado"
+                etiquetaError="No se guardó"
+                clasesListo={`border bg-white ${CLASES_CONSECUENCIA[c]} ${
                   a.que_paso === c ? "ring-1 ring-neutral-500" : ""
                 }`}
-              >
-                {ETIQUETA_CONSECUENCIA[c]}
-              </Button>
+                onAccion={() => guardar(decision ?? "sin_accion", c)}
+              />
             ))}
           </div>
         </div>
@@ -420,7 +439,6 @@ export function TarjetaAlerta({ a }: { a: FilaAlerta }) {
         />
 
         {error ? <p className="text-red-600">{error}</p> : null}
-        {enviando ? <p className="text-neutral-500">Guardando…</p> : null}
 
         {a.respondida ? (
           <p className="text-[11px] text-neutral-600">

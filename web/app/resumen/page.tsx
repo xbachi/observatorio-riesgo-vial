@@ -1,0 +1,172 @@
+import Link from "next/link";
+import { AlertTriangle, Activity, CalendarClock, Flag } from "lucide-react";
+
+import {
+  BarrasAnimadas,
+  LineaAnimada,
+  TortaAnimada,
+  type Barra,
+  type Porcion,
+  type PuntoSerie,
+} from "@/components/resumen/graficos-animados";
+import { TarjetaKpi } from "@/components/resumen/tarjeta-kpi";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  eventosPorDiaYTipo,
+  eventosPorNaturaleza,
+  eventosPorProvincia,
+  resumenFronteras,
+  resumenGeneral,
+} from "@/lib/consultas";
+import { etiqueta, formatearDiaMes, glosaNaturaleza } from "@/lib/formato";
+
+export const dynamic = "force-dynamic";
+
+const DIAS_LINEA = 14;
+const DIAS_EJES = 30;
+
+/** Color por naturaleza. Las clases de `formato` son de badge, no de SVG. */
+const COLOR_NATURALEZA: Record<string, string> = {
+  observada: "#f43f5e",
+  anunciada: "#6366f1",
+  pronosticada: "#0ea5e9",
+  desconocida: "#a3a3a3",
+};
+
+/**
+ * `eventosPorDiaYTipo` viene desagregado por tipo: acá sólo interesa el pulso
+ * diario, así que se suma por día y la segunda serie es la media móvil de 3 d
+ * (la consulta no informa activos por día y no se inventa una nueva).
+ */
+function serieDiaria(
+  filas: { dia: string; cantidad: number }[],
+): PuntoSerie[] {
+  const porDia = new Map<string, number>();
+  for (const f of filas) {
+    porDia.set(f.dia, (porDia.get(f.dia) ?? 0) + f.cantidad);
+  }
+  const dias = [...porDia.keys()].sort();
+  const valores = dias.map((d) => porDia.get(d) ?? 0);
+  return dias.map((d, i) => {
+    const ventana = valores.slice(Math.max(0, i - 2), i + 1);
+    const media = ventana.reduce((a, b) => a + b, 0) / ventana.length;
+    return {
+      etiqueta: formatearDiaMes(`${d}T12:00:00Z`),
+      valor: valores[i],
+      media: Math.round(media * 10) / 10,
+    };
+  });
+}
+
+export default async function ResumenPage() {
+  const [general, fronteras, porDia, porProvincia, porNaturaleza] =
+    await Promise.all([
+      resumenGeneral(7),
+      resumenFronteras(),
+      eventosPorDiaYTipo(DIAS_LINEA),
+      eventosPorProvincia(DIAS_EJES, 6),
+      eventosPorNaturaleza(DIAS_EJES),
+    ]);
+
+  const serie = serieDiaria(porDia);
+
+  const barras: Barra[] = porProvincia.map((p) => ({
+    etiqueta: p.clave ?? "sin dato",
+    valor: p.cantidad,
+  }));
+
+  const porciones: Porcion[] = porNaturaleza.map((n) => ({
+    etiqueta: etiqueta(n.naturaleza),
+    valor: n.cantidad,
+    color: COLOR_NATURALEZA[n.naturaleza ?? "desconocida"] ?? "#a3a3a3",
+  }));
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-lg font-semibold tracking-tight">Resumen</h1>
+        <p className="text-sm text-neutral-500">
+          Los últimos 7 días de ingesta y el pulso de {DIAS_EJES} días. El
+          detalle está en el mapa.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <TarjetaKpi
+          indice={0}
+          titulo="Eventos (7 d)"
+          descripcion="Vistos por primera vez en la última semana"
+          valor={general.total}
+          icono={<Activity size={20} />}
+          href="/mapa"
+        />
+        <TarjetaKpi
+          indice={1}
+          titulo="Activos"
+          descripcion="Hechos vigentes ahora mismo"
+          valor={general.activos}
+          icono={<AlertTriangle size={20} />}
+          href="/amenazas"
+        />
+        <TarjetaKpi
+          indice={2}
+          titulo="Todavía no ocurrieron"
+          descripcion="Anuncios y pronósticos con inicio futuro"
+          valor={general.futuros}
+          icono={<CalendarClock size={20} />}
+          href="/mapa"
+        />
+        <TarjetaKpi
+          indice={3}
+          titulo="Pasos cerrados"
+          descripcion={`${fronteras.con_demora} con demora · ${fronteras.provincias} provincias`}
+          valor={fronteras.cerrados}
+          icono={<Flag size={20} />}
+          href="/fuentes"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <Card className="xl:col-span-2">
+          <CardHeader>
+            <CardTitle>Pulso diario</CardTitle>
+            <CardDescription>
+              Eventos vistos por día ({DIAS_LINEA} d). En rojo punteado, la
+              media móvil de 3 días.
+            </CardDescription>
+          </CardHeader>
+          <div className="px-(--card-spacing)">
+            <LineaAnimada datos={serie} />
+          </div>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Naturaleza de la ventana</CardTitle>
+            <CardDescription>
+              {glosaNaturaleza("anunciada")} Lo que separa un hecho de un aviso.
+            </CardDescription>
+          </CardHeader>
+          <div className="px-(--card-spacing)">
+            <TortaAnimada datos={porciones} />
+          </div>
+        </Card>
+
+        <Card className="xl:col-span-3">
+          <CardHeader>
+            <CardTitle>Provincias con más eventos</CardTitle>
+            <CardDescription>
+              Top 6 de los últimos {DIAS_EJES} días.{" "}
+              <Link href="/cobertura" className="underline underline-offset-2">
+                Qué falta
+              </Link>
+            </CardDescription>
+          </CardHeader>
+          <div className="px-(--card-spacing)">
+            <BarrasAnimadas datos={barras} />
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}

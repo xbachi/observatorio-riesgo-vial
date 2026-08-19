@@ -1,0 +1,164 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AlertTriangle, Info, ShieldAlert, X } from "lucide-react";
+
+import { cn } from "@/lib/utils";
+import { clasesEstadoAmenaza, etiquetaEstadoAmenaza } from "@/lib/formato";
+
+export type Aviso = {
+  id: number;
+  /** `CRITICAL | WARNING | WATCH | INFO`: el mismo vocabulario que las amenazas. */
+  estado: string;
+  titulo: string;
+  detalle?: string;
+  /** ms hasta cerrarse solo. `null` = se queda hasta que lo cierren. */
+  duracion?: number | null;
+  /** Adónde va el operador si el aviso le pide algo. */
+  href?: string;
+  etiquetaEnlace?: string;
+  /** Para no avisar dos veces por el mismo hecho (id de alerta, por ejemplo). */
+  clave?: string;
+};
+
+type Contexto = {
+  avisar: (a: Omit<Aviso, "id">) => number;
+  cerrar: (id: number) => void;
+};
+
+const CTX = React.createContext<Contexto | null>(null);
+
+/** Un aviso CRITICAL no se cierra solo: cerrarlo es una decisión del operador. */
+const DURACION_DEFECTO = 6000;
+
+export function ProveedorAvisos({ children }: { children: React.ReactNode }) {
+  const [avisos, setAvisos] = React.useState<Aviso[]>([]);
+  const proximo = React.useRef(1);
+
+  const cerrar = React.useCallback((id: number) => {
+    setAvisos((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const avisar = React.useCallback((a: Omit<Aviso, "id">) => {
+    const id = proximo.current++;
+    setAvisos((prev) => {
+      // Dos avisos por el mismo hecho es ruido: el segundo refresca al primero.
+      const sinRepetido = a.clave
+        ? prev.filter((p) => p.clave !== a.clave)
+        : prev;
+      return [...sinRepetido, { ...a, id }];
+    });
+    return id;
+  }, []);
+
+  const valor = React.useMemo(() => ({ avisar, cerrar }), [avisar, cerrar]);
+
+  return (
+    <CTX.Provider value={valor}>
+      {children}
+      <PilaAvisos avisos={avisos} cerrar={cerrar} />
+    </CTX.Provider>
+  );
+}
+
+export function useAvisos() {
+  const ctx = React.useContext(CTX);
+  if (!ctx) throw new Error("useAvisos necesita <ProveedorAvisos>");
+  return ctx;
+}
+
+function icono(estado: string) {
+  if (estado === "CRITICAL") return <ShieldAlert size={18} />;
+  if (estado === "WARNING" || estado === "WATCH") return <AlertTriangle size={18} />;
+  return <Info size={18} />;
+}
+
+function PilaAvisos({
+  avisos,
+  cerrar,
+}: {
+  avisos: Aviso[];
+  cerrar: (id: number) => void;
+}) {
+  return (
+    <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2">
+      <AnimatePresence initial={false} mode="popLayout">
+        {avisos.map((a) => (
+          <Tarjeta key={a.id} aviso={a} cerrar={cerrar} />
+        ))}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function Tarjeta({
+  aviso,
+  cerrar,
+}: {
+  aviso: Aviso;
+  cerrar: (id: number) => void;
+}) {
+  const sinMovimiento = useReducedMotion();
+
+  const duracion =
+    aviso.duracion === undefined
+      ? aviso.estado === "CRITICAL"
+        ? null
+        : DURACION_DEFECTO
+      : aviso.duracion;
+
+  React.useEffect(() => {
+    if (!duracion) return;
+    const t = setTimeout(() => cerrar(aviso.id), duracion);
+    return () => clearTimeout(t);
+  }, [duracion, aviso.id, cerrar]);
+
+  const transicion = sinMovimiento
+    ? { duration: 0 }
+    : { type: "spring" as const, bounce: 0.2, duration: 0.5 };
+
+  return (
+    <motion.div
+      layout
+      initial={sinMovimiento ? false : { opacity: 0, x: 32, scale: 0.96 }}
+      animate={{ opacity: 1, x: 0, scale: 1 }}
+      exit={sinMovimiento ? { opacity: 0 } : { opacity: 0, x: 32, scale: 0.96 }}
+      transition={transicion}
+      role="status"
+      aria-live={aviso.estado === "CRITICAL" ? "assertive" : "polite"}
+      className={cn(
+        "pointer-events-auto flex items-start gap-3 rounded-xl border bg-white p-3 shadow-lg",
+        clasesEstadoAmenaza(aviso.estado),
+      )}
+    >
+      <span className="mt-0.5 shrink-0">{icono(aviso.estado)}</span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium">
+          {etiquetaEstadoAmenaza(aviso.estado)} · {aviso.titulo}
+        </p>
+        {aviso.detalle ? (
+          <p className="mt-0.5 text-xs opacity-80">{aviso.detalle}</p>
+        ) : null}
+        {aviso.href ? (
+          <Link
+            href={aviso.href}
+            onClick={() => cerrar(aviso.id)}
+            className="mt-1 inline-block text-xs font-medium underline underline-offset-2"
+          >
+            {aviso.etiquetaEnlace ?? "Ver"}
+          </Link>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={() => cerrar(aviso.id)}
+        aria-label="Cerrar aviso"
+        className="shrink-0 rounded p-1 opacity-60 hover:bg-black/5 hover:opacity-100"
+      >
+        <X size={14} />
+      </button>
+    </motion.div>
+  );
+}

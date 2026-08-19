@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { BotonMultiEstado } from "@/components/ui/boton-multiestado";
+import { useAvisos } from "@/components/ui/avisos";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { BarraConfianza } from "@/components/barra-confianza";
@@ -26,18 +27,36 @@ export function TarjetaRevision({
   observaciones: ObservacionConEvento[];
 }) {
   const [notas, setNotas] = useState("");
-  const [enviando, iniciarTransicion] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const { avisar } = useAvisos();
 
-  function decidir(veredicto: Veredicto) {
+  /**
+   * El botón muestra el resultado; el aviso deja constancia. Si falla se
+   * RELANZA a propósito: `BotonMultiEstado` distingue `hecho` de `error`
+   * mirando si la promesa reventó, y tragarse la excepción acá pintaría de
+   * verde un veredicto que no se guardó.
+   */
+  async function decidir(veredicto: Veredicto) {
     setError(null);
-    iniciarTransicion(async () => {
-      try {
-        await guardarVeredicto(evento.id, veredicto, notas);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "No se pudo guardar");
-      }
-    });
+    try {
+      await guardarVeredicto(evento.id, veredicto, notas);
+      avisar({
+        estado: "INFO",
+        clave: `veredicto-${evento.id}`,
+        titulo: `Evento #${evento.id} marcado ${etiqueta(veredicto)}`,
+        detalle: "Queda como verdad de campo para la calibración.",
+      });
+    } catch (e) {
+      const mensaje = e instanceof Error ? e.message : "No se pudo guardar";
+      setError(mensaje);
+      avisar({
+        estado: "WARNING",
+        clave: `veredicto-error-${evento.id}`,
+        titulo: `No se guardó el veredicto de #${evento.id}`,
+        detalle: mensaje,
+      });
+      throw e;
+    }
   }
 
   return (
@@ -127,38 +146,34 @@ export function TarjetaRevision({
 
         {error ? <p className="text-red-600">{error}</p> : null}
 
-        <div className="flex flex-wrap gap-1.5">
-          <Button
-            size="sm"
-            disabled={enviando}
-            onClick={() => decidir("correcto")}
-            className="bg-emerald-600 text-white hover:bg-emerald-700"
-          >
-            Correcto
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={enviando}
-            onClick={() => decidir("incorrecto")}
-            className="border-orange-300 text-orange-800 hover:bg-orange-50"
-          >
-            Incorrecto
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={enviando}
-            onClick={() => decidir("no_es_vial")}
-            className="border-red-300 text-red-800 hover:bg-red-50"
-          >
-            No es un evento vial
-          </Button>
-          {enviando ? (
-            <span className="self-center text-[11px] text-neutral-500">
-              Guardando…
-            </span>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <BotonMultiEstado
+            tamano="sm"
+            etiqueta="Correcto"
+            etiquetaCargando="Guardando…"
+            etiquetaHecho="Guardado"
+            etiquetaError="No se guardó"
+            clasesListo="bg-emerald-600 text-white hover:bg-emerald-700"
+            onAccion={() => decidir("correcto")}
+          />
+          <BotonMultiEstado
+            tamano="sm"
+            etiqueta="Incorrecto"
+            etiquetaCargando="Guardando…"
+            etiquetaHecho="Guardado"
+            etiquetaError="No se guardó"
+            clasesListo="border border-orange-300 bg-white text-orange-800 hover:bg-orange-50"
+            onAccion={() => decidir("incorrecto")}
+          />
+          <BotonMultiEstado
+            tamano="sm"
+            etiqueta="No es un evento vial"
+            etiquetaCargando="Guardando…"
+            etiquetaHecho="Guardado"
+            etiquetaError="No se guardó"
+            clasesListo="border border-red-300 bg-white text-red-800 hover:bg-red-50"
+            onAccion={() => decidir("no_es_vial")}
+          />
         </div>
       </CardContent>
     </Card>

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Navegacion } from "@/components/navegacion";
+import { ProveedorAvisos } from "@/components/ui/avisos";
+import { VigilanteAlertas } from "@/components/vigilante-alertas";
 import { contarPendientesRevision } from "@/lib/consultas";
 
 export const metadata: Metadata = {
@@ -35,7 +37,16 @@ export default async function RootLayout({
             <Navegacion pendientes={pendientes} />
           </div>
         </header>
-        <main className="px-4 py-4">{children}</main>
+        {/*
+          Los avisos viven en el layout y no en una pantalla: una alerta que
+          pide respuesta tiene que encontrar al operador donde esté. El
+          vigilante sólo LEE (`/api/alertas/pendientes`); responder sigue
+          siendo un acto explícito en `/amenazas`.
+        */}
+        <ProveedorAvisos>
+          <VigilanteAlertas />
+          <main className="px-4 py-4">{children}</main>
+        </ProveedorAvisos>
         {/*
           Atribución. No es decorativa: el plan gratuito de Open-Meteo sirve los
           datos bajo CC BY 4.0, que EXIGE atribución, y toda la rama

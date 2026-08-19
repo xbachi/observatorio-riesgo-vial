@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { BotonMultiEstado } from "@/components/ui/boton-multiestado";
+import { useAvisos } from "@/components/ui/avisos";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { guardarConsecuencia } from "@/app/revision/acciones";
@@ -33,18 +34,31 @@ function formatearMagnitud(magnitud: number | null, unidad: string | null) {
  */
 export function TarjetaImpacto({ caso }: { caso: CasoImpacto }) {
   const [notas, setNotas] = useState("");
-  const [enviando, iniciarTransicion] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const { avisar } = useAvisos();
 
-  function decidir(consecuencia: Consecuencia) {
+  // Se relanza el error: el botón pinta `hecho` sólo si la promesa resolvió.
+  async function decidir(consecuencia: Consecuencia) {
     setError(null);
-    iniciarTransicion(async () => {
-      try {
-        await guardarConsecuencia(caso.hecho_id, consecuencia, notas);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "No se pudo guardar");
-      }
-    });
+    try {
+      await guardarConsecuencia(caso.hecho_id, consecuencia, notas);
+      avisar({
+        estado: "INFO",
+        clave: `impacto-${caso.hecho_id}`,
+        titulo: `Consecuencia firmada: ${ETIQUETA_CONSECUENCIA[consecuencia]}`,
+        detalle: "Es la fila del catálogo que no se puede recuperar después.",
+      });
+    } catch (e) {
+      const mensaje = e instanceof Error ? e.message : "No se pudo guardar";
+      setError(mensaje);
+      avisar({
+        estado: "WARNING",
+        clave: `impacto-error-${caso.hecho_id}`,
+        titulo: "No se firmó la consecuencia",
+        detalle: mensaje,
+      });
+      throw e;
+    }
   }
 
   const derivada = caso.consecuencia as Consecuencia;
@@ -145,25 +159,22 @@ export function TarjetaImpacto({ caso }: { caso: CasoImpacto }) {
 
         {error ? <p className="text-red-600">{error}</p> : null}
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {CONSECUENCIAS.map((c) => (
-            <Button
+            <BotonMultiEstado
               key={c}
-              size="sm"
-              variant="outline"
-              disabled={enviando}
-              onClick={() => decidir(c)}
-              title={AYUDA_CONSECUENCIA[c]}
-              className={`${CLASES_CONSECUENCIA[c]} ${
+              tamano="sm"
+              etiqueta={ETIQUETA_CONSECUENCIA[c]}
+              titulo={AYUDA_CONSECUENCIA[c]}
+              etiquetaCargando="Firmando…"
+              etiquetaHecho="Firmado"
+              etiquetaError="No se firmó"
+              clasesListo={`border bg-white ${CLASES_CONSECUENCIA[c]} ${
                 c === derivada ? "ring-1 ring-neutral-400" : ""
               }`}
-            >
-              {ETIQUETA_CONSECUENCIA[c]}
-            </Button>
+              onAccion={() => decidir(c)}
+            />
           ))}
-          {enviando ? (
-            <span className="self-center text-[11px] text-neutral-500">Guardando…</span>
-          ) : null}
         </div>
       </CardContent>
     </Card>
