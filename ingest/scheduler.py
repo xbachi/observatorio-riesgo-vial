@@ -442,6 +442,42 @@ def job_impactos() -> None:
         con.close()
 
 
+def job_cipet() -> None:
+    """Vigilante de carpeta del catálogo de servicios de emergencia (CIPET).
+
+    **No es una fuente de ingesta**: no tiene fila en `sources`, no produce
+    `events` y no toca `amenazas`. Es un catálogo estático (hospitales,
+    comisarías, bomberos) con un vigilante de carpeta encima, y hace falta el
+    vigilante porque los KMZ llegan por mail todos los días y la carga no puede
+    depender de que alguien se acuerde.
+
+    El dato tiene tres años (la `fecha_de_a` más nueva es de 2023), así que lo
+    esperado es `sin_novedad` en las tres categorías casi todos los días. Que sea
+    lo esperado es justamente el motivo de registrarlo: `servicios_cargas` es lo
+    único que puede contestar si el archivo alguna vez cambia.
+
+    Cada archivo se mueve a `procesados/AAAA-MM-DD/` (o a `fallidos/` si revienta)
+    y uno que falla no frena a los demás. Nunca propaga: un KMZ roto no puede
+    tirar el scheduler.
+    """
+    from sources.cipet.carga import cargar_directorio
+
+    try:
+        resultados = cargar_directorio(mover=True)
+    except Exception:
+        log.exception("Falló la carga de servicios de emergencia (CIPET)")
+        return
+
+    if not resultados:
+        log.debug("cipet: sin archivos nuevos")
+        return
+    for r in resultados:
+        if "error" in r:
+            log.error("cipet: %s falló: %s", r["archivo"], r["error"])
+        else:
+            log.info("cipet: %s", r)
+
+
 class Programador:
     """Reprograma los jobs de fuentes cada 10 min para tomar cambios en `activa`."""
 
@@ -557,6 +593,17 @@ def main() -> None:
         max_instances=1,
         coalesce=True,
         misfire_grace_time=gracia_misfire(30),
+    )
+    scheduler.add_job(
+        job_cipet,
+        # Cada 60 min. No hay nada que perder si se saltea una vuelta: los KMZ
+        # se quedan en la carpeta hasta que alguien los procese, al revés que
+        # `tiepre`, cuyo archivo se borra al día siguiente.
+        trigger=IntervalTrigger(minutes=60, timezone=TZ),
+        id="cipet",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=gracia_misfire(60),
     )
     scheduler.add_job(
         programador.sincronizar,

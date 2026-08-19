@@ -1246,6 +1246,79 @@ def cmd_volcanes_cargar(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# servicios de emergencia (CIPET)
+# --------------------------------------------------------------------------
+
+
+def cmd_servicios_cargar(args) -> int:
+    """Carga los KMZ del CIPET (hospitales, comisarías, bomberos) a
+    `servicios_emergencia`. Catálogo estático: no es una `source` y no produce
+    `events`. Ver ingest/sources/cipet/FUENTE.md."""
+    from sources.cipet.carga import cargar_directorio, cargar_kmz, dir_entrada
+
+    if args.archivo:
+        resultados = [cargar_kmz(args.archivo, dry_run=args.dry_run)]
+    else:
+        directorio = args.dir or dir_entrada()
+        resultados = cargar_directorio(directorio, dry_run=args.dry_run, mover=args.mover)
+        if not resultados:
+            print(f"servicios: nada para cargar en {directorio}")
+            return 0
+
+    for r in resultados:
+        if "error" in r:
+            print(f"servicios: {r['archivo']}: FALLÓ: {r['error']}")
+            continue
+        if r["sin_novedad"]:
+            print(
+                f"servicios {r['categoria']}: sin_novedad (mismo contenido que la "
+                f"última entrega con novedad) filas={r['filas']} "
+                f"descartadas={r['descartadas']} archivo={r['archivo']}"
+            )
+        else:
+            print(
+                f"servicios {r['categoria']}: filas={r['filas']} altas={r['altas']} "
+                f"cambios={r['cambios']} bajas={r['bajas']} "
+                f"descartadas={r['descartadas']} "
+                f"tramo_servicio={r['tramos_asociados']} pares "
+                f"archivo={r['archivo']}" + ("  [dry-run]" if r["dry_run"] else "")
+            )
+    return 0
+
+
+def cmd_servicios_estado(args) -> int:
+    """Por categoría: última entrega, si trajo novedad y cuántas de todas las
+    entregas la trajeron. Contesta la pregunta que motivó el catálogo: el
+    archivo llega todos los días, ¿alguna vez cambia?"""
+    from sources.cipet.carga import estado
+
+    filas = estado()
+    if not filas:
+        print("servicios: sin cargas registradas todavía")
+        return 0
+
+    for f in filas:
+        print(
+            f"{f['categoria']:<10} vigentes={f['vigentes']:<6} "
+            f"de_baja={f['dados_de_baja']:<4} "
+            f"entregas={f['entregas']} (con novedad: {f['entregas_con_novedad']})"
+        )
+        print(
+            f"           última: {f['cargado_en']:%Y-%m-%d %H:%M} "
+            f"{'sin novedad' if f['sin_novedad'] else 'CON NOVEDAD'} "
+            f"filas={f['filas']} altas={f['altas']} cambios={f['cambios']} "
+            f"bajas={f['bajas']} descartadas={f['descartadas']}"
+        )
+        # El dato es de 2021-2023: se publica SIEMPRE, porque un catálogo de
+        # 2022 presentado sin fecha se lee como si fuera de hoy.
+        print(
+            f"           archivo={f['archivo']} hash={f['contenido_hash'][:12]} "
+            f"dato más nuevo: {f['dato_mas_nuevo'] or 's/d'}"
+        )
+    return 0
+
+
+# --------------------------------------------------------------------------
 # peligros (peligros_geologicos)
 # --------------------------------------------------------------------------
 
@@ -3391,6 +3464,37 @@ def construir_parser() -> argparse.ArgumentParser:
              "a <=100 km de red_vial, sin duplicar lo que ya cargó SEGEMAR",
     )
     p_vol_car.set_defaults(func=cmd_volcanes_cargar)
+
+    p_srv = sub.add_parser(
+        "servicios",
+        help="hospitales, comisarías y bomberos del CIPET (catálogo estático, "
+             "no es una `source` y no produce events)",
+    )
+    sub_srv = p_srv.add_subparsers(dest="sub", required=True)
+    p_srv_car = sub_srv.add_parser(
+        "cargar", help="cargar los KMZ del CIPET y recalcular tramo_servicio"
+    )
+    p_srv_car.add_argument("--archivo", help="un KMZ/KML puntual")
+    p_srv_car.add_argument(
+        "--dir",
+        help="directorio con los KMZ (por defecto ingest/data/entradas/cipet, "
+             "o CIPET_ENTRADA_DIR)",
+    )
+    p_srv_car.add_argument(
+        "--mover", action="store_true",
+        help="mover cada archivo a procesados/AAAA-MM-DD (o fallidos/) después "
+             "de cargarlo; es lo que hace el job del scheduler",
+    )
+    p_srv_car.add_argument(
+        "--dry-run", action="store_true",
+        help="parsear y contar sin escribir en la base",
+    )
+    p_srv_car.set_defaults(func=cmd_servicios_cargar)
+    p_srv_est = sub_srv.add_parser(
+        "estado",
+        help="por categoría: última entrega, si trajo novedad y cuántas la trajeron",
+    )
+    p_srv_est.set_defaults(func=cmd_servicios_estado)
 
     p_pel = sub.add_parser(
         "peligros", help="inventario histórico de peligros geológicos de SEGEMAR (catálogo estático)"

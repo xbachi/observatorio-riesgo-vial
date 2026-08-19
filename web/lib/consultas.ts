@@ -980,6 +980,173 @@ export async function geojsonAmenazas(
   );
 }
 
+/**
+ * Servicios de emergencia del CIPET como puntos GeoJSON.
+ *
+ * **Contexto operativo, no inferencia.** Son un catálogo estático (migración
+ * 110): no salen de `events`, no entran a `amenazas` y no dicen nada sobre la
+ * probabilidad de que un tramo se corte. Contestan otra pregunta —*qué hay
+ * cerca si se corta*—, y mezclar las dos ensuciaría la única métrica que el
+ * observatorio sabe calibrar.
+ *
+ * Sin `ST_Simplify` ni `ST_LineMerge`: son puntos, no trazas. A
+ * `DECIMALES_MAPA` (5, ~1 m) las 4.893 filas pesan ~150 KB.
+ *
+ * `actualizado_en` viaja SIEMPRE y la UI lo muestra siempre: el dato es de
+ * 2021-2023 y un hospital de 2022 presentado sin fecha se lee como si fuera de
+ * hoy.
+ *
+ * Sólo los vigentes (`visto_hasta IS NULL`): un registro que dejó de venir en
+ * la entrega no se borra, pero tampoco se dibuja como si siguiera ahí.
+ */
+export async function geojsonServicios(
+  opciones: OpcionesGeojson & { categoria?: string | null } = {},
+): Promise<unknown> {
+  const limite = Math.max(
+    1,
+    Math.min(opciones.limite ?? TOPE_RASGOS_MAPA, 6000),
+  );
+  const bbox = opciones.bbox ?? null;
+  const categoria = opciones.categoria ?? null;
+  const filtroEspacial = bbox
+    ? sql`AND ST_Intersects(s.geom, ST_MakeEnvelope(
+        ${bbox[0]}, ${bbox[1]}, ${bbox[2]}, ${bbox[3]}, 4326)::geography)`
+    : sql``;
+  const filtroCategoria = categoria
+    ? sql`AND s.categoria = ${categoria}::categoria_servicio`
+    : sql``;
+
+  const rows = await sql<ColeccionGeoJson[]>`
+    WITH vigentes AS (
+      SELECT s.*
+      FROM servicios_emergencia s
+      WHERE s.visto_hasta IS NULL
+        ${filtroCategoria}
+        ${filtroEspacial}
+    ),
+    recortados AS (
+      SELECT * FROM vigentes s
+      ORDER BY s.categoria, s.id
+      LIMIT ${limite}
+    )
+    SELECT json_build_object(
+      'type', 'FeatureCollection',
+      'total', (SELECT COUNT(*)::int FROM vigentes),
+      'limite', ${limite}::int,
+      'truncado', (SELECT COUNT(*) FROM vigentes) > ${limite}::int,
+      'features', COALESCE((
+        SELECT json_agg(json_build_object(
+          'type', 'Feature',
+          'id', s.id,
+          'geometry', ST_AsGeoJSON(s.geom::geometry, ${DECIMALES_MAPA}::int)::json,
+          'properties', json_build_object(
+            'id', s.id,
+            'categoria', s.categoria::text,
+            'nombre', s.nombre,
+            'telefono', s.telefono,
+            'localidad', s.localidad,
+            'provincia', s.provincia,
+            'provincia_origen', s.provincia_origen,
+            'direccion', s.direccion,
+            'camas', s.camas,
+            'autobombas', s.autobombas,
+            'ambulancias', s.ambulancias,
+            'atencion_24h', s.atencion_24h,
+            'actualizado_en', s.actualizado_en
+          )
+        )) FROM recortados s
+      ), '[]'::json)
+    ) AS fc
+  `;
+  return (
+    rows[0]?.fc ?? {
+      type: "FeatureCollection",
+      total: 0,
+      limite,
+      truncado: false,
+      features: [],
+    }
+  );
+}
+
+export type ServicioCerca = {
+  id: number;
+  categoria: string;
+  nombre: string;
+  telefono: string | null;
+  localidad: string | null;
+  direccion: string | null;
+  atencion_24h: boolean | null;
+  camas: number | null;
+  actualizado_en: Date | null;
+  distancia_m: number;
+};
+
+/**
+ * Tope de distancia del panel "Servicios cerca", en metros.
+ *
+ * El mismo criterio que `RADIO_TRAMO_SERVICIO_M` en el cargador: a más de
+ * 25 km el servicio ya no es el que llega primero, y listarlo daría una
+ * sensación de cobertura que no existe.
+ */
+export const TOPE_SERVICIOS_CERCA_M = 25_000;
+
+/**
+ * Los servicios de emergencia más cercanos a un evento, por categoría.
+ *
+ * Es CONTEXTO: no afecta la severidad, ni la confianza, ni la amenaza del
+ * tramo. Sólo dice qué hay cerca.
+ *
+ * La ausencia se publica: si no hay ninguno a menos de `TOPE_SERVICIOS_CERCA_M`
+ * la UI dice "ninguno a menos de X km" en vez de dejar el panel vacío, que se
+ * leería como "no se buscó".
+ *
+ * `ST_DWithin` sobre `geography` **sin cast** (el cast anula el índice GiST) y
+ * un `LATERAL` por categoría: son tres barridas de índice, no un producto
+ * cartesiano contra las 4.893 filas.
+ */
+export async function serviciosCercaDeEvento(
+  eventoId: number,
+  porCategoria = 3,
+  topeM: number = TOPE_SERVICIOS_CERCA_M,
+): Promise<{ tiene_geometria: boolean; servicios: ServicioCerca[] }> {
+  // "Sin geometría" y "no hay ninguno cerca" son dos respuestas distintas y la
+  // UI las dice distinto: la primera es que no se pudo buscar, la segunda es un
+  // hallazgo. Colapsarlas en una lista vacía convertiría un no-medido en un
+  // cero, que es exactamente lo que el proyecto no hace en ninguna métrica.
+  const conGeom = await sql<{ tiene: boolean }[]>`
+    SELECT (geom IS NOT NULL) AS tiene FROM events WHERE id = ${eventoId}
+  `;
+  if (!conGeom[0]?.tiene) return { tiene_geometria: false, servicios: [] };
+
+  const rows = await sql<ServicioCerca[]>`
+    WITH e AS (
+      SELECT geom FROM events WHERE id = ${eventoId} AND geom IS NOT NULL
+    ),
+    categorias AS (
+      SELECT unnest(enum_range(NULL::categoria_servicio)) AS categoria
+    )
+    SELECT s.id, s.categoria::text AS categoria, s.nombre, s.telefono,
+           s.localidad, s.direccion, s.atencion_24h, s.camas, s.actualizado_en,
+           s.distancia_m
+    FROM e
+    CROSS JOIN categorias c
+    CROSS JOIN LATERAL (
+      SELECT x.id, x.categoria, x.nombre, x.telefono, x.localidad, x.direccion,
+             x.atencion_24h, x.camas, x.actualizado_en,
+             ST_Distance(x.geom, e.geom)::float8 AS distancia_m
+      FROM servicios_emergencia x
+      WHERE x.visto_hasta IS NULL
+        AND x.categoria = c.categoria
+        AND ST_DWithin(x.geom, e.geom, ${topeM})
+      ORDER BY x.geom <-> e.geom
+      LIMIT ${porCategoria}
+    ) s
+    ORDER BY s.categoria, s.distancia_m
+  `;
+  return { tiene_geometria: true, servicios: rows };
+}
+
 export type FilaMedicionAhora = {
   fenomeno: string;
   senal: string;

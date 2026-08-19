@@ -28,6 +28,7 @@ import {
   esFrontera,
   etiqueta,
   formatearEn,
+  formatearFecha,
   formatearFechaHora,
   formatearFuentes,
   formatearHace,
@@ -41,13 +42,117 @@ import type {
   FilaEvento,
   FilaRevision,
   ObservacionDetalle,
+  ServicioCerca,
 } from "@/lib/consultas";
 
 type RespuestaDetalle = {
   evento: FilaEvento;
   observaciones: ObservacionDetalle[];
   revisiones: FilaRevision[];
+  servicios: { tiene_geometria: boolean; servicios: ServicioCerca[] };
 };
+
+/**
+ * El mismo tope que `TOPE_SERVICIOS_CERCA_M` en `lib/consultas.ts`, repetido
+ * acá como literal a propósito: esto es un componente de cliente y un import de
+ * valor desde `lib/consultas` arrastraría postgres.js al bundle del navegador.
+ * Sólo se usa para redactar el "ninguno a menos de X km".
+ */
+const TOPE_SERVICIOS_CERCA_M = 25_000;
+
+const ETIQUETA_CATEGORIA: Record<string, string> = {
+  hospital: "Hospitales",
+  comisaria: "Comisarías",
+  bomberos: "Bomberos",
+};
+
+function formatearDistancia(metros: number) {
+  return metros < 1000
+    ? `${Math.round(metros)} m`
+    : `${(metros / 1000).toFixed(1)} km`;
+}
+
+/**
+ * Qué servicios de emergencia hay cerca del evento (catálogo CIPET).
+ *
+ * Es CONTEXTO, no inferencia: no cambia la severidad ni la amenaza del tramo.
+ * Contesta qué hay cerca si el tramo se corta, no si va a cortarse.
+ *
+ * La ausencia se PUBLICA: cuando no hay ninguno dentro del tope se dice con
+ * esas palabras, porque un panel vacío se lee como "no se buscó". Y la fecha
+ * del registro se muestra siempre — el catálogo es de 2021-2023 y un hospital
+ * de 2022 presentado sin fecha se lee como si fuera de hoy.
+ */
+function ServiciosCerca({
+  servicios,
+  tieneGeometria,
+}: {
+  servicios: ServicioCerca[];
+  tieneGeometria: boolean;
+}) {
+  const topeKm = Math.round(TOPE_SERVICIOS_CERCA_M / 1000);
+  if (!tieneGeometria) {
+    return (
+      <p className="text-neutral-500">
+        El evento no tiene geometría, así que no se puede decir qué hay cerca.
+      </p>
+    );
+  }
+  const porCategoria = Object.keys(ETIQUETA_CATEGORIA).map((cat) => ({
+    cat,
+    filas: servicios.filter((s) => s.categoria === cat),
+  }));
+  return (
+    <div className="space-y-2">
+      {porCategoria.map(({ cat, filas }) => (
+        <div key={cat}>
+          <div className="text-[11px] font-medium text-neutral-600">
+            {ETIQUETA_CATEGORIA[cat]}
+          </div>
+          {filas.length === 0 ? (
+            <p className="text-neutral-500">
+              Ninguno a menos de {topeKm} km.
+            </p>
+          ) : (
+            <ul className="mt-1 space-y-1">
+              {filas.map((s) => (
+                <li
+                  key={s.id}
+                  className="rounded border border-neutral-200 bg-neutral-50 p-2"
+                >
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-medium">{s.nombre}</span>
+                    <span className="tabular-nums text-neutral-600">
+                      a {formatearDistancia(s.distancia_m)}
+                    </span>
+                    {s.atencion_24h ? (
+                      <Badge variant="outline">24 h</Badge>
+                    ) : null}
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-neutral-500">
+                    <span>{s.telefono ?? "sin teléfono en el catálogo"}</span>
+                    {s.localidad ? <span>{s.localidad}</span> : null}
+                    {s.camas != null ? <span>{s.camas} camas</span> : null}
+                    <span>
+                      Dato del catálogo,{" "}
+                      {s.actualizado_en
+                        ? `actualizado ${formatearFecha(s.actualizado_en)}`
+                        : "sin fecha de actualización"}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ))}
+      <p className="text-[11px] text-neutral-500">
+        Distancia en línea recta al punto del servicio, no por ruta. Es contexto
+        operativo: no entra al motor de riesgo ni cambia la amenaza del tramo.
+      </p>
+    </div>
+  );
+}
 
 export function TablaEventos({
   eventos,
@@ -334,6 +439,17 @@ export function TablaEventos({
                     Historial de revisiones ({detalle.revisiones?.length ?? 0})
                   </h3>
                   <HistorialRevisiones revisiones={detalle.revisiones ?? []} />
+                </div>
+
+                <div>
+                  <h3 className="mb-2 text-sm font-medium">
+                    Servicios cerca (
+                    {detalle.servicios?.servicios.length ?? 0})
+                  </h3>
+                  <ServiciosCerca
+                    servicios={detalle.servicios?.servicios ?? []}
+                    tieneGeometria={Boolean(detalle.servicios?.tiene_geometria)}
+                  />
                 </div>
 
                 <div>

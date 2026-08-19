@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2" xmlns:kml="http://www.opengis.net/kml/2.2" xmlns:atom="http://www.w3.org/2005/Atom">
+<Document>
+	<name>comisarias</name>
+	<atom:link rel="app" href="https://www.google.com/earth/about/versions/#earth-pro" title="Google Earth Pro 7.3.7.1155"></atom:link>
+	<Schema name="cipet_policia" id="S_cipet_policia_ISSSSSSSSSSSSSSSSSSDDDS">
+		<SimpleField type="int" name="cartodb_id">
+			<displayName>&lt;b&gt;cartodb_id&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="descripcio">
+			<displayName>&lt;b&gt;descripcio&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="calle">
+			<displayName>&lt;b&gt;calle&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="nro">
+			<displayName>&lt;b&gt;nro&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="piso">
+			<displayName>&lt;b&gt;piso&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="barrio">
+			<displayName>&lt;b&gt;barrio&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="localidad">
+			<displayName>&lt;b&gt;localidad&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="partido">
+			<displayName>&lt;b&gt;partido&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="provincia">
+			<displayName>&lt;b&gt;provincia&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="telefon_ce">
+			<displayName>&lt;b&gt;telefon_ce&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="telefono">
+			<displayName>&lt;b&gt;telefono&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="fax">
+			<displayName>&lt;b&gt;fax&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="ca_digo_po">
+			<displayName>&lt;b&gt;ca_digo_po&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="mail">
+			<displayName>&lt;b&gt;mail&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="fecha_de_r">
+			<displayName>&lt;b&gt;fecha_de_r&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="id_localid">
+			<displayName>&lt;b&gt;id_localid&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="id_rel">
+			<displayName>&lt;b&gt;id_rel&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="control">
+			<displayName>&lt;b&gt;control&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="referencia">
+			<displayName>&lt;b&gt;referencia&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="double" name="id_2">
+			<displayName>&lt;b&gt;id&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="double" name="x_coord">
+			<displayName>&lt;b&gt;x_coord&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="double" name="y_coord">
+			<displayName>&lt;b&gt;y_coord&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="fecha_de_a">
+			<displayName>&lt;b&gt;fecha_de_a&lt;/b&gt;</displayName>
+		</SimpleField>
+	</Schema>
+	<Folder id="layer 0">
+		<name>cipet_policia</name>
+		<Placemark>
+			<styleUrl>#pointStyleMap0</styleUrl>
+			<ExtendedData>
+				<SchemaData schemaUrl="#S_cipet_policia_ISSSSSSSSSSSSSSSSSSDDDS">
+					<SimpleData name="cartodb_id">563</SimpleData>
+					<SimpleData name="descripcio">COMISARIA 1º - CURUZU CUATIA</SimpleData>
+					<SimpleData name="calle">Beron de Astrada</SimpleData>
+					<SimpleData name="nro">445</SimpleData>
+					<SimpleData name="piso"></SimpleData>
+					<SimpleData name="barrio"></SimpleData>
+					<SimpleData name="localidad">Curuzu Cuatia</SimpleData>
+					<SimpleData name="partido">Curuzu Cuatia</SimpleData>
+					<SimpleData name="provincia">Corrientes</SimpleData>
+					<SimpleData name="telefon_ce"></SimpleData>
+					<SimpleData name="telefono">(03774) 42-2422</SimpleData>
+					<SimpleData name="fax">(03774) 422473</SimpleData>
+					<SimpleData name="ca_digo_po">3460</SimpleData>
+					<SimpleData name="mail"></SimpleData>
+					<SimpleData name="fecha_de_r">27/04/2022</SimpleData>
+					<SimpleData name="id_localid">641</SimpleData>
+					<SimpleData name="id_rel">641</SimpleData>
+					<SimpleData name="control"></SimpleData>
+					<SimpleData name="referencia">Entre J. Pujol y Gral. Ramirez</SimpleData>
+					<SimpleData name="id_2">31319</SimpleData>
+					<SimpleData name="x_coord">-58.05</SimpleData>
+					<SimpleData name="y_coord">-29.7908</SimpleData>
+					<SimpleData name="fecha_de_a">28/04/2022</SimpleData>
+				</SchemaData>
+			</ExtendedData>
+			<Point>
+				<coordinates>-58.04998058000001,-29.79077909000001,0</coordinates>
+			</Point>
+		</Placemark>
+		<Placemark>
+			<styleUrl>#pointStyleMap0</styleUrl>
+			<ExtendedData>
+				<SchemaData schemaUrl="#S_cipet_policia_ISSSSSSSSSSSSSSSSSSDDDS">
+					<SimpleData name="cartodb_id">2000</SimpleData>
+					<SimpleData name="descripcio">Destacamento Policial -El Transito</SimpleData>
+					<SimpleData name="calle">Rivadavia</SimpleData>
+					<SimpleData name="nro">80</SimpleData>
+					<SimpleData name="piso"></SimpleData>
+					<SimpleData name="barrio"></SimpleData>
+					<SimpleData name="localidad">Tránsito</SimpleData>
+					<SimpleData name="partido">SAN JUSTO</SimpleData>
+					<SimpleData name="provincia">Cordoba</SimpleData>
+					<SimpleData name="telefon_ce"></SimpleData>
+					<SimpleData name="telefono">Proporcionado por Bomberos</SimpleData>
+					<SimpleData name="fax"></SimpleData>
+					<SimpleData name="ca_digo_po">2436</SimpleData>
+					<SimpleData name="mail"></SimpleData>
+					<SimpleData name="fecha_de_r">10/01/2021</SimpleData>
+					<SimpleData name="id_localid"></SimpleData>
+					<SimpleData name="id_rel"></SimpleData>
+					<SimpleData name="control"></SimpleData>
+					<SimpleData name="referencia">Entre Roca y Dean Funes</SimpleData>
+					<SimpleData name="id_2">0</SimpleData>
+					<SimpleData name="x_coord">-63.197</SimpleData>
+					<SimpleData name="y_coord">-31.4263</SimpleData>
+					<SimpleData name="fecha_de_a">11/01/2021</SimpleData>
+				</SchemaData>
+			</ExtendedData>
+			<Point>
+				<coordinates>-63.19573581,-31.42705643,0</coordinates>
+			</Point>
+		</Placemark>
+		<Placemark>
+			<styleUrl>#pointStyleMap0</styleUrl>
+			<ExtendedData>
+				<SchemaData schemaUrl="#S_cipet_policia_ISSSSSSSSSSSSSSSSSSDDDS">
+					<SimpleData name="cartodb_id">1745</SimpleData>
+					<SimpleData name="descripcio">Comisaría Enrique Urien</SimpleData>
+					<SimpleData name="calle">Planta Urbana</SimpleData>
+					<SimpleData name="nro"></SimpleData>
+					<SimpleData name="piso"></SimpleData>
+					<SimpleData name="barrio"></SimpleData>
+					<SimpleData name="localidad">Enrique Urien</SimpleData>
+					<SimpleData name="partido">Mayor Luis Fontana</SimpleData>
+					<SimpleData name="provincia">Chaco</SimpleData>
+					<SimpleData name="telefon_ce"></SimpleData>
+					<SimpleData name="telefono">(03735) 15543565 (Sub Comisario Ibarra-tel particular-)</SimpleData>
+					<SimpleData name="fax"></SimpleData>
+					<SimpleData name="ca_digo_po">3543</SimpleData>
+					<SimpleData name="mail"></SimpleData>
+					<SimpleData name="fecha_de_r">18/01/2021</SimpleData>
+					<SimpleData name="id_localid"></SimpleData>
+					<SimpleData name="id_rel"></SimpleData>
+					<SimpleData name="control"></SimpleData>
+					<SimpleData name="referencia"></SimpleData>
+					<SimpleData name="id_2">0</SimpleData>
+					<SimpleData name="x_coord">-60.5263</SimpleData>
+					<SimpleData name="y_coord">-27.5558</SimpleData>
+					<SimpleData name="fecha_de_a">19/01/2021</SimpleData>
+				</SchemaData>
+			</ExtendedData>
+			<Point>
+				<coordinates>-60.52630039999999,-27.55579711999999,0</coordinates>
+			</Point>
+		</Placemark>
+	</Folder>
+</Document>
+</kml>

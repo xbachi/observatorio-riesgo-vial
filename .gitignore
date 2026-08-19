@@ -4,6 +4,12 @@ __pycache__/
 *.pyc
 .pytest_cache/
 ingest/data/raw/
+
+# Entregas del CIPET (hospitales, comisarías, bomberos): llegan por mail sin
+# términos adjuntos, así que la licencia es `desconocido` — y `desconocido` no
+# es `permitido` (ver docs/licencias_fuentes.md). Los KMZ crudos y todo lo que
+# el vigilante mueve a procesados/ y fallidos/ se quedan en la máquina.
+ingest/data/entradas/
 node_modules/
 web/.next/
 web/out/

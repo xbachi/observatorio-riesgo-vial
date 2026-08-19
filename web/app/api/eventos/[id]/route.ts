@@ -3,6 +3,7 @@ import {
   listarObservacionesDeEvento,
   listarRevisionesDeEvento,
   obtenerEvento,
+  serviciosCercaDeEvento,
 } from "@/lib/consultas";
 
 export const dynamic = "force-dynamic";
@@ -23,9 +24,13 @@ export async function GET(
     return NextResponse.json({ error: "Evento no encontrado" }, { status: 404 });
   }
 
-  const [observaciones, revisiones] = await Promise.all([
+  // `servicios` es CONTEXTO operativo (catálogo CIPET): qué hay cerca si el
+  // tramo se corta. No afecta severidad, confianza ni amenaza, y viaja vacío
+  // cuando el evento no tiene geometría o no hay nada dentro del tope.
+  const [observaciones, revisiones, servicios] = await Promise.all([
     listarObservacionesDeEvento(eventoId),
     listarRevisionesDeEvento(eventoId),
+    serviciosCercaDeEvento(eventoId),
   ]);
-  return NextResponse.json({ evento, observaciones, revisiones });
+  return NextResponse.json({ evento, observaciones, revisiones, servicios });
 }

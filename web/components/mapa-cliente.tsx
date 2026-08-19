@@ -18,6 +18,7 @@ import {
   esFrontera,
   etiqueta,
   etiquetaEstadoAmenaza,
+  formatearFecha,
   formatearFechaHora,
   formatearHace,
   formatearProbabilidadAmenaza,
@@ -78,9 +79,26 @@ type PropsAmenaza = {
   cobertura_degradada: boolean;
 };
 
+type PropsServicio = {
+  id: number;
+  categoria: string;
+  nombre: string;
+  telefono: string | null;
+  localidad: string | null;
+  provincia: string | null;
+  provincia_origen: string;
+  direccion: string | null;
+  camas: number | null;
+  autobombas: number | null;
+  ambulancias: number | null;
+  atencion_24h: boolean | null;
+  actualizado_en: string | null;
+};
+
 type ColeccionEventos = Coleccion<PropsEvento>;
 type ColeccionAmenazas = Coleccion<PropsAmenaza>;
 type ColeccionCorredores = Coleccion<Record<string, unknown>>;
+type ColeccionServicios = Coleccion<PropsServicio>;
 
 /** Lo que acepta `GeoJSONSource.setData`. */
 type DatosFuente = Parameters<GeoJSONSource["setData"]>[0];
@@ -91,6 +109,10 @@ const VACIA_AMENAZAS: ColeccionAmenazas = {
   features: [],
 };
 const VACIA_CORREDORES: ColeccionCorredores = {
+  type: "FeatureCollection",
+  features: [],
+};
+const VACIA_SERVICIOS: ColeccionServicios = {
   type: "FeatureCollection",
   features: [],
 };
@@ -206,6 +228,23 @@ const COLOR_POR_ESTADO_AMENAZA = [
 const FILTRO_FORZADA = ["==", ["get", "forzada_por_cierre"], true];
 const FILTRO_NO_FORZADA = ["!=", ["get", "forzada_por_cierre"], true];
 
+/**
+ * Servicios de emergencia (CIPET): CONTEXTO OPERATIVO, no inferencia.
+ *
+ * No salen de `events` ni de `amenazas`: no dicen nada sobre la probabilidad de
+ * que un tramo se corte, sólo qué hay cerca si se corta. Por eso van en una
+ * paleta propia (verde/azul/rojo institucional), abajo de todo y **apagados por
+ * defecto**: son 4.893 puntos y prendidos de arranque taparían los eventos, que
+ * es lo que el mapa viene a mostrar.
+ */
+const CATEGORIAS_SERVICIO = [
+  { clave: "hospital", etiqueta: "Hospitales", color: "#0f766e" },
+  { clave: "comisaria", etiqueta: "Comisarías", color: "#1d4ed8" },
+  { clave: "bomberos", etiqueta: "Bomberos", color: "#b91c1c" },
+] as const;
+
+type CategoriaServicio = (typeof CATEGORIAS_SERVICIO)[number]["clave"];
+
 type Caja = [number, number, number, number];
 
 /** Extiende `caja` con todas las coordenadas de una geometría GeoJSON. */
@@ -257,6 +296,23 @@ export function MapaCliente() {
   const [verCerrados, setVerCerrados] = useState(true);
   const [corredores, setCorredores] =
     useState<ColeccionCorredores>(VACIA_CORREDORES);
+  // Una colección POR CATEGORÍA, y no una sola: las tres juntas son 2,4 MB de
+  // JSON (el peso está en los nombres, direcciones y teléfonos, no en las
+  // coordenadas), así que se baja sólo la que el usuario prende y sólo la
+  // primera vez que la prende.
+  const [servicios, setServicios] = useState<
+    Record<CategoriaServicio, ColeccionServicios>
+  >({
+    hospital: VACIA_SERVICIOS,
+    comisaria: VACIA_SERVICIOS,
+    bomberos: VACIA_SERVICIOS,
+  });
+  // Apagadas de arranque: ver la nota de CATEGORIAS_SERVICIO.
+  const [verServicios, setVerServicios] = useState<
+    Record<CategoriaServicio, boolean>
+  >({ hospital: false, comisaria: false, bomberos: false });
+  const pedidos = useRef(new Set<CategoriaServicio>());
+  const montado = useRef(true);
   const [horas, setHoras] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [ahora, setAhora] = useState<number>(() => Date.now());
@@ -332,6 +388,71 @@ export function MapaCliente() {
     };
   }, [amenazas, instante, verAmenazas]);
 
+  /**
+   * Los servicios NO se filtran por el deslizador temporal: no son un hecho con
+   * ventana, son un catálogo. Un hospital no deja de existir a −6 h. Lo único
+   * que decide qué se dibuja es qué categorías están prendidas.
+   */
+  const serviciosVisibles = useMemo<ColeccionServicios>(() => {
+    const prendidas = CATEGORIAS_SERVICIO.filter((c) => verServicios[c.clave]);
+    const features = prendidas.flatMap((c) => servicios[c.clave].features);
+    const total = prendidas.reduce(
+      (n, c) => n + (servicios[c.clave].total ?? 0),
+      0,
+    );
+    return {
+      type: "FeatureCollection",
+      features,
+      total,
+      limite: undefined,
+      truncado: prendidas.some((c) => servicios[c.clave].truncado),
+    };
+  }, [servicios, verServicios]);
+
+  const algunServicio = CATEGORIAS_SERVICIO.some((c) => verServicios[c.clave]);
+
+  /**
+   * Cada categoría se baja RECIÉN cuando se prende, y una sola vez.
+   * Traerlas en la carga inicial sumaría 2,4 MB a todas las visitas para tres
+   * capas que arrancan apagadas.
+   */
+  useEffect(() => {
+    for (const c of CATEGORIAS_SERVICIO) {
+      if (!verServicios[c.clave] || pedidos.current.has(c.clave)) continue;
+      pedidos.current.add(c.clave);
+      fetch(`/api/mapa/servicios?categoria=${c.clave}`)
+        .then((r) => r.json())
+        .then((s) => {
+          if (montado.current) {
+            setServicios((prev) => ({
+              ...prev,
+              [c.clave]: s as ColeccionServicios,
+            }));
+          }
+        })
+        .catch(() => {
+          pedidos.current.delete(c.clave);
+          if (montado.current) {
+            setError(`No se pudieron cargar los servicios: ${c.etiqueta}.`);
+          }
+        });
+    }
+    // Sin cleanup a propósito, y NO es un olvido. Este efecto depende de
+    // `verServicios`, así que prender una segunda categoría lo re-ejecuta: un
+    // `let vigente` de closure quedaría en `false` por el cleanup de la vuelta
+    // anterior y descartaría la respuesta de la categoría que todavía estaba
+    // viajando. Medido: con las tres prendidas seguidas sólo entraba la última
+    // (1.203 puntos en vez de 4.893). El guard tiene que ser del COMPONENTE
+    // (`montado`), no del efecto.
+  }, [verServicios]);
+
+  useEffect(() => {
+    montado.current = true;
+    return () => {
+      montado.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     setAhora(Date.now());
     let vigente = true;
@@ -359,11 +480,30 @@ export function MapaCliente() {
     m.addSource("corredores", { type: "geojson", data: vacia });
     m.addSource("amenazas", { type: "geojson", data: vacia });
     m.addSource("eventos", { type: "geojson", data: vacia });
+    m.addSource("servicios", { type: "geojson", data: vacia });
 
     // El orden importa: corredores (geografía) abajo, amenazas (inferencia) en
     // el medio y eventos (hechos reportados) arriba. Un hecho nunca queda
     // tapado por una estimación.
     const capas: AddLayerObject[] = [
+      // Abajo de todo: es contexto, nunca puede tapar un hecho ni una amenaza.
+      {
+        id: "servicios-punto",
+        type: "circle",
+        source: "servicios",
+        paint: {
+          "circle-radius": 4,
+          "circle-color": [
+            "match",
+            ["get", "categoria"],
+            ...CATEGORIAS_SERVICIO.flatMap((c) => [c.clave, c.color]),
+            "#525252",
+          ],
+          "circle-opacity": 0.85,
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 1,
+        },
+      },
       {
         id: "corredores-linea",
         type: "line",
@@ -575,6 +715,54 @@ export function MapaCliente() {
         m.getCanvas().style.cursor = "";
       });
     }
+    const abrirPopupServicio = (
+      e: MapMouseEvent & { features?: MapGeoJSONFeature[] },
+    ) => {
+      const rasgo = e.features?.[0];
+      if (!rasgo) return;
+      const p = rasgo.properties as unknown as PropsServicio;
+      const cat = CATEGORIAS_SERVICIO.find((c) => c.clave === p.categoria);
+      const donde = [p.direccion, p.localidad, p.provincia]
+        .filter(Boolean)
+        .join(" · ");
+      const extras = [
+        p.atencion_24h ? "24 horas" : null,
+        p.camas != null ? `${p.camas} camas` : null,
+        p.autobombas != null ? `${p.autobombas} autobomba(s)` : null,
+        p.ambulancias != null ? `${p.ambulancias} ambulancia(s)` : null,
+      ].filter(Boolean) as string[];
+      new Popup({ closeButton: true, maxWidth: "320px" })
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div style="font-size:12px;line-height:1.35">
+             <div style="font-weight:600;color:${cat?.color ?? "#525252"}">${escapar(
+               cat?.etiqueta.replace(/s$/, "") ?? p.categoria,
+             )}</div>
+             <div style="margin-top:2px;font-weight:600">${escapar(p.nombre)}</div>
+             ${donde ? `<div style="margin-top:4px;color:#525252">${escapar(donde)}</div>` : ""}
+             ${
+               p.telefono
+                 ? `<div style="margin-top:4px">Tel. ${escapar(p.telefono)}</div>`
+                 : `<div style="margin-top:4px;color:#737373">Sin teléfono en el catálogo</div>`
+             }
+             ${extras.length ? `<div style="margin-top:4px;color:#525252">${escapar(extras.join(" · "))}</div>` : ""}
+             <div style="margin-top:6px;color:#737373">Dato del catálogo, actualizado ${
+               p.actualizado_en
+                 ? escapar(formatearFecha(p.actualizado_en))
+                 : "en fecha desconocida"
+             }</div>
+           </div>`,
+        )
+        .addTo(m);
+    };
+    m.on("click", "servicios-punto", abrirPopupServicio);
+    m.on("mouseenter", "servicios-punto", () => {
+      m.getCanvas().style.cursor = "pointer";
+    });
+    m.on("mouseleave", "servicios-punto", () => {
+      m.getCanvas().style.cursor = "";
+    });
+
     for (const capa of ["amenazas-linea", "amenazas-linea-forzada"]) {
       m.on("click", capa, abrirPopupAmenaza);
       m.on("mouseenter", capa, () => {
@@ -661,6 +849,13 @@ export function MapaCliente() {
     const fuente = m.getSource("amenazas") as GeoJSONSource | undefined;
     fuente?.setData(amenazasVisibles as unknown as DatosFuente);
   }, [amenazasVisibles, listo]);
+
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m || !listo) return;
+    const fuente = m.getSource("servicios") as GeoJSONSource | undefined;
+    fuente?.setData(serviciosVisibles as unknown as DatosFuente);
+  }, [serviciosVisibles, listo]);
 
   // Encuadre inicial sobre los datos realmente cargados. Se hace una sola vez
   // (`encuadrado`) para no pelear con el usuario cuando mueve el mapa o
@@ -818,6 +1013,45 @@ export function MapaCliente() {
               : ""}
           </span>
         </div>
+        {/* Servicios de emergencia: contexto operativo, catálogo del CIPET.
+            Paleta institucional propia, aparte de la de eventos y la de
+            amenazas, porque no es ni un hecho reportado ni una inferencia. */}
+        <div className="flex w-full flex-wrap items-center gap-3 border-t border-neutral-200 pt-3 text-xs">
+          <span className="font-medium">Servicios de emergencia</span>
+          {CATEGORIAS_SERVICIO.map((c) => (
+            <label key={c.clave} className="flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={verServicios[c.clave]}
+                onChange={(e) =>
+                  setVerServicios((v) => ({ ...v, [c.clave]: e.target.checked }))
+                }
+                className="size-3.5 accent-neutral-900"
+              />
+              <span
+                className="inline-block size-2.5 rounded-full"
+                style={{ backgroundColor: c.color }}
+              />
+              {c.etiqueta}
+            </label>
+          ))}
+          <span className="text-neutral-500">
+            {algunServicio
+              ? `${serviciosVisibles.features.length} punto(s)${
+                  serviciosVisibles.truncado
+                    ? ` · recortado sobre ${serviciosVisibles.total}`
+                    : ""
+                }`
+              : "apagados"}
+          </span>
+        </div>
+        <p className="w-full text-xs text-neutral-500">
+          Los servicios son <strong>contexto</strong>: no entran al motor de
+          riesgo y no cambian ninguna amenaza. Contestan qué hay cerca si un
+          tramo se corta, no si va a cortarse. El catálogo es del CIPET y su
+          dato más nuevo es de 2023: cada punto muestra su fecha de
+          actualización en el globo.
+        </p>
         <p className="w-full text-xs text-neutral-500">
           Se dibuja una amenaza por tramo: la de ventana más corta que cubre el
           instante elegido. Los {"«"}Informativo{"»"} no se pintan — son el 99 %

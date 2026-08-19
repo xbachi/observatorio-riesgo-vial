@@ -62,6 +62,7 @@ que se muestran y se venden igual.
 | `red_vial` (anclas y trazas) | SIG Vial DNV (`sigvial.vialidad.gob.ar`, WFS público) + IGN (`wms.ign.gob.ar/geoserver/ows`, WFS público) + `Rutas_RA` (portal MinSeg, provinciales) | DNV/IGN: no declarado (A: "uso comercial de capas IGN por confirmar"); la parte de `Rutas_RA` hereda lo del portal | ídem | `red_vial/SIGVIAL.md`; `red_vial/ign.py`; A `FUENTES_PUBLICAS.md` (IGN) |
 | `puentes_limitados` | PDF mensual de la DNV (`puentes_limitados_<mes>.pdf`) | no declarado | no declarado | `vialidad_nacional/puentes.py`; migración 018 |
 | `tmda` (exposición) | Vialidad Nacional | no declarado | no declarado | `red_vial/TMDA.md`; migración 056 |
+| `servicios_emergencia` (hospitales, comisarías, bomberos) | tres KMZ atribuidos a **CIPET**, que llegan por mail; el contenido es un extracto de una tabla CartoDB (`cartodb_id` en cada registro) | **no declarado** — el mail no trae términos y la atribución a CIPET es lo único que se sabe | **no declarado**: no se redistribuye hasta relevarlo. Los KMZ crudos no entran al repo (`.gitignore`: `ingest/data/entradas/`) | `sources/cipet/FUENTE.md`; migración 110 |
 | `zonas_smn`, umbrales | SMN (zonas y umbrales oficiales, `config/umbrales_smn.yaml`) | contenido SMN: CC BY 4.0 según feed CAP / CC BY 2.5 AR según web (A) | sí con atribución | `smn_cap/FUENTE.md`; A |
 
 ## Qué dice esto en una línea por bloque

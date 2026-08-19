@@ -1,0 +1,1084 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2" xmlns:kml="http://www.opengis.net/kml/2.2" xmlns:atom="http://www.w3.org/2005/Atom">
+<Folder>
+	<name>bomberos(fuente CIPET)</name>
+	<visibility>0</visibility>
+	<Document id="root_doc">
+		<name>bomberos santa fe.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+			<Placemark>
+				<visibility>0</visibility>
+				<styleUrl>#m_ylw-pushpin720</styleUrl>
+				<ExtendedData>
+					<SchemaData schemaUrl="#cipet_bomberos">
+						<SimpleData name="cartodb_id">709</SimpleData>
+						<SimpleData name="fecha_de_r">04/10/2022</SimpleData>
+						<SimpleData name="mail">bomberosvoluntarios@coopsancti.com.ar</SimpleData>
+						<SimpleData name="telefono">(03462)444446/4225</SimpleData>
+						<SimpleData name="provincia">Santa Fe</SimpleData>
+						<SimpleData name="partido">General Lopez</SimpleData>
+						<SimpleData name="localidad">Sancti Spiritu</SimpleData>
+						<SimpleData name="calle">Rivadavia 371 entre H Yrigoyen y A. del Valle</SimpleData>
+						<SimpleData name="descripcio">Bomberos Voluntarios de Sanctis Spiritu-General Lopez -Santa Fe</SimpleData>
+						<SimpleData name="x_coord">-62.240609999999997</SimpleData>
+						<SimpleData name="y_coord">-34.015369999999997</SimpleData>
+						<SimpleData name="fecha_de_a">05/10/2022</SimpleData>
+					</SchemaData>
+				</ExtendedData>
+				<Point>
+					<coordinates>-62.24316000999999,-34.00768648,0</coordinates>
+				</Point>
+			</Placemark>
+			<Placemark>
+				<visibility>0</visibility>
+				<styleUrl>#m_ylw-pushpin720</styleUrl>
+				<ExtendedData>
+					<SchemaData schemaUrl="#cipet_bomberos">
+						<SimpleData name="cartodb_id">450</SimpleData>
+						<SimpleData name="fecha_de_r">17/07/2022</SimpleData>
+						<SimpleData name="telefono">(03406) 471000</SimpleData>
+						<SimpleData name="provincia">Santa Fe</SimpleData>
+						<SimpleData name="partido">Castellanos</SimpleData>
+						<SimpleData name="localidad">Maria Juana</SimpleData>
+						<SimpleData name="calle">Bartolome Mitre 301 (Esq. Padre Calleri)</SimpleData>
+						<SimpleData name="descripcio">Bomberos Voluntarios de Maria Juana</SimpleData>
+						<SimpleData name="x_coord">-61.753120000000003</SimpleData>
+						<SimpleData name="y_coord">-31.676950919974100</SimpleData>
+						<SimpleData name="fecha_de_a">18/07/2022</SimpleData>
+						<SimpleData name="br_emerg_e">NO</SimpleData>
+						<SimpleData name="ambulancia">1</SimpleData>
+						<SimpleData name="autobombas">3</SimpleData>
+					</SchemaData>
+				</ExtendedData>
+				<Point>
+					<coordinates>-61.75320625,-31.67700494,0</coordinates>
+				</Point>
+			</Placemark>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos santiago del estero.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos0">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos san luis.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos1">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos san juan.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos2">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos salta.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos3">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos rio negro.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos4">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos neuquen.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos5">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos misiones.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos6">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+			<Placemark>
+				<visibility>0</visibility>
+				<description>Bomberos Voluntarios de Bernardo de Irigoyen
+calle Islas Malvinas esquina Provincias Unidas
+telefono (03741)15-40-3806 (03775)15445565 (CORROBORADO CON POLICIA)</description>
+				<LookAt>
+					<longitude>-53.64369585616747</longitude>
+					<latitude>-26.25145012639328</latitude>
+					<altitude>0</altitude>
+					<heading>-0.9522373969673715</heading>
+					<tilt>22.80091645658051</tilt>
+					<range>1857.163045770229</range>
+					<gx:altitudeMode>relativeToSeaFloor</gx:altitudeMode>
+				</LookAt>
+				<styleUrl>#m_ylw-pushpin726</styleUrl>
+				<Point>
+					<gx:drawOrder>1</gx:drawOrder>
+					<coordinates>-53.64705028940365,-26.25230173203828,0</coordinates>
+				</Point>
+			</Placemark>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos mendoza.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos7">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos la rioja.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos8">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos la pampa.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos9">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos jujuy.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos10">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos formosa.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos11">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos entre rios.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos12">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos corrientes.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos13">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos cordoba.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos14">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos chubut.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos15">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos chaco.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos16">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos catamarca.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos17">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos CABA.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos18">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos  bsas.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos19">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos tucuman.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos20">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos santa cruz.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos21">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<Document id="root_doc">
+		<name>bomberos tierra del fuego ant. e isl. del atl. sur.kml</name>
+		<visibility>0</visibility>
+		<Schema name="cipet_bomberos" id="cipet_bomberos22">
+			<SimpleField type="int" name="cartodb_id">
+			</SimpleField>
+			<SimpleField type="string" name="field_11">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_r">
+			</SimpleField>
+			<SimpleField type="string" name="mail">
+			</SimpleField>
+			<SimpleField type="string" name="telefono">
+			</SimpleField>
+			<SimpleField type="string" name="provincia">
+			</SimpleField>
+			<SimpleField type="string" name="partido">
+			</SimpleField>
+			<SimpleField type="string" name="localidad">
+			</SimpleField>
+			<SimpleField type="string" name="calle">
+			</SimpleField>
+			<SimpleField type="string" name="descripcio">
+			</SimpleField>
+			<SimpleField type="float" name="x_coord">
+			</SimpleField>
+			<SimpleField type="float" name="y_coord">
+			</SimpleField>
+			<SimpleField type="string" name="fecha_de_a">
+			</SimpleField>
+			<SimpleField type="string" name="br_emerg_e">
+			</SimpleField>
+			<SimpleField type="string" name="ambulancia">
+			</SimpleField>
+			<SimpleField type="string" name="autobombas">
+			</SimpleField>
+		</Schema>
+		<Folder>
+			<name>cipet_bomberos</name>
+			<visibility>0</visibility>
+		</Folder>
+	</Document>
+	<atom:link rel="app" href="https://www.google.com/earth/about/versions/#earth-pro" title="Google Earth Pro 7.3.7.1155"></atom:link>
+</Folder>
+</kml>

@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2" xmlns:kml="http://www.opengis.net/kml/2.2" xmlns:atom="http://www.w3.org/2005/Atom">
+<Document>
+	<name>cipet_hospitales.shp</name>
+	<visibility>0</visibility>
+	<atom:link rel="app" href="https://www.google.com/earth/about/versions/#earth-pro" title="Google Earth Pro 7.3.7.1155"></atom:link>
+	<Schema name="cipet_hospitales" id="S_cipet_hospitales_ISSSSSSSSSSSSSSSSDDDSS">
+		<SimpleField type="int" name="cartodb_id">
+			<displayName>&lt;b&gt;cartodb_id&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="descripcio">
+			<displayName>&lt;b&gt;descripcio&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="calle">
+			<displayName>&lt;b&gt;calle&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="nro">
+			<displayName>&lt;b&gt;nro&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="localidad">
+			<displayName>&lt;b&gt;localidad&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="partido">
+			<displayName>&lt;b&gt;partido&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="provincia">
+			<displayName>&lt;b&gt;provincia&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="tele_fono">
+			<displayName>&lt;b&gt;tele_fono&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="ca_digo_po">
+			<displayName>&lt;b&gt;ca_digo_po&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="modalidad">
+			<displayName>&lt;b&gt;modalidad&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="modalida_1">
+			<displayName>&lt;b&gt;modalida_1&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="tipo_de_es">
+			<displayName>&lt;b&gt;tipo_de_es&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="camas">
+			<displayName>&lt;b&gt;camas&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="fecha_de_r">
+			<displayName>&lt;b&gt;fecha_de_r&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="id_localid">
+			<displayName>&lt;b&gt;id_localid&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="control">
+			<displayName>&lt;b&gt;control&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="referencia">
+			<displayName>&lt;b&gt;referencia&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="double" name="id_2">
+			<displayName>&lt;b&gt;id&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="double" name="x_coord">
+			<displayName>&lt;b&gt;x_coord&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="double" name="y_coord">
+			<displayName>&lt;b&gt;y_coord&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="column_155">
+			<displayName>&lt;b&gt;column_155&lt;/b&gt;</displayName>
+		</SimpleField>
+		<SimpleField type="string" name="fecha_de_a">
+			<displayName>&lt;b&gt;fecha_de_a&lt;/b&gt;</displayName>
+		</SimpleField>
+	</Schema>
+	<Folder id="layer 0">
+		<name>cipet_hospitales</name>
+		<visibility>0</visibility>
+		<Placemark>
+			<visibility>0</visibility>
+			<styleUrl>#pointStyleMap9</styleUrl>
+			<ExtendedData>
+				<SchemaData schemaUrl="#S_cipet_hospitales_ISSSSSSSSSSSSSSSSDDDSS">
+					<SimpleData name="cartodb_id">380</SimpleData>
+					<SimpleData name="descripcio">HOSPITAL MUNICIPAL DE SAN CARLOS - SALTA</SimpleData>
+					<SimpleData name="calle">Av. San Martin</SimpleData>
+					<SimpleData name="nro">450</SimpleData>
+					<SimpleData name="localidad">Capitan Sarmiento</SimpleData>
+					<SimpleData name="partido">Capitan Sarmiento</SimpleData>
+					<SimpleData name="provincia">Buenos Aires</SimpleData>
+					<SimpleData name="tele_fono">(03868) 495038</SimpleData>
+					<SimpleData name="ca_digo_po">2752</SimpleData>
+					<SimpleData name="modalidad">Cons Ext/Internación - 24 Horas</SimpleData>
+					<SimpleData name="modalida_1">Diag/Tratam</SimpleData>
+					<SimpleData name="tipo_de_es">GRAL: Bas/Crit/Otr</SimpleData>
+					<SimpleData name="camas">27</SimpleData>
+					<SimpleData name="fecha_de_r">02/07/2022</SimpleData>
+					<SimpleData name="id_localid">44</SimpleData>
+					<SimpleData name="control"></SimpleData>
+					<SimpleData name="referencia">Esquina Rivadavia</SimpleData>
+					<SimpleData name="id_2">12190</SimpleData>
+					<SimpleData name="x_coord">-59.7925</SimpleData>
+					<SimpleData name="y_coord">-34.1747</SimpleData>
+					<SimpleData name="column_155"></SimpleData>
+					<SimpleData name="fecha_de_a">04/07/2022</SimpleData>
+				</SchemaData>
+			</ExtendedData>
+			<Point>
+				<coordinates>-59.79969978,-34.17909226000001,0</coordinates>
+			</Point>
+		</Placemark>
+		<Placemark>
+			<visibility>0</visibility>
+			<styleUrl>#pointStyleMap9</styleUrl>
+			<ExtendedData>
+				<SchemaData schemaUrl="#S_cipet_hospitales_ISSSSSSSSSSSSSSSSDDDSS">
+					<SimpleData name="cartodb_id">1116</SimpleData>
+					<SimpleData name="descripcio">Centro de Salud de Las Garzas</SimpleData>
+					<SimpleData name="calle">Calle 7</SimpleData>
+					<SimpleData name="nro"></SimpleData>
+					<SimpleData name="localidad">Las Garzas</SimpleData>
+					<SimpleData name="partido">General Obligado</SimpleData>
+					<SimpleData name="provincia">Santa Fe</SimpleData>
+					<SimpleData name="tele_fono">03482-493209 informado por policia.</SimpleData>
+					<SimpleData name="ca_digo_po">3574</SimpleData>
+					<SimpleData name="modalidad"></SimpleData>
+					<SimpleData name="modalida_1"></SimpleData>
+					<SimpleData name="tipo_de_es"></SimpleData>
+					<SimpleData name="camas"></SimpleData>
+					<SimpleData name="fecha_de_r">14/01/2021</SimpleData>
+					<SimpleData name="id_localid"></SimpleData>
+					<SimpleData name="control"></SimpleData>
+					<SimpleData name="referencia">Esquina calle 6</SimpleData>
+					<SimpleData name="id_2">0</SimpleData>
+					<SimpleData name="x_coord">0</SimpleData>
+					<SimpleData name="y_coord">0</SimpleData>
+					<SimpleData name="column_155"></SimpleData>
+					<SimpleData name="fecha_de_a">15/01/2021</SimpleData>
+				</SchemaData>
+			</ExtendedData>
+			<Point>
+				<coordinates>-59.50074076652527,-28.8473425983989,0</coordinates>
+			</Point>
+		</Placemark>
+		<Placemark>
+			<visibility>0</visibility>
+			<styleUrl>#pointStyleMap9</styleUrl>
+			<ExtendedData>
+				<SchemaData schemaUrl="#S_cipet_hospitales_ISSSSSSSSSSSSSSSSDDDSS">
+					<SimpleData name="cartodb_id">736</SimpleData>
+					<SimpleData name="descripcio">Hospital de Area Campo Grande</SimpleData>
+					<SimpleData name="calle">Pasteur</SimpleData>
+					<SimpleData name="nro">S/n</SimpleData>
+					<SimpleData name="localidad">CAMPO GRANDE</SimpleData>
+					<SimpleData name="partido">CAINGUAS</SimpleData>
+					<SimpleData name="provincia">Misiones</SimpleData>
+					<SimpleData name="tele_fono">(03755)499190</SimpleData>
+					<SimpleData name="ca_digo_po">3362</SimpleData>
+					<SimpleData name="modalidad">Cons Ext/Internación</SimpleData>
+					<SimpleData name="modalida_1"></SimpleData>
+					<SimpleData name="tipo_de_es">GRAL: s/Esp.</SimpleData>
+					<SimpleData name="camas">12</SimpleData>
+					<SimpleData name="fecha_de_r">09/06/2022</SimpleData>
+					<SimpleData name="id_localid">1096</SimpleData>
+					<SimpleData name="control"></SimpleData>
+					<SimpleData name="referencia">Entre calle Yapeyu y Republica Argentina</SimpleData>
+					<SimpleData name="id_2">12712</SimpleData>
+					<SimpleData name="x_coord">-54.9783</SimpleData>
+					<SimpleData name="y_coord">-27.2042</SimpleData>
+					<SimpleData name="column_155"></SimpleData>
+					<SimpleData name="fecha_de_a">10/06/2022</SimpleData>
+				</SchemaData>
+			</ExtendedData>
+			<Point>
+				<coordinates>-54.97827445000001,-27.20424464000002,0</coordinates>
+			</Point>
+		</Placemark>
+	</Folder>
+</Document>
+</kml>
