@@ -1246,6 +1246,40 @@ def cmd_volcanes_cargar(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# peligros (peligros_geologicos)
+# --------------------------------------------------------------------------
+
+
+def cmd_peligros_cargar(args) -> int:
+    """Carga el inventario histórico de peligros geológicos de SEGEMAR
+    (movimientos de ladera, inundaciones, sismos, erosión hídrica; catálogo
+    estático, no una amenaza vigente) y recalcula `tramo_peligro` contra
+    `red_vial`."""
+    from sources.segemar.peligros import cargar_peligros
+
+    resultado = cargar_peligros(forzar=args.forzar)
+    if resultado["estado"] == "ya_cargada":
+        print(
+            f"peligros_geologicos ya tiene {resultado['existentes']} filas: no descargo "
+            "de nuevo. Usá --forzar para volver a bajar las 4 capas (es idempotente, no "
+            f"duplica). tramo_peligro igual se recalculó: {resultado['tramos_asociados']} "
+            f"pares ({resultado['peligros_con_tramo']} peligros y "
+            f"{resultado['tramos_con_peligro']} tramos a menos de "
+            f"{resultado['radio_m'] / 1000:.0f} km entre sí)."
+        )
+    else:
+        print(
+            f"peligros_geologicos: descargados={resultado['descargados']} "
+            f"{resultado['descargados_por_capa']} total={resultado['total']} "
+            f"tramo_peligro={resultado['tramos_asociados']} pares "
+            f"({resultado['peligros_con_tramo']} peligros y "
+            f"{resultado['tramos_con_peligro']} tramos a menos de "
+            f"{resultado['radio_m'] / 1000:.0f} km entre sí)"
+        )
+    return 0
+
+
+# --------------------------------------------------------------------------
 # pasos-ign
 # --------------------------------------------------------------------------
 #
@@ -2937,6 +2971,22 @@ def construir_parser() -> argparse.ArgumentParser:
              "a <=100 km de red_vial, sin duplicar lo que ya cargó SEGEMAR",
     )
     p_vol_car.set_defaults(func=cmd_volcanes_cargar)
+
+    p_pel = sub.add_parser(
+        "peligros", help="inventario histórico de peligros geológicos de SEGEMAR (catálogo estático)"
+    )
+    sub_pel = p_pel.add_subparsers(dest="sub", required=True)
+    p_pel_car = sub_pel.add_parser(
+        "cargar",
+        help="descargar las 4 capas WFS de SEGEMAR (movimientos de ladera, "
+             "inundaciones, sismos, erosión hídrica) y recalcular tramo_peligro",
+    )
+    p_pel_car.add_argument(
+        "--forzar", action="store_true",
+        help="volver a descargar aunque la tabla ya tenga datos (no duplica; "
+             "tramo_peligro se recalcula siempre)",
+    )
+    p_pel_car.set_defaults(func=cmd_peligros_cargar)
 
     p_pig = sub.add_parser(
         "pasos-ign", help="diff de pasos fronterizos del IGN contra el catálogo propio"
