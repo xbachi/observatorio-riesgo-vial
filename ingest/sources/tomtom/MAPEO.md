@@ -222,3 +222,44 @@ demora real de más de diez minutos. El umbral vive en `DEMORA_MINIMA_SEG` (`fue
 Efecto medido: de 274 eventos de congestión se pasó a 0 con los datos de la primera corrida
 (ninguno declaraba demora ≥ 10 min). Los eventos activos bajaron de ~77 a 55, todos
 accionables: obras, cortes, accidentes, niebla.
+
+## Por qué v5 y no Orbis (medido 2026-08-18)
+
+Este archivo documentaba el endpoint pero no justificaba la versión: v5 fue lo
+que se escribió primero y quedó, no una decisión. Al habilitar los productos de
+Orbis en la key apareció la pregunta, así que se midió en vez de opinar.
+
+**Misma caja (Rosario/RN9, `-61.0,-33.3,-60.4,-32.6`, ~60×75 km), mismo momento:**
+
+| | v5 (el que usamos) | Orbis v2 |
+|---|---:|---|
+| incidentes | 41 | 43 |
+| `iconCategory` | `8`, `9`, `6` (numérico) | `roadClosed`, `roadWorks`, `jam` (texto) |
+| `roadNumbers` | `RN-12` | `RN-A012` |
+| `probabilityOfOccurrence` | probable 37 / certain 4 | probable 41 / certain 2 |
+| campos extra | — | `delayInSeconds` |
+
+Orbis v2 vive en otra ruta y con otra forma de pedir los campos:
+`GET https://api.tomtom.com/maps/orbis/traffic/incidents/details?apiVersion=2&bbox=…&timeValidity=present`,
+con la key en el header `TomTom-Api-Key` y los campos en un header `Attributes`
+**obligatorio** cuya sintaxis usa PARÉNTESIS, no llaves:
+`Attributes: incidents(type, geometry(type, coordinates), properties(iconCategory, …))`.
+Con llaves contesta 400 "Unexpected trailing data".
+
+**Lo que Orbis hace mejor y no es menor:** devuelve strings autodescriptivos en
+vez de códigos numéricos. Hoy `mapeo.py` traduce `8 → corte_total`; si TomTom
+cambiara alguna vez qué significa el `8`, lo ingeriríamos mal y en silencio.
+Con `"roadClosed"` ese modo de falla no existe.
+
+**Por qué igual nos quedamos en v5:** el formato de ruta cambia (`RN-12` vs
+`RN-A012`) y ese campo entra a `normalizar_ruta` y de ahí al match contra
+`red_vial`. Migrar no es cambiar una URL: es rehacer y re-verificar el mapeo de
+rutas, que es la parte más delicada del pipeline. Y la cobertura no lo paga: 41
+contra 43, con las llamadas separadas por minutos, es indistinguible de la
+rotación normal de incidentes.
+
+**Lo que NO se midió**, y hace falta antes de cualquier migración: cobertura
+sobre el país entero (esto es UNA caja), latencia, y si `probabilityOfOccurrence`
+—el único campo que ninguna otra fuente del observatorio aporta— se comporta
+igual en las dos. El disparador natural para revisarlo sería que TomTom
+deprecara v5.
