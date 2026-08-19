@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeft, FilePlus2, FlaskConical, Map, Radio } from 'lucide-react';
+import { ArrowLeft, FilePlus2, FlaskConical, LayoutDashboard, Map, Radio } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -19,9 +19,11 @@ interface Destino {
   Icono: LucideIcon;
 }
 
-// Las pantallas se están mudando de `/nucleo/*` a la raíz, de a una por
-// commit; mientras dure la mudanza conviven las dos formas.
+// El rail es la navegación del sitio: acá se agrega cada pantalla a medida que
+// adopta esta cáscara. Las que todavía no migraron siguen colgando de la nav
+// vieja del header, que se retira cuando no quede ninguna.
 const DESTINOS: Destino[] = [
+  { href: '/resumen', etiqueta: 'Resumen', Icono: LayoutDashboard },
   { href: '/mapa', etiqueta: 'Mapa', Icono: Map },
   { href: '/fuentes', etiqueta: 'Fuentes', Icono: Radio },
   { href: '/carga', etiqueta: 'Carga', Icono: FilePlus2 },
@@ -60,7 +62,7 @@ export function RailNucleo() {
 
       <div className="flex flex-1 flex-col items-center gap-1">
         {DESTINOS.map(({ href, etiqueta, Icono }) => {
-          const activo = href === '/mapa' ? ruta === '/mapa' : ruta.startsWith(href);
+          const activo = ruta === href || ruta.startsWith(href + '/');
           return (
             <Link
               key={href}

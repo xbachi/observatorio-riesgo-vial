@@ -52,11 +52,11 @@ export function TarjetaKpi({
       transition={{ delay: indice * 0.08, duration: 0.4, ease: "easeOut" }}
     >
       <Link href={href} className="block">
-        <Card className="transition-shadow hover:shadow-md">
+        <Card className="card-app card-app-interactiva border-0">
           <CardHeader>
             <CardTitle>{titulo}</CardTitle>
             <CardDescription>{descripcion}</CardDescription>
-            <div className="col-start-2 row-span-2 row-start-1 self-start justify-self-end text-neutral-300">
+            <div className="col-start-2 row-span-2 row-start-1 self-start justify-self-end text-muted-foreground/60">
               {icono}
             </div>
           </CardHeader>

@@ -262,6 +262,13 @@ body:has([data-nucleo]) {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--fuente-ui);
+
+  /* El ancho del rail se declara TAMBIÉN acá, además de en `[data-nucleo]`,
+     porque hay cosas que se posicionan respecto del rail sin estar adentro:
+     el stack de avisos lo renderiza `ProveedorAvisos` desde el root layout,
+     o sea como hermano de `<main>`, y ahí `var(--carril-ancho)` no heredaba
+     nada y los toasts caían encima del rail. */
+  --carril-ancho: 68px;
 }
 
 [data-nucleo] {

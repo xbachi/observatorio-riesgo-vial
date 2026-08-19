@@ -5,7 +5,6 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 const ENLACES = [
-  { href: "/resumen", etiqueta: "Resumen" },
   { href: "/", etiqueta: "Feed" },
   // `/mapa` ES el dashboard nuevo: el mapa viejo (`MapaCliente`) se retiró y su
   // ruta quedó para la pantalla del núcleo, que tiene su propio rail para el

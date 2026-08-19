@@ -83,7 +83,16 @@ function PilaAvisos({
   cerrar: (id: number) => void;
 }) {
   return (
-    <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2">
+    /*
+     * Abajo a la IZQUIERDA, corrido por el ancho del rail.
+     *
+     * Estaba abajo a la derecha y ahí tapa el panel de detalle del mapa, que
+     * ocupa toda la columna derecha: un aviso terminaba escondiendo el evento
+     * que el operador estaba mirando. La izquierda está libre en las cuatro
+     * pantallas del núcleo; el `calc` esquiva el rail, y el fallback `0px`
+     * hace que siga funcionando en las pantallas viejas, que no lo tienen.
+     */
+    <div className="pointer-events-none fixed bottom-4 left-[calc(var(--carril-ancho,0px)+1rem)] z-50 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2">
       <AnimatePresence initial={false} mode="popLayout">
         {avisos.map((a) => (
           <Tarjeta key={a.id} aviso={a} cerrar={cerrar} />
@@ -129,7 +138,10 @@ function Tarjeta({
       role="status"
       aria-live={aviso.estado === "CRITICAL" ? "assertive" : "polite"}
       className={cn(
-        "pointer-events-auto flex items-start gap-3 rounded-xl border bg-white p-3 shadow-lg",
+        // `bg-card` y no `bg-white`: con el tema oscuro del núcleo un aviso
+        // blanco quedaba como un rectángulo encendido y el texto adentro se
+        // volvía ilegible.
+        "pointer-events-auto flex items-start gap-3 rounded-xl border bg-card p-3 shadow-[var(--sombra-flotante,var(--tw-shadow))] shadow-lg",
         clasesEstadoAmenaza(aviso.estado),
       )}
     >
@@ -155,7 +167,7 @@ function Tarjeta({
         type="button"
         onClick={() => cerrar(aviso.id)}
         aria-label="Cerrar aviso"
-        className="shrink-0 rounded p-1 opacity-60 hover:bg-black/5 hover:opacity-100"
+        className="shrink-0 rounded p-1 opacity-60 hover:bg-muted hover:opacity-100"
       >
         <X size={14} />
       </button>

@@ -25,12 +25,20 @@ export const dynamic = "force-dynamic";
 const DIAS_LINEA = 14;
 const DIAS_EJES = 30;
 
-/** Color por naturaleza. Las clases de `formato` son de badge, no de SVG. */
+/**
+ * Color por naturaleza, con los tokens del núcleo y no con hex sueltos: así el
+ * mismo gráfico funciona en claro y en oscuro sin una segunda lista.
+ *
+ * El eje que separan estos cuatro valores es el mismo que separan las capas
+ * conceptuales del mapa —lo que pasó vs. lo que se anunció vs. lo que se
+ * pronosticó— así que reutilizan sus tokens en vez de estrenar una paleta.
+ * Cada porción va además rotulada: acá el color tampoco va solo.
+ */
 const COLOR_NATURALEZA: Record<string, string> = {
-  observada: "#f43f5e",
-  anunciada: "#6366f1",
-  pronosticada: "#0ea5e9",
-  desconocida: "#a3a3a3",
+  observada: "var(--capa-evento)",
+  anunciada: "var(--capa-prediccion)",
+  pronosticada: "var(--capa-observacion)",
+  desconocida: "var(--sev-desconocida)",
 };
 
 /**
@@ -78,20 +86,21 @@ export default async function ResumenPage() {
   const porciones: Porcion[] = porNaturaleza.map((n) => ({
     etiqueta: etiqueta(n.naturaleza),
     valor: n.cantidad,
-    color: COLOR_NATURALEZA[n.naturaleza ?? "desconocida"] ?? "#a3a3a3",
+    color: COLOR_NATURALEZA[n.naturaleza ?? "desconocida"] ?? "var(--sev-desconocida)",
   }));
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-lg font-semibold tracking-tight">Resumen</h1>
-        <p className="text-sm text-neutral-500">
-          Los últimos 7 días de ingesta y el pulso de {DIAS_EJES} días. El
-          detalle está en el mapa.
-        </p>
-      </div>
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto flex max-w-[1600px] flex-col gap-5 p-5">
+        <div className="animar-aparecer flex flex-col gap-1">
+          <h1 className="text-[22px] font-semibold text-foreground">Resumen</h1>
+          <p className="text-[13px] text-muted-foreground">
+            Los últimos 7 días de ingesta y el pulso de {DIAS_EJES} días. El
+            detalle está en el mapa.
+          </p>
+        </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="animar-escalonado grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <TarjetaKpi
           indice={0}
           titulo="Eventos (7 d)"
@@ -126,8 +135,8 @@ export default async function ResumenPage() {
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <Card className="xl:col-span-2">
+        <div className="animar-escalonado grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <Card className="card-app border-0 xl:col-span-2">
           <CardHeader>
             <CardTitle>Pulso diario</CardTitle>
             <CardDescription>
@@ -140,7 +149,7 @@ export default async function ResumenPage() {
           </div>
         </Card>
 
-        <Card>
+        <Card className="card-app border-0">
           <CardHeader>
             <CardTitle>Naturaleza de la ventana</CardTitle>
             <CardDescription>
@@ -152,7 +161,7 @@ export default async function ResumenPage() {
           </div>
         </Card>
 
-        <Card className="xl:col-span-3">
+        <Card className="card-app border-0 xl:col-span-3">
           <CardHeader>
             <CardTitle>Provincias con más eventos</CardTitle>
             <CardDescription>
@@ -166,6 +175,7 @@ export default async function ResumenPage() {
             <BarrasAnimadas datos={barras} />
           </div>
         </Card>
+        </div>
       </div>
     </div>
   );

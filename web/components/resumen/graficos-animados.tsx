@@ -7,8 +7,11 @@ import { formatearNumero } from "@/lib/formato";
 
 /** Sin librería de gráficos: SVG a mano, animado con motion. */
 
-const AZUL = "#3b82f6";
-const ROJO = "#ef4444";
+// Del vocabulario del núcleo, no de la paleta de Tailwind: estos SVG viven
+// dentro de la cáscara del núcleo y tienen que seguir su tema (incluido el
+// oscuro) sin que nadie se acuerde de actualizar dos listas de colores.
+const SERIE = "var(--mapa-seleccion)";
+const MEDIA = "var(--sev-critica)";
 
 export type PuntoSerie = { etiqueta: string; valor: number; media: number };
 
@@ -81,13 +84,13 @@ export function LineaAnimada({
             y2={y(t)}
             stroke="currentColor"
             strokeDasharray="2 4"
-            className="text-neutral-200"
+            className="text-(--border)"
           />
           <text
             x={MARGEN.izquierda - 6}
             y={y(t) + 3}
             textAnchor="end"
-            className="fill-neutral-400 text-[9px]"
+            className="fill-(--muted-foreground) text-[9px]"
           >
             {t}
           </text>
@@ -97,7 +100,7 @@ export function LineaAnimada({
       <motion.path
         d={camino(datos, (d) => d.valor, ANCHO)}
         fill="none"
-        stroke={AZUL}
+        stroke={SERIE}
         strokeWidth={2}
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -108,7 +111,7 @@ export function LineaAnimada({
       <motion.path
         d={camino(datos, (d) => d.media, ANCHO)}
         fill="none"
-        stroke={ROJO}
+        stroke={MEDIA}
         strokeWidth={2}
         strokeDasharray="4 3"
         strokeLinecap="round"
@@ -123,7 +126,7 @@ export function LineaAnimada({
           cx={x(i)}
           cy={y(d.valor)}
           r={3}
-          fill={AZUL}
+          fill={SERIE}
           initial={{ scale: sinMovimiento ? 1 : 0 }}
           animate={{ scale: 1 }}
           transition={
@@ -143,7 +146,7 @@ export function LineaAnimada({
             x={x(i)}
             y={MARGEN.arriba + altoUtil + 16}
             textAnchor="middle"
-            className="fill-neutral-400 text-[9px]"
+            className="fill-(--muted-foreground) text-[9px]"
           >
             {d.etiqueta}
           </text>
@@ -190,13 +193,13 @@ export function BarrasAnimadas({
             y2={y(t)}
             stroke="currentColor"
             strokeDasharray="2 4"
-            className="text-neutral-200"
+            className="text-(--border)"
           />
           <text
             x={MARGEN.izquierda - 6}
             y={y(t) + 3}
             textAnchor="end"
-            className="fill-neutral-400 text-[15px]"
+            className="fill-(--muted-foreground) text-[15px]"
           >
             {t}
           </text>
@@ -214,7 +217,7 @@ export function BarrasAnimadas({
               width={anchoBarra}
               height={alto}
               rx={4}
-              fill={AZUL}
+              fill={SERIE}
               initial={{ scaleY: sinMovimiento ? 1 : 0 }}
               animate={{ scaleY: 1 }}
               style={{ originY: 1, transformBox: "fill-box" }}
@@ -230,7 +233,7 @@ export function BarrasAnimadas({
               x={cx}
               y={MARGEN.arriba + altoUtil + 16}
               textAnchor="middle"
-              className="fill-neutral-500 text-[16px]"
+              className="fill-(--muted-foreground) text-[16px]"
             >
               {d.etiqueta}
             </text>
@@ -290,7 +293,7 @@ export function TortaAnimada({
         fill="none"
         stroke="currentColor"
         strokeWidth={GROSOR}
-        className="text-neutral-100"
+        className="text-(--border)"
       />
       {datos.map((d, i) => {
         const desde = (acumulado / total) * Math.PI * 2;
@@ -321,7 +324,7 @@ export function TortaAnimada({
         x={cx}
         y={cy - 4}
         textAnchor="middle"
-        className="fill-neutral-900 text-[20px] font-semibold"
+        className="fill-(--foreground) text-[20px] font-semibold"
       >
         {formatearNumero(total)}
       </text>
@@ -329,7 +332,7 @@ export function TortaAnimada({
         x={cx}
         y={cy + 14}
         textAnchor="middle"
-        className="fill-neutral-400 text-[11px]"
+        className="fill-(--muted-foreground) text-[11px]"
       >
         eventos
       </text>
@@ -342,7 +345,7 @@ export function TortaAnimada({
         return (
           <g key={`leyenda-${d.etiqueta}`}>
             <rect x={lx} y={ly - 9} width={9} height={9} rx={2} fill={d.color} />
-            <text x={lx + 14} y={ly} className="fill-neutral-500 text-[12px]">
+            <text x={lx + 14} y={ly} className="fill-(--muted-foreground) text-[12px]">
               {`${d.etiqueta} ${Math.round((d.valor / total) * 100)}%`}
             </text>
           </g>
@@ -354,7 +357,7 @@ export function TortaAnimada({
 
 function SinDatos() {
   return (
-    <p className="px-1 py-10 text-center text-xs text-neutral-500">
+    <p className="px-1 py-10 text-center text-xs text-muted-foreground">
       Sin datos todavía
     </p>
   );
