@@ -6,6 +6,7 @@ import type { CategoriaAmenaza, EventoNucleo } from '@/data';
 import { useNavegacionLista } from '@/lib/nucleo/navegacion-lista';
 
 import { BloqueEventos, ORDEN_BLOQUES_CATEGORIA, type ClaveBloque } from './bloque-eventos';
+import type { EstadoVisibilidad } from './visibilidad-categorias';
 
 const CLAVE_SESSION_STORAGE = 'nucleo.bloques.colapsados';
 
@@ -66,11 +67,14 @@ interface ListaEventosProps {
   onSeleccionar: (evento: EventoNucleo) => void;
   onHover: (evento: EventoNucleo | null) => void;
   onFiltrarCategoria: (categoria: CategoriaAmenaza) => void;
+  /** estado del ojo de cada cabecera: qué está dibujando el mapa, no qué está filtrado */
+  visibilidadPorCategoria: Record<CategoriaAmenaza, EstadoVisibilidad>;
+  onAlternarVisibilidad: (categoria: CategoriaAmenaza) => void;
   refLista: RefObject<HTMLDivElement | null>;
 }
 
 /** Lista de eventos agrupada en bloques colapsables por categoría, con roving tabindex entre bloques expandidos. */
-export function ListaEventos({ eventos, conteosTotal, seleccionadoId, onSeleccionar, onHover, onFiltrarCategoria, refLista }: ListaEventosProps) {
+export function ListaEventos({ eventos, conteosTotal, seleccionadoId, onSeleccionar, onHover, onFiltrarCategoria, visibilidadPorCategoria, onAlternarVisibilidad, refLista }: ListaEventosProps) {
   const [colapsados, setColapsados] = useState<Set<ClaveBloque>>(() => leerColapsados());
   const [indiceActivo, setIndiceActivo] = useState(0);
 
@@ -178,6 +182,8 @@ export function ListaEventos({ eventos, conteosTotal, seleccionadoId, onSeleccio
               colapsado={colapsados.has(clave)}
               onCambiarColapsado={(colapsado) => cambiarColapso(clave, colapsado)}
               onFiltroRapido={clave === 'sin_geolocalizar' ? undefined : () => onFiltrarCategoria(clave)}
+              estadoVisibilidad={clave === 'sin_geolocalizar' ? undefined : visibilidadPorCategoria[clave]}
+              onAlternarVisibilidad={clave === 'sin_geolocalizar' ? undefined : () => onAlternarVisibilidad(clave)}
               seleccionadoId={seleccionadoId}
               indiceActivoId={indiceActivoId}
               onSeleccionar={onSeleccionar}

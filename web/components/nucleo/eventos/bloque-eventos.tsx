@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, Filter, MapPinOff } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, Filter, MapPinOff } from 'lucide-react';
 
 import { GlifoSeveridad, IconoFenomeno } from '@/components/nucleo/comunes';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -9,6 +9,7 @@ import { ETIQUETA_CATEGORIA } from '@/data';
 import { cn } from '@/lib/utils';
 
 import { FilaEvento } from './fila-evento';
+import type { EstadoVisibilidad } from './visibilidad-categorias';
 
 /** Clave de un bloque de la lista: una categoría de amenaza, o el cajón aparte de eventos sin geometría. */
 export type ClaveBloque = CategoriaAmenaza | 'sin_geolocalizar';
@@ -59,6 +60,9 @@ interface BloqueEventosProps {
   onCambiarColapsado: (colapsado: boolean) => void;
   /** ausente para "Sin geolocalizar": no hay `filtros.categorias` que le corresponda */
   onFiltroRapido?: () => void;
+  /** ausente para "Sin geolocalizar": sin geometría no hay nada que prender ni apagar en el mapa */
+  estadoVisibilidad?: EstadoVisibilidad;
+  onAlternarVisibilidad?: () => void;
   seleccionadoId: number | null;
   /** id de la fila que debe recibir `tabIndex=0` (roving tabindex global, entre bloques) */
   indiceActivoId: number | null;
@@ -74,6 +78,8 @@ export function BloqueEventos({
   colapsado,
   onCambiarColapsado,
   onFiltroRapido,
+  estadoVisibilidad,
+  onAlternarVisibilidad,
   seleccionadoId,
   indiceActivoId,
   onSeleccionar,
@@ -120,6 +126,31 @@ export function BloqueEventos({
               aria-hidden="true"
             />
           </CollapsibleTrigger>
+          {/* El ojo NO se esconde detrás del hover como el filtro de al lado:
+              ocultar una categoría del mapa es la acción que se busca cuando el
+              mapa está tapado, y un control que sólo aparece al pasar por
+              encima no se encuentra justo cuando hace falta. Además el estado
+              apagado tiene que verse SIN interactuar, o la lista muestra ocho
+              eventos que el mapa no está dibujando y nada lo explica. */}
+          {onAlternarVisibilidad && estadoVisibilidad && (
+            <button
+              type="button"
+              onClick={onAlternarVisibilidad}
+              aria-pressed={estadoVisibilidad !== 'ninguna'}
+              aria-label={estadoVisibilidad === 'ninguna' ? `Mostrar ${titulo} en el mapa` : `Ocultar ${titulo} del mapa`}
+              title={estadoVisibilidad === 'ninguna' ? `Mostrar ${titulo} en el mapa` : `Ocultar ${titulo} del mapa`}
+              className={cn(
+                'mr-1 flex size-6 shrink-0 items-center justify-center rounded transition-colors duration-(--tiempo) hover:bg-muted hover:text-foreground',
+                estadoVisibilidad === 'todas' && 'text-muted-foreground',
+                estadoVisibilidad === 'algunas' && 'text-muted-foreground/70',
+                estadoVisibilidad === 'ninguna' && 'text-foreground',
+              )}
+            >
+              {estadoVisibilidad === 'ninguna'
+                ? <EyeOff className="size-3.5" aria-hidden="true" />
+                : <Eye className="size-3.5" aria-hidden="true" />}
+            </button>
+          )}
           {onFiltroRapido && (
             <button
               type="button"

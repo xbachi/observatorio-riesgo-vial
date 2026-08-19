@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff } from 'lucide-react';
 
 import { Checkbox } from '@/components/ui/checkbox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -8,6 +8,8 @@ import { Label } from '@/components/ui/label';
 import type { CapaConceptual, CapasVisibles, CategoriaAmenaza, Subcategoria } from '@/data';
 import { CAPAS_CONCEPTUALES, CATEGORIAS_AMENAZA, ETIQUETA_CATEGORIA, ETIQUETA_SUBCATEGORIA, SUBCATEGORIAS_POR_CATEGORIA } from '@/data';
 import { cn } from '@/lib/utils';
+
+import { alternarCategoria as alternarCategoriaEn, estadoCategoria } from './visibilidad-categorias';
 
 const ETIQUETA_CAPA: Record<CapaConceptual, string> = {
   eventos: 'Eventos',
@@ -31,14 +33,6 @@ interface ArbolCapasProps {
   className?: string;
 }
 
-function estadoCategoria(categoria: CategoriaAmenaza, subVisibles: ReadonlySet<Subcategoria>): 'todas' | 'ninguna' | 'algunas' {
-  const subs = SUBCATEGORIAS_POR_CATEGORIA[categoria];
-  const visiblesCount = subs.filter((s) => subVisibles.has(s)).length;
-  if (visiblesCount === 0) return 'ninguna';
-  if (visiblesCount === subs.length) return 'todas';
-  return 'algunas';
-}
-
 /** Panel flotante y colapsable: 4 capas conceptuales + árbol categoría → subcategoría. */
 export function ArbolCapas({ visibles, onCambiar, conteos, className }: ArbolCapasProps) {
   function alternarCapaConceptual(capa: CapaConceptual) {
@@ -46,14 +40,7 @@ export function ArbolCapas({ visibles, onCambiar, conteos, className }: ArbolCap
   }
 
   function alternarCategoria(categoria: CategoriaAmenaza) {
-    const subs = SUBCATEGORIAS_POR_CATEGORIA[categoria];
-    const todasVisibles = estadoCategoria(categoria, visibles.subcategorias) === 'todas';
-    const siguiente = new Set(visibles.subcategorias);
-    for (const s of subs) {
-      if (todasVisibles) siguiente.delete(s);
-      else siguiente.add(s);
-    }
-    onCambiar({ ...visibles, subcategorias: siguiente });
+    onCambiar(alternarCategoriaEn(visibles, categoria));
   }
 
   function alternarSubcategoria(sub: Subcategoria) {
@@ -87,7 +74,30 @@ export function ArbolCapas({ visibles, onCambiar, conteos, className }: ArbolCap
             return (
               <Collapsible key={categoria}>
                 <div className="flex items-center gap-2">
-                  <Checkbox checked={estado === 'todas'} indeterminate={estado === 'algunas'} onCheckedChange={() => alternarCategoria(categoria)} />
+                  {/* El ojo prende/apaga la categoria ENTERA. Reemplaza al
+                      checkbox que habia aca: el checkbox de la fila padre y el
+                      de cada subcategoria se leian como el mismo control a dos
+                      niveles, y lo que se pide de un panel de capas es ocultar
+                      rapido, no seleccionar. Los tres estados siguen siendo
+                      visibles: ojo lleno (todas), ojo atenuado (algunas), ojo
+                      tachado (ninguna). */}
+                  <button
+                    type="button"
+                    onClick={() => alternarCategoria(categoria)}
+                    aria-pressed={estado !== 'ninguna'}
+                    title={estado === 'ninguna' ? `Mostrar ${ETIQUETA_CATEGORIA[categoria]} en el mapa` : `Ocultar ${ETIQUETA_CATEGORIA[categoria]} del mapa`}
+                    aria-label={estado === 'ninguna' ? `Mostrar ${ETIQUETA_CATEGORIA[categoria]} en el mapa` : `Ocultar ${ETIQUETA_CATEGORIA[categoria]} del mapa`}
+                    className={cn(
+                      'flex size-5 shrink-0 items-center justify-center rounded-sm transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+                      estado === 'todas' && 'text-foreground',
+                      estado === 'algunas' && 'text-muted-foreground',
+                      estado === 'ninguna' && 'text-muted-foreground/60',
+                    )}
+                  >
+                    {estado === 'ninguna'
+                      ? <EyeOff className="size-3.5" aria-hidden="true" />
+                      : <Eye className="size-3.5" aria-hidden="true" />}
+                  </button>
                   <CollapsibleTrigger className="group flex flex-1 items-center justify-between font-medium text-foreground">
                     {ETIQUETA_CATEGORIA[categoria]}
                     <ChevronDown className="size-3 transition-transform group-data-[panel-open]:rotate-180" aria-hidden="true" />

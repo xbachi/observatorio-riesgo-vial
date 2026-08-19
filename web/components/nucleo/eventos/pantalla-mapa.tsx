@@ -12,6 +12,7 @@ import type { IdSeleccion, RefMapaNucleo, Tratamiento, VistaMapa } from '@/compo
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import {
   aColeccionAmenazas,
+  CATEGORIAS_AMENAZA,
   aColeccionCrudos,
   aColeccionEventos,
   aColeccionObservaciones,
@@ -33,6 +34,7 @@ import type { ClaveBloque } from './bloque-eventos';
 import { DialogoCombinar } from './dialogo-combinar';
 import { DialogoEditar } from './dialogo-editar';
 import { FiltrosEventos } from './filtros-eventos';
+import { alternarCategoria, estadoCategoria, type EstadoVisibilidad } from './visibilidad-categorias';
 import { ListaEventos } from './lista-eventos';
 import { PanelLateral } from './panel-lateral';
 import { RailMapa } from './rail-mapa';
@@ -122,6 +124,21 @@ export function PantallaMapa() {
     for (const e of eventosFiltrados) conteos[e.subcategoria] = (conteos[e.subcategoria] ?? 0) + 1;
     return conteos;
   }, [eventosFiltrados]);
+
+  // Estado del ojo de cada cabecera. Es lo que el MAPA está dibujando, y no lo
+  // mismo que los filtros de la lista: un filtro cambia qué eventos existen en
+  // pantalla, el ojo cambia qué se pinta encima del mapa sin sacarlos de la
+  // lista. Por eso son dos controles distintos en la misma cabecera.
+  const visibilidadPorCategoria = useMemo(() => {
+    const estados = {} as Record<CategoriaAmenaza, EstadoVisibilidad>;
+    for (const categoria of CATEGORIAS_AMENAZA) estados[categoria] = estadoCategoria(categoria, visibles.subcategorias);
+    return estados;
+  }, [visibles.subcategorias]);
+
+  const alternarVisibilidadCategoria = useCallback(
+    (categoria: CategoriaAmenaza) => setVisibles((actual) => alternarCategoria(actual, categoria)),
+    [],
+  );
 
   // Denominador de "visibles/total" en la cabecera de cada bloque: cuenta SIN filtrar, sobre `inst.eventos`.
   const conteosPorCategoriaTotal = useMemo(() => {
@@ -302,6 +319,8 @@ export function PantallaMapa() {
                 onSeleccionar={manejarSeleccionLista}
                 onHover={manejarHoverFila}
                 onFiltrarCategoria={manejarFiltrarCategoria}
+                visibilidadPorCategoria={visibilidadPorCategoria}
+                onAlternarVisibilidad={alternarVisibilidadCategoria}
                 refLista={listaRef}
               />
             )}
