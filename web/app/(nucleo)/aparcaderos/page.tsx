@@ -55,7 +55,7 @@ export default async function PaginaAparcaderos() {
         <h1 className="text-lg font-semibold tracking-tight">
           Playas de camiones
         </h1>
-        <p className="text-xs text-neutral-500">
+        <p className="text-xs text-muted-foreground">
           Capacidad y ocupación declaradas por las fuentes provinciales
         </p>
       </div>
@@ -67,11 +67,11 @@ export default async function PaginaAparcaderos() {
         />
       ) : (
         <>
-          <div className="rounded-md border border-amber-300 bg-amber-50 p-3">
-            <p className="text-xs font-medium text-amber-900">
+          <div className="rounded-(--radio-card) border border-(--salud-atencion) bg-(--sev-media-suave) p-3">
+            <p className="text-xs font-medium text-foreground">
               Estos datos no son de ahora
             </p>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-amber-900">
+            <p className="mt-0.5 text-[11px] leading-relaxed text-foreground">
               La lectura más reciente de todo el conjunto es del{" "}
               {formatearFechaHora(masReciente)} —{" "}
               {formatearAntiguedad(masReciente)}. {desactualizadas} de{" "}
@@ -103,7 +103,7 @@ export default async function PaginaAparcaderos() {
               <CardTitle className="text-sm">
                 Detalle por playa ({playas.length})
               </CardTitle>
-              <p className="text-[11px] text-neutral-500">
+              <p className="text-[11px] text-muted-foreground">
                 Ordenadas por antigüedad de la lectura, de la más fresca a la
                 más vieja
               </p>
@@ -112,7 +112,7 @@ export default async function PaginaAparcaderos() {
               <div className="overflow-x-auto">
                 <Table className="text-xs">
                   <TableHeader>
-                    <TableRow className="bg-neutral-100">
+                    <TableRow className="bg-muted">
                       <TableHead className="h-8">Playa</TableHead>
                       <TableHead className="h-8">Provincia</TableHead>
                       <TableHead className="h-8">Ruta / km</TableHead>
@@ -134,7 +134,7 @@ export default async function PaginaAparcaderos() {
                         <TableCell className="py-1.5">
                           <span className="font-medium">{p.nombre}</span>
                           {p.ubicacion_texto ? (
-                            <span className="block text-[11px] text-neutral-500">
+                            <span className="block text-[11px] text-muted-foreground">
                               {p.ubicacion_texto}
                             </span>
                           ) : null}
@@ -144,7 +144,7 @@ export default async function PaginaAparcaderos() {
                         </TableCell>
                         <TableCell className="py-1.5 whitespace-nowrap">
                           {p.ruta ?? "—"}{" "}
-                          <span className="text-neutral-500">
+                          <span className="text-muted-foreground">
                             {p.km !== null ? formatearKm(p.km, null) : ""}
                           </span>
                         </TableCell>
@@ -187,7 +187,7 @@ function Ocupacion({ playa }: { playa: FilaAparcadero }) {
 
   if (playa.ocupacion_pct === null) {
     return (
-      <span className="text-[11px] text-neutral-500">
+      <span className="text-[11px] text-muted-foreground">
         sin lectura de ocupación
         {playa.actualizado ? ` · ${formatearAntiguedad(playa.actualizado)}` : ""}
       </span>
@@ -210,20 +210,23 @@ function Ocupacion({ playa }: { playa: FilaAparcadero }) {
           {formatearPorcentaje(playa.ocupacion_pct, 0)}
         </span>
         <span
-          className={`text-[11px] ${viejo ? "font-medium text-amber-800" : "text-neutral-500"}`}
+          className={`text-[11px] ${viejo ? "font-medium text-(--salud-atencion)" : "text-muted-foreground"}`}
         >
           {formatearAntiguedad(playa.actualizado)}
         </span>
       </div>
-      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-neutral-200">
+      {/* Una lectura desactualizada NO se dibuja con la misma tinta que una
+          fresca: se apaga a `--sev-desconocida`. El color no va solo — el
+          porcentaje lleva `title` y la antigüedad va en ámbar. */}
+      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
         <div
-          className={`h-full ${viejo ? "bg-neutral-300" : "bg-neutral-800"}`}
+          className={`h-full ${viejo ? "bg-(--sev-desconocida)" : "bg-foreground"}`}
           style={{
             width: `${Math.min(100, Math.max(0, playa.ocupacion_pct))}%`,
           }}
         />
       </div>
-      <p className="mt-0.5 text-[10px] text-neutral-400">
+      <p className="mt-0.5 text-[10px] text-muted-foreground">
         Medido el {formatearFechaHora(playa.actualizado)}
       </p>
     </div>
@@ -232,8 +235,8 @@ function Ocupacion({ playa }: { playa: FilaAparcadero }) {
 
 function Resumen({ titulo, valor }: { titulo: string; valor: string }) {
   return (
-    <div className="rounded-md border border-neutral-200 bg-white p-3">
-      <p className="text-[11px] text-neutral-500">{titulo}</p>
+    <div className="rounded-(--radio-card) border border-border bg-card p-3">
+      <p className="text-[11px] text-muted-foreground">{titulo}</p>
       <p className="text-lg font-medium tabular-nums">{valor}</p>
     </div>
   );

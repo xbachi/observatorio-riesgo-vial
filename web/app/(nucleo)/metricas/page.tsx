@@ -91,15 +91,15 @@ export default async function PaginaMetricas({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-lg font-semibold tracking-tight">Métricas</h1>
         <div className="flex items-center gap-1.5 text-xs">
-          <span className="text-neutral-500">Rango:</span>
+          <span className="text-muted-foreground">Rango:</span>
           {OPCIONES_DIAS.map((d) => (
             <Link
               key={d}
               href={`/metricas?dias=${d}`}
               className={
                 d === dias
-                  ? "rounded bg-neutral-900 px-2 py-0.5 text-white"
-                  : "rounded px-2 py-0.5 text-neutral-600 hover:bg-neutral-200"
+                  ? "transicion-rapida rounded-(--radio-control) bg-accent px-2 py-0.5 text-(--mapa-seleccion)"
+                  : "transicion-rapida rounded-(--radio-control) px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
               }
             >
               {d} días
@@ -109,12 +109,12 @@ export default async function PaginaMetricas({
       </div>
 
       {/* (b) Anticipación: métrica principal */}
-      <Card className="gap-3 border-neutral-300 bg-white py-4">
+      <Card className="gap-3 border-border bg-card py-4">
         <CardHeader className="px-4">
           <CardTitle className="text-sm">
             Anticipación (últimos {dias} días)
           </CardTitle>
-          <p className="text-[11px] text-neutral-500">
+          <p className="text-[11px] text-muted-foreground">
             Cuántas horas antes de que empiece el fenómeno nos enteramos:{" "}
             <code className="font-mono">
               ocurrido_desde − primera_vez_visto
@@ -135,7 +135,7 @@ export default async function PaginaMetricas({
                 <p className="text-4xl font-semibold tabular-nums">
                   {formatearPorcentaje(porcentajeAnticipados, 1)}
                 </p>
-                <p className="text-[11px] text-neutral-500">
+                <p className="text-[11px] text-muted-foreground">
                   {anticipacion.anticipados} anticipados de{" "}
                   {anticipacion.evaluados} evaluados
                 </p>
@@ -171,13 +171,13 @@ export default async function PaginaMetricas({
             </div>
           )}
 
-          <p className="mt-3 text-[11px] leading-relaxed text-neutral-500">
+          <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
             <strong className="font-medium">Qué mide:</strong> las horas de
             ventaja entre el momento en que vimos el dato por primera vez y el
             momento en que el fenómeno empieza, contando solo los casos donde
             la fuente dice cuándo <em>va a</em> pasar algo que todavía no pasó.
           </p>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-neutral-500">
+          <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
             Quedan afuera a propósito las ventanas{" "}
             <strong>observadas</strong> (el fenómeno ya está ocurriendo cuando
             lo vemos, medir anticipación ahí da negativo por definición) y las{" "}
@@ -203,7 +203,7 @@ export default async function PaginaMetricas({
                   >
                     {etiqueta(n.naturaleza)}
                   </span>
-                  <span className="tabular-nums text-neutral-600">
+                  <span className="tabular-nums text-muted-foreground">
                     {n.cantidad} evento(s), {n.con_ventana} con ventana
                   </span>
                 </span>
@@ -220,7 +220,7 @@ export default async function PaginaMetricas({
             <CardTitle className="text-sm">
               Eventos por día (apilados por tipo)
             </CardTitle>
-            <p className="text-[11px] text-neutral-500">
+            <p className="text-[11px] text-muted-foreground">
               Según <code className="font-mono">primera_vez_visto</code> ·{" "}
               {formatearNumero(resumen.total)} evento(s) en el rango
             </p>
@@ -236,7 +236,7 @@ export default async function PaginaMetricas({
               />
               <TablaEje titulo="Por ruta" encabezado="Ruta" filas={porRuta} />
             </div>
-            <p className="mt-2 text-[11px] text-neutral-500">
+            <p className="mt-2 text-[11px] text-muted-foreground">
               El eje territorial es provincia y ruta, no corredor: los
               corredores definidos cubren una fracción del país y la mayoría de
               los eventos cae fuera de sus trazas.
@@ -251,7 +251,7 @@ export default async function PaginaMetricas({
               <CardTitle className="text-sm">
                 Distribución de confianza
               </CardTitle>
-              <p className="text-[11px] text-neutral-500">
+              <p className="text-[11px] text-muted-foreground">
                 10 bins de 0,1 sobre los eventos del rango
               </p>
             </CardHeader>
@@ -264,7 +264,7 @@ export default async function PaginaMetricas({
           <Card className="gap-3 py-4">
             <CardHeader className="px-4">
               <CardTitle className="text-sm">Tasa de acierto</CardTitle>
-              <p className="text-[11px] text-neutral-500">
+              <p className="text-[11px] text-muted-foreground">
                 Veredictos humanos registrados en el rango
               </p>
             </CardHeader>
@@ -310,7 +310,7 @@ export default async function PaginaMetricas({
                     : "0"
                 }
               />
-              <p className="col-span-3 text-[11px] text-neutral-500">
+              <p className="col-span-3 text-[11px] text-muted-foreground">
                 El costo de la API de TomTom es US$ 0 dentro del free tier: solo
                 se controla el tope de llamadas mensuales.
               </p>
@@ -333,13 +333,13 @@ function TablaEje({
 }) {
   return (
     <div>
-      <p className="mb-1 text-[11px] font-medium text-neutral-500">{titulo}</p>
+      <p className="mb-1 text-[11px] font-medium text-muted-foreground">{titulo}</p>
       {filas.length === 0 ? (
-        <p className="text-xs text-neutral-500">Sin datos todavía</p>
+        <p className="text-xs text-muted-foreground">Sin datos todavía</p>
       ) : (
         <Table className="text-xs">
           <TableHeader>
-            <TableRow className="bg-neutral-100">
+            <TableRow className="bg-muted">
               <TableHead className="h-7">{encabezado}</TableHead>
               <TableHead className="h-7 text-right">Eventos</TableHead>
               <TableHead className="h-7 text-right">Activos</TableHead>
@@ -351,7 +351,7 @@ function TablaEje({
               <TableRow key={f.clave ?? "(sin dato)"}>
                 <TableCell className="py-1 font-medium">
                   {f.clave ?? (
-                    <span className="font-normal text-neutral-500">
+                    <span className="font-normal text-muted-foreground">
                       sin dato
                     </span>
                   )}
@@ -385,7 +385,7 @@ function Metrica({
 }) {
   return (
     <div>
-      <p className="text-[11px] text-neutral-500">{titulo}</p>
+      <p className="text-[11px] text-muted-foreground">{titulo}</p>
       <p
         className={
           grande

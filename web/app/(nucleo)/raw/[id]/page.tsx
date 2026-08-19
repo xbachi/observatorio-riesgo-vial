@@ -45,11 +45,11 @@ export default async function PaginaRaw({
         </Link>
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-md border border-neutral-200 bg-white p-3 text-xs md:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-(--radio-card) border border-border bg-card p-3 text-xs md:grid-cols-3">
         <Campo titulo="Fuente">
           {doc.fuente_nombre ?? "—"}
           {doc.fuente_clave ? (
-            <span className="text-neutral-500"> ({doc.fuente_clave})</span>
+            <span className="text-muted-foreground"> ({doc.fuente_clave})</span>
           ) : null}
         </Campo>
         <Campo titulo="Capturado en">
@@ -79,14 +79,14 @@ export default async function PaginaRaw({
       </dl>
 
       {doc.contenido_binario_path ? (
-        <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+        <p className="rounded-(--radio-card) border border-(--salud-atencion) bg-(--sev-media-suave) p-3 text-xs text-foreground">
           Este documento tiene contenido binario guardado en disco:{" "}
           <code className="font-mono">{doc.contenido_binario_path}</code>
         </p>
       ) : null}
 
       {contenido ? (
-        <pre className="max-h-[70vh] overflow-auto rounded-md border border-neutral-200 bg-white p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+        <pre className="max-h-[70vh] overflow-auto rounded-(--radio-card) border border-border bg-card p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
           {contenido}
         </pre>
       ) : (
@@ -108,8 +108,8 @@ function Campo({
 }) {
   return (
     <div>
-      <dt className="text-[11px] text-neutral-500">{titulo}</dt>
-      <dd className="text-neutral-900">{children}</dd>
+      <dt className="text-[11px] text-muted-foreground">{titulo}</dt>
+      <dd className="text-foreground">{children}</dd>
     </div>
   );
 }

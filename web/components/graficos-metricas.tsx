@@ -2,6 +2,16 @@ import { etiqueta, formatearDiaMes } from "@/lib/formato";
 import type { BinConfianza, EventosPorDiaTipo } from "@/lib/consultas";
 
 /** Paleta estable para los tipos de evento (SVG a mano, sin librerías). */
+/**
+ * Paleta CATEGÓRICA para las series. Es lo único de este archivo que no sale de
+ * los tokens del núcleo, y a propósito: los tokens son semánticos (severidad,
+ * salud, capa) y acá el color no significa nada — sólo separa una serie de la
+ * de al lado. Usar `--sev-critica` para "la tercera categoría" sería decir que
+ * esa categoría es grave.
+ *
+ * Son valores de saturación media que se leen en claro y en oscuro, y ninguna
+ * serie depende sólo del color: todas van rotuladas en la leyenda.
+ */
 const PALETA = [
   "#1f77b4",
   "#d62728",
@@ -34,7 +44,7 @@ export function BarrasEventosPorDia({
 }) {
   if (datos.length === 0) {
     return (
-      <p className="px-1 py-6 text-center text-xs text-neutral-500">
+      <p className="px-1 py-6 text-center text-xs text-muted-foreground">
         Sin datos todavía
       </p>
     );
@@ -91,13 +101,13 @@ export function BarrasEventosPorDia({
                 x2={ancho}
                 y1={altoUtil - f * altoUtil}
                 y2={altoUtil - f * altoUtil}
-                stroke="#e5e5e5"
+                stroke="var(--border)"
               />
               <text
                 x={0}
                 y={altoUtil - f * altoUtil + 3}
                 fontSize={9}
-                fill="#737373"
+                fill="var(--muted-foreground)"
               >
                 {Math.round(maximo * f)}
               </text>
@@ -134,7 +144,7 @@ export function BarrasEventosPorDia({
                     x={x + anchoBarra / 2}
                     y={alto - 6}
                     fontSize={9}
-                    fill="#737373"
+                    fill="var(--muted-foreground)"
                     textAnchor="middle"
                   >
                     {formatearDiaMes(`${dia}T12:00:00Z`)}
@@ -146,7 +156,7 @@ export function BarrasEventosPorDia({
         </svg>
       </div>
 
-      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-neutral-600">
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
         {tipos.map((t) => (
           <span key={t} className="flex items-center gap-1">
             <span
@@ -171,7 +181,7 @@ export function HistogramaConfianza({ bins }: { bins: BinConfianza[] }) {
 
   if (total === 0) {
     return (
-      <p className="px-1 py-6 text-center text-xs text-neutral-500">
+      <p className="px-1 py-6 text-center text-xs text-muted-foreground">
         Sin datos todavía
       </p>
     );
@@ -205,7 +215,7 @@ export function HistogramaConfianza({ bins }: { bins: BinConfianza[] }) {
                 width={anchoBarra}
                 height={Math.max(h, v > 0 ? 2 : 0)}
                 rx={1}
-                fill="#0f172a"
+                fill="var(--foreground)"
               >
                 <title>{`${(i / 10).toFixed(1)}–${((i + 1) / 10).toFixed(1)}: ${v}`}</title>
               </rect>
@@ -213,7 +223,7 @@ export function HistogramaConfianza({ bins }: { bins: BinConfianza[] }) {
                 x={x + anchoBarra / 2}
                 y={altoUtil - h - 3}
                 fontSize={9}
-                fill="#525252"
+                fill="var(--muted-foreground)"
                 textAnchor="middle"
               >
                 {v || ""}
@@ -222,7 +232,7 @@ export function HistogramaConfianza({ bins }: { bins: BinConfianza[] }) {
                 x={x + anchoBarra / 2}
                 y={alto - 6}
                 fontSize={8.5}
-                fill="#737373"
+                fill="var(--muted-foreground)"
                 textAnchor="middle"
               >
                 {(i / 10).toFixed(1)}
