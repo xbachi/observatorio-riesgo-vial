@@ -7,6 +7,7 @@ import { Activity, AlertTriangle, ClipboardList, FileText, Radio } from 'lucide-
 
 import { MarcaTiempo } from '@/components/nucleo/comunes';
 import { Badge } from '@/components/ui/badge';
+import { USA_MOCK } from '@/data';
 import type { NombreEscenario, SaludSistema } from '@/data';
 import { cn } from '@/lib/utils';
 
@@ -167,9 +168,13 @@ export function TarjetasSalud({ salud, escenario, ahora, onLimpiarFiltros, onFil
       />
 
       <div className="ml-auto flex shrink-0 items-center gap-2 self-center pl-1 whitespace-nowrap">
-        <Badge variant="outline" className="capitalize">
-          {escenario}
-        </Badge>
+        {/* El nombre del escenario sólo significa algo con fixtures; con datos
+            reales el único escenario es el mundo. */}
+        {USA_MOCK && (
+          <Badge variant="outline" className="capitalize">
+            {escenario}
+          </Badge>
+        )}
         <span className="dato-mono text-xs whitespace-nowrap text-muted-foreground">
           actualizado <MarcaTiempo valor={ahora.startsWith('1970-') ? null : ahora} modo="relativo" />
         </span>

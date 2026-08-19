@@ -6,6 +6,11 @@ import { cn } from "@/lib/utils";
 
 const ENLACES = [
   { href: "/", etiqueta: "Feed" },
+  // `/mapa` ES el dashboard nuevo: el mapa viejo (`MapaCliente`) se retiró y su
+  // ruta quedó para la pantalla del núcleo, que tiene su propio rail para el
+  // resto de las pantallas. Antes había DOS entradas apuntando acá —"Mapa" y
+  // "Núcleo"— y como esta lista se keyea por `href`, React tiraba
+  // "two children with the same key" en cada render.
   { href: "/mapa", etiqueta: "Mapa" },
   // Separada del feed a propósito: son inferencias nuestras, no hechos
   // reportados. Ver la nota de la migración 030 y `app/amenazas/page.tsx`.
@@ -17,8 +22,6 @@ const ENLACES = [
   // La otra mitad del objetivo: qué datos FALTAN. "Métricas" mide lo que
   // entró; "Cobertura" mide sobre qué parte de la red no sabemos nada.
   { href: "/cobertura", etiqueta: "Cobertura" },
-  // Dashboard nuevo bajo su propio route group; layout y tokens propios (ver web/app/(nucleo)).
-  { href: "/nucleo", etiqueta: "Núcleo" },
 ];
 
 export function Navegacion({ pendientes }: { pendientes: number }) {

@@ -34,7 +34,7 @@ export function VisorDocumento({ id }: VisorDocumentoProps) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-sm font-medium text-foreground">Documento #{id} no existe en el escenario actual</p>
-        <Link href="/nucleo" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+        <Link href="/mapa" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
           ← Volver al mapa
         </Link>
       </div>
@@ -52,7 +52,7 @@ export function VisorDocumento({ id }: VisorDocumentoProps) {
 
   return (
     <div className="mx-auto flex h-full max-w-3xl flex-col gap-4 overflow-y-auto p-5">
-      <Link href="/nucleo" className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline">
+      <Link href="/mapa" className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline">
         <ArrowLeft className="size-3.5" aria-hidden="true" />
         Volver
       </Link>

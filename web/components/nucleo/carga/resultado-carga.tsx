@@ -15,7 +15,7 @@ interface ResultadoCargaProps {
 /** Confirmación tras crear la carga: ids, situación resultante y accesos directos al mapa/ficha/crudo. */
 export function ResultadoCarga({ resultado, onOtra }: ResultadoCargaProps) {
   const { observacion, evento, documento } = resultado;
-  const hrefMapa = evento ? `/nucleo?seleccionado=${evento.id}` : '/nucleo';
+  const hrefMapa = evento ? `/mapa?seleccionado=${evento.id}` : '/mapa';
 
   return (
     <div role="status" className="animar-aparecer flex flex-col gap-3 rounded-[var(--radio-card)] border-2 border-(--salud-sana) bg-card p-5 shadow-[var(--sombra-card)]">

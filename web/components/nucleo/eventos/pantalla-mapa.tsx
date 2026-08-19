@@ -19,6 +19,7 @@ import {
   repositorio,
   SUBCATEGORIAS,
   useAmenazas,
+  useEvento,
   useEventos,
   useFuentes,
   useInstantanea,
@@ -170,7 +171,11 @@ export function PantallaMapa() {
   const fuentesConProblema = useMemo(() => fuentes.filter((f) => ESTADOS_SALUD_PROBLEMA.has(f.estado_salud)), [fuentes]);
 
   const eventoSeleccionado = useMemo(() => (seleccionado?.capa === 'evento' ? (inst.eventos.find((e) => e.id === seleccionado.id) ?? null) : null), [seleccionado, inst.eventos]);
-  const observacionesSeleccionado = useMemo(() => (eventoSeleccionado ? inst.observaciones.filter((o) => o.event_id === eventoSeleccionado.id) : []), [eventoSeleccionado, inst.observaciones]);
+  // Las observaciones del evento seleccionado salen de su DETALLE, no de la
+  // instantánea: con datos reales la instantánea no las trae (son 11.768) y
+  // filtrar sobre un arreglo vacío daba un "Observaciones (0)" que era falso.
+  const detalleSeleccionado = useEvento(eventoSeleccionado?.id ?? null);
+  const observacionesSeleccionado = detalleSeleccionado?.observaciones ?? [];
 
   const manejarSeleccionLista = useCallback(
     (evento: EventoNucleo) => {

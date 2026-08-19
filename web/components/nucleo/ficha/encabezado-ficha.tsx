@@ -17,7 +17,7 @@ export function EncabezadoFicha({ evento }: EncabezadoFichaProps) {
 
   return (
     <div className="card-app animar-aparecer flex flex-col gap-4 p-5">
-      <Link href={`/nucleo?seleccionado=${evento.id}`} className="inline-flex w-fit items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
+      <Link href={`/mapa?seleccionado=${evento.id}`} className="inline-flex w-fit items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
         <ArrowLeft className="size-3.5" aria-hidden="true" />
         Mapa
       </Link>

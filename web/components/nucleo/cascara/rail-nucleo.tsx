@@ -6,7 +6,7 @@ import { ArrowLeft, FilePlus2, FlaskConical, Map, Radio } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useInstantanea } from '@/data';
+import { USA_MOCK, useInstantanea } from '@/data';
 import type { NombreEscenario } from '@/data';
 import { cn } from '@/lib/utils';
 
@@ -19,8 +19,10 @@ interface Destino {
   Icono: LucideIcon;
 }
 
+// Las pantallas se están mudando de `/nucleo/*` a la raíz, de a una por
+// commit; mientras dure la mudanza conviven las dos formas.
 const DESTINOS: Destino[] = [
-  { href: '/nucleo', etiqueta: 'Mapa', Icono: Map },
+  { href: '/mapa', etiqueta: 'Mapa', Icono: Map },
   { href: '/nucleo/fuentes', etiqueta: 'Fuentes', Icono: Radio },
   { href: '/nucleo/carga', etiqueta: 'Carga', Icono: FilePlus2 },
 ];
@@ -58,7 +60,7 @@ export function RailNucleo() {
 
       <div className="flex flex-1 flex-col items-center gap-1">
         {DESTINOS.map(({ href, etiqueta, Icono }) => {
-          const activo = href === '/nucleo' ? ruta === '/nucleo' : ruta.startsWith(href);
+          const activo = href === '/mapa' ? ruta === '/mapa' : ruta.startsWith(href);
           return (
             <Link
               key={href}
@@ -79,24 +81,30 @@ export function RailNucleo() {
       <div className="flex flex-col items-center gap-1.5 pb-1">
         <ConmutadorTema />
 
-        <Popover>
-          <PopoverTrigger
-            render={
-              <button
-                type="button"
-                title="Datos de prueba: ningún dato de esta pantalla viene de una fuente real"
-                aria-label={`Escenario de datos cargado: ${ETIQUETA_ESCENARIO_CORTA[escenario]}`}
-                className="transicion-rapida flex w-14 flex-col items-center gap-1 rounded-(--radio-control) py-1.5 text-muted-foreground data-[popup-open]:bg-muted data-[popup-open]:text-foreground hover:bg-muted hover:text-foreground"
-              />
-            }
-          >
-            <FlaskConical className="size-5" aria-hidden="true" />
-            <span className="dato-mono text-[9px] leading-none font-medium">{ETIQUETA_ESCENARIO_CORTA[escenario]}</span>
-          </PopoverTrigger>
-          <PopoverContent side="right" align="end" className="w-auto">
-            <SelectorEscenario />
-          </PopoverContent>
-        </Popover>
+        {/* El indicador de escenario existe SÓLO con fixtures, y no por
+            prolijidad: su cartel dice "ningún dato de esta pantalla viene de
+            una fuente real". Dejarlo con datos reales sería una mentira en
+            pantalla. */}
+        {USA_MOCK && (
+          <Popover>
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  title="Datos de prueba: ningún dato de esta pantalla viene de una fuente real"
+                  aria-label={`Escenario de datos cargado: ${ETIQUETA_ESCENARIO_CORTA[escenario]}`}
+                  className="transicion-rapida flex w-14 flex-col items-center gap-1 rounded-(--radio-control) py-1.5 text-muted-foreground data-[popup-open]:bg-muted data-[popup-open]:text-foreground hover:bg-muted hover:text-foreground"
+                />
+              }
+            >
+              <FlaskConical className="size-5" aria-hidden="true" />
+              <span className="dato-mono text-[9px] leading-none font-medium">{ETIQUETA_ESCENARIO_CORTA[escenario]}</span>
+            </PopoverTrigger>
+            <PopoverContent side="right" align="end" className="w-auto">
+              <SelectorEscenario />
+            </PopoverContent>
+          </Popover>
+        )}
 
         <Link
           href="/"

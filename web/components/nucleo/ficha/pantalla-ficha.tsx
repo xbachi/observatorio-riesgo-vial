@@ -55,7 +55,7 @@ export function PantallaFicha({ id }: PantallaFichaProps) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-sm font-medium text-foreground">Evento #{id} no existe en el escenario actual</p>
-        <Link href="/nucleo" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+        <Link href="/mapa" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
           ← Volver al mapa
         </Link>
       </div>

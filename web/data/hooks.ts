@@ -30,9 +30,10 @@ export function useEventos(filtros?: FiltrosEventos): { eventos: ReturnType<type
   );
 }
 
-export function useEvento(id: number): DetalleEvento | null | undefined {
+/** `id === null` (nada seleccionado) devuelve `null` sin pedir nada. */
+export function useEvento(id: number | null): DetalleEvento | null | undefined {
   const inst = useInstantanea();
-  return useMemo(() => (inst.cargando ? undefined : armarDetalleEvento(inst, id)), [inst, id]);
+  return useMemo(() => (inst.cargando || id === null ? (id === null ? null : undefined) : armarDetalleEvento(inst, id)), [inst, id]);
 }
 
 export function useFuentes(): FuenteNucleo[] {
