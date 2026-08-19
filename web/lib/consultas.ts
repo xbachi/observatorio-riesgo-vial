@@ -684,6 +684,51 @@ type ColeccionGeoJson = { fc: unknown };
  */
 export const TOPE_RASGOS_MAPA = 1500;
 
+/**
+ * Tolerancia de `ST_Simplify` para lo que viaja al mapa, en grados: 0,0005°
+ * son ~45–55 m en la Argentina. A los zooms del tablero (el encuadre topea en
+ * 11, ~75 m/px) no se nota; al zoom 14 un trazo de 6–9 px puede correrse
+ * hasta ~5 px. Y 5 decimales son ~1 m: los 9 que manda `ST_AsGeoJSON` por
+ * defecto son centímetros de precisión sobre geometrías que vienen de
+ * digitalizar un mapa.
+ */
+const TOLERANCIA_MAPA_GRADOS = 0.0005;
+const DECIMALES_MAPA = 5;
+
+/**
+ * La geometría de `alias.geom` como GeoJSON, simplificada para el mapa.
+ *
+ * Medido el 2026-08-19 sobre los 505 eventos con geometría de
+ * `/api/mapa/eventos`: 5,6 MB y 227.000 vértices por carga, con el peor evento
+ * en 12.634 vértices. Casi todo eso son MULTILINESTRING de miles de segmentos
+ * de DOS puntos (las trazas de ArcGIS/WFS vienen partidas por tramo de
+ * digitalización), y a eso `ST_Simplify` solo no le saca nada: Douglas-Peucker
+ * no puede quitar un vértice que es extremo de su propia parte. Por eso antes
+ * va `ST_LineMerge`, que cose las partes en una sola línea (11.060 → 237
+ * vértices en el evento 174313), sólo para lo lineal (`ST_Dimension = 1`:
+ * sobre un punto o un polígono devolvería una colección vacía). Resultado:
+ * 5,49 MB → 0,53 MB y 238 k → 29 k vértices por +290 ms de CPU en el servidor.
+ * `preserveCollapsed = true` para que una línea muy corta no desaparezca.
+ *
+ * El cast a `geometry` es sobre la columna que se proyecta —`events.geom` o el
+ * `red_vial.geom` ya elegido por id—, nunca dentro de una condición de JOIN
+ * contra `red_vial`: ahí anularía el índice GiST (ver CLAUDE.md).
+ */
+function geojsonParaMapa(alias: string) {
+  const geom = sql`${sql(alias)}.geom::geometry`;
+  return sql`
+    ST_AsGeoJSON(
+      ST_Simplify(
+        CASE WHEN ST_Dimension(${geom}) = 1 THEN ST_LineMerge(${geom})
+             ELSE ${geom} END,
+        ${TOLERANCIA_MAPA_GRADOS}::float8,
+        true
+      ),
+      ${DECIMALES_MAPA}::int
+    )::json
+  `;
+}
+
 export type OpcionesGeojson = {
   /** `[oeste, sur, este, norte]` en grados. Opcional. */
   bbox?: [number, number, number, number] | null;
@@ -742,7 +787,7 @@ export async function geojsonEventos(
         SELECT json_agg(json_build_object(
           'type', 'Feature',
           'id', e.id,
-          'geometry', ST_AsGeoJSON(e.geom)::json,
+          'geometry', ${geojsonParaMapa("e")},
           'properties', json_build_object(
             'id', e.id,
             'tipo', e.tipo::text,
@@ -902,7 +947,7 @@ export async function geojsonAmenazas(
         SELECT json_agg(json_build_object(
           'type', 'Feature',
           'id', a.id,
-          'geometry', ST_AsGeoJSON(a.geom)::json,
+          'geometry', ${geojsonParaMapa("a")},
           'properties', json_build_object(
             'id', a.id,
             'tramo_id', a.tramo_id,
