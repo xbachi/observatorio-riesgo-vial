@@ -1,24 +1,27 @@
-# Próximos pasos — handoff del 2026-08-19 (09:15)
+# Próximos pasos — handoff del 2026-08-19
 
-Rama `motor-de-probabilidad`. Todo lo commiteado está **pusheado** (0 pendientes).
-Este documento reemplaza la versión de las 08:30: cambió el diagnóstico de los
-agentes en vuelo y apareció un incidente de infraestructura.
+Sesión cerrada con todo mergeado a `main`. Lo que sigue abierto está en §5, §6 y
+en el orden sugerido del final; lo marcado ✅ no hay que rehacerlo.
+
+Dos cosas que se creían y resultaron falsas al medirlas, por si vuelven a
+aparecer: el merge **sí** tenía overlap (§2) y las reaperturas de eventos **no**
+eran flapping (§4).
 
 ---
 
 ## 0. Estado del repo AHORA
 
+**Todo cerrado y en `main`.** No queda nada sin commitear de esta sesión.
+
 ```
- M ingest/cli.py                          ← SEGEMAR peligros (ver §2)
- M ingest/sources/segemar/FUENTE.md
-?? db/migrations/101_peligros_geologicos.sql
-?? ingest/sources/segemar/peligros.py
-?? ingest/tests/test_peligros.py
-?? docs/hidrologia_noa.md
-?? docs/PROXIMOS-PASOS.md                 ← este archivo
+main  ac7c688   ← las dos ramas mergeadas, 23 commits
 ```
 
-Puede haber además cambios de un agente de guardas que corría al cerrar (§1).
+Verificado sobre `main` **después** del merge: 2.123 tests en verde, build de web
+limpio, gate completo con las 6 pantallas en 200, migraciones al día (última: 102).
+
+Sistema operativo al cerrar: Postgres 17 arriba, scheduler supervisado corriendo,
+17 corridas OK sin errores en 30 min, ninguna fuente pausada, 13 GB de disco.
 
 ---
 
@@ -95,21 +98,30 @@ queries lentas más allá de lo medido en vivo ese día.
 
 ---
 
-## 2. Lo primero que hay que hacer: el merge
+## 2. El merge: CERRADO ✅
 
-`main` está en `025e92c`. Dos ramas cuelgan de ahí, **9 commits cada una**:
+`main` absorbió las dos ramas, **23 commits, 196 archivos, 22.184 líneas**:
 
-| rama | commits | archivos |
-|---|---:|---:|
-| `motor-de-probabilidad` | 9 | 49 |
-| `ui-ux` | 9 | 161 |
+- `30809f4` — merge de `motor-de-probabilidad` (12 commits)
+- `ac7c688` — merge de `ui-ux` (9 commits)
 
-**Corrección importante respecto del handoff anterior**: sí hay overlap, en 5
-archivos — `docs/independencia_siname.md`, `docs/salidas/faltante-siname.{html,pdf}`,
-`ingest/cli.py`, `ops/release-check.sh`. **Pero no conflictúan**: verificado con
-`git merge-tree --write-tree motor-de-probabilidad ui-ux` → exit 0, sin marcadores.
+**Corrección respecto de lo que se creía**: sí había overlap, en 5 archivos
+(`ingest/cli.py`, `ops/release-check.sh`, `docs/independencia_siname.md` y dos
+salidas). El "cero overlap" era falso. Pero **no conflictuaron**: verificado con
+`git merge-tree --write-tree` antes de mergear, y confirmado al mergear.
 
-Antes de mergear: cerrar §3 (SEGEMAR), correr `ops/release-check.sh` completo.
+Verificado **después** del merge, no antes: 2.123 tests en verde sobre `main`,
+build de web limpio, gate completo con las 6 pantallas en 200. Importaba correrlo
+después porque `main` combina dos ramas que nunca se habían probado juntas.
+
+⚠️ **El smoke del gate necesita un truco en esta máquina**: el puerto 3000 lo
+ocupa otro proyecto (`~/sevenweb/kimitest`), así que el gate se saltea el smoke y
+avisa "esto NO alcanza para pushear". Se resuelve levantando este proyecto en
+otro puerto y apuntando el gate ahí:
+```bash
+cd web && PORT=3001 pnpm start &
+URL_WEB=http://localhost:3001 ./ops/release-check.sh
+```
 
 ---
 
