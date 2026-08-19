@@ -241,16 +241,11 @@ body:has([data-nucleo]) {
 }
 
 /* -------------------------------------------------------------------- */
-/* Ocultar el cascarón del root layout SIN tocar app/layout.tsx (otra rama
-   lo usa). Cuando la pantalla activa es del núcleo, el body tiene un
-   [data-nucleo] colgando de <main>: usamos :has() para apagar el header y
-   el footer viejos y sacarle el padding a <main>. */
-/* -------------------------------------------------------------------- */
-body:has([data-nucleo]) > header,
-body:has([data-nucleo]) > footer {
-  display: none;
-}
-
+/* `<main>` sin padding: cada pantalla del núcleo maneja el suyo.
+   Antes acá también se apagaban el <header> y el <footer> del root layout con
+   `:has([data-nucleo])`. Ya no existen —las once pantallas usan el rail— y esa
+   regla fue la que hizo desaparecer sin ruido la atribución de Open-Meteo, que
+   CC BY 4.0 exige. Ahora vive al pie del rail. */
 body:has([data-nucleo]) > main {
   padding: 0;
 }
