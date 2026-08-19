@@ -3,8 +3,15 @@
  * dos, así `hooks.ts` y los componentes no saben cuál está corriendo.
  *
  * `NEXT_PUBLIC_NUCLEO_DATOS=mock` ⇒ fixtures; cualquier otra cosa (incluido no
- * definirla) ⇒ Postgres. El default es la base porque el mock es lo
- * excepcional: se conserva sólo hasta terminar de migrar las 4 pantallas.
+ * definirla) ⇒ Postgres.
+ *
+ * El mock NO es deuda: se conserva porque cubre estados que la base real no
+ * tiene hoy y que hay que poder mirar sin esperar a que pasen —`tomtom` con la
+ * cuota al 91,5 % y el cortacircuito abierto por `AUTH`, 500 eventos para medir
+ * la lista bajo carga, y los escenarios `vacio` y `apagon`—. Lo que sí es deuda
+ * sería dejarlo desactualizado: cada campo nuevo de `tipos-front.ts` tiene que
+ * llegar también a `data/fixtures/*` o esta rama deja de compilar, que es
+ * exactamente la alarma que queremos.
  *
  * `NEXT_PUBLIC_` y no una variable de servidor porque la decisión se toma en
  * el cliente, que es donde vive el almacén.

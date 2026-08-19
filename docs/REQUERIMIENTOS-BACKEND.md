@@ -5,6 +5,52 @@ Este documento nace del mock de datos en `web/data/`. Cada campo listado abajo e
 fixture, haciendo de backend. Cuando exista la API real, estos campos tienen que llegar
 YA CALCULADOS — el front no deriva lógica de negocio.
 
+## 0. Estado (2026-08-19): RESUELTO, con tres reservas
+
+La tabla de §1 y los endpoints de §2 **existen**. Los campos se calculan en SQL —vistas
+`eventos_nucleo`, `observaciones_nucleo`, `amenazas_nucleo`, `fuentes_nucleo` y la función
+`hitos_evento`, todas en `db/migrations/112_nucleo_vistas.sql`— y se sirven por
+`/api/nucleo/*` desde `web/lib/nucleo/consultas-nucleo.ts`. El front no deriva ninguna de
+estas reglas: `web/data/repositorio-db.ts` sólo hace `fetch` y cachea.
+
+La tabla de abajo NO se borra: es la especificación contra la que se implementó y la que
+explica POR QUÉ cada campo existe. Lo que sigue son las diferencias entre lo pedido y lo
+entregado, que es lo único que se puede perder al leer sólo el código.
+
+**Reserva 1 — `urgencia` y `certeza` nunca vienen del CAP.** §1 proponía mapearlas directo
+del XML para los eventos de clima. No se puede: `core/cap.py` parsea el CAP y descarta lo
+que no usa, así que ese dato no está guardado en ningún lado. Las dos se derivan SIEMPRE de
+las columnas, y para un evento que vino de un CAP la derivada puede no coincidir con lo que
+el organismo declaró. Es una aproximación nuestra, no el dato del emisor.
+
+**Reserva 2 — el orden de `certeza` es la regla, y cambió.** Quedó:
+revisado por un humano → `observada`; ventana desconocida → `desconocida`; ≥2 fuentes →
+`observada`; 1 fuente oficial → `probable`; resto → `posible`. La guarda de la ventana va
+antes que el conteo de fuentes (si no sabemos CUÁNDO pasa el hecho no afirmamos que está
+observado; cuesta 107 de 1.050 eventos) pero DESPUÉS de la revisión humana. Eso último se
+corrigió con un caso a la vista: una carga manual confirmada a mano salía
+`certeza = desconocida`, o sea el sistema declarando que no sabe sobre un hecho que una
+persona acababa de mirar.
+
+**Reserva 3 — dos umbrales están elegidos, no medidos.** `ok_sin_dato_nuevo` usa N = 3
+ciclos de `frecuencia_minutos`, y `caida` se implementa como "≥2 fallidas en 24 h Y más de
+2 ciclos sin corrida OK" porque `cobertura_fuentes` publica el CONTEO de fallidas, no la
+racha consecutiva que pedía §1.
+
+Además, dos cosas que la implementación agregó y §1 no pedía, porque salieron de comparar
+la pantalla nueva contra la vieja antes de borrarla:
+
+* **`FuenteNucleo.cuota`** — consumo mensual contra el tope del PROVEEDOR. `tomtom` se apaga
+  al agotarlo, y `clima`/`inundacion` comparten el contador `open_meteo` y se agotan juntas.
+* **`DetalleFuente.fallos_parseo`** — el DLQ agrupado por `fingerprint_forma`
+  (`incidentes_drift`, migración 084), no el conteo suelto.
+
+Y una respuesta a la pregunta abierta de §2: **`confirmar` NO deja fila en
+`event_revisiones`, y está bien.** El trigger sólo versiona enums, ejes temporales y números
+que se mueven ≥0,05; la confirmación humana no cambia el HECHO, así que no le corresponde
+una versión nueva del evento. Sí aparece en el timeline, porque `hitos_evento` la sintetiza
+desde `events.revisado_en`.
+
 ## 1. Campos por resolver
 
 | Campo | Tipo | Entidad | Por qué lo necesita el front | Pantalla que bloquea | Propuesta de derivación (sin implementar) |
@@ -51,14 +97,26 @@ YA CALCULADOS — el front no deriva lógica de negocio.
 
 _(vacía por ahora)_
 
-## 4. Cómo conectar la API real
+## 4. Cómo está conectada la API real
 
-Reemplazar `web/data/repositorio-mock.ts` por una implementación que haga `fetch` a los
-endpoints de la sección 2, respetando la misma interfaz `Repositorio` (`web/data/repositorio.ts`).
-Nada más del paquete cambia: `web/data/index.ts` sigue exportando `repositorio` con el mismo
-nombre, `web/data/hooks.ts` sigue funcionando si se reimplementan sus llamadas internas con
-`useEffect + fetch` (o React Query) en lugar de leer la instantánea síncrona de `almacen.ts`, y
-ningún componente de `web/components`/`web/app` necesita tocarse porque consumen los hooks y los
-tipos de `web/data`, nunca el mock directamente. `web/data/fixtures/*`, `web/data/escenarios.ts`,
-`web/data/almacen.ts` y `web/data/bitacora.ts` dejan de usarse y pueden borrarse cuando se retire
-el mock.
+Hecho. `web/data/repositorio-activo.ts` elige el backend y expone la misma superficie para los
+dos, así que ni `hooks.ts` ni un solo componente sabe cuál está corriendo:
+
+* **default → Postgres** (`repositorio-db.ts`): hidrata de `/api/nucleo/instantanea`, refresca
+  cada 60 s y al volver a foco, y pide los detalles por id con caché.
+* **`NEXT_PUBLIC_NUCLEO_DATOS=mock` → fixtures** (`repositorio-mock.ts`), con los escenarios.
+
+`almacen.ts` se conserva en los dos casos como caché de cliente para `useSyncExternalStore`;
+lo que cambió es de dónde sale la instantánea, no cómo se lee.
+
+**La instantánea NO trae observaciones, documentos ni revisiones completos** (11.912 / 14.500 /
+>100.000 filas): esos tres arreglos vienen vacíos y se llenan por detalle. Dos consecuencias
+visibles: el panel lateral del mapa pide el detalle del evento seleccionado en vez de filtrar
+un arreglo vacío, y las capas "Observaciones" y "Datos crudos" del mapa se muestran apagadas
+con la nota "sin datos".
+
+**El mock se conserva a propósito**, no por inercia: cubre estados que la base real no tiene
+hoy —cuota de API al 91,5 %, cortacircuito abierto por `AUTH`, 500 eventos para medir la
+lista bajo carga, escenarios `vacio` y `apagon`— y son justo los que hay que poder mirar sin
+esperar a que pasen de verdad. `web/data/fixtures/*`, `escenarios.ts` y `bitacora.ts` sólo se
+usan por esa rama.

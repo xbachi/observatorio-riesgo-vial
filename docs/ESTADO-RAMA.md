@@ -1,6 +1,16 @@
 # Estado de la rama `ui-ux` — dashboard del núcleo
 
-Actualizado: 2026-08-18. Todo corre **contra fixtures** (`web/data/`), sin ningún fetch a backend real. Rutas nuevas bajo `/nucleo`; las páginas viejas (`/`, `/mapa`, `/fuentes`…) no se tocaron salvo un link en la nav y `suppressHydrationWarning` en `<html>`.
+Actualizado: 2026-08-19. **Las cuatro pantallas corren contra Postgres.** Los fixtures siguen ahí, detrás de un flag.
+
+## Qué cambió el 2026-08-19
+
+Las cuatro pantallas dejaron los fixtures y leen la base real. Los campos que el mock inventaba —`situacion`, `urgencia`, `certeza`, `categoria`, `estado_salud`, `caja`, los hitos del timeline…— se calculan ahora en SQL (`db/migrations/112_nucleo_vistas.sql`) y se sirven por `/api/nucleo/*`. El detalle de lo que se resolvió, y de las tres reservas con las que se resolvió, está en `docs/REQUERIMIENTOS-BACKEND.md` §0.
+
+**Las rutas se mudaron a la raíz**: `/nucleo` → `/mapa`, y `/nucleo/{eventos,documentos,fuentes,carga}` → `/{eventos,documentos,fuentes,carga}`. Hay redirect permanente-no (`next.config.ts`) para los links viejos. En el camino se retiraron el mapa viejo (`app/mapa/page.tsx` + `components/mapa-cliente.tsx`) y el panel de fuentes viejo (`app/fuentes/page.tsx`), pero **no antes de portar lo que sólo ellos mostraban**: las cuotas de API y el DLQ agrupado por forma de payload.
+
+**El mock se conserva a propósito.** Se activa con `NEXT_PUBLIC_NUCLEO_DATOS=mock` y sigue siendo la única forma de ver estados que la base real no tiene hoy: `tomtom` con la cuota al 91,5 % y el cortacircuito abierto por `AUTH`, los 500 eventos para medir la lista bajo carga, y los escenarios `vacio` y `apagon`. Con datos reales el selector de escenario y su chip desaparecen —su cartel dice "ningún dato de esta pantalla viene de una fuente real" y con la base sería mentira— y `?escenario=` se ignora.
+
+Todo lo que sigue describe la construcción sobre fixtures y **vale igual**: la UI no cambió, cambió de dónde saca los datos. Donde diga `/nucleo…`, leer la ruta nueva.
 
 ## Cómo verlo
 
@@ -8,17 +18,20 @@ Actualizado: 2026-08-18. Todo corre **contra fixtures** (`web/data/`), sin ning�
 cd web && pnpm dev          # copia el worker de MapLibre a public/maplibre y levanta Next
 # login con DASHBOARD_PASSWORD (.env), o para probar sin auth:
 # DASHBOARD_PASSWORD= OBSERVATORIO_SIN_AUTH=1 pnpm exec next dev -H 127.0.0.1 -p 3001
+
+# contra los fixtures (escenarios, cuota casi agotada, cortacircuito abierto):
+# NEXT_PUBLIC_NUCLEO_DATOS=mock pnpm dev
 ```
 
-Escenarios de datos, conmutables con `?escenario=` o el selector del header:
+Escenarios de datos — **sólo con `NEXT_PUBLIC_NUCLEO_DATOS=mock`**; con datos reales `?escenario=` se ignora y el selector no se muestra:
 
 | Escenario | URL | Qué prueba |
 |---|---|---|
-| `base` (default) | `/nucleo?escenario=base` | los 12 casos obligatorios (ids 1–13 + relleno 14–17), fuente caída (`tomtom`), fuente OK-sin-dato-nuevo (`smn_cap`), polígonos superpuestos en Rosario (ids 8, 9, 10) |
-| `quinientos` | `/nucleo?escenario=quinientos&dev=1` | 517 eventos, panel de rendimiento (primer render, FPS del pan) |
-| `vacio` | `/nucleo?escenario=vacio` | cero eventos con fuentes al día → estado "Sin eventos activos" |
-| `apagon` | `/nucleo?escenario=apagon` | cero eventos con 5 fuentes caídas/atrasadas → "Sin datos suficientes", nunca "sin amenazas" |
-| `sano` | `/nucleo?escenario=sano` | base con todas las fuentes sanas |
+| `base` (default) | `/mapa?escenario=base` | los 12 casos obligatorios (ids 1–13 + relleno 14–17), fuente caída (`tomtom`), fuente OK-sin-dato-nuevo (`smn_cap`), polígonos superpuestos en Rosario (ids 8, 9, 10) |
+| `quinientos` | `/mapa?escenario=quinientos&dev=1` | 517 eventos, panel de rendimiento (primer render, FPS del pan) |
+| `vacio` | `/mapa?escenario=vacio` | cero eventos con fuentes al día → estado "Sin eventos activos" |
+| `apagon` | `/mapa?escenario=apagon` | cero eventos con 5 fuentes caídas/atrasadas → "Sin datos suficientes", nunca "sin amenazas" |
+| `sano` | `/mapa?escenario=sano` | base con todas las fuentes sanas |
 
 Parámetros extra: `?seleccionado=<id>` (evento seleccionado, sincronizado con la URL), `?tratamiento=a|b|c` (tratamiento de polígonos superpuestos), `?dev=1` (panel de rendimiento), `?vertical=logistica` (ejemplo de re-tematización por CSS). Tema: botón sol/luna del header (persistido en `localStorage['nucleo:tema']`; **claro por defecto**).
 
@@ -55,7 +68,7 @@ Se implementaron los tres (`?tratamiento=a|b|c`, y desde el rail del mapa):
 ### Rendimiento con 500 eventos
 
 - Headless (Chrome + SwiftShader, sin GPU, sólo sirve como cota inferior): 517 eventos, 812 rasgos en la source, ~460 renderizados a zoom país; primer render ≈ 11,7 s y pan a ~3 fps — **no representativo** (render por software).
-- Chrome real con GPU: **pendiente — es un click tuyo**: abrí `/nucleo?escenario=quinientos&dev=1` con la ventana visible y apretá "Medir pan" en el panel de rendimiento (el pan es un `easeTo` lineal de 3 s con contador de `requestAnimationFrame`; el panel también muestra el primer render). No pude medirlo yo porque Chrome estaba en segundo plano durante toda la sesión y con la ventana oculta el navegador congela los frames.
+- Chrome real con GPU: **pendiente — es un click tuyo**: abrí `/mapa?escenario=quinientos&dev=1` con la ventana visible y apretá "Medir pan" en el panel de rendimiento (el pan es un `easeTo` lineal de 3 s con contador de `requestAnimationFrame`; el panel también muestra el primer render). No pude medirlo yo porque Chrome estaba en segundo plano durante toda la sesión y con la ventana oculta el navegador congela los frames.
 - La lista usa `content-visibility: auto` y filas `React.memo`; el hover no re-renderiza React (atributo `data-hover` + `setFeatureState`).
 
 Decisión de librería: **MapLibre GL 6.3** (ya estaba en el repo). No hubo motivo para cambiar a deck.gl: 500 rasgos en capas nativas `symbol/line/fill` es carga liviana; deck.gl se justifica arriba de decenas de miles.
@@ -103,7 +116,7 @@ Verificado (arnés headless): flujo completo → "Creado: observación #24 · ev
 ## Definición de terminado (las cuatro pantallas)
 
 - Funciona con todos los fixtures: 12 casos (`base`), 517 eventos (`quinientos`), cero eventos (`vacio`), fuentes caídas (`apagon`); modo claro y oscuro; datos faltantes (`null`) sin romper; **cero lógica de negocio en el front** (todo lo derivado viene del fixture y está pedido en `docs/REQUERIMIENTOS-BACKEND.md`); ninguna dependencia nueva; componentes re-tematizables por tokens CSS (`[data-vertical]`).
-- Pendiente de tu lado: FPS reales con GPU (`/nucleo?escenario=quinientos&dev=1` → "Medir pan").
+- Pendiente de tu lado: FPS reales con GPU (`/mapa?escenario=quinientos&dev=1` → "Medir pan").
 
 ## E (futuro, pedido el 2026-08-18): ingesta desde grupos de WhatsApp (texto, fotos, audios)
 
