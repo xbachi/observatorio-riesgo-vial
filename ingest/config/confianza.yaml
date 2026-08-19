@@ -35,7 +35,29 @@ tipos_incompatibles:
   frontera_cerrada: [frontera_demora, corte_parcial, restriccion_vehicular]
 
 # Un evento sin vigencia_hasta vence tras estas horas sin reporte nuevo.
+# Es un PISO, no el umbral: ver `factor_ciclos_sin_reporte`.
 horas_vencimiento_sin_fin: 6
+
+# La regla de arriba es relativa a la CADENCIA de la fuente que sostiene el
+# evento, no absoluta. Umbral real =
+#     GREATEST(horas_vencimiento_sin_fin, factor x max(frecuencia_minutos))
+# contando solo los minutos en que a la fuente le tocaba correr (su
+# `ventana_desde/hasta`, misma cuenta que `cobertura_fuentes.atraso_habil_min`).
+#
+# Por que: una fuente de SNAPSHOT sin cierre explicito (`snmf` 360', `dnv_obras`
+# 240', `tomtom` 180' con ventana 05-21) no vuelve a mencionar un hecho hasta su
+# proxima corrida. Con un umbral absoluto de 6 h, UNA corrida salteada vencia
+# TODOS sus eventos y la siguiente los reabria. Medido el 2026-08-18/19: 289
+# cambios de estado en 84 eventos de `ruta0`, 129 en 43 de `dnv_obras`, 58 en 29
+# de `tomtom`, 44 en 32 de `pasos_gna`, todos `vencido -> activo -> vencido`; 12
+# alertas CRITICAL falsas por cortes que nunca dejaron de estar; y `tomtom`
+# cerraba 29 eventos TODAS las noches entre las 02 y las 05 (su ventana es
+# 05-21, o sea 8 h > 6 h) para reabrirlos a la mañana.
+#
+# Factor 2 = "dos ciclos completos sin que la fuente lo vuelva a nombrar". Con 1
+# alcanzaria un reintento tarde para cerrar un evento vigente; con 3, un hecho
+# de una fuente de 360' sobreviviria 18 h despues de desaparecer del snapshot.
+factor_ciclos_sin_reporte: 2
 
 # Un evento sin reportes hace mas de estas horas se cierra aunque haya
 # declarado un fin lejano (4 ciclos de la fuente mas lenta, 720 min).
@@ -44,3 +66,11 @@ horas_abandono_sin_reporte: 48
 
 # Tolerancia de solape de kilometros para considerar el mismo evento.
 tolerancia_km: 15
+
+# Distancia maxima (km) entre las dos geometrias para considerarlas el mismo
+# hecho CUANDO NINGUNA DE LAS DOS TRAE KILOMETROS. Sustituye a la vieja regla
+# de "misma ruta + misma provincia", que fusionaba tramos a cientos de km (el
+# evento 63949 de `ruta0` llego a 618 km y 103 tramos). Se mide con ST_DWithin
+# sobre geography. Mismo valor que `tolerancia_km` por la misma razon: es el
+# ancho con el que dos reportes del mismo corte pueden diferir.
+tolerancia_geom_km: 15

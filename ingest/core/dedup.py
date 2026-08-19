@@ -251,8 +251,23 @@ def clave_estable_de_observacion(obs: Any, fuente: str | None = None) -> str | N
     return f"{tipo}:{ruta}:{tramo}:{_dia_del_hecho(obs)}"
 
 
-def son_mismo_evento(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
-    """True si `a` y `b` describen el mismo hecho vial."""
+def son_mismo_evento(
+    a: Any, b: Any, tolerancia_km: float = 15.0, cerca: bool | None = None
+) -> bool:
+    """True si `a` y `b` describen el mismo hecho vial.
+
+    `cerca` es la respuesta a "¿las dos geometrias estan a menos de la
+    tolerancia?", calculada en SQL por `buscar_evento_candidato` (aca no hay
+    cursor y PostGIS no se reimplementa en Python). Tres valores, y los tres
+    significan algo distinto:
+
+    * ``True`` / ``False`` — los DOS tienen geometria y se midio la distancia.
+    * ``None`` — no se pudo medir (a alguno le falta `geom`, o el llamador es
+      un test que compara campos sueltos). Ahi vale la regla vieja.
+
+    Solo se usa en la rama "sin kilometros": con km, el solape de progresivas
+    ya decide y la geometria no agrega nada.
+    """
     # Pasos fronterizos: mismo nombre de paso + solape de vigencia. No se
     # exige ruta porque ninguna de las tres fuentes la publica.
     if se_dedupe_por_localidad(a) or se_dedupe_por_localidad(b):
@@ -312,9 +327,28 @@ def son_mismo_evento(a: Any, b: Any, tolerancia_km: float = 15.0) -> bool:
 
     km_a, km_b = _rango_km(a), _rango_km(b)
     if km_a is None or km_b is None:
-        # Sin km, ademas de no contradecirse en provincia hace falta COINCIDIR
-        # en provincia o en localidad: con la ruta sola no alcanza para afirmar
-        # que es el mismo hecho.
+        # SIN KILOMETROS. Si los dos tienen geometria, la DISTANCIA decide y la
+        # provincia no se mira: es el unico dato de posicion que hay y es mucho
+        # mas fino que "coinciden en provincia".
+        #
+        # Por que hubo que cambiarlo: `ruta0` publica muchos segmentos de la
+        # misma ruta sin progresiva pero CON geometria, y "misma ruta + misma
+        # provincia" los metia a todos en un solo evento. Medido el 2026-08-19:
+        # el evento 63949 (RN40, Neuquen) juntaba 10 `id_externo` distintos
+        # ("Chos Malal - Las Lajas", "Buta Ranquil - Barrancas", "Lago Espejo
+        # Chico"...), su `geom` era la union de 618 km y tenia 103 filas en
+        # `evento_tramo` mientras su ultima observacion medía 26 km; 27 eventos
+        # activos con la misma forma. Marcar 103 tramos por un hecho de 2 no es
+        # consolidar, y ademas un segmento liberado no cerraba nada porque los
+        # otros nueve ids sostenian el evento. Viola el criterio del docstring
+        # del modulo: preferimos dos eventos separados antes que fusionar cosas
+        # distintas.
+        #
+        # La provincia queda SOLO para cuando la distancia no se puede medir
+        # (a alguno le falta `geom`): ahi seguimos igual que siempre, que es lo
+        # que hace seguro el cambio — no une nada que antes no uniera.
+        if cerca is not None:
+            return cerca
         prov_a = prov_a_conocida
         prov_b = prov_b_conocida
         loc_a = _normalizar_texto(_leer(a, "localidad"))
@@ -432,20 +466,39 @@ def buscar_evento_candidato(cur, obs: Any, tolerancia_km: float | None = None) -
     if not ruta or tipo is None:
         return None
 
+    # `cerca` se resuelve en la MISMA consulta que trae los candidatos: es una
+    # columna calculada, no una consulta por candidato. El conjunto ya viene
+    # filtrado por ruta + tipo + estado (decenas de filas, no la tabla entera),
+    # asi que el `ST_DWithin` corre sobre eso y no sobre `events` completa.
+    #
+    # `geography` sin cast a `geometry` (ver CLAUDE.md): el cast anula el indice
+    # GiST. La geometria de la observacion viaja como parametro —una sola, no
+    # una lista— y se castea desde su texto EWKB, que es como la devuelve el
+    # SELECT de `consolidar_observacion`.
+    geom_obs = _leer(obs, "geom")
+    tol_geom_m = float(cfg.get("tolerancia_geom_km", tol)) * 1000.0
     cur.execute(
         """
         SELECT id, tipo, ruta, km_desde, km_hasta, provincia, localidad,
-               vigencia_desde, vigencia_hasta, primera_vez_visto, estado
+               vigencia_desde, vigencia_hasta, primera_vez_visto, estado,
+               CASE WHEN geom IS NOT NULL AND %(geom)s::text IS NOT NULL
+                    THEN ST_DWithin(geom, %(geom)s::text::geography, %(tol_m)s)
+               END AS cerca
           FROM events
          WHERE estado IN ('activo', 'dudoso')
-           AND ruta = %s
-           AND tipo = %s::tipo_evento
+           AND ruta = %(ruta)s
+           AND tipo = %(tipo)s::tipo_evento
          ORDER BY ultima_actualizacion DESC
         """,
-        (ruta, str(tipo)),
+        {
+            "ruta": ruta,
+            "tipo": str(tipo),
+            "geom": str(geom_obs) if geom_obs is not None else None,
+            "tol_m": tol_geom_m,
+        },
     )
     for candidato in cur.fetchall():
-        if son_mismo_evento(candidato, obs, tol):
+        if son_mismo_evento(candidato, obs, tol, cerca=candidato.get("cerca")):
             return candidato
     return None
 
@@ -461,6 +514,33 @@ def _resumen_preferido(filas: list[dict]) -> str | None:
         key=len,
         default=None,
     ) or None
+
+
+def _ultima_por_id_externo(filas: list[dict]) -> list[dict]:
+    """La observacion mas reciente de cada `(fuente, id_externo)`.
+
+    Sirve para calcular la EXTENSION del evento (km y geometria) con lo que las
+    fuentes dicen hoy y no con la acumulacion de todo lo que dijeron alguna vez.
+    Una fila sin `id_externo` no se puede agrupar con ninguna otra, asi que es
+    su propio grupo y siempre sobrevive: la funcion nunca descarta evidencia que
+    no sepa reemplazar. El desempate por `id` deja el resultado estable cuando
+    dos observaciones comparten `creado_en` (pasa en el reproceso, que las
+    reinserta todas con `raw_documents.capturado_en`).
+    """
+    mejor: dict[tuple, dict] = {}
+    for fila in filas:
+        id_externo = fila.get("id_externo")
+        llave = (
+            fila.get("src_id"),
+            str(id_externo) if id_externo is not None else f"#{fila.get('id')}",
+        )
+        actual = mejor.get(llave)
+        if actual is None or (fila.get("creado_en"), fila.get("id") or 0) > (
+            actual.get("creado_en"),
+            actual.get("id") or 0,
+        ):
+            mejor[llave] = fila
+    return list(mejor.values())
 
 
 def _primero_no_nulo(filas: list[dict], campo: str):
@@ -1011,7 +1091,85 @@ def eliminar_eventos_huerfanos(cur, event_ids: list[int] | None = None) -> int:
     return cerrados + borrados
 
 
-def evidencia_sostiene_el_evento(obs: Any, ahora: datetime, config: dict | None = None) -> bool:
+# --------------------------------------------------------------------------
+# Cadencia de la fuente: la regla de "sin fin declarado y sin reportes" no es
+# absoluta
+# --------------------------------------------------------------------------
+#
+# `horas_vencimiento_sin_fin` (6 h) era un numero de reloj y no miraba cada
+# cuanto publica la fuente que sostiene el evento. Para una fuente de SNAPSHOT
+# —la que no publica "se levanto el corte" sino una foto de lo que sigue
+# cortado— el silencio entre corridas NO es informacion: `snmf` corre cada
+# 360 min, `dnv_obras` cada 240, `tomtom` cada 180 y ademas SOLO de 05 a 21.
+# Con el umbral absoluto, una sola corrida salteada vencia todos sus eventos y
+# la siguiente los reabria: 520 cambios de estado medidos en 188 eventos en
+# 24 h (2026-08-18/19), 12 alertas CRITICAL falsas, y `tomtom` cerrando 29
+# eventos cada madrugada porque sus 8 h fuera de ventana pasaban las 6.
+#
+# El umbral pasa a ser `GREATEST(piso, factor x cadencia)` medido en MINUTOS
+# HABILES de la fuente (los que caen dentro de su `ventana_desde/hasta`), que
+# es exactamente la cuenta que ya hace `cobertura_fuentes.atraso_habil_min`
+# desde la migracion 073. La funcion `minutos_habiles(...)` vive en la base y
+# se reusa desde aca en vez de reescribirla en Python: una segunda
+# implementacion de la misma regla es una divergencia esperando pasar.
+#
+# ⚠️ Cerrar y reabrir tienen que usar LA MISMA VARA: si `marcar_vencidos` es mas
+# generoso que `evidencia_sostiene_el_evento`, la guarda que impide reabrir un
+# vencido bloquea eventos que la regla de cierre ya no habria cerrado. Por eso
+# las dos funciones llaman a `_umbral_sin_fin_minutos` y a `_minutos_sin_reporte`.
+
+
+def _umbral_sin_fin_minutos(frecuencia_minutos: Any, config: dict | None = None) -> float:
+    """Minutos sin reporte que tolera un evento SIN fin declarado.
+
+    `GREATEST(horas_vencimiento_sin_fin, factor_ciclos_sin_reporte x cadencia)`.
+    Una fuente sin cadencia conocida (o de cadencia mas rapida que el piso) se
+    queda con el piso de siempre, asi que esto nunca cierra ANTES que la regla
+    vieja: solo espera mas donde esperar mas es lo correcto.
+    """
+    cfg = config if config is not None else config_por_defecto()
+    piso = float(cfg.get("horas_vencimiento_sin_fin", 6)) * 60.0
+    factor = float(cfg.get("factor_ciclos_sin_reporte", 2))
+    try:
+        cadencia = float(frecuencia_minutos) if frecuencia_minutos is not None else 0.0
+    except (TypeError, ValueError):
+        cadencia = 0.0
+    return max(piso, factor * cadencia)
+
+
+def _fuente_de_la_observacion(cur, obs: Any) -> dict | None:
+    """Cadencia y ventana horaria de la fuente que publico esta observacion."""
+    source_id = _leer(obs, "source_id")
+    if cur is None or source_id is None:
+        return None
+    cur.execute(
+        "SELECT frecuencia_minutos, ventana_desde, ventana_hasta FROM sources WHERE id = %s",
+        (source_id,),
+    )
+    return cur.fetchone()
+
+
+def _minutos_sin_reporte(cur, desde: datetime, hasta: datetime, fuente: dict | None) -> float:
+    """Minutos entre `desde` y `hasta` **en los que a la fuente le tocaba correr**.
+
+    Sin fuente conocida o sin ventana declarada es la resta de siempre; con
+    ventana delega en `minutos_habiles(...)` (migracion 073), que es la misma
+    funcion que usa `cobertura_fuentes`.
+    """
+    reloj = (hasta - desde).total_seconds() / 60.0
+    if cur is None or not fuente or fuente.get("ventana_desde") is None:
+        return reloj
+    cur.execute(
+        "SELECT minutos_habiles(%s, %s, %s, %s) AS minutos",
+        (desde, hasta, fuente["ventana_desde"], fuente["ventana_hasta"]),
+    )
+    fila = cur.fetchone()
+    return float(fila["minutos"]) if fila and fila["minutos"] is not None else reloj
+
+
+def evidencia_sostiene_el_evento(
+    obs: Any, ahora: datetime, config: dict | None = None, cur=None
+) -> bool:
     """True si ESTA observacion, por si sola, dejaria el evento activo.
 
     Son las tres reglas de `marcar_vencidos` leidas al reves y aplicadas a una
@@ -1031,6 +1189,11 @@ def evidencia_sostiene_el_evento(obs: Any, ahora: datetime, config: dict | None 
     de 15 dias de incendios ya extinguidos, y ahi la llegada del documento
     tampoco es novedad sobre cada foco de adentro (medido: 382 cambios de
     estado en 42 eventos en 48 h, ver `_evento_por_clave_estable`).
+
+    `cur` es opcional y sirve para una sola cosa: leer la CADENCIA y la ventana
+    horaria de la fuente de la observacion, para que la regla 2 use el mismo
+    umbral relativo que `marcar_vencidos` (ver `_umbral_sin_fin_minutos`). Sin
+    `cur` se cae al piso absoluto de siempre, que es el comportamiento viejo.
     """
     if obs is None:
         return False
@@ -1043,9 +1206,17 @@ def evidencia_sostiene_el_evento(obs: Any, ahora: datetime, config: dict | None 
     if fin is not None and fin < ahora:
         return False  # regla 1: la fuente dijo cuando termina y ya termino
 
-    horas = float(cfg.get("horas_vencimiento_sin_fin", 6))
-    if fin is None and leida < ahora - timedelta(hours=horas):
-        return False  # regla 2: sin fin declarado y sin reportes hace rato
+    if fin is None:
+        # Regla 2: sin fin declarado y sin reportes hace rato. "Hace rato" es
+        # relativo a cada cuanto publica la fuente y descuenta las horas en que
+        # no le tocaba correr — la MISMA vara que usa `marcar_vencidos` para
+        # cerrarlo, o cerrar y reabrir dirian cosas distintas.
+        fuente = _fuente_de_la_observacion(cur, obs)
+        umbral = _umbral_sin_fin_minutos(
+            (fuente or {}).get("frecuencia_minutos"), cfg
+        )
+        if leida < ahora and _minutos_sin_reporte(cur, leida, ahora, fuente) > umbral:
+            return False
 
     horas_abandono = float(cfg.get("horas_abandono_sin_reporte", 48))
     ocurrido_desde = _leer(obs, "ocurrido_desde")
@@ -1109,7 +1280,7 @@ def _evento_por_clave_estable(cur, clave: str | None, obs: Any = None) -> dict |
     if fila["estado"] != "vencido":
         return fila
 
-    if not evidencia_sostiene_el_evento(obs, datetime.now(timezone.utc)):
+    if not evidencia_sostiene_el_evento(obs, datetime.now(timezone.utc), cur=cur):
         log.info(
             "el evento %s (clave %s) sigue vencido: la evidencia entrante no lo sostiene",
             fila["id"], clave,
@@ -1277,6 +1448,25 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
     if not filas:
         return
 
+    # EXTENSION del evento: solo la ULTIMA observacion de cada (fuente,
+    # id_externo), no la historia entera.
+    #
+    # `filas` trae TODAS las observaciones que alguna vez colgaron del evento, y
+    # de ahi salian `km_desde`/`km_hasta` (min/max) y la union de geometrias.
+    # Una fuente de snapshot reinserta el mismo hecho en cada corrida, asi que
+    # la extension del evento crecia monotonamente con cada re-reporte aunque la
+    # fuente hubiera achicado el tramo: el evento 63949 medía 618 km cuando su
+    # ultima observacion medía 26. Lo que el evento ocupa HOY es lo que cada
+    # fuente dice HOY de cada uno de sus hechos.
+    #
+    # ⚠️ Los EJES TEMPORALES y la confianza siguen leyendo `filas` completas, y
+    # no es un descuido: `publicado_en` es el minimo (la primera vez que la
+    # fuente lo publico) y `primera_vez_visto` tambien. Recortarlos a la ultima
+    # observacion correria esas marcas hacia adelante y **destruiria la metrica
+    # de anticipacion**, que es justo lo que el observatorio mide. La extension
+    # es del presente; los ejes son historia.
+    filas_extension = _ultima_por_id_externo(filas)
+
     source_ids = {f["src_id"] for f in filas}
 
     ahora = datetime.now(timezone.utc)
@@ -1337,11 +1527,23 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
             -- Si ninguna observacion trae geometria, se conserva la que
             -- derivamos de `mojones_km` (ver `completar_geom_derivada`); si
             -- alguna la trae, la informada gana y deja de ser derivada.
+            -- `DISTINCT ON (source_id, id_externo)`: la ULTIMA foto de cada
+            -- hecho de cada fuente, no la union de todas las que hubo. Ver el
+            -- comentario de `filas_extension` mas arriba. Una observacion sin
+            -- `id_externo` es su propio grupo (no hay con que agruparla, y
+            -- descartarla seria peor).
             geom = COALESCE(
                 (
-                    SELECT ST_Union(o.geom::geometry)::geography
-                      FROM observations o
-                     WHERE o.event_id = %s AND o.geom IS NOT NULL
+                    SELECT ST_Union(u.geom::geometry)::geography
+                      FROM (
+                        SELECT DISTINCT ON (o.source_id, COALESCE(o.id_externo, o.id::text))
+                               o.geom
+                          FROM observations o
+                         WHERE o.event_id = %s AND o.geom IS NOT NULL
+                         ORDER BY o.source_id,
+                                  COALESCE(o.id_externo, o.id::text),
+                                  o.creado_en DESC, o.id DESC
+                      ) u
                 ),
                 CASE WHEN geom_derivada THEN geom END
             ),
@@ -1357,8 +1559,14 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
             filas[0]["tipo"],
             normalizar_ruta(_primero_no_nulo(filas, "ruta")),
             _primero_no_nulo(filas, "jurisdiccion"),
-            min((f["km_desde"] for f in filas if f["km_desde"] is not None), default=None),
-            max((f["km_hasta"] for f in filas if f["km_hasta"] is not None), default=None),
+            min(
+                (f["km_desde"] for f in filas_extension if f["km_desde"] is not None),
+                default=None,
+            ),
+            max(
+                (f["km_hasta"] for f in filas_extension if f["km_hasta"] is not None),
+                default=None,
+            ),
             _primero_no_nulo(filas, "sentido"),
             _primero_no_nulo(filas, "localidad"),
             _primero_no_nulo(filas, "provincia"),
@@ -1420,18 +1628,46 @@ def _corredores_del_evento(cur, event_id: int, filas: list[dict]) -> list[str]:
     return sorted(ids)
 
 
-def marcar_vencidos(cur, ahora: datetime | None = None) -> int:
+def marcar_vencidos(
+    cur, ahora: datetime | None = None, event_ids: list[int] | None = None
+) -> int:
     """Marca como vencidos los eventos con vigencia pasada o abandonados.
+
+    `event_ids` acota TODO el barrido a esos eventos (cierre, penalidad por
+    desactualizacion y huerfanos). Lo usa `cli.py pasos reparar-fusionados`, que
+    crea eventos a partir de observaciones viejas y tiene que dejarlos en el
+    estado que les corresponde sin pasar por encima del resto de la base.
+    `None` (el caso del scheduler) es el barrido completo de siempre.
 
     Tres reglas, en orden de fuerza:
 
     1. **Fin declarado ya pasado** (`vigencia_hasta < ahora`). La fuente dijo
        cuando termina y ya termino.
-    2. **Sin fin declarado y sin reportes** hace mas de
-       `horas_vencimiento_sin_fin` (6 h). No sabemos cuando termina y nadie lo
-       vuelve a mencionar: se asume terminado.
+    2. **Sin fin declarado y sin reportes** hace mas de lo que la CADENCIA de
+       sus fuentes justifica: `GREATEST(horas_vencimiento_sin_fin,
+       factor_ciclos_sin_reporte x max(frecuencia_minutos))`, contando solo los
+       minutos en que a la fuente le tocaba correr (`ventana_desde/hasta`, via
+       `minutos_habiles` de la migracion 073). No sabemos cuando termina y
+       nadie lo vuelve a mencionar: se asume terminado.
     3. **Abandonado**: hace mas de `horas_abandono_sin_reporte` (48 h) que
        ninguna fuente lo menciona, aunque haya declarado un fin lejano.
+
+    **Por que la regla 2 es relativa y no absoluta** (ver el bloque de
+    `_umbral_sin_fin_minutos`): una fuente de snapshot no publica el cierre de
+    un hecho, publica la foto de lo que sigue pasando, asi que entre corrida y
+    corrida su silencio no dice nada. Con 6 h fijas, una sola corrida salteada
+    vencia TODOS los eventos de `snmf` (360'), `dnv_obras` (240') o `tomtom`
+    (180' y solo 05-21) y la siguiente los reabria — 520 cambios de estado en
+    188 eventos en 24 h, 12 alertas CRITICAL falsas, y `tomtom` cerrando 29
+    eventos todas las madrugadas porque sus 8 h fuera de ventana pasaban las 6.
+    El piso de 6 h no se mueve: el umbral nuevo nunca cierra ANTES que el viejo.
+
+    Cuando varias fuentes sostienen el mismo evento se toma la cadencia MAS
+    LENTA (`max(frecuencia_minutos)`) y los minutos habiles de la fuente que
+    menos oportunidad tuvo de correr (`min(minutos_habiles)`): cerrar exige que
+    NINGUNA de las que lo sostienen lo haya vuelto a nombrar teniendo cuando
+    hacerlo. Un evento sin observaciones (residuo de `reprocess`) no tiene
+    cadencia que mirar y se sigue rigiendo por el piso absoluto.
 
     La regla 3 tapa un agujero real: la 2 solo miraba los eventos **sin**
     `vigencia_hasta`, asi que cualquier fuente que declarara un fin lejano
@@ -1466,43 +1702,77 @@ def marcar_vencidos(cur, ahora: datetime | None = None) -> int:
     (que significa "eventos cerrados"): se loguea aparte.
     """
     cfg = config_por_defecto()
-    horas = int(cfg.get("horas_vencimiento_sin_fin", 6))
+    horas = float(cfg.get("horas_vencimiento_sin_fin", 6))
+    factor = float(cfg.get("factor_ciclos_sin_reporte", 2))
     horas_abandono = int(cfg.get("horas_abandono_sin_reporte", 48))
     momento = ahora or datetime.now(timezone.utc)
     corte = momento - timedelta(hours=horas)
     corte_abandono = momento - timedelta(hours=horas_abandono)
 
+    filtro_ids = "AND e.id = ANY(%(event_ids)s)" if event_ids is not None else ""
+
     cur.execute(
-        """
-        UPDATE events
+        f"""
+        UPDATE events e
            SET estado = 'vencido'
          -- `dudoso` entra igual que `activo`: es un evento VIVO (con una
          -- autoridad que lo contradice, ver `estado_por_contradiccion`), no un
          -- evento cerrado. Dejarlo fuera lo volvia inmortal: ninguna de las
          -- tres reglas de abajo lo alcanzaba y se quedaba en el dashboard para
          -- siempre. Un estado del que no se puede salir es una trampa.
-         WHERE estado IN ('activo', 'dudoso')
+         WHERE e.estado IN ('activo', 'dudoso')
+           {filtro_ids}
            AND (
-                (vigencia_hasta IS NOT NULL AND vigencia_hasta < %(momento)s)
-             OR (vigencia_hasta IS NULL AND ultima_actualizacion < %(corte)s)
+                (e.vigencia_hasta IS NOT NULL AND e.vigencia_hasta < %(momento)s)
+             OR (e.vigencia_hasta IS NULL AND (
+                    -- REGLA 2, relativa a la cadencia de las fuentes que lo
+                    -- sostienen y contando solo el tiempo en que a cada una le
+                    -- tocaba correr (`minutos_habiles`, migracion 073).
+                    -- `min(...)` sobre los habiles y `max(...)` sobre la
+                    -- cadencia: cerrar exige que la fuente MAS LENTA y la que
+                    -- MENOS oportunidad tuvo de correr tampoco lo hayan vuelto
+                    -- a nombrar.
+                    (SELECT min(minutos_habiles(
+                                e.ultima_actualizacion, %(momento)s,
+                                s.ventana_desde, s.ventana_hasta))
+                          > greatest(
+                                %(piso_min)s::numeric,
+                                %(factor)s::numeric
+                                    * coalesce(max(s.frecuencia_minutos), 0))
+                       FROM observations o
+                       JOIN sources s ON s.id = o.source_id
+                      WHERE o.event_id = e.id) IS TRUE
+                 -- Sin observaciones no hay cadencia que mirar (residuo de
+                 -- `reprocess`, ver `eliminar_eventos_huerfanos`): piso viejo.
+                 OR (NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
+                     AND e.ultima_actualizacion < %(corte)s)
+                ))
              OR (
-                    ultima_actualizacion < %(corte_abandono)s
-                AND (ocurrido_desde IS NULL OR ocurrido_desde <= %(momento)s)
+                    e.ultima_actualizacion < %(corte_abandono)s
+                AND (e.ocurrido_desde IS NULL OR e.ocurrido_desde <= %(momento)s)
                 )
            )
         """,
-        {"momento": momento, "corte": corte, "corte_abandono": corte_abandono},
+        {
+            "momento": momento,
+            "corte": corte,
+            "corte_abandono": corte_abandono,
+            "piso_min": horas * 60.0,
+            "factor": factor,
+            "event_ids": event_ids,
+        },
     )
     vencidos = cur.rowcount or 0
 
-    recalculados = recalcular_confianzas_desactualizadas(cur, momento)
-    if recalculados:
-        log.info("confianza recalculada por desactualizacion en %d evento(s)", recalculados)
+    if event_ids is None:
+        recalculados = recalcular_confianzas_desactualizadas(cur, momento)
+        if recalculados:
+            log.info("confianza recalculada por desactualizacion en %d evento(s)", recalculados)
 
     # Eventos que quedaron sin ninguna observacion (p.ej. tras `reprocess`): se
     # cierran si alguna `amenaza_evidencia` los apunta y se borran solo si no
     # los mira nadie. Ver `eliminar_eventos_huerfanos`.
-    return vencidos + eliminar_eventos_huerfanos(cur)
+    return vencidos + eliminar_eventos_huerfanos(cur, event_ids)
 
 
 def reafirmar_eventos_del_crudo(cur, raw_document_id: int) -> int:

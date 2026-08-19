@@ -1042,3 +1042,280 @@ def test_una_provincia_desconocida_no_activa_la_guarda():
 )
 def test_es_ruta_provincial(ruta, provincial):
     assert es_ruta_provincial(ruta) is provincial
+
+
+# ===========================================================================
+# La regla de "sin fin declarado y sin reportes" es RELATIVA a la fuente
+# ===========================================================================
+#
+# El bug: `horas_vencimiento_sin_fin` (6 h) era un número de reloj. Una fuente
+# de SNAPSHOT no publica "se levantó el corte", publica la foto de lo que sigue
+# pasando, así que entre corrida y corrida su silencio no dice nada — y con 6 h
+# fijas, UNA corrida salteada vencía todos sus eventos y la siguiente los
+# reabría. Medido el 2026-08-18/19: 289 cambios de estado en 84 eventos de
+# `ruta0`, 129 en 43 de `dnv_obras`, 58 en 29 de `tomtom` y 44 en 32 de
+# `pasos_gna`, todos `vencido → activo → vencido`; 12 alertas CRITICAL falsas a
+# las 23:36 por cortes que nunca dejaron de estar; y `tomtom` cerrando 29
+# eventos TODAS las madrugadas porque sus 8 h fuera de ventana (05–21) pasaban
+# las 6.
+
+AHORA_CADENCIA = datetime(2026, 8, 19, 15, 0, tzinfo=timezone.utc)  # 12:00 ART
+
+
+def _cadencia(cur, clave: str, minutos: int, ventana: tuple[str, str] | None = None) -> int:
+    """Fija cadencia y ventana de una fuente DENTRO de la transacción del test.
+
+    Se escribe en vez de elegir una fuente que hoy tenga el número que hace
+    falta: un test que depende de la config de producción deja de probar la
+    regla el día que alguien cambia la config."""
+    cur.execute("SELECT id FROM sources WHERE clave = %s", (clave,))
+    fila = cur.fetchone()
+    assert fila is not None, f"falta la fuente {clave} en `sources`"
+    cur.execute(
+        """
+        UPDATE sources SET frecuencia_minutos = %s, ventana_desde = %s, ventana_hasta = %s
+         WHERE id = %s
+        """,
+        (minutos, ventana[0] if ventana else None, ventana[1] if ventana else None, fila["id"]),
+    )
+    return fila["id"]
+
+
+def _evento_sin_fin(cur, clave: str, ultima) -> int:
+    """Evento SIN `vigencia_hasta` (el que gobierna la regla 2), sostenido por
+    una sola observación de `clave` leída en `ultima`."""
+    cur.execute(
+        """
+        INSERT INTO events (tipo, localidad, estado, primera_vez_visto, ultima_actualizacion)
+        VALUES ('corte_total'::tipo_evento, %s, 'activo', %s, %s)
+        RETURNING id
+        """,
+        (PASO_TEST, ultima, ultima),
+    )
+    event_id = cur.fetchone()["id"]
+    cur.execute("SELECT id FROM sources WHERE clave = %s", (clave,))
+    cur.execute(
+        """
+        INSERT INTO observations (source_id, event_id, tipo, localidad,
+                                  descripcion_original, creado_en)
+        VALUES ((SELECT id FROM sources WHERE clave = %s), %s,
+                'corte_total'::tipo_evento, %s, 'test', %s)
+        """,
+        (clave, event_id, PASO_TEST, ultima),
+    )
+    return event_id
+
+
+def test_una_fuente_rapida_vence_a_las_7_h(cursor):
+    """Cadencia 30 min: 2 ciclos son 1 h, así que manda el PISO de 6 h. El
+    umbral nuevo nunca cierra antes que el viejo, sólo después."""
+    _cadencia(cursor, "medios", 30)
+    ev = _evento_sin_fin(cursor, "medios", AHORA_CADENCIA - timedelta(hours=7))
+    marcar_vencidos(cursor, AHORA_CADENCIA, event_ids=[ev])
+    assert _estado(cursor, ev) == "vencido"
+
+
+def test_una_fuente_de_360_min_no_vence_a_las_7_h(cursor):
+    """`snmf` corre cada 6 h: a las 7 h todavía no perdió DOS ciclos. Cerrarlo
+    acá es exactamente el flapping que se midió (382 cambios de estado en 42
+    eventos en 48 h)."""
+    _cadencia(cursor, "snmf", 360)
+    ev = _evento_sin_fin(cursor, "snmf", AHORA_CADENCIA - timedelta(hours=7))
+    marcar_vencidos(cursor, AHORA_CADENCIA, event_ids=[ev])
+    assert _estado(cursor, ev) == "activo"
+
+
+def test_una_fuente_de_360_min_si_vence_a_las_13_h(cursor):
+    """Dos ciclos completos (12 h) sin que la fuente lo vuelva a nombrar: eso ya
+    es silencio, no cadencia. La regla se relaja, no se apaga."""
+    _cadencia(cursor, "snmf", 360)
+    ev = _evento_sin_fin(cursor, "snmf", AHORA_CADENCIA - timedelta(hours=13))
+    marcar_vencidos(cursor, AHORA_CADENCIA, event_ids=[ev])
+    assert _estado(cursor, ev) == "vencido"
+
+
+def test_no_se_cuentan_las_horas_en_que_la_fuente_no_corre(cursor):
+    """`tomtom` corre 05–21 ART. A las 03:00, con última corrida a las 20:30 del
+    día anterior, pasaron 6 h 30 de RELOJ y sólo 30 min de los suyos. Con el
+    umbral absoluto cerraba 29 eventos cada madrugada y los reabría a la mañana;
+    con minutos hábiles espera a que la fuente haya tenido cuándo correr."""
+    _cadencia(cursor, "tomtom", 180, ("05:00", "21:00"))
+    ev = _evento_sin_fin(
+        cursor, "tomtom", datetime(2026, 8, 18, 23, 30, tzinfo=timezone.utc)  # 20:30 ART
+    )
+    de_madrugada = datetime(2026, 8, 19, 6, 0, tzinfo=timezone.utc)  # 03:00 ART
+    marcar_vencidos(cursor, de_madrugada, event_ids=[ev])
+    assert _estado(cursor, ev) == "activo"
+
+    # 11:30 ART: 30 min de ayer + 6 h 30 de hoy = 7 h hábiles > 6. Ahora sí.
+    marcar_vencidos(
+        cursor, datetime(2026, 8, 19, 14, 30, tzinfo=timezone.utc), event_ids=[ev]
+    )
+    assert _estado(cursor, ev) == "vencido"
+
+
+def test_cerrar_y_reabrir_usan_la_misma_vara(cursor):
+    """`evidencia_sostiene_el_evento` es la regla de `marcar_vencidos` leída al
+    revés: si las dos no miden con la misma vara, la guarda que impide reabrir
+    un vencido bloquea eventos que la regla de cierre ya no habría cerrado."""
+    from core.dedup import evidencia_sostiene_el_evento
+
+    source_id = _cadencia(cursor, "snmf", 360)
+    obs = {
+        "source_id": source_id,
+        "creado_en": AHORA_CADENCIA - timedelta(hours=7),
+        "vigencia_hasta": None,
+        "ocurrido_desde": None,
+    }
+    # Con el cursor ve la cadencia (12 h de umbral): la evidencia sostiene.
+    assert evidencia_sostiene_el_evento(obs, AHORA_CADENCIA, cur=cursor) is True
+    # A las 13 h ya no, igual que `marcar_vencidos`.
+    vieja = dict(obs, creado_en=AHORA_CADENCIA - timedelta(hours=13))
+    assert evidencia_sostiene_el_evento(vieja, AHORA_CADENCIA, cur=cursor) is False
+    # Sin cursor se cae al piso absoluto: es el comportamiento viejo, no un error.
+    assert evidencia_sostiene_el_evento(obs, AHORA_CADENCIA) is False
+
+
+# ===========================================================================
+# Sin km, la DISTANCIA decide (no la provincia)
+# ===========================================================================
+#
+# `ruta0` publica muchos segmentos de la misma ruta sin progresiva pero CON
+# geometría, y "misma ruta + misma provincia" los metía a todos en un evento:
+# el 63949 (RN40, Neuquén) juntaba 10 `id_externo`, su `geom` medía 618 km y
+# tenía 103 filas en `evento_tramo` mientras su última observación medía 26 km.
+# 27 eventos activos con esa forma.
+
+PUNTO_A = "POINT(-70.0 -38.0)"
+PUNTO_CERCA = "POINT(-70.05 -38.0)"      # ~4,4 km
+PUNTO_LEJOS = "POINT(-64.0 -38.0)"       # ~525 km
+
+
+def _evento_sin_km_con_geom(cur, wkt: str, provincia: str = "Neuquen") -> int:
+    cur.execute(
+        """
+        INSERT INTO events (tipo, ruta, provincia, estado, geom,
+                            primera_vez_visto, ultima_actualizacion)
+        VALUES ('corte_total'::tipo_evento, %s, %s, 'activo',
+                ST_GeogFromText(%s), now(), now())
+        RETURNING id
+        """,
+        (RUTA_TEST, provincia, "SRID=4326;" + wkt),
+    )
+    return cur.fetchone()["id"]
+
+
+def _obs_sin_km_con_geom(cur, wkt: str | None, provincia: str = "Neuquen") -> dict:
+    cur.execute(
+        """
+        INSERT INTO observations (source_id, tipo, ruta, provincia,
+                                  descripcion_original, geom, creado_en)
+        VALUES ((SELECT id FROM sources WHERE clave = 'ruta0'),
+                'corte_total'::tipo_evento, %s, %s, 'test',
+                CASE WHEN %s::text IS NULL THEN NULL
+                     ELSE ST_GeogFromText('SRID=4326;' || %s::text) END, now())
+        RETURNING id
+        """,
+        (RUTA_TEST, provincia, wkt, wkt),
+    )
+    obs_id = cur.fetchone()["id"]
+    cur.execute(
+        """
+        SELECT o.*, s.categoria_confianza, s.clave AS src_clave
+          FROM observations o JOIN sources s ON s.id = o.source_id
+         WHERE o.id = %s
+        """,
+        (obs_id,),
+    )
+    return cur.fetchone()
+
+
+def test_sin_km_dos_geometrias_lejanas_no_son_el_mismo_hecho(cursor):
+    """Misma ruta, misma provincia, ninguno con progresiva y 525 km de por
+    medio. Antes se fusionaban."""
+    _evento_sin_km_con_geom(cursor, PUNTO_A)
+    obs = _obs_sin_km_con_geom(cursor, PUNTO_LEJOS)
+    assert buscar_evento_candidato(cursor, obs) is None
+
+
+def test_sin_km_dos_geometrias_cercanas_siguen_siendo_el_mismo_hecho(cursor):
+    """La guarda separa, no impide consolidar: a 4 km es el mismo corte."""
+    evento = _evento_sin_km_con_geom(cursor, PUNTO_A)
+    obs = _obs_sin_km_con_geom(cursor, PUNTO_CERCA)
+    candidato = buscar_evento_candidato(cursor, obs)
+    assert candidato is not None and candidato["id"] == evento
+
+
+def test_sin_geometria_sigue_valiendo_la_regla_vieja(cursor):
+    """Si la distancia no se puede medir, no se inventa: vuelve a mandar la
+    provincia. Es lo que hace seguro el cambio — no une nada que antes no
+    uniera, y no separa nada que antes no pudiera separar."""
+    evento = _evento_sin_km_con_geom(cursor, PUNTO_A)
+    obs = _obs_sin_km_con_geom(cursor, None)
+    candidato = buscar_evento_candidato(cursor, obs)
+    assert candidato is not None and candidato["id"] == evento
+
+
+def test_la_geometria_manda_sobre_la_provincia_cuando_las_dos_estan(cursor):
+    """Provincias distintas y a 4 km: la geometría dice que es el mismo hecho y
+    gana ella. (La guarda de provincia de rutas PROVINCIALES sigue cortando
+    antes; `RNTEST7770` es nacional.)"""
+    evento = _evento_sin_km_con_geom(cursor, PUNTO_A, provincia="Neuquen")
+    obs = _obs_sin_km_con_geom(cursor, PUNTO_CERCA, provincia="Rio Negro")
+    candidato = buscar_evento_candidato(cursor, obs)
+    assert candidato is not None and candidato["id"] == evento
+
+
+# --- la extensión del evento es lo de HOY, no la suma de la historia --------
+
+
+def _obs_con_km(cur, event_id: int, id_externo: str | None, km, horas_atras: int) -> int:
+    cur.execute(
+        """
+        INSERT INTO observations (source_id, event_id, tipo, ruta, km_desde, km_hasta,
+                                  id_externo, descripcion_original, creado_en)
+        VALUES ((SELECT id FROM sources WHERE clave = 'ruta0'), %s,
+                'corte_total'::tipo_evento, %s, %s, %s, %s, 'test',
+                now() - make_interval(hours => %s))
+        RETURNING id
+        """,
+        (event_id, RUTA_TEST, km[0], km[1], id_externo, horas_atras),
+    )
+    return cur.fetchone()["id"]
+
+
+def _km_evento(cur, event_id: int) -> tuple:
+    cur.execute("SELECT km_desde, km_hasta FROM events WHERE id = %s", (event_id,))
+    fila = cur.fetchone()
+    return (float(fila["km_desde"]), float(fila["km_hasta"]))
+
+
+def test_la_extension_sale_de_la_ultima_foto_de_cada_hecho(cursor):
+    """Una fuente de snapshot reinserta el mismo hecho en cada corrida. Si el
+    evento se queda con el max histórico, su extensión sólo puede crecer: el
+    63949 medía 618 km cuando su última observación medía 26."""
+    evento = _insertar_evento_ruta(cursor, "corte_total")
+    _obs_con_km(cursor, evento, "seg-1", (100, 200), horas_atras=5)
+    _obs_con_km(cursor, evento, "seg-1", (100, 110), horas_atras=0)
+    recalcular_evento(cursor, evento, propagar=False)
+    assert _km_evento(cursor, evento) == (100.0, 110.0)
+
+
+def test_dos_hechos_distintos_de_la_misma_fuente_siguen_sumando(cursor):
+    """Sólo colapsa el RE-REPORTE del mismo `id_externo`. Dos segmentos
+    distintos que la fuente publica hoy son dos hechos y los dos cuentan."""
+    evento = _insertar_evento_ruta(cursor, "corte_total")
+    _obs_con_km(cursor, evento, "seg-1", (100, 110), horas_atras=0)
+    _obs_con_km(cursor, evento, "seg-2", (300, 310), horas_atras=0)
+    recalcular_evento(cursor, evento, propagar=False)
+    assert _km_evento(cursor, evento) == (100.0, 310.0)
+
+
+def test_una_observacion_sin_id_externo_nunca_se_descarta(cursor):
+    """No hay con qué agruparla, así que es su propio grupo. La función nunca
+    tira evidencia que no sepa reemplazar."""
+    evento = _insertar_evento_ruta(cursor, "corte_total")
+    _obs_con_km(cursor, evento, None, (100, 110), horas_atras=5)
+    _obs_con_km(cursor, evento, None, (300, 310), horas_atras=0)
+    recalcular_evento(cursor, evento, propagar=False)
+    assert _km_evento(cursor, evento) == (100.0, 310.0)
