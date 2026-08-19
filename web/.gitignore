@@ -17,6 +17,9 @@
 /.next/
 /out/
 
+# worker de MapLibre copiado por scripts/copiar-worker-maplibre.mjs
+/public/maplibre/
+
 # production
 /build
 

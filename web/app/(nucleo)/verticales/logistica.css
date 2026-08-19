@@ -1,0 +1,26 @@
+/**
+ * Ejemplo de re-tematización por vertical: `data-vertical="logistica"` en
+ * el wrapper (CascaraNucleo) redefine sólo los tokens que cambian de
+ * sentido para esa vertical. Cero cambios de código en los componentes:
+ * siguen leyendo `var(--sev-critica)` / `var(--cat-transporte)` sin saber
+ * que existe una vertical.
+ */
+
+[data-vertical="logistica"] {
+  /* Para una operación logística un corte total es más grave que para el
+     observatorio genérico (impacta directo la operación del cliente): un
+     rojo más saturado que la escala Meteoalarm de base. Ratio vs. blanco:
+     8.02:1 — sigue AA. */
+  --sev-critica: #9f1239;
+
+  /* "Transporte" es la categoría dominante de este vertical: más
+     saturación para que se distinga primero en una lista larga de
+     amenazas mixtas. */
+  --cat-transporte: #3730a3;
+}
+
+.dark[data-vertical="logistica"],
+.dark [data-vertical="logistica"] {
+  --sev-critica: #fb7185;
+  --cat-transporte: #a5b4fc;
+}

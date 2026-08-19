@@ -1,0 +1,440 @@
+/**
+ * Tokens del núcleo — única fuente de verdad de color, tipografía de datos
+ * y densidad para las pantallas /nucleo/**. Se importa desde
+ * app/(nucleo)/layout.tsx, NUNCA desde globals.css: las rutas viejas
+ * (bajo el root layout) no tienen que heredar esta escala.
+ *
+ * Todo en HEX, nunca oklch(): el componente de mapa lee estos valores con
+ * getComputedStyle(...).getPropertyValue() para pintar capas de MapLibre, y
+ * su parser de color no entiende oklch(). Los tokens `--background`,
+ * `--foreground`, `--accent`, `--ring`, etc. siguen viniendo de
+ * app/globals.css (oklch, shadcn): ese archivo ya se aplica a todo el
+ * documento porque lo importa el root layout, que envuelve a este grupo.
+ *
+ * Ratios de contraste WCAG de cada token: docs/nucleo-sistema-visual.md.
+ */
+
+:root {
+  /* ------------------------------------------------------------------ */
+  /* Severidad — alineada a la escala Meteoalarm (verde/amarillo/naranja/
+     rojo), oscurecida sobre el hex "de libro" para llegar a AA con texto
+     encima. Todos los pares clave/-texto miden ≥4.5:1 (ver doc). */
+  /* ------------------------------------------------------------------ */
+  --sev-baja: #2e7d32;
+  --sev-baja-texto: #ffffff;
+  --sev-baja-suave: color-mix(in srgb, var(--sev-baja) 14%, transparent);
+
+  --sev-media: #e6b800;
+  /* El amarillo NUNCA lleva texto blanco: no llega a 3:1. */
+  --sev-media-texto: #1a1a1a;
+  --sev-media-suave: color-mix(in srgb, var(--sev-media) 14%, transparent);
+
+  --sev-alta: #c43e00;
+  --sev-alta-texto: #ffffff;
+  --sev-alta-suave: color-mix(in srgb, var(--sev-alta) 14%, transparent);
+
+  --sev-critica: #b71c1c;
+  --sev-critica-texto: #ffffff;
+  --sev-critica-suave: color-mix(in srgb, var(--sev-critica) 14%, transparent);
+
+  --sev-desconocida: #6b7280;
+  --sev-desconocida-texto: #ffffff;
+  --sev-desconocida-suave: color-mix(in srgb, var(--sev-desconocida) 14%, transparent);
+
+  /* Amenazas (inferencia propia): misma escala que severidad — lo que
+     distingue "lo que estimamos" de "lo que reportaron" es la forma
+     (badge/ícono), nunca el color. */
+  --amenaza-info: var(--sev-baja);
+  --amenaza-watch: var(--sev-media);
+  --amenaza-warning: var(--sev-alta);
+  --amenaza-critical: var(--sev-critica);
+
+  /* Salud de fuentes */
+  --salud-sana: var(--sev-baja);
+  --salud-atencion: var(--sev-media);
+  --salud-error: var(--sev-critica);
+  --salud-neutra: var(--sev-desconocida);
+
+  /* Situación de presentación. vencido/revocado son grises de baja
+     saturación A PROPÓSITO (un evento vencido se desvanece, no compite con
+     la escala de severidad activa) — no llegan a 4.5:1 contra el fondo y
+     no tienen que: nunca cargan texto encima, van con ícono + etiqueta de
+     texto en `--foreground`. Ver nota en el doc. */
+  --situacion-vencido: #9ca3af;
+  --situacion-revocado: #6b7280;
+
+  /* Contradicción entre fuentes: la única categoría que no vive en la
+     escala rojo/ámbar/verde, para que no se confunda con severidad. */
+  --conflicto: #7c3aed;
+  --conflicto-texto: #ffffff;
+
+  /* Capas conceptuales (mapa/timeline): hecho confirmado, dato crudo de una
+     fuente, inferencia propia, documento sin procesar. */
+  --capa-evento: #111827;
+  --capa-observacion: #0e7490;
+  --capa-prediccion: #5b21b6;
+  --capa-crudo: #525252;
+
+  /* Categoría de amenaza: tinte de ícono de baja saturación. NUNCA porta
+     severidad — para eso están los tokens --sev-… y --amenaza-…. */
+  --cat-meteorologia: #4376a3;
+  --cat-hidrologia: #358280;
+  --cat-incendios: #a35f43;
+  --cat-transporte: #4346a3;
+  --cat-infraestructura: #8a7138;
+  --cat-seguridad: #a3438b;
+  --cat-geologia: #9c6b40;
+  --cat-ambiental: #35824c;
+
+  /* Fondo de cabecera de bloque (lista de eventos por categoría, /nucleo): un
+     tinte MUY sutil del color de categoría sobre --card, no un color plano. */
+  --cat-meteorologia-suave: color-mix(in srgb, var(--cat-meteorologia) 8%, var(--card));
+  --cat-hidrologia-suave: color-mix(in srgb, var(--cat-hidrologia) 8%, var(--card));
+  --cat-incendios-suave: color-mix(in srgb, var(--cat-incendios) 8%, var(--card));
+  --cat-transporte-suave: color-mix(in srgb, var(--cat-transporte) 8%, var(--card));
+  --cat-infraestructura-suave: color-mix(in srgb, var(--cat-infraestructura) 8%, var(--card));
+  --cat-seguridad-suave: color-mix(in srgb, var(--cat-seguridad) 8%, var(--card));
+  --cat-geologia-suave: color-mix(in srgb, var(--cat-geologia) 8%, var(--card));
+  --cat-ambiental-suave: color-mix(in srgb, var(--cat-ambiental) 8%, var(--card));
+
+  /* Mapa */
+  --mapa-halo: #ffffff;
+  --mapa-seleccion: #2563eb;
+  --mapa-hover: #1d4ed8;
+  --mapa-fondo: #e5e7eb;
+  --mapa-texto: #111827; /* texto/glifos sobre el mapa; hex porque lo lee MapLibre */
+
+  /* Densidad y tipografía de datos */
+  --densidad-fila: 56px;
+  --fuente-datos: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Fuente de UI del núcleo. `globals.css` declara `--font-sans: var(--font-sans)`
+     (autorreferencia, nadie la define) y el body cae en Times; acá se resuelve
+     para el núcleo y sus portales sin tocar el root. */
+  --fuente-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+.dark {
+  --sev-baja: #4caf50;
+  --sev-baja-texto: #0b0b0b;
+  --sev-baja-suave: color-mix(in srgb, var(--sev-baja) 22%, transparent);
+
+  --sev-media: #f2c230;
+  --sev-media-texto: #0b0b0b;
+  --sev-media-suave: color-mix(in srgb, var(--sev-media) 22%, transparent);
+
+  --sev-alta: #ff8a3d;
+  --sev-alta-texto: #0b0b0b;
+  --sev-alta-suave: color-mix(in srgb, var(--sev-alta) 22%, transparent);
+
+  --sev-critica: #ef5350;
+  --sev-critica-texto: #0b0b0b;
+  --sev-critica-suave: color-mix(in srgb, var(--sev-critica) 22%, transparent);
+
+  --sev-desconocida: #9ca3af;
+  --sev-desconocida-texto: #0b0b0b;
+  --sev-desconocida-suave: color-mix(in srgb, var(--sev-desconocida) 22%, transparent);
+
+  --situacion-vencido: #6b7280;
+  --situacion-revocado: #9ca3af;
+
+  --conflicto: #a78bfa;
+  --conflicto-texto: #0b0b0b;
+
+  --capa-evento: #e5e7eb;
+  --capa-observacion: #67e8f9;
+  --capa-prediccion: #c4b5fd;
+  --capa-crudo: #a3a3a3;
+
+  --cat-meteorologia: #84a8c8;
+  --cat-hidrologia: #84c8c5;
+  --cat-incendios: #c89884;
+  --cat-transporte: #8486c8;
+  --cat-infraestructura: #c8b384;
+  --cat-seguridad: #c884b7;
+  --cat-geologia: #c8a384;
+  --cat-ambiental: #84c898;
+
+  --cat-meteorologia-suave: color-mix(in srgb, var(--cat-meteorologia) 14%, var(--card));
+  --cat-hidrologia-suave: color-mix(in srgb, var(--cat-hidrologia) 14%, var(--card));
+  --cat-incendios-suave: color-mix(in srgb, var(--cat-incendios) 14%, var(--card));
+  --cat-transporte-suave: color-mix(in srgb, var(--cat-transporte) 14%, var(--card));
+  --cat-infraestructura-suave: color-mix(in srgb, var(--cat-infraestructura) 14%, var(--card));
+  --cat-seguridad-suave: color-mix(in srgb, var(--cat-seguridad) 14%, var(--card));
+  --cat-geologia-suave: color-mix(in srgb, var(--cat-geologia) 14%, var(--card));
+  --cat-ambiental-suave: color-mix(in srgb, var(--cat-ambiental) 14%, var(--card));
+
+  --mapa-halo: #0b0b0b;
+  --mapa-seleccion: #60a5fa;
+  --mapa-hover: #93c5fd;
+  --mapa-fondo: #171b21;
+  --mapa-texto: #f3f4f6;
+}
+
+/* -------------------------------------------------------------------- */
+/* Superficies + espaciado (feedback de cliente: "más lindo a la vista, no
+   todo fondo negro, la información no amontonada"). `--background` es el
+   lienzo detrás de las tres columnas; `--card` son las superficies fijas
+   (filtros, barra superior, tira de salud, panel derecho); `--popover` es
+   lo que flota encima del mapa (Dialog/Sheet/Popover/Tooltip, árbol de
+   capas, leyenda). `--sev-*`/`--capa-*`/`--cat-*`/`--amenaza-*` no se
+   tocan acá: viven arriba, en :root/.dark. */
+/* -------------------------------------------------------------------- */
+body:has([data-nucleo]) {
+  --background: #f4f6f8;
+  --card: #ffffff;
+  --popover: #ffffff;
+  --muted: #eef1f5;
+  --accent: #e8edf7;
+  --accent-foreground: var(--foreground);
+  --border: #e6e9ef;
+  --foreground: #14171c;
+  --muted-foreground: #5b6472;
+  --ring: #2563eb;
+
+  --salud-error-suave: var(--sev-critica-suave);
+  --salud-atencion-suave: var(--sev-media-suave);
+
+  /* Elevación: en "modo app" la jerarquía la da la sombra, no el borde. */
+  --sombra-card:
+    0 1px 2px rgba(16, 24, 40, 0.04),
+    0 1px 3px rgba(16, 24, 40, 0.06);
+  --sombra-card-hover:
+    0 2px 4px rgba(16, 24, 40, 0.06),
+    0 4px 12px -2px rgba(16, 24, 40, 0.1);
+  --sombra-flotante:
+    0 2px 8px -2px rgba(15, 23, 42, 0.14),
+    0 1px 2px rgba(15, 23, 42, 0.06);
+  --sombra-panel:
+    0 8px 32px -8px rgba(15, 23, 42, 0.18),
+    0 2px 8px -2px rgba(15, 23, 42, 0.08);
+}
+
+.dark body:has([data-nucleo]) {
+  --background: #14171c;
+  --card: #1a1e25;
+  --popover: #232830;
+  --muted: #20242c;
+  --accent: #21293a;
+  --accent-foreground: var(--foreground);
+  --border: #2b313b;
+  --foreground: #e8eaed;
+  --muted-foreground: #9199a6;
+  --ring: #60a5fa;
+
+  --sombra-card:
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 1px 3px rgba(0, 0, 0, 0.3);
+  --sombra-card-hover:
+    0 2px 6px rgba(0, 0, 0, 0.45),
+    0 8px 20px -6px rgba(0, 0, 0, 0.5);
+  --sombra-flotante:
+    0 4px 16px -4px rgba(0, 0, 0, 0.55),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+  --sombra-panel:
+    0 12px 40px -12px rgba(0, 0, 0, 0.7),
+    0 2px 8px -2px rgba(0, 0, 0, 0.5);
+}
+
+/* -------------------------------------------------------------------- */
+/* Ocultar el cascarón del root layout SIN tocar app/layout.tsx (otra rama
+   lo usa). Cuando la pantalla activa es del núcleo, el body tiene un
+   [data-nucleo] colgando de <main>: usamos :has() para apagar el header y
+   el footer viejos y sacarle el padding a <main>. */
+/* -------------------------------------------------------------------- */
+body:has([data-nucleo]) > header,
+body:has([data-nucleo]) > footer {
+  display: none;
+}
+
+body:has([data-nucleo]) > main {
+  padding: 0;
+}
+
+/* Gana a las utilities `bg-neutral-50 text-neutral-900` del body del root
+   layout porque el selector `body:has(...)` es más específico que la clase
+   sola. Si algún día deja de ganar, agregar !important acá, no en el JSX. */
+body:has([data-nucleo]) {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--fuente-ui);
+}
+
+[data-nucleo] {
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+/* -------------------------------------------------------------------- */
+/* Forma y movimiento — el contrato de "modo app". Todo lo que se mueve o
+   se redondea sale de acá, para que las cuatro pantallas se sientan la
+   misma aplicación y una sola línea cambie el ritmo de todas. */
+/* -------------------------------------------------------------------- */
+[data-nucleo] {
+  --radio-card: 14px;
+  --radio-control: 10px;
+  --radio-pastilla: 999px;
+
+  --curva: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --curva-entrada: cubic-bezier(0.16, 1, 0.3, 1);
+  --tiempo-rapido: 120ms;
+  --tiempo: 200ms;
+  --tiempo-lento: 320ms;
+
+  --carril-ancho: 68px;
+}
+
+/* -------------------------------------------------------------------- */
+/* Utilidades */
+/* -------------------------------------------------------------------- */
+
+/* Tarjeta de la app: sin borde duro, elevación suave, esquinas amplias. */
+.card-app {
+  background: var(--card);
+  border-radius: var(--radio-card);
+  box-shadow: var(--sombra-card);
+  transition:
+    box-shadow var(--tiempo) var(--curva),
+    transform var(--tiempo) var(--curva);
+}
+
+.card-app-interactiva:hover {
+  box-shadow: var(--sombra-card-hover);
+}
+
+@keyframes nucleo-aparecer {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nucleo-entrar-derecha {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nucleo-desplegar {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animar-aparecer {
+  animation: nucleo-aparecer var(--tiempo-lento) var(--curva-entrada) both;
+}
+
+.animar-panel {
+  animation: nucleo-entrar-derecha var(--tiempo) var(--curva-entrada) both;
+}
+
+.animar-desplegar {
+  animation: nucleo-desplegar var(--tiempo) var(--curva) both;
+}
+
+/* Escalona la entrada de una lista de hermanos (bloques, tarjetas). */
+.animar-escalonado > * {
+  animation: nucleo-aparecer var(--tiempo-lento) var(--curva-entrada) both;
+}
+.animar-escalonado > *:nth-child(1) { animation-delay: 0ms; }
+.animar-escalonado > *:nth-child(2) { animation-delay: 40ms; }
+.animar-escalonado > *:nth-child(3) { animation-delay: 80ms; }
+.animar-escalonado > *:nth-child(4) { animation-delay: 120ms; }
+.animar-escalonado > *:nth-child(5) { animation-delay: 160ms; }
+.animar-escalonado > *:nth-child(n + 6) { animation-delay: 200ms; }
+
+
+.dato-mono {
+  font-family: var(--fuente-datos);
+  font-variant-numeric: tabular-nums;
+}
+
+.patron-conflicto {
+  background-image: repeating-linear-gradient(45deg, var(--conflicto) 0 3px, transparent 3px 7px);
+}
+
+.patron-rayado-error {
+  background-image: repeating-linear-gradient(45deg, var(--sev-critica) 0 3px, transparent 3px 7px);
+}
+
+[data-hover] {
+  background: var(--accent);
+}
+
+@keyframes nucleo-destello {
+  0% {
+    background-color: var(--accent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+[data-cambio] {
+  animation: nucleo-destello 2s ease-out;
+}
+
+[data-nucleo] :focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-nucleo] * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Acordeón con altura animada: Base UI Collapsible mide el panel y expone
+   --collapsible-panel-height + data-starting-style/data-ending-style; acá
+   sólo se declara la transición. Alcanza a todo Collapsible del núcleo
+   (bloques de la lista, árbol de capas, leyenda, ficha), no sólo Pantalla A,
+   así que las cuatro pantallas comparten el mismo ritmo de acordeón. */
+[data-nucleo] [data-slot='collapsible-content'] {
+  overflow: hidden;
+  height: var(--collapsible-panel-height, auto);
+  transition: height var(--tiempo) var(--curva);
+}
+[data-nucleo] [data-slot='collapsible-content'][data-starting-style],
+[data-nucleo] [data-slot='collapsible-content'][data-ending-style] {
+  height: 0;
+}
+/* Una vez terminada la transición de apertura, soltar la altura medida:
+   con el panel quieto en `height:auto` y `overflow:visible` el contenido
+   puede crecer libre (filas con `content-visibility:auto` que recién miden
+   su tamaño real al entrar en vista) en vez de recortarse contra el alto
+   fijado por `--collapsible-panel-height` en el instante de la medición. */
+[data-nucleo] [data-slot='collapsible-content'][data-open]:not([data-starting-style]):not([data-ending-style]) {
+  height: auto;
+  overflow: visible;
+}
+
+/* Transición corta de color/fondo/borde: filas con hover, rail, pastillas. */
+.transicion-rapida {
+  transition:
+    background-color var(--tiempo-rapido) var(--curva),
+    color var(--tiempo-rapido) var(--curva),
+    border-color var(--tiempo-rapido) var(--curva);
+}
+
+/* MapLibre importa su propio CSS (maplibre-gl/dist/maplibre-gl.css) desde
+   el componente de mapa, no desde acá. */

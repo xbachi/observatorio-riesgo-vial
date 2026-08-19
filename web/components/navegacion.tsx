@@ -17,6 +17,8 @@ const ENLACES = [
   // La otra mitad del objetivo: qué datos FALTAN. "Métricas" mide lo que
   // entró; "Cobertura" mide sobre qué parte de la red no sabemos nada.
   { href: "/cobertura", etiqueta: "Cobertura" },
+  // Dashboard nuevo bajo su propio route group; layout y tokens propios (ver web/app/(nucleo)).
+  { href: "/nucleo", etiqueta: "Núcleo" },
 ];
 
 export function Navegacion({ pendientes }: { pendientes: number }) {
