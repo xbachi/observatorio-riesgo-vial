@@ -48,6 +48,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: { correctas: 118, incorrectas: 9, no_es_vial: 2, desde: haceDias(ahora, 180) },
+      cuota: null,
     },
     {
       id: 2,
@@ -88,6 +89,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 2,
       precision_historica: { correctas: 76, incorrectas: 11, no_es_vial: 4, desde: haceDias(ahora, 180) },
+      cuota: null,
     },
     {
       id: 3,
@@ -129,6 +131,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: null,
+      cuota: null,
     },
     {
       id: 4,
@@ -170,6 +173,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: { correctas: 61, incorrectas: 3, no_es_vial: 0, desde: haceDias(ahora, 180) },
+      cuota: null,
     },
     {
       id: 5,
@@ -211,6 +215,8 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: 'AUTH',
       errores_parser_24h: 0,
       precision_historica: { correctas: 190, incorrectas: 14, no_es_vial: 1, desde: haceDias(ahora, 180) },
+      // Único con tope real: el contador mensual de TomTom apaga la fuente al agotarse (`sources/tomtom/MAPEO.md`).
+      cuota: { clave: 'tomtom', periodo: '2026-08', llamadas: 2104, tope: 2300, comparte_con: null },
     },
     {
       id: 6,
@@ -251,6 +257,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: { correctas: 40, incorrectas: 2, no_es_vial: 0, desde: haceDias(ahora, 180) },
+      cuota: null,
     },
     {
       id: 7,
@@ -291,6 +298,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: null,
+      cuota: null,
     },
     {
       id: 8,
@@ -332,6 +340,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: { correctas: 30, incorrectas: 1, no_es_vial: 0, desde: haceDias(ahora, 180) },
+      cuota: null,
     },
     {
       id: 9,
@@ -372,6 +381,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: { correctas: 44, incorrectas: 8, no_es_vial: 5, desde: haceDias(ahora, 150) },
+      cuota: null,
     },
     {
       id: 10,
@@ -412,6 +422,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: { correctas: 51, incorrectas: 6, no_es_vial: 3, desde: haceDias(ahora, 150) },
+      cuota: null,
     },
     {
       id: 11,
@@ -453,6 +464,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: { correctas: 58, incorrectas: 9, no_es_vial: 6, desde: haceDias(ahora, 150) },
+      cuota: null,
     },
     {
       id: 12,
@@ -494,6 +506,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: { correctas: 39, incorrectas: 5, no_es_vial: 2, desde: haceDias(ahora, 150) },
+      cuota: null,
     },
     {
       id: 13,
@@ -534,6 +547,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: 'RATE_LIMIT',
       errores_parser_24h: 0,
       precision_historica: { correctas: 12, incorrectas: 0, no_es_vial: 0, desde: haceDias(ahora, 55) },
+      cuota: null,
     },
     {
       id: 14,
@@ -574,6 +588,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: null,
+      cuota: null,
     },
     {
       id: 15,
@@ -615,6 +630,7 @@ export function crearFuentes(ahora: Date): FuenteNucleo[] {
       ultima_clase_fallo: null,
       errores_parser_24h: 0,
       precision_historica: { correctas: 33, incorrectas: 4, no_es_vial: 1, desde: haceDias(ahora, 150) },
+      cuota: null,
     },
   ];
 }

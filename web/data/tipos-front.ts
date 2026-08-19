@@ -116,7 +116,24 @@ export interface PrecisionHistorica {
   desde: string;
 }
 
+/**
+ * Cuota del PROVEEDOR, no de la fuente: `clima` e `inundacion` comparten el
+ * contador `open_meteo` porque el tope lo pone Open-Meteo. `null` = esta fuente
+ * no tiene contador este mes, que NO es lo mismo que "no tiene tope".
+ */
+export interface CuotaApi {
+  clave: string;
+  periodo: string;
+  llamadas: number;
+  /** `null` = contador sin tope declarado (se cuenta, no se corta) */
+  tope: number | null;
+  /** otras fuentes que gastan del mismo contador; `null` si no lo comparte */
+  comparte_con: string[] | null;
+}
+
 export interface FuenteNucleo extends Fuente, Omit<SaludFuente, 'source_id'> {
+  /** @requerimiento-backend */
+  cuota: CuotaApi | null;
   /** @requerimiento-backend */
   estado_salud: EstadoSalud;
   /** @requerimiento-backend */
@@ -271,7 +288,24 @@ export interface ResultadoCarga {
 
 export type CambiosEdicion = Partial<Pick<Evento, 'tipo' | 'severidad' | 'ruta' | 'km_desde' | 'km_hasta' | 'localidad' | 'provincia' | 'resumen' | 'ocurrido_desde' | 'ocurrido_hasta' | 'sentido'>>;
 
+/**
+ * Un incidente de drift: TODOS los documentos que rompieron el parser con la
+ * MISMA forma de payload, colapsados en una fila (vista `incidentes_drift`,
+ * migración 084). Un cambio de forma que revienta 96 corridas por día es UN
+ * problema, no 96, y verlo 96 veces es la forma más rápida de dejar de mirarlo.
+ */
+export interface IncidenteDrift {
+  fingerprint_forma: string;
+  version_parser: string;
+  documentos: number;
+  intentos: number;
+  desde: string;
+  hasta: string;
+}
+
 export interface DetalleFuente {
+  /** incidentes de drift SIN resolver de esta fuente */
+  fallos_parseo: IncidenteDrift[];
   fuente: FuenteNucleo;
   corridas: CorridaIngesta[];
   ultimo_documento: DocumentoCrudo | null;

@@ -107,7 +107,9 @@ export function armarDetalleFuente(inst: Instantanea, id: number): DetalleFuente
   const repetidoras = inst.fuentes.filter((f) => f.linaje_raiz === fuente.clave && f.clave !== fuente.clave);
   const originadora = fuente.linaje_raiz !== fuente.clave ? (inst.fuentes.find((f) => f.clave === fuente.linaje_raiz) ?? null) : null;
 
-  return { fuente, corridas, ultimo_documento, observaciones_hoy, repetidoras, originadora };
+  // El mock no simula el DLQ de parseo: `fallos_parseo` sale de la vista
+  // `incidentes_drift` y no hay fixture equivalente.
+  return { fuente, fallos_parseo: [], corridas, ultimo_documento, observaciones_hoy, repetidoras, originadora };
 }
 
 export function armarDetalleDocumento(inst: Instantanea, id: number): DetalleDocumento | null {

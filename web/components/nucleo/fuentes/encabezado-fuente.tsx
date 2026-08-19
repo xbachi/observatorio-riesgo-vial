@@ -51,7 +51,7 @@ function detalleSalud(fuente: FuenteNucleo): string | undefined {
 export function EncabezadoFuente({ fuente, originadora }: EncabezadoFuenteProps) {
   return (
     <div className="card-app animar-aparecer flex flex-col gap-4 p-5">
-      <Link href="/nucleo/fuentes" className="inline-flex w-fit items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
+      <Link href="/fuentes" className="inline-flex w-fit items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
         ← Fuentes
       </Link>
 
@@ -83,7 +83,7 @@ export function EncabezadoFuente({ fuente, originadora }: EncabezadoFuenteProps)
         <div className="flex flex-wrap items-center gap-1.5">
           {originadora && (
             <Link
-              href={`/nucleo/fuentes/${originadora.id}`}
+              href={`/fuentes/${originadora.id}`}
               className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground hover:underline"
             >
               <Repeat className="size-2.5" aria-hidden="true" />

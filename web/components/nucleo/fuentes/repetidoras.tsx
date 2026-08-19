@@ -18,7 +18,7 @@ export function Repetidoras({ repetidoras, originadora }: RepetidorasProps) {
       {originadora ? (
         <p className="text-[12px] text-foreground">
           Repite a{' '}
-          <Link href={`/nucleo/fuentes/${originadora.id}`} className="font-medium text-(--mapa-seleccion) hover:underline">
+          <Link href={`/fuentes/${originadora.id}`} className="font-medium text-(--mapa-seleccion) hover:underline">
             {originadora.nombre}
           </Link>
         </p>
@@ -31,7 +31,7 @@ export function Repetidoras({ repetidoras, originadora }: RepetidorasProps) {
             {repetidoras.map((r) => (
               <li key={r.id} className="flex items-center gap-1.5 text-[12px]">
                 <InsigniaSalud estado={r.estado_salud} compacta />
-                <Link href={`/nucleo/fuentes/${r.id}`} className="text-foreground hover:underline">
+                <Link href={`/fuentes/${r.id}`} className="text-foreground hover:underline">
                   {r.nombre}
                 </Link>
               </li>

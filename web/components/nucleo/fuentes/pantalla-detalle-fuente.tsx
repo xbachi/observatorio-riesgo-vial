@@ -4,6 +4,7 @@ import Link from 'next/link';
 
 import { useFuente, useInstantanea } from '@/data';
 
+import { CuotaApi } from './cuota-api';
 import { EncabezadoFuente } from './encabezado-fuente';
 import { ErroresParser } from './errores-parser';
 import { HistorialCorridas } from './historial-corridas';
@@ -47,14 +48,14 @@ export function PantallaDetalleFuente({ id }: PantallaDetalleFuenteProps) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-sm font-medium text-foreground">Fuente #{id} no existe en el escenario actual</p>
-        <Link href="/nucleo/fuentes" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+        <Link href="/fuentes" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
           ← Fuentes
         </Link>
       </div>
     );
   }
 
-  const { fuente, corridas, ultimo_documento, observaciones_hoy, repetidoras, originadora } = detalle;
+  const { fuente, fallos_parseo, corridas, ultimo_documento, observaciones_hoy, repetidoras, originadora } = detalle;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -62,12 +63,13 @@ export function PantallaDetalleFuente({ id }: PantallaDetalleFuenteProps) {
         <div className="animar-escalonado flex flex-col gap-5">
           <EncabezadoFuente fuente={fuente} originadora={originadora} />
           <HistorialCorridas corridas={corridas} ahora={ahora} frecuenciaMinutos={fuente.frecuencia_minutos} />
-          <ErroresParser corridas={corridas} erroresParser24h={fuente.errores_parser_24h} />
+          <ErroresParser corridas={corridas} erroresParser24h={fuente.errores_parser_24h} fallosParseo={fallos_parseo} />
           <ObservacionesHoy observaciones={observaciones_hoy} />
         </div>
 
         <div className="animar-escalonado flex flex-col gap-5">
           <UltimoDocumento documento={ultimo_documento} />
+          <CuotaApi cuota={fuente.cuota} claveFuente={fuente.clave} />
           <PrecisionHistorica precision={fuente.precision_historica} />
           <Repetidoras repetidoras={repetidoras} originadora={originadora} />
         </div>

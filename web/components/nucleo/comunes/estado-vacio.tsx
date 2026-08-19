@@ -62,7 +62,7 @@ export function EstadoVacio({ variante, fuentesConProblema = 0, ultimaActualizac
           <p className="max-w-sm text-xs text-muted-foreground">
             {fuentesConProblema} fuentes están sin datos frescos: que el mapa esté vacío no significa que no pase nada.
           </p>
-          <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/nucleo/fuentes" />}>
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/fuentes" />}>
             Ver fuentes →
           </Button>
         </>

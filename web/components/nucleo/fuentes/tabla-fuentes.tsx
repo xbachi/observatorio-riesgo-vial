@@ -165,14 +165,14 @@ export function TablaFuentes({ fuentes, ahora, orden, filtro }: TablaFuentesProp
               <TableRow
                 key={f.id}
                 tabIndex={0}
-                onClick={() => router.push(`/nucleo/fuentes/${f.id}`)}
+                onClick={() => router.push(`/fuentes/${f.id}`)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') router.push(`/nucleo/fuentes/${f.id}`);
+                  if (e.key === 'Enter') router.push(`/fuentes/${f.id}`);
                 }}
                 className={cn('h-[52px] cursor-pointer transition-colors focus-visible:bg-accent focus-visible:outline-none', CLASE_FILA_POR_ESTADO[f.estado_salud])}
               >
                 <TableCell className="pl-4">
-                  <Link href={`/nucleo/fuentes/${f.id}`} className="flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()} tabIndex={-1}>
+                  <Link href={`/fuentes/${f.id}`} className="flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()} tabIndex={-1}>
                     <span className="flex items-center gap-1.5">
                       <span className="font-medium text-foreground">{f.nombre}</span>
                       {f.metodo_ingesta === 'manual' && <span className="rounded-full bg-muted px-1.5 text-[10px] text-muted-foreground">manual</span>}

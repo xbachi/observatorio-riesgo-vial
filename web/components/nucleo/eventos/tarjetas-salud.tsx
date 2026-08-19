@@ -134,7 +134,7 @@ export function TarjetasSalud({ salud, escenario, ahora, onLimpiarFiltros, onFil
         valor={salud.fuentes_online}
         etiqueta={`de ${salud.fuentes_total} fuentes en línea`}
         tono="neutro"
-        href="/nucleo/fuentes"
+        href="/fuentes"
         etiquetaBoton="Ver fuentes"
         deshabilitada={salud.fuentes_online === 0}
       />
@@ -144,7 +144,7 @@ export function TarjetasSalud({ salud, escenario, ahora, onLimpiarFiltros, onFil
           valor={salud.fuentes_con_error}
           etiqueta={plural(salud.fuentes_con_error, 'fuente con problemas', 'fuentes con problemas')}
           tono="error"
-          href="/nucleo/fuentes?estado=problema"
+          href="/fuentes?estado=problema"
           etiquetaBoton="Ver fuentes con problemas"
         />
       )}

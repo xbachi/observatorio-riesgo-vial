@@ -270,7 +270,7 @@ export async function obtenerDetalleFuente(
   const clave = fuente.clave as string;
   const linaje = fuente.linaje_raiz as string;
 
-  const [corridas, ultimoDocumento, observacionesHoy, repetidoras, originadora] =
+  const [corridas, ultimoDocumento, observacionesHoy, repetidoras, originadora, fallosParseo] =
     await Promise.all([
       sql`SELECT ${COLUMNAS_CORRIDA} FROM ingestion_runs
            WHERE source_id = ${id} ORDER BY iniciada_en DESC LIMIT 50`,
@@ -288,10 +288,18 @@ export async function obtenerDetalleFuente(
       clave === linaje
         ? Promise.resolve([])
         : sql`SELECT * FROM fuentes_nucleo WHERE clave = ${linaje} LIMIT 1`,
+      // Agrupado por FORMA del payload, no por documento: es la diferencia
+      // entre "un parser roto" y "96 fallas".
+      sql`SELECT fingerprint_forma, version_parser, documentos::int AS documentos,
+                 intentos::int AS intentos, desde, hasta
+            FROM incidentes_drift
+           WHERE source_id = ${id} AND NOT resuelto
+           ORDER BY hasta DESC`,
     ]);
 
   return {
     fuente: fila<FuenteNucleo>(fuente),
+    fallos_parseo: filas<DetalleFuente["fallos_parseo"][number]>(fallosParseo),
     corridas: filas<CorridaIngesta>(corridas),
     ultimo_documento: ultimoDocumento[0]
       ? fila<DocumentoCrudo>(ultimoDocumento[0])

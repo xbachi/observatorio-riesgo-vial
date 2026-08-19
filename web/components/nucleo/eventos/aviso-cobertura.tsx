@@ -37,7 +37,7 @@ export function AvisoCobertura({ fuentes, expandido, onAlternar }: AvisoCobertur
           </strong>{' '}
           <span className="text-muted-foreground">— puede faltar información en el mapa</span>
         </button>
-        <Link href="/nucleo/fuentes" className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
+        <Link href="/fuentes" className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
           Ver fuentes →
         </Link>
       </div>

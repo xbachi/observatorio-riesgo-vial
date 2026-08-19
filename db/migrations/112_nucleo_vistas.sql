@@ -480,6 +480,7 @@ SELECT
     x.ultima_clase_fallo,
     x.errores_parser_24h,
     x.precision_historica,
+    x.cuota,
     CASE WHEN s.clave = 'manual' THEN 'manual' ELSE s.tipo::text END AS metodo_ingesta,
     CASE
         WHEN NOT s.activa                                          THEN 'apagada'
@@ -521,6 +522,42 @@ CROSS JOIN LATERAL (
           WHERE pf.source_id = s.id
             AND pf.ultima_vez_visto >= now() - interval '24 hours')
             AS errores_parser_24h,
+        -- Cuota del PROVEEDOR, no de la fuente.
+        --
+        -- `api_call_counters.source_clave` no siempre es `sources.clave`:
+        -- `clima` e `inundacion` pegan las dos contra Open-Meteo y comparten
+        -- el contador `open_meteo`, porque el tope lo pone el proveedor
+        -- (CLAUDE.md; la lista vive en `CLAVE_CUOTA` de
+        -- `ingest/sources/{clima,inundacion}/fuente.py`). Buscando por
+        -- `s.clave` las dos aparecían SIN cuota, que es exactamente al revés:
+        -- comparten una y por eso se agotan juntas.
+        --
+        -- ⚠️ Este CASE es una SEGUNDA copia de esa lista. Si aparece otro
+        -- proveedor compartido hay que tocar los dos lados. Se acepta acá y no
+        -- se inventa una tabla porque son dos filas y porque el dueño de la
+        -- regla es el código de ingesta, no la base.
+        (SELECT jsonb_build_object(
+                    'clave',        c.source_clave,
+                    'periodo',      c.periodo,
+                    'llamadas',     c.llamadas,
+                    'tope',         c.tope,
+                    'comparte_con', CASE WHEN c.source_clave <> s.clave
+                                         THEN (SELECT jsonb_agg(o.clave ORDER BY o.clave)
+                                                 FROM sources o
+                                                WHERE o.clave <> s.clave
+                                                  AND CASE o.clave
+                                                        WHEN 'clima' THEN 'open_meteo'
+                                                        WHEN 'inundacion' THEN 'open_meteo'
+                                                        ELSE o.clave END = c.source_clave)
+                                         ELSE NULL END)
+         FROM api_call_counters c
+         WHERE c.source_clave = CASE s.clave
+                                  WHEN 'clima' THEN 'open_meteo'
+                                  WHEN 'inundacion' THEN 'open_meteo'
+                                  ELSE s.clave END
+           AND c.periodo = to_char(now() AT TIME ZONE 'America/Argentina/Buenos_Aires', 'YYYY-MM')
+         LIMIT 1)
+            AS cuota,
         -- NULL si nunca hubo revisión humana sobre eventos de esta fuente:
         -- "no sabemos si acierta" no es "acierta poco".
         (SELECT jsonb_build_object(

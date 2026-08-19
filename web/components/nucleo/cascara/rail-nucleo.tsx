@@ -23,7 +23,7 @@ interface Destino {
 // commit; mientras dure la mudanza conviven las dos formas.
 const DESTINOS: Destino[] = [
   { href: '/mapa', etiqueta: 'Mapa', Icono: Map },
-  { href: '/nucleo/fuentes', etiqueta: 'Fuentes', Icono: Radio },
+  { href: '/fuentes', etiqueta: 'Fuentes', Icono: Radio },
   { href: '/nucleo/carga', etiqueta: 'Carga', Icono: FilePlus2 },
 ];
 
