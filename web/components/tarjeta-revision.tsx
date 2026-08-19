@@ -8,7 +8,7 @@ import { useAvisos } from "@/components/ui/avisos";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { BarraConfianza } from "@/components/barra-confianza";
-import { guardarVeredicto, type Veredicto } from "@/app/revision/acciones";
+import { guardarVeredicto, type Veredicto } from "@/app/(nucleo)/revision/acciones";
 import type { FilaEvento, ObservacionConEvento } from "@/lib/consultas";
 import {
   clasesEstadoEvento,

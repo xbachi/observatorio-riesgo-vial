@@ -1,6 +1,6 @@
 import { EstadoVacio } from "@/components/estado-vacio";
 import { TarjetaRevision } from "@/components/tarjeta-revision";
-import { TarjetaImpacto } from "@/app/revision/tarjeta-impacto";
+import { TarjetaImpacto } from "@/app/(nucleo)/revision/tarjeta-impacto";
 import {
   contarColaImpactos,
   contarPendientesRevision,

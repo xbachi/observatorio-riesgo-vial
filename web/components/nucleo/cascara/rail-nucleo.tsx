@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeft, FilePlus2, FlaskConical, LayoutDashboard, Map, Radio } from 'lucide-react';
+import { ChartNoAxesColumn, ClipboardCheck, FilePlus2, FlaskConical, LayoutDashboard, Map, Info, Radio, Rss, ScanSearch, TriangleAlert, Truck } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -25,7 +25,13 @@ interface Destino {
 const DESTINOS: Destino[] = [
   { href: '/resumen', etiqueta: 'Resumen', Icono: LayoutDashboard },
   { href: '/mapa', etiqueta: 'Mapa', Icono: Map },
+  { href: '/', etiqueta: 'Feed', Icono: Rss },
+  { href: '/amenazas', etiqueta: 'Amenazas', Icono: TriangleAlert },
+  { href: '/revision', etiqueta: 'Revisión', Icono: ClipboardCheck },
+  { href: '/cobertura', etiqueta: 'Cobertura', Icono: ScanSearch },
   { href: '/fuentes', etiqueta: 'Fuentes', Icono: Radio },
+  { href: '/metricas', etiqueta: 'Métricas', Icono: ChartNoAxesColumn },
+  { href: '/aparcaderos', etiqueta: 'Playas', Icono: Truck },
   { href: '/carga', etiqueta: 'Carga', Icono: FilePlus2 },
 ];
 
@@ -62,7 +68,7 @@ export function RailNucleo() {
 
       <div className="flex flex-1 flex-col items-center gap-1">
         {DESTINOS.map(({ href, etiqueta, Icono }) => {
-          const activo = ruta === href || ruta.startsWith(href + '/');
+          const activo = href === '/' ? ruta === '/' : ruta === href || ruta.startsWith(href + '/');
           return (
             <Link
               key={href}
@@ -108,14 +114,48 @@ export function RailNucleo() {
           </Popover>
         )}
 
-        <Link
-          href="/"
-          title="Volver al observatorio"
-          aria-label="Volver al observatorio"
-          className="transicion-rapida flex size-9 items-center justify-center rounded-(--radio-control) text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <ArrowLeft className="size-4" aria-hidden="true" />
-        </Link>
+        {/*
+          Atribuciones. NO es decorativo y no se puede sacar: el plan gratuito
+          de Open-Meteo sirve sus datos bajo CC BY 4.0, que EXIGE atribución, y
+          toda la rama meteorológica del motor se apoya en esa fuente
+          (`ingest/sources/clima/FUENTE.md`).
+
+          Vivían en el <footer> del root layout, que esta cáscara apaga con
+          `body:has([data-nucleo]) > footer { display: none }`. O sea que
+          desaparecieron de todas las pantallas del núcleo sin que nadie lo
+          notara. Acá vuelven, en el único lugar que está presente en las diez.
+        */}
+        <Popover>
+          <PopoverTrigger
+            render={
+              <button
+                type="button"
+                title="Atribuciones y licencias de los datos"
+                aria-label="Atribuciones y licencias de los datos"
+                className="transicion-rapida flex size-9 items-center justify-center rounded-(--radio-control) text-muted-foreground data-[popup-open]:bg-muted data-[popup-open]:text-foreground hover:bg-muted hover:text-foreground"
+              />
+            }
+          >
+            <Info className="size-4" aria-hidden="true" />
+          </PopoverTrigger>
+          <PopoverContent side="right" align="end" className="w-64">
+            <p className="text-[12px] leading-relaxed text-muted-foreground">
+              Datos meteorológicos:{' '}
+              <a href="https://open-meteo.com/" target="_blank" rel="noreferrer noopener" className="text-foreground underline underline-offset-2">
+                Open-Meteo
+              </a>{' '}
+              (
+              <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer noopener" className="text-foreground underline underline-offset-2">
+                CC BY 4.0
+              </a>
+              , uso no comercial). Mapa base:{' '}
+              <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer noopener" className="text-foreground underline underline-offset-2">
+                © OpenStreetMap contributors
+              </a>
+              .
+            </p>
+          </PopoverContent>
+        </Popover>
       </div>
     </nav>
   );

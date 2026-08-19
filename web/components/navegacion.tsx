@@ -4,24 +4,17 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
+/**
+ * Nav del encabezado viejo. Quedó casi vacía: las diez pantallas del
+ * observatorio se mudaron a la cáscara del núcleo y navegan por su rail, y
+ * `nucleo.css` apaga este encabezado cuando alguna de ellas está montada. Lo
+ * único que sigue afuera es `/laboratorio` (galería de componentes) y `/login`.
+ *
+ * Se borra entera —junto con el <header> y el <footer> del root layout— cuando
+ * `/laboratorio` también entre al rail.
+ */
 const ENLACES = [
-  { href: "/", etiqueta: "Feed" },
-  // `/mapa` ES el dashboard nuevo: el mapa viejo (`MapaCliente`) se retiró y su
-  // ruta quedó para la pantalla del núcleo, que tiene su propio rail para el
-  // resto de las pantallas. Antes había DOS entradas apuntando acá —"Mapa" y
-  // "Núcleo"— y como esta lista se keyea por `href`, React tiraba
-  // "two children with the same key" en cada render.
-  { href: "/mapa", etiqueta: "Mapa" },
-  // Separada del feed a propósito: son inferencias nuestras, no hechos
-  // reportados. Ver la nota de la migración 030 y `app/amenazas/page.tsx`.
-  { href: "/amenazas", etiqueta: "Amenazas" },
-  { href: "/aparcaderos", etiqueta: "Playas" },
-  { href: "/fuentes", etiqueta: "Fuentes" },
-  { href: "/revision", etiqueta: "Revisión" },
-  { href: "/metricas", etiqueta: "Métricas" },
-  // La otra mitad del objetivo: qué datos FALTAN. "Métricas" mide lo que
-  // entró; "Cobertura" mide sobre qué parte de la red no sabemos nada.
-  { href: "/cobertura", etiqueta: "Cobertura" },
+  { href: "/resumen", etiqueta: "Observatorio" },
 ];
 
 export function Navegacion({ pendientes }: { pendientes: number }) {

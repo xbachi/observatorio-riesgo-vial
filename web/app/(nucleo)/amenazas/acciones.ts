@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { responderAlertaEnDb } from "@/lib/consultas";
-import { CONSECUENCIAS, type Consecuencia } from "@/app/revision/consecuencias";
+import { CONSECUENCIAS, type Consecuencia } from "@/app/(nucleo)/revision/consecuencias";
 import { DECISIONES, type Decision } from "@/components/alertas-decisiones";
 
 /**

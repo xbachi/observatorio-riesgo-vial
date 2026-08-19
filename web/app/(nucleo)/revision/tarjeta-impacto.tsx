@@ -6,7 +6,7 @@ import { BotonMultiEstado } from "@/components/ui/boton-multiestado";
 import { useAvisos } from "@/components/ui/avisos";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { guardarConsecuencia } from "@/app/revision/acciones";
+import { guardarConsecuencia } from "@/app/(nucleo)/revision/acciones";
 import {
   AYUDA_CONSECUENCIA,
   CLASES_CONSECUENCIA,
@@ -15,7 +15,7 @@ import {
   etiquetaConsecuencia,
   etiquetaFenomeno,
   type Consecuencia,
-} from "@/app/revision/consecuencias";
+} from "@/app/(nucleo)/revision/consecuencias";
 import type { CasoImpacto } from "@/lib/consultas";
 import { clasesSeveridad, etiqueta, formatearFechaHora } from "@/lib/formato";
 

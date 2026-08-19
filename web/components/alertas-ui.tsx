@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { responderAlerta } from "@/app/amenazas/acciones";
+import { responderAlerta } from "@/app/(nucleo)/amenazas/acciones";
 import {
   AYUDA_CONSECUENCIA,
   CLASES_CONSECUENCIA,
@@ -9,7 +9,7 @@ import {
   ETIQUETA_CONSECUENCIA,
   etiquetaConsecuencia,
   type Consecuencia,
-} from "@/app/revision/consecuencias";
+} from "@/app/(nucleo)/revision/consecuencias";
 import {
   AYUDA_DECISION,
   CLASES_DECISION,
