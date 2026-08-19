@@ -92,6 +92,11 @@ Bucket público `s3://smn-ar-wrf`, sin auth. Listado verificado — **HTTP 200**
 
 ## 2. INA — Instituto Nacional del Agua
 
+> Ampliación del 2026-08-19: el catálogo `public2` del INA, la red del OHMC de Córdoba y los
+> productos de CONAE que se presentaron en la 2ª Mesa de Monitoreo Hidroclimático están
+> inventariados en [`mesa_hidroclimatica_nino_2026.md`](mesa_hidroclimatica_nino_2026.md).
+
+
 Sorpresa positiva: **hay una API REST moderna, pública y sin token** (la "API a5" del sistema
 SIyAH), de lejos la mejor fuente hidrológica del país. Base `https://alerta.ina.gob.ar/a5/`
 (**HTTP 200**), formatos JSON/CSV/XML/GeoJSON (+ raster GTIFF/PNG), **sin auth para lectura**
