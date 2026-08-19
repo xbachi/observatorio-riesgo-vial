@@ -77,3 +77,12 @@ export interface RefMapaNucleo {
 }
 
 export const CAJA_ARGENTINA: Caja = [-73.6, -55.1, -53.6, -21.8];
+
+/**
+ * Tope de navegación: Argentina y sus limítrofes (Chile, Bolivia, Paraguay,
+ * Brasil, Uruguay). El mapa no es un globo: fuera de esta caja no hay red vial
+ * cargada ni fuentes que la miren, así que alejarse hasta ver el mundo entero
+ * sólo servía para perder el encuadre. Con `maxBounds`, MapLibre además ata el
+ * zoom de salida al tamaño de esta caja.
+ */
+export const CAJA_LIMITE_REGION: Caja = [-82, -57.5, -32, -8];

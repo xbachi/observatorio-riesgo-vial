@@ -97,12 +97,29 @@ export function pinturaAreas(tratamiento: Tratamiento, tokens: TokensMapa): Pint
     }
     case 'c': {
       return {
-        relleno: { 'fill-opacity': 0.28 },
+        // Antes el relleno no fijaba `fill-color` (cae al negro de la spec):
+        // una mancha negra al 28 % debajo de la trama es justo la "mancha
+        // sucia" que tapaba calles y rutas. Ahora es del color de la
+        // severidad, mucho más transparente, y se aclara todavía más a
+        // partir de z9 para que el mapa base se vea a través.
+        relleno: {
+          'fill-color': color,
+          'fill-opacity': ['interpolate', ['linear'], ['zoom'], 4, 0.22, 8, 0.16, 9, 0.1, 10, 0.04, 12, 0.02] as ExpressionSpecification,
+        },
         layoutRelleno: { 'fill-sort-key': ['get', 'rango_severidad'] as ExpressionSpecification },
-        patron: { 'fill-pattern': patronPorDensidadSeveridad() },
+        // La trama en sí también se desvanece con el zoom: el SPRITE no
+        // cambia (sigue siendo `patronPorDensidadSeveridad()`, con la
+        // separación por severidad de `SEPARACION_POR_SEVERIDAD`), así que
+        // la densidad de rayado sigue codificando severidad mientras la
+        // trama todavía se alcanza a ver.
+        patron: {
+          'fill-pattern': patronPorDensidadSeveridad(),
+          'fill-opacity': ['interpolate', ['linear'], ['zoom'], 4, 0.95, 8, 0.8, 9, 0.45, 10, 0.2, 12, 0.1] as ExpressionSpecification,
+        },
         contorno: {
           'line-color': color,
-          'line-width': 2,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 4, 1.3, 12, 2.6] as ExpressionSpecification,
+          'line-opacity': 0.95,
           'line-offset': ['*', -1, ['get', 'rango_severidad']] as ExpressionSpecification,
         },
       };
@@ -142,14 +159,17 @@ export const descripcionTratamiento: Record<Tratamiento, { titulo: string; resum
 
 const TAMANO_PATRON_LOGICO = 16;
 const PIXEL_RATIO_PATRON = 2;
-const ALFA_PATRON = 0.9;
+// Antes 0.9: a esa opacidad, la trama por sí sola ya ensuciaba el mapa base
+// incluso con el relleno bien transparente. Más fina y más espaciada, como
+// pide el cliente.
+const ALFA_PATRON = 0.55;
 
 const SEPARACION_POR_SEVERIDAD: Record<'critica' | 'alta' | 'media', number> = {
-  critica: 3,
-  alta: 5,
-  media: 8,
+  critica: 6,
+  alta: 9,
+  media: 13,
 };
-const SEPARACION_CATEGORIA = 6;
+const SEPARACION_CATEGORIA = 10;
 
 /** Rayado a 45° con separación `separacionPx` (en px lógicos, sin el `pixelRatio`), en `color`. */
 function dibujarRayado(color: string, separacionPx: number): ImageData {
@@ -164,7 +184,8 @@ function dibujarRayado(color: string, separacionPx: number): ImageData {
   ctx.clearRect(0, 0, tamano, tamano);
   ctx.strokeStyle = color;
   ctx.globalAlpha = ALFA_PATRON;
-  ctx.lineWidth = Math.max(1, PIXEL_RATIO_PATRON);
+  // Antes `Math.max(1, PIXEL_RATIO_PATRON)` (1 px lógico, grueso). Más fino.
+  ctx.lineWidth = Math.max(1, PIXEL_RATIO_PATRON * 0.55);
   ctx.save();
   ctx.translate(tamano / 2, tamano / 2);
   ctx.rotate(Math.PI / 4);

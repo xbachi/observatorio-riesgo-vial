@@ -22,10 +22,15 @@ const ETIQUETAS_SITUACION: Record<Situacion, string> = {
 };
 
 // `predicciones`/`crudos` (plural, como en `CapasVisibles`) → texto singular para la leyenda.
+// El paréntesis es la aclaración que pidió el cliente: un evento es un HECHO
+// reportado (observado/anunciado/pronosticado por una fuente), una
+// predicción es la INFERENCIA propia del motor sobre un tramo — nunca lo
+// mismo, y el mapa ahora también las distingue por forma (ver `TrazoEvento`
+// / `BandaAmenaza`, más abajo).
 const ETIQUETAS_CAPA: Record<CapaConceptual, string> = {
-  eventos: 'Eventos',
+  eventos: 'Eventos (hechos reportados)',
   observaciones: 'Observaciones',
-  predicciones: 'Predicciones (amenazas del motor)',
+  predicciones: 'Predicciones (inferencia del motor, no un hecho reportado)',
   crudos: 'Datos crudos',
 };
 
@@ -58,6 +63,37 @@ function ChipGlifo({ clave }: { clave: ClaveGlifo }) {
       className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-(--capa-evento)"
       dangerouslySetInnerHTML={{ __html: svg }}
     />
+  );
+}
+
+/**
+ * Trazo de EVENTO tal como lo dibuja `capasEventosLinea` (`capas.ts`): casing
+ * claro + línea nítida por severidad + extremos marcados en las puntas. Es un
+ * HECHO reportado — por eso la forma es nítida y "cerrada" (principio y fin
+ * visibles), a diferencia de la banda de `BandaAmenaza`.
+ */
+function TrazoEvento() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 40 14" width="40" height="14" className="shrink-0">
+      <line x1="7" y1="7" x2="33" y2="7" stroke={TOKENS_SIMBOLO_CSS.halo} strokeWidth="7" strokeLinecap="round" />
+      <line x1="7" y1="7" x2="33" y2="7" stroke="var(--sev-critica)" strokeWidth="4" strokeLinecap="round" />
+      <circle cx="7" cy="7" r="3.4" fill="var(--sev-critica)" stroke={TOKENS_SIMBOLO_CSS.halo} strokeWidth="1.6" />
+      <circle cx="33" cy="7" r="3.4" fill="var(--sev-critica)" stroke={TOKENS_SIMBOLO_CSS.halo} strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+/**
+ * Banda de AMENAZA tal como la dibuja `capasAmenazas` (`capas.ts`): ancha,
+ * translúcida, sin casing nítido ni extremos — deliberadamente "abierta" en
+ * las puntas, porque es la INFERENCIA propia del motor sobre un tramo de
+ * `red_vial`, no un hecho puntual con principio y fin confirmados.
+ */
+function BandaAmenaza() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 40 14" width="40" height="14" className="shrink-0">
+      <line x1="1" y1="7" x2="39" y2="7" stroke="var(--amenaza-warning)" strokeWidth="10" strokeLinecap="round" opacity="0.4" />
+    </svg>
   );
 }
 
@@ -98,15 +134,23 @@ export function Leyenda({ className }: { className?: string }) {
             </span>
           ))}
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           {CAPAS_CONCEPTUALES.map((capa) => (
             <span key={capa} className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <span className={cn('size-2.5 rounded-sm', COLOR_POR_CAPA[capa])} aria-hidden="true" />
+              {capa === 'eventos' ? (
+                <TrazoEvento />
+              ) : capa === 'predicciones' ? (
+                <BandaAmenaza />
+              ) : (
+                <span className={cn('size-2.5 rounded-sm', COLOR_POR_CAPA[capa])} aria-hidden="true" />
+              )}
               {ETIQUETAS_CAPA[capa]}
             </span>
           ))}
         </div>
-        <p className="text-[0.65rem] text-muted-foreground italic">El tamaño también codifica severidad.</p>
+        <p className="text-[0.65rem] text-muted-foreground italic">
+          El tamaño también codifica severidad. Corte total y frontera cerrada llevan además un patrón ✕ repetido a lo largo del tramo.
+        </p>
       </CollapsibleContent>
     </Collapsible>
   );

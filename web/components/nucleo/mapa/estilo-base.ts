@@ -11,7 +11,18 @@ import type { Tema } from '@/lib/nucleo/tema';
 const ATRIBUCION_OSM = '© OpenStreetMap contributors';
 const ID_CAPA_RASTER = 'osm';
 
-export const PINTURA_RASTER_CLARO: NonNullable<RasterLayerSpecification['paint']> = {};
+/**
+ * El raster OSM claro sin tratar competía en color con los eventos (era el
+ * elemento más saturado de la pantalla). Desaturado a menos de la mitad y
+ * con un pelo menos de contraste — no tan lavado como para perder rutas y
+ * ríos, que siguen siendo la referencia geográfica.
+ */
+export const PINTURA_RASTER_CLARO: NonNullable<RasterLayerSpecification['paint']> = {
+  'raster-saturation': -0.4,
+  'raster-brightness-min': 0.16,
+  'raster-brightness-max': 0.98,
+  'raster-contrast': -0.08,
+};
 
 export const PINTURA_RASTER_OSCURO: NonNullable<RasterLayerSpecification['paint']> = {
   'raster-saturation': -0.85,

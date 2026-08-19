@@ -27,12 +27,13 @@ import {
   visibilidadPorCapaConceptual,
 } from './capas';
 import { instalarDibujo, type RefsDibujo } from './dibujo';
+import { extremosDeEventos } from './extremos-linea';
 import { iniciarMarcaMontaje, medirPan as medirPanDelMapa, medirPrimerRender } from './medicion';
 import { registrarSimbolos } from './simbolos';
 import { configurarWorkerMapLibre } from './worker-maplibre';
 import { aplicarTemaRaster, estiloBase } from './estilo-base';
 import { registrarPatrones } from './tratamientos-superposicion';
-import { CAJA_ARGENTINA, type CapaSeleccion, type ColeccionesMapa, type IdSeleccion, type PropsMapaNucleo, type RefMapaNucleo, type Tratamiento, type VistaMapa } from './tipos-mapa';
+import { CAJA_ARGENTINA, CAJA_LIMITE_REGION, type CapaSeleccion, type ColeccionesMapa, type IdSeleccion, type PropsMapaNucleo, type RefMapaNucleo, type Tratamiento, type VistaMapa } from './tipos-mapa';
 import { useTokensMapa } from './use-tokens-mapa';
 import type { TokensMapa } from './tokens-mapa';
 
@@ -312,6 +313,9 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
       mapa.addSource('observaciones', { type: 'geojson', data: comoDatos(inicial.colecciones.observaciones) });
       mapa.addSource('amenazas', { type: 'geojson', data: comoDatos(inicial.colecciones.amenazas) });
       mapa.addSource('crudos', { type: 'geojson', data: comoDatos(inicial.colecciones.crudos) });
+      // Puntas de los tramos afectados (principio/fin), derivadas en cliente
+      // de la misma colección de eventos: ver `extremos-linea.ts`.
+      mapa.addSource('eventos-extremos', { type: 'geojson', data: comoDatos(extremosDeEventos(inicial.colecciones.eventos)) });
       mapa.addSource('dibujo', { type: 'geojson', data: FUENTE_VACIA });
 
       for (const capa of construirCapas(inicial.tokens, inicial.tratamiento)) {
@@ -347,6 +351,9 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
         container: contenedorRef.current,
         style: estiloBase(tema, tokens.fondo),
         bounds: encuadreInicial ?? CAJA_ARGENTINA,
+        // El encuadre no puede salir de la región: ni paneando ni alejándose.
+        maxBounds: CAJA_LIMITE_REGION,
+        renderWorldCopies: false,
         // `maxZoom` obligatorio: una caja degenerada (evento `Point`: oeste ===
         // este) sin tope da zoom infinito y el mapa queda en blanco.
         fitBoundsOptions: { padding: 24, maxZoom: 12 },
@@ -417,6 +424,8 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
       const fuente = mapa.getSource(nombre) as GeoJSONSource | undefined;
       fuente?.setData(comoDatos(coleccion));
     }
+    const fuenteExtremos = mapa.getSource('eventos-extremos') as GeoJSONSource | undefined;
+    fuenteExtremos?.setData(comoDatos(extremosDeEventos(colecciones.eventos)));
   }, [colecciones, listo]);
 
   // (b) `visibles` → visibilidad por capa conceptual + filtro de subcategorías.
