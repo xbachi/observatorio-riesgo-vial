@@ -21,6 +21,51 @@ const CADENCIA_MS = 60_000;
 /** Más que esto no son avisos, es una pantalla tapada: se resume. */
 const TOPE_POR_CICLO = 3;
 
+/**
+ * Qué merece INTERRUMPIR.
+ *
+ * No todo lo que el motor emite pide atención ahora mismo. Hoy hay 85
+ * `CRITICAL`, 70 `WATCH` y 14 `WARNING`: avisar por las tres cosas convierte
+ * el aviso en ruido, y un aviso que se ignora por costumbre es peor que no
+ * tenerlo, porque el día que importe también se va a ignorar.
+ *
+ * `WATCH` es el nivel de "mirá esto", no el de "hacé algo": suma al contador
+ * del rail y no salta. `WARNING` y `CRITICAL` sí saltan.
+ *
+ * OJO con la asimetría: filtrar lo que INTERRUMPE no puede convertirse en
+ * esconder lo que existe. Todo lo que no salta sigue contado en el rail y
+ * listado en `/amenazas`. Una ausencia de aviso no autoriza el despacho.
+ */
+const ESTADOS_QUE_INTERRUMPEN = new Set(["CRITICAL", "WARNING"]);
+
+// --------------------------------------------------------------------------
+// Contador de pendientes, para el rail
+// --------------------------------------------------------------------------
+// El backlog ("93 alertas esperan respuesta") era un aviso con `duracion:
+// null`, o sea un cartel permanente tapando la esquina en las once pantallas.
+// Es un ESTADO, no un cambio, y los estados van en el cromo: ahora es una
+// insignia en el rail. Los avisos quedan para lo que cambió.
+let pendientes = 0;
+const escuchas = new Set<() => void>();
+
+function publicarPendientes(n: number) {
+  if (n === pendientes) return;
+  pendientes = n;
+  for (const cb of escuchas) cb();
+}
+
+/** Alertas sin responder, para la insignia del rail. */
+export function usePendientesSinResponder(): number {
+  return React.useSyncExternalStore(
+    (cb) => {
+      escuchas.add(cb);
+      return () => escuchas.delete(cb);
+    },
+    () => pendientes,
+    () => 0,
+  );
+}
+
 function ubicacion(a: AlertaPendiente) {
   if (a.ruta) {
     const km =
@@ -49,11 +94,12 @@ function detalle(a: AlertaPendiente) {
  * Trae las alertas sin responder cada minuto y avisa por las que aparecieron
  * desde la consulta anterior.
  *
- * Dos decisiones que no son de estilo:
- * - **La primera vuelta no dispara un aviso por alerta**: al abrir el
- *   dashboard puede haber decenas de pendientes acumuladas y sesenta avisos
- *   apilados no le piden nada a nadie. Va un solo resumen con el número real
- *   (`sin_responder`, que no está topeado por el `LIMIT` de la lista).
+ * Tres decisiones que no son de estilo:
+ * - **La primera vuelta no avisa nada**: lo acumulado no es una novedad para
+ *   quien recién abre el dashboard. El número real (`sin_responder`, que no
+ *   está topeado por el `LIMIT` de la lista) va a la insignia del rail.
+ * - **Sólo interrumpe lo que está en `ESTADOS_QUE_INTERRUMPEN`.** El resto se
+ *   cuenta, no salta.
  * - **Un aviso no reemplaza a la pantalla de alertas**: es un empujón hacia
  *   `/amenazas`. Una ausencia de aviso no autoriza el despacho, igual que una
  *   ausencia de alerta (ver `core/alertas.py`).
@@ -79,26 +125,22 @@ export function VigilanteAlertas() {
 
       const alertas = datos.alertas ?? [];
 
+      publicarPendientes(datos.sin_responder);
+
+      // Primera vuelta: se anotan las que ya estaban SIN avisar por ninguna.
+      // Al abrir el dashboard puede haber decenas acumuladas; ninguna de ellas
+      // es una novedad para quien recién llega. El número vive en el rail.
       if (vistas.current === null) {
         vistas.current = new Set(alertas.map((a) => a.id));
-        if (datos.sin_responder > 0) {
-          avisar({
-            estado: "INFO",
-            clave: "backlog-alertas",
-            titulo: `${datos.sin_responder} ${
-              datos.sin_responder === 1 ? "alerta espera" : "alertas esperan"
-            } respuesta`,
-            detalle: "La respuesta es lo que deja verdad de campo.",
-            href: "/amenazas",
-            etiquetaEnlace: "Ir a alertas",
-            duracion: null,
-          });
-        }
         return;
       }
 
-      const nuevas = alertas.filter((a) => !vistas.current!.has(a.id));
-      nuevas.forEach((a) => vistas.current!.add(a.id));
+      const nuevas = alertas
+        .filter((a) => !vistas.current!.has(a.id))
+        .filter((a) => ESTADOS_QUE_INTERRUMPEN.has(a.estado));
+      // Se anotan TODAS las nuevas, interrumpan o no: si no, una `WATCH` que
+      // sube a `CRITICAL` sin cambiar de id no volvería a contarse como nueva.
+      alertas.forEach((a) => vistas.current!.add(a.id));
       if (nuevas.length === 0) return;
 
       if (nuevas.length > TOPE_POR_CICLO) {

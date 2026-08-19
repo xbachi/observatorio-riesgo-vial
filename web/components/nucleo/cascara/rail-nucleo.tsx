@@ -7,6 +7,7 @@ import type { LucideIcon } from 'lucide-react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { USA_MOCK, useInstantanea } from '@/data';
+import { usePendientesSinResponder } from '@/components/vigilante-alertas';
 import type { NombreEscenario } from '@/data';
 import { cn } from '@/lib/utils';
 
@@ -51,6 +52,7 @@ const ETIQUETA_ESCENARIO_CORTA: Record<NombreEscenario, string> = {
 export function RailNucleo() {
   const ruta = usePathname();
   const escenario = useInstantanea().escenario;
+  const pendientes = usePendientesSinResponder();
 
   return (
     <nav
@@ -79,7 +81,21 @@ export function RailNucleo() {
                 activo ? 'bg-accent text-(--mapa-seleccion)' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
               )}
             >
-              <Icono className="size-5" aria-hidden="true" />
+              <span className="relative">
+                <Icono className="size-5" aria-hidden="true" />
+                {/* El backlog de alertas era un aviso permanente tapando la
+                    esquina. Es un estado, no un cambio, así que vive acá: se
+                    ve siempre, no interrumpe nunca, y no se puede cerrar por
+                    error. */}
+                {href === '/amenazas' && pendientes > 0 && (
+                  <span
+                    className="dato-mono absolute -top-1.5 -right-2.5 min-w-4 rounded-full bg-(--salud-error) px-1 text-[9px] leading-4 font-semibold text-(--sev-critica-texto)"
+                    title={`${pendientes} ${pendientes === 1 ? 'alerta espera' : 'alertas esperan'} respuesta`}
+                  >
+                    {pendientes > 99 ? '99+' : pendientes}
+                  </span>
+                )}
+              </span>
               <span className="text-[9px] leading-none font-medium">{etiqueta}</span>
             </Link>
           );

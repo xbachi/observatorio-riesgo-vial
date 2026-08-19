@@ -33,6 +33,17 @@ const CTX = React.createContext<Contexto | null>(null);
 /** Un aviso CRITICAL no se cierra solo: cerrarlo es una decisión del operador. */
 const DURACION_DEFECTO = 6000;
 
+/**
+ * Cuántos avisos se dibujan enteros antes de colapsar el resto.
+ *
+ * Sin tope, la pila crece hacia arriba hasta tapar media pantalla, y a partir
+ * del cuarto ya nadie los lee: son un muro. Se muestran los MÁS NUEVOS —lo que
+ * acaba de pasar es lo que puede requerir algo— y los viejos se colapsan en una
+ * sola fila que dice cuántos son. No se descartan: siguen abiertos y el enlace
+ * lleva a la pantalla que los lista.
+ */
+const VISIBLES = 3;
+
 export function ProveedorAvisos({ children }: { children: React.ReactNode }) {
   const [avisos, setAvisos] = React.useState<Aviso[]>([]);
   const proximo = React.useRef(1);
@@ -82,6 +93,9 @@ function PilaAvisos({
   avisos: Aviso[];
   cerrar: (id: number) => void;
 }) {
+  const ocultos = Math.max(0, avisos.length - VISIBLES);
+  const visibles = avisos.slice(ocultos);
+
   return (
     /*
      * Abajo a la IZQUIERDA, corrido por el ancho del rail.
@@ -94,7 +108,34 @@ function PilaAvisos({
      */
     <div className="pointer-events-none fixed bottom-4 left-[calc(var(--carril-ancho,0px)+1rem)] z-50 flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2">
       <AnimatePresence initial={false} mode="popLayout">
-        {avisos.map((a) => (
+        {ocultos > 0 && (
+          /*
+           * La fila colapsada LLEVA a la pantalla de alertas; no las descarta
+           * en masa. Un botón de "descartar todo" acá cerraría de un clic
+           * avisos `CRITICAL` que nadie leyó, y esa clase de aviso no se cierra
+           * sola justamente porque cerrarla tiene que ser una decisión. Lo que
+           * está tapado se atiende donde está listado, no se barre.
+           */
+          <motion.div
+            key="colapsados"
+            layout
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="pointer-events-auto"
+          >
+            <Link
+              href="/amenazas"
+              className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card/95 px-3 py-1.5 text-[11px] text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:text-foreground"
+            >
+              <span>
+                {ocultos} aviso{ocultos === 1 ? '' : 's'} más, sin leer
+              </span>
+              <span className="shrink-0 underline underline-offset-2">Verlos</span>
+            </Link>
+          </motion.div>
+        )}
+        {visibles.map((a) => (
           <Tarjeta key={a.id} aviso={a} cerrar={cerrar} />
         ))}
       </AnimatePresence>
