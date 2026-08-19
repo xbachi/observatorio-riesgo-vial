@@ -11,11 +11,17 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from core.probabilidad import (
+    ABSTENCIONES_CIERRE,
+    ABSTENCION_GEOMETRIA_DISPERSA,
+    ABSTENCION_OBSERVACION_LEJOS,
     ESTADOS,
     FENOMENOS,
     ROLES,
     Amenaza,
     _codigos_usables,
+    abstencion_cierre,
+    abstenciones_de_cierre,
+    localizacion_de_cierre,
     aporte_prior_crecida,
     aporte_rio_umbral,
     combinar_aportes,
@@ -909,6 +915,173 @@ def test_evaluar_tramo_cierre_confirmado_saltea_el_modelo(cfg):
     assert amenaza.forzada_por_cierre is True
     assert amenaza.probabilidad == cfg["cierre_confirmado"]["probabilidad"]
     assert [a.senal for a in amenaza.aportes] == ["cierre_confirmado"]
+
+
+# ---------------------------------------------------------------------------
+# Las dos guardas del bloqueo duro cuando `ruta` es NULL (A-8, 2026-08-19)
+# ---------------------------------------------------------------------------
+#
+# `rutas_compatibles(None, x)` es True, asi que la guarda de ruta no protege a
+# los pasos fronterizos, que vienen todos con `ruta` NULL. Medido: el evento
+# 10223 "San Francisco" (Catamarca) es un `MultiPoint` de 2.934 km —la dedup
+# fusiono pasos distintos (A-7)— con un punto en San Sebastian, y forzaba
+# CRITICAL en el tramo 1871 de la RN3 en Tierra del Fuego. Idem 10268 "Rio Bella
+# Vista" (Neuquen) sobre el tramo 68.
+
+
+def paso(**kwargs) -> dict:
+    """Un cierre de paso fronterizo: sin `ruta`, como los publica la fuente."""
+    return evento(
+        **{
+            "tipo": "frontera_cerrada",
+            "ruta": None,
+            "fuentes": ["pasos_gna"],
+            "localidad": "San Francisco",
+            **kwargs,
+        }
+    )
+
+
+def test_un_paso_de_geometria_compacta_si_es_bloqueo_duro(cfg):
+    """El caso legitimo: los dos hitos del mismo paso (Pehuenche, 30,7 km)."""
+    assert es_cierre_confirmado(
+        paso(extension_km=30.7), AHORA, AHORA + timedelta(hours=6), cfg, "RN3"
+    )
+    assert abstencion_cierre(paso(extension_km=30.7), cfg) is None
+
+
+def test_un_paso_con_geometria_dispersa_no_fuerza_critical(cfg):
+    """El caso 10223: 2.934 km de `MultiPoint` no son un hecho localizado."""
+    disperso = paso(extension_km=2934.4)
+    assert abstencion_cierre(disperso, cfg) == ABSTENCION_GEOMETRIA_DISPERSA
+    assert not es_cierre_confirmado(disperso, AHORA, AHORA + timedelta(hours=6), cfg, "RN3")
+
+
+def test_la_guarda_de_extension_no_aplica_si_el_evento_declara_ruta(cfg):
+    """Un corte vial 'del km 100 al 150' abarca 50 km y es perfectamente legitimo.
+
+    Con `ruta` presente la localizacion la resuelve `rutas_compatibles`, que es
+    una afirmacion mucho mas fuerte que la extension de la caja.
+    """
+    largo = evento(extension_km=140.0)
+    assert abstencion_cierre(largo, cfg) is None
+    assert es_cierre_confirmado(largo, AHORA, AHORA + timedelta(hours=6), cfg, "RN9")
+
+
+def test_sin_geometria_la_guarda_de_extension_se_abstiene_de_abstenerse(cfg):
+    """`extension_km` NULL es 'no hay geometria', que no es 'geometria dispersa'.
+
+    Falla segura al reves de lo que parece: el evento sin geometria solo puede
+    haber llegado al tramo por PROGRESIVA, que ya lo localiza.
+    """
+    assert abstencion_cierre(paso(extension_km=None), cfg) is None
+
+
+def test_un_cierre_afirmado_lejos_de_este_tramo_no_lo_fuerza(cfg):
+    """`observacion_lejos`: la afirmacion se hizo en un lugar, fuerza ahi."""
+    lejos = paso(extension_km=12.0, cierre_localizado=False)
+    assert abstencion_cierre(lejos, cfg) == ABSTENCION_OBSERVACION_LEJOS
+    assert not es_cierre_confirmado(lejos, AHORA, AHORA + timedelta(hours=6), cfg, "RN3")
+    # Y el mismo evento sobre el tramo donde SI esta la observacion, fuerza.
+    cerca = paso(extension_km=12.0, cierre_localizado=True)
+    assert abstencion_cierre(cerca, cfg) is None
+    assert es_cierre_confirmado(cerca, AHORA, AHORA + timedelta(hours=6), cfg, "RN3")
+
+
+def test_cierre_localizado_none_no_abstiene(cfg):
+    """`None` es 'no hay nada que localizar', no 'no llego'.
+
+    Es la diferencia entre no medir y medir lejos, y colapsarla apagaria el
+    bloqueo duro de todos los cierres cuyas observaciones no tienen geometria
+    propia — que son la mayoria de los cortes viales.
+    """
+    assert abstencion_cierre(paso(cierre_localizado=None), cfg) is None
+    assert es_cierre_confirmado(
+        paso(cierre_localizado=None), AHORA, AHORA + timedelta(hours=6), cfg, "RN3"
+    )
+
+
+def test_localizacion_de_cierre_solo_exige_cercania_al_par_geometrico():
+    """Un par que entro por progresiva YA esta localizado por ruta y km.
+
+    Exigirle ademas cercania al punto de la observacion rechazaria un corte
+    reportado 'del km 100 al 150' en todos los tramos lejos de ese punto.
+    """
+    pares = {(7, 100)}
+    con_afirmacion = {7}
+    assert localizacion_de_cierre(7, 100, "geom", pares, con_afirmacion) is True
+    assert localizacion_de_cierre(7, 101, "geom", pares, con_afirmacion) is False
+    # Por progresiva: no se mide, y por lo tanto no abstiene.
+    assert localizacion_de_cierre(7, 101, "km", pares, con_afirmacion) is None
+    assert localizacion_de_cierre(7, 101, "geom+km", pares, con_afirmacion) is None
+    # Evento sin ninguna observacion de autoridad con geometria: nada que medir.
+    assert localizacion_de_cierre(8, 101, "geom", pares, con_afirmacion) is None
+
+
+def test_la_abstencion_se_declara_en_la_amenaza(cfg):
+    """Una amenaza que dejo de ser CRITICAL por una guarda tiene que decirlo.
+
+    Si no, es indistinguible de una que nunca tuvo un cierre encima, y el dia
+    que la guarda apague un cierre legitimo nadie va a poder verlo.
+    """
+    amenaza = evaluar_tramo(
+        tramo_id=1,
+        eventos=[paso(extension_km=2934.4, metodo_match="geom")],
+        clima=None,
+        subida_rio=None,
+        tasa_base=(0, 0.0),
+        tiene_puente=False,
+        ventana_horas=6,
+        desde=AHORA,
+        cfg=cfg,
+        ruta_tramo="RN3",
+    )
+    assert amenaza is not None
+    assert amenaza.forzada_por_cierre is False
+    # El evento NO desaparece: sigue aportando con el peso de su tipo.
+    assert [a.senal for a in amenaza.aportes] == ["evento_frontera_cerrada"]
+    declarados = amenaza.procedencia["cierres_no_forzados"]
+    assert [d["motivo"] for d in declarados] == [ABSTENCION_GEOMETRIA_DISPERSA]
+    assert declarados[0]["event_id"] == 1
+    assert declarados[0]["extension_km"] == 2934.4
+
+
+def test_un_evento_que_no_afirma_un_cierre_no_se_declara_como_abstencion(cfg):
+    """No se abstuvo de nada: nunca podria haber forzado.
+
+    Un `corte_parcial`, un medio, o un cierre anunciado para dentro de tres dias
+    no entran a `cierres_no_forzados` aunque su geometria sea dispersa; el
+    contador de la corrida cuenta decisiones, no eventos grandes.
+    """
+    ventana = (AHORA, AHORA + timedelta(hours=6))
+    for e in (
+        paso(extension_km=2934.4, tipo="frontera_demora"),
+        paso(extension_km=2934.4, fuentes=["medios"]),
+        paso(
+            extension_km=2934.4,
+            ocurrido_desde=AHORA + timedelta(days=3),
+            ocurrido_hasta=AHORA + timedelta(days=4),
+            naturaleza_ventana="anunciada",
+        ),
+    ):
+        assert abstenciones_de_cierre([e], *ventana, cfg, "RN3") == []
+    # Y el que si afirma, se cuenta una vez.
+    declarados = abstenciones_de_cierre([paso(extension_km=2934.4)], *ventana, cfg, "RN3")
+    assert [d["motivo"] for d in declarados] == [ABSTENCION_GEOMETRIA_DISPERSA]
+
+
+def test_el_vocabulario_de_abstenciones_es_cerrado():
+    """Mismo criterio que `COMPOSICIONES`: se cuenta por motivo, no por texto libre."""
+    assert ABSTENCIONES_CIERRE == (ABSTENCION_GEOMETRIA_DISPERSA, ABSTENCION_OBSERVACION_LEJOS)
+
+
+def test_la_extension_maxima_esta_declarada_en_el_yaml(cfg):
+    """El default del codigo (50) es una red, no la fuente de verdad.
+
+    Un umbral que solo vive en un `cfg.get(..., 50)` no se puede recalibrar sin
+    tocar codigo ni se puede explicar en el archivo donde se explican los otros.
+    """
+    assert cfg["cierre_confirmado"]["extension_maxima_km"] == 50
 
 
 # ---------------------------------------------------------------------------

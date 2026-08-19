@@ -223,6 +223,28 @@ cierre_confirmado:
   # sobre un tramo de OTRA ruta que pasa a menos de 2 km del corte. El evento
   # igual entra al calculo normal, con el peso alto de `corte_total`.
   exigir_ruta_compatible: true
+  # Cuanto puede abarcar la geometria de un cierre SIN `ruta` para seguir
+  # pudiendo forzar CRITICAL (diagonal de su caja, en km). Los pasos
+  # fronterizos vienen con `ruta` NULL, asi que `exigir_ruta_compatible` no los
+  # protege: `rutas_compatibles(None, x)` es True y el bloqueo duro cae sobre
+  # cualquier tramo que la geometria agregada del evento toque.
+  #
+  # POR QUE 50 Y NO OTRO NUMERO (medido el 2026-08-19 sobre los 32 cierres
+  # activos sin ruta): los legitimos abarcan 0,00 km (un punto) hasta 30,71 km
+  # (Pehuenche, que son los dos hitos AR y CL del mismo paso), y los defectuosos
+  # —eventos donde la dedup fusiono pasos distintos por falta de km, A-7—
+  # arrancan en 673,17 km (Vuriloche) y llegan a 2.934,44 km (10223 "San
+  # Francisco", Catamarca, con un punto en San Sebastian, Tierra del Fuego, que
+  # forzaba CRITICAL en la RN3 fueguina). El corte va en el medio de un hueco de
+  # 30,7 a 673,2 km: 1,6 veces el mayor caso legitimo y 13 veces por debajo del
+  # menor caso roto. No es un umbral fino, es un piso grueso contra registros
+  # incoherentes; el dia que la dedup deje de fusionar pasos (A-7) esta guarda
+  # no deberia tener a quien frenar, y el contador
+  # `cierres_no_forzados_por_motivo` de cada corrida es donde se ve.
+  #
+  # Con `ruta` presente la guarda NO aplica: ahi ya decide `rutas_compatibles`,
+  # y un corte vial reportado "del km 100 al 150" abarca 50 km legitimamente.
+  extension_maxima_km: 50
 
 # ---------------------------------------------------------------------------
 # EVENTOS REPORTADOS

@@ -234,7 +234,13 @@ def test_el_dudoso_no_se_cuenta_ademas_como_frecuencia_historica(cursor, cfg):
     Un evento no puede aportar por su señal viva y a la vez engrosar la
     frecuencia histórica del tramo: sería la misma evidencia contada dos veces.
     Por eso el filtro de `_leer_tasa_base` no es `<> 'activo'`.
+
+    `dias_minimos` se baja a 0 A PROPÓSITO: este test afirma sobre el FILTRO
+    de estados, no sobre el cortocircuito por falta de historia (que tiene su
+    propio test abajo). Con el YAML real (7 días) y una base de pocos días la
+    lectura devuelve `{}` antes de consultar y no habría nada que comparar.
     """
+    cfg = dict(cfg) | {"tasa_base": dict(cfg.get("tasa_base") or {}) | {"dias_minimos": 0}}
     tramo = _tramo_con_geom(cursor)
     antes, _ = _leer_tasa_base(cursor, cfg)
 
@@ -246,3 +252,58 @@ def test_el_dudoso_no_se_cuenta_ademas_como_frecuencia_historica(cursor, cfg):
     _evento_sobre_el_tramo(cursor, tramo, "vencido")
     con_vencido, _ = _leer_tasa_base(cursor, cfg)
     assert con_vencido.get(tramo["id"], 0) == antes.get(tramo["id"], 0) + 1
+
+
+def test_la_tasa_base_no_consulta_si_la_historia_no_alcanza(cursor, cfg):
+    """Cortocircuito por `dias_minimos` ANTES de contar (A-5, 2026-08-19).
+
+    Si la historia no llega a `dias_minimos`, `aporte_tasa_base` devuelve
+    `None` para todos los tramos, así que el conteo por tramo es trabajo
+    inútil. Y no era gratis: la versión anterior hacía un `ST_DWithin` de
+    todos los eventos cerrados contra `red_vial` (24-28 s cada 30 min) y un
+    `QueryCanceled` ahí tiró una corrida entera de amenazas. Con un
+    `dias_minimos` imposible de alcanzar la lectura tiene que devolver `{}` y
+    los días reales, sin tocar `evento_tramo`.
+    """
+    cfg = dict(cfg) | {"tasa_base": dict(cfg.get("tasa_base") or {}) | {"dias_minimos": 10**6}}
+    tramo = _tramo_con_geom(cursor)
+    _evento_sobre_el_tramo(cursor, tramo, "vencido")
+    por_tramo, dias = _leer_tasa_base(cursor, cfg)
+    assert por_tramo == {}
+    assert dias >= 0
+
+
+def test_la_tasa_base_lee_el_match_persistido(cursor, cfg):
+    """La historia por tramo sale de `evento_tramo` (074), no de un join espacial.
+
+    Es la misma relación evento<->tramo que usa el motor para los eventos
+    vivos: el trigger `tr_events_match_*` la escribe en la MISMA transacción
+    que inserta el evento, así que un `vencido` recién insertado sobre la traza
+    ya tiene que contar para ese tramo, y un `vencido` SIN geometría no puede
+    contar para ninguno (no hay par que leer).
+    """
+    cfg = dict(cfg) | {"tasa_base": dict(cfg.get("tasa_base") or {}) | {"dias_minimos": 0}}
+    tramo = _tramo_con_geom(cursor)
+    antes, _ = _leer_tasa_base(cursor, cfg)
+    vencido = _evento_sobre_el_tramo(cursor, tramo, "vencido")
+    cursor.execute(
+        "SELECT count(*) AS n FROM evento_tramo WHERE event_id = %s AND tramo_id = %s",
+        (vencido, tramo["id"]),
+    )
+    assert cursor.fetchone()["n"] == 1, "el trigger de match no escribió el par"
+    despues, _ = _leer_tasa_base(cursor, cfg)
+    assert despues.get(tramo["id"], 0) == antes.get(tramo["id"], 0) + 1
+
+    # Sin geometría no hay par en `evento_tramo` y por lo tanto no hay historia
+    # que atribuir a ningún tramo: el total no se mueve.
+    cursor.execute(
+        """
+        INSERT INTO events (tipo, ruta, estado, resumen, confianza, ocurrido_desde,
+                            naturaleza_ventana, primera_vez_visto, ultima_actualizacion)
+        VALUES ('corte_total', %s, 'vencido', 'sin geom', 0.4, now() - interval '1 day',
+                'observada', now(), now())
+        """,
+        (tramo["ruta"],),
+    )
+    sin_geom, _ = _leer_tasa_base(cursor, cfg)
+    assert sum(sin_geom.values()) == sum(despues.values())

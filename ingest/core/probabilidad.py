@@ -190,7 +190,10 @@ class Amenaza:
     # estan calibradas y por quien, que es otra pregunta y la que le importa a
     # quien consume la amenaza. Un naranja del NEA (percentil climatologico) y
     # uno de Chubut (calibrado contra impacto) dejan de salir iguales.
-    composicion: str = "con_senal_sin_declarar"
+    # `None` es un cuarto caso y no un default olvidado: una fila de CIERRE
+    # (`amenaza_de_cierre`) no tiene señales, asi que no hay de que este hecha.
+    # Ver ahi por que no se colapsa a ninguno de los cuatro valores.
+    composicion: str | None = "con_senal_sin_declarar"
     procedencia: dict = field(default_factory=dict)
     # ------------------------------------------------------------------
     # CON QUE OJOS SE MIRO (ver `anotar_cobertura`, migracion 072).
@@ -939,6 +942,164 @@ def rutas_compatibles(ruta_a: str | None, ruta_b: str | None) -> bool:
     return num_a == num_b
 
 
+#: Motivos por los que un cierre afirmado por autoridad NO fuerza CRITICAL en
+#: un tramo (A-8). Vocabulario cerrado: viaja en `procedencia.cierres_no_forzados`
+#: y en las metricas de la corrida, y una nota al pie libre no se puede contar.
+ABSTENCION_GEOMETRIA_DISPERSA = "geometria_dispersa"
+ABSTENCION_OBSERVACION_LEJOS = "observacion_lejos"
+ABSTENCIONES_CIERRE = (ABSTENCION_GEOMETRIA_DISPERSA, ABSTENCION_OBSERVACION_LEJOS)
+
+
+def abstencion_cierre(evento: dict, cfg: dict) -> str | None:
+    """Por que este evento, aunque afirme un cierre, NO puede forzar el tramo.
+
+    `None` = no hay motivo de abstencion (la decision sigue por las reglas de
+    `es_cierre_confirmado`). Se separa de esa funcion para que `evaluar_tramo`
+    pueda DECLARAR la abstencion en la amenaza —un CRITICAL que no se forzo por
+    una guarda tiene que poder auditarse— sin duplicar la regla.
+
+    Dos guardas, las dos medidas el 2026-08-19 (A-8):
+
+    * `geometria_dispersa`: evento SIN `ruta` cuya geometria abarca mas de
+      `cierre_confirmado.extension_maxima_km` (diagonal de la caja). Un paso
+      fronterizo es un punto, o dos puntos a pocos km (lado AR y lado CL); un
+      `MultiPoint` de 2.934 km es la dedup fusionando pasos distintos, y un
+      bloqueo duro no puede salir de un registro incoherente. El evento sigue
+      entrando al calculo normal con el peso de `frontera_cerrada`. Con `ruta`
+      la guarda no aplica: ahi ya decide `rutas_compatibles`.
+    * `observacion_lejos`: el evento tiene observaciones de autoridad que
+      afirman el cierre CON geometria, y ninguna esta a menos del radio de
+      match de ESTE tramo (`cierre_localizado` = False, lo resuelve
+      `calcular_amenazas` con `_leer_cierres_localizados`). La afirmacion se
+      hizo en un lugar; fuerza ahi y no en el resto del footprint. `None` en
+      esa clave significa "no hay nada que localizar" y no abstiene.
+    """
+    cc = cfg.get("cierre_confirmado", {})
+    extension = evento.get("extension_km")
+    maxima = float(cc.get("extension_maxima_km", 50))
+    if evento.get("ruta") is None and extension is not None and extension > maxima:
+        return ABSTENCION_GEOMETRIA_DISPERSA
+    if evento.get("cierre_localizado") is False:
+        return ABSTENCION_OBSERVACION_LEJOS
+    return None
+
+
+def localizacion_de_cierre(
+    event_id: int,
+    tramo_id: int,
+    metodo: str,
+    pares: set[tuple[int, int]],
+    eventos_con_afirmacion: set[int],
+) -> bool | None:
+    """Valor de `cierre_localizado` para ESTE par evento x tramo.
+
+    Es una propiedad del PAR y no del evento: el mismo `MultiPoint` de pasos
+    esta localizado sobre el tramo del paso que lo reporto y no sobre los otros.
+
+    Tres valores y los tres significan cosas distintas:
+      * `None`  — no hay nada que localizar. O el evento no tiene ninguna
+        observacion de autoridad con geometria que afirme el cierre (nada contra
+        que medir), o el par entro por PROGRESIVA (`km` / `geom+km`), que ya es
+        una localizacion: la ruta y el km del evento contra la ruta y el km del
+        tramo. Exigirle ademas cercania al punto de la observacion rechazaria un
+        corte reportado "del km 100 al 150" en todos los tramos lejos del punto.
+      * `True`  — alguna observacion que afirma el cierre esta a menos del radio
+        de match de este tramo.
+      * `False` — las hay, y ninguna llega. Es la unica que abstiene.
+    """
+    if event_id not in eventos_con_afirmacion:
+        return None
+    if metodo != "geom":
+        return None
+    return (event_id, tramo_id) in pares
+
+
+def _afirma_cierre(evento: dict, desde: datetime, hasta: datetime, cfg: dict) -> bool:
+    """Si el evento AFIRMA un cierre, mirando SOLO al evento y a la ventana.
+
+    Autoridad con potestad + tipo que cierra + solape con la ventana evaluada.
+    No mira el tramo: eso lo deciden `rutas_compatibles` y `abstencion_cierre`.
+    Esta separado justamente por eso — sin el, no se podrian CONTAR las
+    abstenciones, porque un evento que ni siquiera afirma un cierre no se
+    abstuvo de nada y no tiene por que aparecer declarado en la amenaza.
+    """
+    cc = cfg.get("cierre_confirmado", {})
+    fuentes = set(evento.get("fuentes") or [])
+    tipo = evento.get("tipo")
+
+    viales = set(cc.get("autoridades_viales") or [])
+    frontera = set(cc.get("autoridades_frontera") or [])
+    tipos_vial = set(cc.get("tipos_cierre_vial") or [])
+    tipos_frontera = set(cc.get("tipos_cierre_frontera") or [])
+
+    afirma = (tipo in tipos_vial and fuentes & viales) or (
+        tipo in tipos_frontera and fuentes & (frontera | viales)
+    )
+    if not afirma:
+        return False
+
+    if cc.get("exigir_solape_ventana", True):
+        # Un cierre anunciado para dentro de tres dias no fuerza CRITICAL en la
+        # ventana de 6 h.
+        if (
+            solape_horas(
+                evento.get("ocurrido_desde"), evento.get("ocurrido_hasta"), desde, hasta
+            )
+            <= 0
+        ):
+            return False
+    return True
+
+
+def abstenciones_de_cierre(
+    eventos: list[dict],
+    desde: datetime,
+    hasta: datetime,
+    cfg: dict,
+    ruta_tramo: str | None = None,
+) -> list[dict]:
+    """Eventos que AFIRMAN un cierre sobre este tramo y aun asi no lo forzaron.
+
+    Es la mitad que hay que publicar: una amenaza que dejo de ser CRITICAL
+    porque una guarda se interpuso no puede parecer una amenaza que nunca tuvo
+    un cierre encima. Viaja en `procedencia.cierres_no_forzados` de la amenaza y
+    se cuenta por motivo en las metricas de la corrida (vocabulario cerrado,
+    `ABSTENCIONES_CIERRE`).
+
+    Solo las DOS guardas nuevas. La incompatibilidad de ruta no entra: no es una
+    abstencion sino la afirmacion de que el cierre es de OTRA via, ya declarada
+    en el YAML desde antes y sin caso ambiguo que auditar.
+    """
+    cc = cfg.get("cierre_confirmado", {})
+    exigir_ruta = cc.get("exigir_ruta_compatible", True)
+    fuera: list[dict] = []
+    for evento in eventos:
+        motivo = abstencion_cierre(evento, cfg)
+        if motivo is None:
+            continue
+        if exigir_ruta and not rutas_compatibles(evento.get("ruta"), ruta_tramo):
+            continue
+        if not _afirma_cierre(evento, desde, hasta, cfg):
+            continue
+        fuera.append(
+            {
+                "event_id": evento.get("id"),
+                "motivo": motivo,
+                "tipo": evento.get("tipo"),
+                "ruta": evento.get("ruta"),
+                "localidad": evento.get("localidad"),
+                "extension_km": (
+                    round(float(evento["extension_km"]), 1)
+                    if evento.get("extension_km") is not None
+                    else None
+                ),
+                "metodo_match": evento.get("metodo_match"),
+                "fuentes": sorted(set(evento.get("fuentes") or [])),
+            }
+        )
+    return fuera
+
+
 def es_cierre_confirmado(
     evento: dict,
     desde: datetime,
@@ -959,34 +1120,21 @@ def es_cierre_confirmado(
     marcando CRITICAL un tramo de la RN143 que pasa cerca). Un bloqueo que
     saltea el modelo tiene que estar bien localizado; el evento igual entra al
     calculo normal con su peso de `corte_total`, que es alto.
+
+    Y dos guardas mas del mismo espiritu, para cuando `ruta` es NULL y
+    `rutas_compatibles` no puede decir nada (los pasos fronterizos): ver
+    `abstencion_cierre`. Las lee del propio dict del evento (`extension_km`,
+    `cierre_localizado`), que llena `calcular_amenazas`; un evento armado a
+    mano sin esas claves se comporta como antes.
     """
     cc = cfg.get("cierre_confirmado", {})
     if cc.get("exigir_ruta_compatible", True) and not rutas_compatibles(
         evento.get("ruta"), ruta_tramo
     ):
         return False
-    fuentes = set(evento.get("fuentes") or [])
-    tipo = evento.get("tipo")
-
-    viales = set(cc.get("autoridades_viales") or [])
-    frontera = set(cc.get("autoridades_frontera") or [])
-    tipos_vial = set(cc.get("tipos_cierre_vial") or [])
-    tipos_frontera = set(cc.get("tipos_cierre_frontera") or [])
-
-    afirma = (tipo in tipos_vial and fuentes & viales) or (
-        tipo in tipos_frontera and fuentes & (frontera | viales)
-    )
-    if not afirma:
+    if abstencion_cierre(evento, cfg) is not None:
         return False
-
-    if cc.get("exigir_solape_ventana", True):
-        # Un cierre anunciado para dentro de tres dias no fuerza CRITICAL en la
-        # ventana de 6 h.
-        if solape_horas(
-            evento.get("ocurrido_desde"), evento.get("ocurrido_hasta"), desde, hasta
-        ) <= 0:
-            return False
-    return True
+    return _afirma_cierre(evento, desde, hasta, cfg)
 
 
 def aporte_evento(
@@ -2744,6 +2892,12 @@ def evaluar_tramo(
     lluvia; `antecedente` y `humo` alimentan MODULADORES, que no aportan por si
     solos (ver `resolver_moduladores`).
 
+    Un cierre que una guarda no dejo forzar (A-8) NO desaparece: se declara en
+    `procedencia.cierres_no_forzados` de la amenaza que igual se construye. El
+    evento sigue entrando al calculo normal por `aporte_evento` con el peso alto
+    de su tipo, asi que abstenerse baja la amenaza de CRITICAL a lo que el
+    modelo diga, no a nada.
+
     `pronostico_nivel` es el rol `pronostico OFICIAL ARGENTINO` de `crecida`
     que `reglas_probabilidad.yaml` dejaba anotado como pendiente en el bloque
     `rio_umbral`: nivel PRONOSTICADO por el propio INA contra su mismo umbral
@@ -2756,7 +2910,14 @@ def evaluar_tramo(
     # ------------------------------------------------------------------
     # BLOQUEO DURO, antes del calculo.
     # ------------------------------------------------------------------
+    # Las dos mitades de la misma decision, y se calculan juntas: los cierres
+    # que SI fuerzan y los que afirmaron un cierre y una guarda no dejo forzar.
+    # La segunda se declara en la amenaza (`procedencia.cierres_no_forzados`)
+    # tanto si al final hubo bloqueo duro por otro evento como si no: una
+    # amenaza que dejo de ser CRITICAL por una guarda no puede parecer una que
+    # nunca tuvo un cierre encima.
     cierres = [e for e in eventos if es_cierre_confirmado(e, desde, hasta, cfg, ruta_tramo)]
+    no_forzados = abstenciones_de_cierre(eventos, desde, hasta, cfg, ruta_tramo)
     if cierres:
         cc = cfg.get("cierre_confirmado", {})
         aportes = [
@@ -2788,6 +2949,8 @@ def evaluar_tramo(
         # hecho.
         anotar_procedencias(aportes, cfg, zona)
         composicion = composicion_de_aportes(aportes, cfg)
+        if no_forzados:
+            composicion["cierres_no_forzados"] = no_forzados
         return anotar_riesgo(
             Amenaza(
                 tramo_id=tramo_id,
@@ -2894,6 +3057,8 @@ def evaluar_tramo(
     anotar_procedencias(aportes, cfg, zona)
     anotar_procedencias(lecturas, cfg, zona)
     composicion = composicion_de_aportes(aportes, cfg)
+    if no_forzados:
+        composicion["cierres_no_forzados"] = no_forzados
 
     cruda, desglose = combinar_aportes(aportes, cfg, moduladores)
     # Una lectura verde solo dice algo FRENTE a un pronostico o un reporte del
@@ -2978,6 +3143,17 @@ def _leer_eventos_activos(cur) -> dict[int, dict]:
                e.ultima_actualizacion,
                e.naturaleza_ventana::text  AS naturaleza_ventana,
                e.contradicciones,
+               -- Cuanto abarca la geometria del evento, en km (diagonal de su
+               -- caja). Lo lee `abstencion_cierre`: un cierre sin ruta cuya
+               -- geometria abarca cientos de km no es un hecho localizado sino
+               -- un defecto de dedup, y no puede forzar CRITICAL en ningun lado.
+               -- Un punto da 0; NULL si el evento no tiene geometria.
+               CASE WHEN e.geom IS NULL THEN NULL
+                    ELSE ST_Length(ST_BoundingDiagonal(e.geom::geometry)::geography) / 1000.0
+               END                         AS extension_km,
+               CASE WHEN e.geom IS NULL THEN NULL
+                    ELSE ST_GeometryType(e.geom::geometry)
+               END                         AS tipo_geom,
                coalesce(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
                         '{}') AS fuentes,
                coalesce(array_agg(DISTINCT o.id) FILTER (WHERE o.id IS NOT NULL),
@@ -3001,8 +3177,89 @@ def _leer_eventos_activos(cur) -> dict[int, dict]:
         fila["confianza"] = float(fila["confianza"] or 0)
         if fila["probabilidad_ocurrencia"] is not None:
             fila["probabilidad_ocurrencia"] = float(fila["probabilidad_ocurrencia"])
+        if fila.get("extension_km") is not None:
+            fila["extension_km"] = float(fila["extension_km"])
         eventos[fila["id"]] = fila
     return eventos
+
+
+def _leer_cierres_localizados(cur, cfg: dict) -> tuple[set[tuple[int, int]], set[int]]:
+    """Donde esta, tramo por tramo, la OBSERVACION que afirma cada cierre.
+
+    Devuelve `(pares, eventos)`:
+      * `pares`   — {(event_id, tramo_id)}: el tramo esta a menos del radio con
+                    que matcheo el evento (`evento_match.radio_aplicado_m`, o
+                    `matching.radio_geom_m` si no hay fila) de ALGUNA observacion
+                    de una autoridad con potestad de cerrar, del tipo que cierra
+                    y con geometria propia.
+      * `eventos` — {event_id} de los eventos que tienen al menos una observacion
+                    asi. Para un evento fuera de este conjunto no hay nada que
+                    localizar y la decision vuelve a la geometria del evento.
+
+    Por que existe (A-8, 2026-08-19): `es_cierre_confirmado` decidia con la
+    geometria AGREGADA del evento, y la dedup venia fusionando pasos a cientos de
+    km en un solo evento `MultiPoint` (el 10223 "San Francisco", Catamarca, con
+    un punto en San Sebastian, Tierra del Fuego). Como los pasos vienen con
+    `ruta` NULL, `rutas_compatibles(None, x)` es True y la unica guarda del
+    bloqueo duro no protegia: CRITICAL forzado en la RN3 fueguina por un paso
+    catamarqueno. La afirmacion de cierre la hace UNA observacion en UN lugar,
+    y ahi es donde puede forzar; el resto del footprint del evento entra al
+    calculo normal con su peso.
+
+    Solo cuenta para pares matcheados por geometria: un par que entro por
+    progresiva (`metodo_match` `km` o `geom+km`) ya esta localizado por la
+    ruta y el km, y exigirle ademas cercania al punto de la observacion
+    rechazaria un corte reportado "del km 100 al 150" en los tramos lejos del
+    punto. Quien aplica esa distincion es `calcular_amenazas`, que conoce el
+    metodo de cada par.
+
+    Costo: 70 observaciones x 274 pares en la base de hoy, `ST_DWithin` de
+    punto contra traza sobre pares ya acotados por `evento_tramo` — no es un
+    cruce contra `red_vial` entera.
+    """
+    cc = cfg.get("cierre_confirmado", {})
+    viales = sorted(set(cc.get("autoridades_viales") or []))
+    frontera = sorted(set(cc.get("autoridades_frontera") or []) | set(viales))
+    tipos_vial = sorted(set(cc.get("tipos_cierre_vial") or []))
+    tipos_frontera = sorted(set(cc.get("tipos_cierre_frontera") or []))
+    radio = int(cfg.get("matching", {}).get("radio_geom_m", 2000))
+    cur.execute(
+        f"""
+        WITH afirman AS (
+            SELECT DISTINCT o.event_id, o.geom
+              FROM observations o
+              JOIN sources s ON s.id = o.source_id
+              JOIN events  e ON e.id = o.event_id
+             WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
+               AND o.geom IS NOT NULL
+               AND (   (o.tipo::text = ANY(%(tipos_vial)s)     AND s.clave = ANY(%(viales)s))
+                    OR (o.tipo::text = ANY(%(tipos_frontera)s) AND s.clave = ANY(%(frontera)s)))
+        )
+        SELECT a.event_id,
+               et.tramo_id,
+               bool_or(ST_DWithin(a.geom, r.geom,
+                                  coalesce(em.radio_aplicado_m, %(radio)s))) AS cerca
+          FROM afirman a
+          JOIN evento_tramo et ON et.event_id = a.event_id
+          JOIN red_vial r      ON r.id = et.tramo_id
+          LEFT JOIN evento_match em ON em.event_id = a.event_id
+         GROUP BY a.event_id, et.tramo_id
+        """,
+        {
+            "tipos_vial": tipos_vial,
+            "viales": viales,
+            "tipos_frontera": tipos_frontera,
+            "frontera": frontera,
+            "radio": radio,
+        },
+    )
+    pares: set[tuple[int, int]] = set()
+    eventos: set[int] = set()
+    for f in cur.fetchall():
+        eventos.add(f["event_id"])
+        if f["cerca"]:
+            pares.add((f["event_id"], f["tramo_id"]))
+    return pares, eventos
 
 
 # Eventos que NO pueden entrar a ninguno de los dos indices de
@@ -5038,27 +5295,47 @@ def _leer_tasa_base(cur, cfg: dict) -> tuple[dict[int, int], float]:
     senal viva y como frecuencia historica del tramo. Con la historia actual
     esto da 0 para practicamente todos los tramos; el `dias_minimos` del YAML
     corta antes de que eso importe.
-    """
-    radio = int(cfg.get("matching", {}).get("radio_geom_m", 2000))
-    cur.execute(
-        f"""
-        SELECT r.id AS tramo_id, count(DISTINCT e.id) AS n
-          FROM events e
-          JOIN red_vial r ON ST_DWithin(e.geom, r.geom, %s)
-         WHERE e.estado NOT IN {SQL_ESTADOS_QUE_ALIMENTAN}
-           AND e.geom IS NOT NULL AND r.geom IS NOT NULL
-         GROUP BY r.id
-        """,
-        (radio,),
-    )
-    por_tramo = {f["tramo_id"]: f["n"] for f in cur.fetchall()}
 
+    DOS DECISIONES MEDIDAS, NO DE GUSTO (2026-08-19):
+
+    1. Se lee el match PERSISTIDO (`evento_tramo`, migracion 074), no un
+       `ST_DWithin` contra `red_vial`. El join espacial sobre TODOS los
+       eventos cerrados (608, geometrias de hasta 12.634 vertices) tardaba
+       24-28 s cada 30 min —al borde del `statement_timeout` de 30 s— y el
+       19/08 a las 11:06 un `QueryCanceled` aca tiro la corrida ENTERA de
+       amenazas. Con `evento_tramo` el mismo resultado (7.218 tramos, conteo
+       identico) sale en 0,07 s. Es ademas el mismo match que usa el motor para
+       los eventos vivos: un evento que matcheo a un tramo cuando estaba activo
+       es el que se cuenta como historia de ESE tramo cuando vence, y no otro
+       calculado con otro radio.
+    2. Se CORTOCIRCUITA por `dias_minimos` ANTES de consultar. Si la historia
+       no alcanza, `aporte_tasa_base` devuelve `None` para todos los tramos y
+       el conteo es trabajo inutil: ni siquiera entra al calculo. Devolver `{}`
+       no cambia ninguna amenaza (ningun tramo recibia aporte) y saca de
+       `candidatos` a los tramos que solo estaban ahi por su historia, que de
+       todos modos terminaban en `evaluar_tramo -> None`.
+    """
     cur.execute("SELECT min(primera_vez_visto) AS desde FROM events")
     fila = cur.fetchone()
     if not fila or fila["desde"] is None:
-        return por_tramo, 0.0
-    dias = (datetime.now(timezone.utc) - fila["desde"]).total_seconds() / 86400.0
-    return por_tramo, max(0.0, dias)
+        return {}, 0.0
+    dias = max(0.0, (datetime.now(timezone.utc) - fila["desde"]).total_seconds() / 86400.0)
+
+    dias_minimos = float(cfg.get("tasa_base", {}).get("dias_minimos", 7))
+    if dias < dias_minimos:
+        return {}, dias
+
+    cur.execute(
+        f"""
+        SELECT et.tramo_id, count(DISTINCT et.event_id) AS n
+          FROM evento_tramo et
+          JOIN events e ON e.id = et.event_id
+         WHERE e.estado NOT IN {SQL_ESTADOS_QUE_ALIMENTAN}
+         GROUP BY et.tramo_id
+        """
+    )
+    por_tramo = {f["tramo_id"]: f["n"] for f in cur.fetchall()}
+    return por_tramo, dias
 
 
 def _leer_exposicion_por_tramo(cur) -> tuple[dict[int, dict], dict]:
@@ -5672,6 +5949,15 @@ def calcular_amenazas(
                 por_causa[CAUSA_SIN_CONTINUIDAD_VIAL],
                 metricas["eventos_recuperados_por_frontera"],
             )
+        # DONDE afirma cada cierre, para que el bloqueo duro no salte a la otra
+        # punta del footprint del evento (A-8). Una sola consulta por corrida:
+        # no depende de la ventana ni del tramo, y los pares ya vienen acotados
+        # por `evento_tramo`.
+        pares_cierre, eventos_con_cierre_ubicado = _leer_cierres_localizados(cur, cfg)
+        resumen["cierres_localizados"] = {
+            "eventos_con_afirmacion_ubicable": len(eventos_con_cierre_ubicado),
+            "pares_localizados": len(pares_cierre),
+        }
         puentes = _leer_tramos_con_puente(cur, cfg)
         base_por_tramo, dias_historia = _leer_tasa_base(cur, cfg)
         resumen["dias_historia"] = round(dias_historia, 2)
@@ -5812,13 +6098,30 @@ def calcular_amenazas(
                     rutas[fila["id"]] = fila["ruta"]
 
             amenazas: list[Amenaza] = []
+            abstenciones: dict[str, int] = {m: 0 for m in ABSTENCIONES_CIERRE}
             for tramo_id in sorted(candidatos):
                 del_tramo = []
                 for event_id, metodo in indice.get(tramo_id, []):
                     evento = eventos.get(event_id)
                     if evento is None:
                         continue
-                    del_tramo.append(evento | {"metodo_match": metodo})
+                    # `cierre_localizado` es del PAR, no del evento: el mismo
+                    # `MultiPoint` de pasos esta localizado sobre el tramo del
+                    # paso que lo reporto y no sobre los otros. Por eso se
+                    # resuelve aca y no en `_leer_eventos_activos`.
+                    del_tramo.append(
+                        evento
+                        | {
+                            "metodo_match": metodo,
+                            "cierre_localizado": localizacion_de_cierre(
+                                event_id,
+                                tramo_id,
+                                metodo,
+                                pares_cierre,
+                                eventos_con_cierre_ubicado,
+                            ),
+                        }
+                    )
                 amenaza = evaluar_tramo(
                     tramo_id=tramo_id,
                     eventos=del_tramo,
@@ -5847,12 +6150,68 @@ def calcular_amenazas(
                     antecedente=antecedentes.get(tramo_id),
                     humo=humos.get(tramo_id),
                 )
-                if amenaza is not None and _ORDEN_ESTADO[amenaza.estado] >= minimo:
+                if amenaza is None:
+                    continue
+                # Se cuentan ANTES del filtro por `persistir_estado_minimo`: una
+                # abstencion que ademas baja la amenaza por debajo del piso es
+                # justamente el caso mas fuerte, y contarla solo si sobrevive
+                # haria que el numero desaparezca cuando mas dice.
+                for ab in (amenaza.procedencia or {}).get("cierres_no_forzados") or []:
+                    abstenciones[ab["motivo"]] = abstenciones.get(ab["motivo"], 0) + 1
+                if _ORDEN_ESTADO[amenaza.estado] >= minimo:
                     # DESPUES de que el estado esta decidido, y a proposito: la
                     # cobertura declara, no decide. Si esta llamada moviera
                     # `estado` o `probabilidad`, el punto entero se perderia.
                     anotar_cobertura(amenaza, atrasos, cfg)
                     amenazas.append(amenaza)
+
+            if sum(abstenciones.values()):
+                # INFO y no WARNING, por la misma razon que `sin_continuidad_vial`:
+                # es una abstencion declarada, no un hueco que haya que arreglar.
+                log.info(
+                    "ventana %s h: %s pares evento x tramo afirmaban un cierre y no "
+                    "forzaron CRITICAL (%s); el evento igual entro al calculo normal "
+                    "con el peso de su tipo",
+                    ventana,
+                    sum(abstenciones.values()),
+                    ", ".join(f"{m}={n}" for m, n in sorted(abstenciones.items()) if n),
+                )
+
+            # A-4: los tramos que se CAYERON del calculo. Un tramo cuya ultima
+            # fila no es INFO y que esta corrida no evaluo no escribe nada, y su
+            # CRITICAL queda vigente para siempre (`amenaza_de_cierre` tiene la
+            # medicion). Se escribe una fila de cierre por cada uno.
+            #
+            # Se compara contra `amenazas` —la lista ya filtrada por
+            # `persistir_estado_minimo`— y no contra `candidatos`: un tramo que
+            # se evaluo y quedo por debajo del piso tampoco va a escribir nada,
+            # asi que tambien hay que cerrarlo. Los que SI se persisten ya se
+            # corrigen solos por `cambio_significativo` (les cambia el estado).
+            evaluados = {a.tramo_id for a in amenazas}
+            cierres = [
+                amenaza_de_cierre(tramo_id, ventana, ahora, previa)
+                for tramo_id, previa in sorted(_ultimas_no_info(cur, ventana).items())
+                if tramo_id not in evaluados
+            ]
+            if cierres:
+                # WARNING y no INFO: cada una de estas filas es una amenaza que
+                # el tablero venia mostrando como vigente sin que nada la
+                # sostuviera. No es una abstencion declarada, es un error que se
+                # esta corrigiendo, y si el numero no baja hay que mirar por que.
+                log.warning(
+                    "ventana %s h: %s tramos con amenaza vigente no-INFO salieron del "
+                    "calculo y se cierran (probabilidad 0, sin señales). Peor caso: %s",
+                    ventana,
+                    len(cierres),
+                    max(
+                        (
+                            (c.procedencia["cierre"]["estado_anterior"], c.tramo_id)
+                            for c in cierres
+                        ),
+                        key=lambda p: _ORDEN_ESTADO.get(p[0], 0),
+                        default=None,
+                    ),
+                )
 
             distribucion = {estado: 0 for estado in ESTADOS}
             for a in amenazas:
@@ -5862,6 +6221,32 @@ def calcular_amenazas(
                 "tramos_evaluados": len(candidatos),
                 "distribucion": distribucion,
                 "forzadas_por_cierre": sum(1 for a in amenazas if a.forzada_por_cierre),
+                # La otra mitad de la misma decision, y va al lado por eso
+                # (mismo criterio que `sin_continuidad_vial` vs
+                # `eventos_recuperados_por_frontera`): cuantos pares
+                # evento x tramo afirmaban un cierre y una guarda no dejo
+                # forzar, POR MOTIVO. Publicar solo `forzadas_por_cierre`
+                # dejaria leer las guardas como una mejora sin costo, y el dia
+                # que una guarda apague un cierre legitimo el numero es lo unico
+                # que lo va a mostrar. Vocabulario cerrado: `ABSTENCIONES_CIERRE`.
+                "cierres_no_forzados": sum(abstenciones.values()),
+                "cierres_no_forzados_por_motivo": dict(abstenciones),
+                # A-4: tramos que TENIAN una amenaza vigente no-INFO y salieron
+                # del calculo. No son amenazas: son filas que dicen que la
+                # amenaza anterior ya no esta sostenida por nada. Se cuentan
+                # aparte de `amenazas` a proposito, y desagregadas por el estado
+                # que se cierra, porque cerrar un CRITICAL forzado por autoridad
+                # y cerrar un WATCH del modelo no son el mismo hecho.
+                "cerradas_por_ausencia": len(cierres),
+                "cerradas_por_ausencia_por_estado": {
+                    e: sum(
+                        1
+                        for c in cierres
+                        if c.procedencia["cierre"]["estado_anterior"] == e
+                    )
+                    for e in ESTADOS
+                    if e != "INFO"
+                },
                 "maxima": max((a.probabilidad for a in amenazas), default=0.0),
                 "tramos_con_crecida": len(crecidas),
                 # `rio_pronostico`, apagada por defecto: 0 mientras
@@ -6066,13 +6451,141 @@ def calcular_amenazas(
             resumen["ventanas"][ventana] = datos
 
             if not dry_run:
+                # Las de cierre van por la MISMA puerta que las demas: pasan por
+                # `cambio_significativo` (que las deja pasar porque el estado
+                # cambia de no-INFO a INFO) y por el mismo INSERT. Sin aportes
+                # ni lecturas no escriben ninguna fila de `amenaza_evidencia`,
+                # que es lo correcto: no hay evidencia de una ausencia.
                 datos["escritas"] = _persistir(
-                    cur, amenazas, ahora, str(cfg.get("version", "0")), cfg, ventana
+                    cur,
+                    amenazas + cierres,
+                    ahora,
+                    str(cfg.get("version", "0")),
+                    cfg,
+                    ventana,
                 )
 
     if not dry_run:
         con.commit()
     return resumen
+
+
+#: Por que se escribio una fila de CIERRE (una amenaza que no salio de ninguna
+#: señal, sino de que dejo de haberla). Vocabulario cerrado, mismo criterio que
+#: `ABSTENCIONES_CIERRE`: viaja en `procedencia.cierre.motivo` y se cuenta.
+CIERRE_SIN_SENAL = "sin_senal_en_la_corrida"
+MOTIVOS_CIERRE = (CIERRE_SIN_SENAL,)
+
+
+def _ultimas_no_info(cur, ventana: int) -> dict[int, dict]:
+    """Tramos cuya ULTIMA fila de esta ventana NO es INFO.
+
+    Es la mitad de `_ultimas_amenazas` que hace falta para cerrar por ausencia
+    (A-4), y se lee aparte porque es 8 veces mas barata: el `DISTINCT ON` sobre
+    toda la ventana cuesta 1,7 s y esto 0,2 s. La diferencia es el indice
+    parcial `ix_amenazas_no_info_par` (migracion 104): los pares (tramo, ventana)
+    con ALGUNA fila no-INFO son 3.309 sobre 709.000 filas, asi que se enumeran
+    esos y por cada uno se mira UNA fila (la mas nueva) por
+    `ix_amenazas_tramo_ventana`. Poder leerla en `--dry-run` sin pagar el
+    `DISTINCT ON` es lo que permite que la corrida en seco tambien REPORTE
+    cuantos tramos habria cerrado.
+
+    El filtro final (`u.estado <> 'INFO'`) es sobre la fila MAS NUEVA, no sobre
+    el historico: un tramo que estuvo en CRITICAL la semana pasada y hoy tiene
+    una INFO arriba ya esta cerrado y no hay nada que cerrar de nuevo.
+    """
+    cur.execute(
+        """
+        WITH pares AS (
+            SELECT DISTINCT tramo_id
+              FROM amenazas
+             WHERE ventana_horas = %(ventana)s AND estado <> 'INFO'
+        )
+        SELECT u.tramo_id, u.estado, u.probabilidad, u.calculado_en, u.hasta,
+               u.forzada_por_cierre
+          FROM pares p
+          CROSS JOIN LATERAL (
+               SELECT a.tramo_id, a.estado::text AS estado, a.probabilidad,
+                      a.calculado_en, a.hasta, a.forzada_por_cierre
+                 FROM amenazas a
+                WHERE a.tramo_id = p.tramo_id AND a.ventana_horas = %(ventana)s
+                ORDER BY a.calculado_en DESC
+                LIMIT 1) u
+         WHERE u.estado <> 'INFO'
+        """,
+        {"ventana": ventana},
+    )
+    return {f["tramo_id"]: f for f in cur.fetchall()}
+
+
+def amenaza_de_cierre(
+    tramo_id: int,
+    ventana_horas: int,
+    ahora: datetime,
+    anterior: dict,
+) -> Amenaza:
+    """La fila que dice "este tramo dejo de tener señal", y por que existe.
+
+    EL PROBLEMA (A-4, medido el 2026-08-19). `evaluar_tramo` devuelve `None`
+    cuando no hay ninguna señal y `calcular_amenazas` solo agrega las amenazas
+    que existen, asi que un tramo que sale del calculo **no escribe nada**. Y
+    `amenazas` es un registro de cambios que se lee por la ultima fila: cuando
+    el evento que forzaba `cierre_confirmado` pasa a `vencido`, el tramo
+    desaparece del calculo y su ultima fila —CRITICAL, probabilidad 1,00— queda
+    vigente para siempre. El heartbeat tampoco lo corrige, porque tambien exige
+    que el tramo se evalue. Evidencia: 126 filas vigentes CRITICAL forzadas por
+    cierre sobre 26 tramos y 13 eventos ya `vencido`; el tramo 8504 (RP214)
+    llevaba 28 h en CRITICAL con el evento 106696 cerrado.
+
+    ESTA FILA NO ES UNA AMENAZA: es la afirmacion de que ya no hay ninguna.
+    `probabilidad = 0`, `estado = INFO`, `senales = {}`, `aportes = []` (asi que
+    no escribe una sola fila en `amenaza_evidencia`) y `forzada_por_cierre =
+    False`. `composicion` queda en NULL A PROPOSITO y no en uno de los cuatro
+    valores del vocabulario: no hay señales, asi que no hay de que este hecha
+    —decir `mixta` o `solo_juicio_propio` seria inventar—; el por que esta
+    escrito en `procedencia.cierre`, que es el lugar donde una amenaza declara
+    su origen. `exposicion`/`riesgo` en NULL por el CHECK de la 059 y porque un
+    tramo sin amenaza no tiene riesgo que priorizar.
+
+    NO ES UN CERO DEL BRIER ni un negativo observado. Es exactamente lo
+    contrario: es el sistema diciendo "dejamos de mirar esto", que es la misma
+    distincion que sostiene `impactos` (la ausencia de fila no es un 0). Quien
+    lea `amenazas_vigentes` y vea esta fila tiene que poder saberlo, y por eso
+    el motivo viaja en un vocabulario cerrado y no en texto libre.
+    """
+    horas = (ahora - anterior["calculado_en"]).total_seconds() / 3600.0
+    return Amenaza(
+        tramo_id=tramo_id,
+        ventana_horas=ventana_horas,
+        desde=ahora,
+        hasta=ahora + timedelta(hours=ventana_horas),
+        probabilidad=0.0,
+        estado="INFO",
+        forzada_por_cierre=False,
+        aportes=[],
+        lecturas=[],
+        senales={},
+        composicion=None,
+        procedencia={
+            "cierre": {
+                "motivo": CIERRE_SIN_SENAL,
+                # Que habia antes. Sin esto la fila de cierre no se puede
+                # auditar: "paso de CRITICAL forzado a nada" y "paso de WATCH a
+                # nada" no son el mismo hecho, y el primero es el que hay que
+                # poder revisar.
+                "estado_anterior": anterior["estado"],
+                "probabilidad_anterior": float(anterior["probabilidad"]),
+                "forzada_por_cierre_anterior": bool(
+                    anterior.get("forzada_por_cierre") or False
+                ),
+                "calculado_en_anterior": anterior["calculado_en"],
+                "horas_sin_evaluar": round(horas, 2),
+            }
+        },
+        # `None` y no `False`: nadie evaluo la cobertura de esta fila, y "no
+        # miramos si estabamos mirando" no es "estabamos mirando".
+        cobertura_degradada=None,
+    )
 
 
 def _ultimas_amenazas(cur, ventana: int) -> dict[int, dict]:
