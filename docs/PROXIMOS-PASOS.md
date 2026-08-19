@@ -98,6 +98,48 @@ queries lentas más allá de lo medido en vivo ese día.
 
 ---
 
+## 1bis. Lo que la guarda destapó: `/cobertura` tardaba 38 s, no 21
+
+El `statement_timeout = 30s` cortó `/cobertura` en el gate post-merge, y al
+investigarlo resultó que **la guarda hizo exactamente su trabajo**: no estaba mal
+calibrada, expuso una consulta genuinamente patológica que llevaba días
+degradándose en silencio.
+
+Lo medido, contra lo que se creía:
+
+| | creído | real |
+|---|---:|---:|
+| tiempo de `/cobertura` | 21–23 s (comentario en `release-check.sh`) | **38,6–38,9 s** |
+
+**Causa 1** — el CTE `con_clima` dentro de la vista `cobertura_red` hace
+`ST_DWithin(rv.geom, p.geom, 30000)` contra `puntos_clima`. El planificador
+**estima 7 filas** cuando en la práctica matchean **20.282 de 20.345** tramos:
+subestimación de **~2.900×**. Con eso arma un *nested loop* contra `red_vial`,
+**~412 M de comparaciones** descartadas. Es el estimador de selectividad de
+PostGIS para `ST_DWithin` dentro de un `EXISTS`, que es conocidamente malo —
+`ANALYZE` sobre las dos tablas (que **nunca se habían analizado**) no lo corrige.
+
+**Causa 2** — `amenaza_evidencia` creció desde las ~640k filas del comentario
+original y su consulta hacía ~1,46 M de *heap fetches* en mal orden.
+
+**Arreglo**: `SET LOCAL enable_nestloop = off` y `SET LOCAL enable_mergejoin =
+off` en sus transacciones respectivas (más `statement_timeout = '45s'` de
+colchón), scoped a la transacción, nunca a la conexión. **7,2–8,0 s**
+reproducibles, sin cambiar una sola fila del resultado.
+
+**La lección que conviene no perder**: un `statement_timeout` no es sólo una
+red de seguridad, es un **detector**. Sin él, esa pantalla iba a seguir en 38 s
+y empeorando, y nadie se enteraba. Por eso la 103 (`log_min_duration_statement =
+10s`) importa tanto como la 102: `-1` significaba que el sistema sólo podía
+avisar de una query lenta **cuando ya fallaba**.
+
+⚠️ Quedan queries en la franja 10–20 s (medidas con el log nuevo: el `DISTINCT
+ON` sobre `amenazas` en 16,5 s, el agregado por ruta de `cobertura_red` en
+11,4 s). Ninguna falla hoy, pero están a un crecimiento de distancia. Ahora se
+ven, que es lo que antes no pasaba.
+
+---
+
 ## 2. El merge: CERRADO ✅
 
 `main` absorbió las dos ramas, **23 commits, 196 archivos, 22.184 líneas**:

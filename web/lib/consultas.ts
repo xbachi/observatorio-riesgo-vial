@@ -1976,18 +1976,47 @@ export type CoberturaDeLaRed = {
  * El resultado viaja como jsonb y no como tres result sets porque postgres.js
  * devuelve un solo cursor por consulta. Ninguna de las tres agregaciones lleva
  * fechas, así que no hay tipo que se pierda en el viaje por JSON.
+ *
+ * PLANIFICADOR: por qué esta consulta fuerza `enable_nestloop = off`
+ * ---------------------------------------------------------------------
+ * El párrafo de arriba ("2,5 s + 1,8 s + 1,8 s") medía el costo de repetir la
+ * vista tres veces, no el costo de la vista en sí — y la vista sola se volvió
+ * el problema real. `EXPLAIN (ANALYZE, BUFFERS)` contra la base real
+ * (2026-08-19) mostró **38,6-38,9 s** para esta consulta ya con el
+ * `MATERIALIZED` puesto, muy por encima del `statement_timeout` de 30 s
+ * (`db/migrations/102_statement_timeout.sql`). La causa no son los tres
+ * agregados de arriba (esos tardan milisegundos): es el CTE `con_clima` DENTRO
+ * de la vista `cobertura_red` (`ST_DWithin(rv.geom, p.geom, 30000)` contra
+ * `puntos_clima`). El planificador estima 7 filas para ese semi-join —el
+ * estimador de selectividad de PostGIS para `ST_DWithin` en un `EXISTS` es
+ * conocidamente malo, y ni `ANALYZE red_vial`/`puntos_clima` (probado, las dos
+ * tablas nunca se habían analizado) lo corrige— cuando en la práctica matchea
+ * 20.282 de 20.345 tramos. Con esa subestimación de ~2.900× arma un NESTED
+ * LOOP LEFT JOIN entre esas 20.282 filas y las 20.345 de `red_vial`: ~412
+ * millones de comparaciones descartadas, y ahí se va casi todo el tiempo. Con
+ * `enable_nestloop = off` el semi-join interno de `con_clima` sigue usando el
+ * índice `ix_puntos_clima_geom` (ahí un nested loop indexado es correcto y
+ * Postgres lo conserva), pero el JOIN externo contra `red_vial` pasa a hash y
+ * la consulta completa baja a **7,2-8,0 s** reproducibles, mismos números de
+ * salida. Igual que en `coberturaFenomenoRol`: `SET LOCAL` scoped a esta
+ * transacción, nunca a la conexión, y el `statement_timeout` local es
+ * colchón, no arreglo — si esto vuelve a acercarse al límite hay que revisar
+ * la vista, no subir el número.
  */
 export async function coberturaDeLaRed(
   limiteRutas = 12,
   minimoTramos = 20,
 ): Promise<CoberturaDeLaRed> {
-  const [fila] = await sql<
-    {
-      resumen: ResumenCoberturaRed;
-      peores: CoberturaPorRuta[];
-      provincias: CoberturaPorProvincia[];
-    }[]
-  >`
+  const [fila] = await sql.begin(async (sql) => {
+    await sql`SET LOCAL enable_nestloop = off`;
+    await sql`SET LOCAL statement_timeout = '45s'`;
+    return sql<
+      {
+        resumen: ResumenCoberturaRed;
+        peores: CoberturaPorRuta[];
+        provincias: CoberturaPorProvincia[];
+      }[]
+    >`
     WITH c AS MATERIALIZED (
       SELECT ruta, provincia, km_desde, km_hasta, tiene_geom, tiene_mojones,
              tiene_clima, tiene_tmda, tuvo_senal, km_oficial, eventos_cerca,
@@ -2041,7 +2070,8 @@ export async function coberturaDeLaRed(
           GROUP BY provincia
           ORDER BY COUNT(*) DESC
        ) v)                                                     AS provincias
-  `;
+    `;
+  });
   return {
     resumen: fila.resumen,
     peoresRutas: fila.peores,
@@ -2601,6 +2631,30 @@ export async function eventosRecuperadosPorFrontera(): Promise<
  * `detalle.fuentes` cuando la evidencia es un `evento_*` (no tiene fuente fija
  * por señal); las demás señales se resuelven con `FUENTE_POR_SENAL` en
  * `lib/amenazas.ts`.
+ *
+ * PLANIFICADOR: por qué esta consulta fuerza `enable_mergejoin = off`
+ * ---------------------------------------------------------------------
+ * `amenaza_evidencia` pasó de ~640k filas (comentario original en
+ * `ops/release-check.sh`, medido 2026-08-17) a 1.618.750 el 2026-08-19: el
+ * plan por defecto arma un MERGE JOIN cuyo lado externo es un Parallel Index
+ * Scan sobre `ix_amenaza_evidencia_amenaza` recorrido de punta a punta —no
+ * sólo las ~53.000 filas de `vig`, sino ~1,46 M heap fetches en un orden que
+ * no favorece el read-ahead— porque el merge necesita el índice completo para
+ * ir comparando contra el lado ya ordenado. `EXPLAIN (ANALYZE, BUFFERS)`
+ * contra la base real: **14-18 s** reproducibles con el plan por defecto (ya
+ * cruzando el `statement_timeout` de 30 s de `db/migrations/102_statement_timeout.sql`
+ * en más de una corrida — `/cobertura` daba 500). Se probó primero `ANALYZE`
+ * con estadística ampliada en `amenaza_id`: no cambió la elección del
+ * planificador. Forzar HASH JOIN sí: la misma consulta arma un Parallel Seq
+ * Scan (lectura secuencial) contra un hash de `vig` y baja a **4,5-6,2 s**
+ * reproducibles, sin cambiar una sola fila del resultado. `enable_mergejoin`
+ * viaja en un `SET LOCAL` dentro de esta transacción — igual que
+ * `core/probabilidad.py::reconstruir_match` con `statement_timeout` — así que
+ * nunca toca la conexión completa ni otra consulta del pool. El
+ * `statement_timeout` local es un colchón sobre el 30 s global, no la
+ * solución: a este ritmo de crecimiento de `amenaza_evidencia` (2,5× en dos
+ * días) el margen puede volver a acortarse, y si esta consulta se acerca a
+ * los 45 s hay que volver a mirar el plan, no subir el número.
  */
 export type FilaCoberturaFenomenoRol = {
   fenomeno: string;
@@ -2616,30 +2670,34 @@ export type FilaCoberturaFenomenoRol = {
 export async function coberturaFenomenoRol(
   horas = 24,
 ): Promise<FilaCoberturaFenomenoRol[]> {
-  return sql<FilaCoberturaFenomenoRol[]>`
-    WITH vig AS (
-        SELECT DISTINCT ON (tramo_id, ventana_horas) id, calculado_en
-          FROM amenazas
-         WHERE calculado_en >= now() - make_interval(hours => ${horas})
-         ORDER BY tramo_id, ventana_horas, calculado_en DESC
-    )
-    SELECT ae.fenomeno,
-           coalesce(ae.rol, 'sin_rol')                 AS rol,
-           count(*)::int                               AS filas,
-           (count(*) FILTER (WHERE ae.aporte > 0))::int AS aportan,
-           count(DISTINCT vig.id)::int                 AS amenazas,
-           array_agg(DISTINCT ae.senal)                AS senales,
-           coalesce(array_agg(DISTINCT f.fuente) FILTER (WHERE f.fuente IS NOT NULL), '{}') AS fuentes_evento,
-           max(vig.calculado_en)                       AS ultima
-      FROM vig
-      JOIN amenaza_evidencia ae ON ae.amenaza_id = vig.id
-      LEFT JOIN LATERAL jsonb_array_elements_text(
-            CASE WHEN jsonb_typeof(ae.detalle -> 'fuentes') = 'array'
-                 THEN ae.detalle -> 'fuentes' ELSE '[]'::jsonb END) AS f(fuente) ON true
-     WHERE ae.fenomeno IS NOT NULL
-     GROUP BY 1, 2
-     ORDER BY 1, 2
-  `;
+  return sql.begin(async (sql) => {
+    await sql`SET LOCAL enable_mergejoin = off`;
+    await sql`SET LOCAL statement_timeout = '45s'`;
+    return sql<FilaCoberturaFenomenoRol[]>`
+      WITH vig AS (
+          SELECT DISTINCT ON (tramo_id, ventana_horas) id, calculado_en
+            FROM amenazas
+           WHERE calculado_en >= now() - make_interval(hours => ${horas})
+           ORDER BY tramo_id, ventana_horas, calculado_en DESC
+      )
+      SELECT ae.fenomeno,
+             coalesce(ae.rol, 'sin_rol')                 AS rol,
+             count(*)::int                               AS filas,
+             (count(*) FILTER (WHERE ae.aporte > 0))::int AS aportan,
+             count(DISTINCT vig.id)::int                 AS amenazas,
+             array_agg(DISTINCT ae.senal)                AS senales,
+             coalesce(array_agg(DISTINCT f.fuente) FILTER (WHERE f.fuente IS NOT NULL), '{}') AS fuentes_evento,
+             max(vig.calculado_en)                       AS ultima
+        FROM vig
+        JOIN amenaza_evidencia ae ON ae.amenaza_id = vig.id
+        LEFT JOIN LATERAL jsonb_array_elements_text(
+              CASE WHEN jsonb_typeof(ae.detalle -> 'fuentes') = 'array'
+                   THEN ae.detalle -> 'fuentes' ELSE '[]'::jsonb END) AS f(fuente) ON true
+       WHERE ae.fenomeno IS NOT NULL
+       GROUP BY 1, 2
+       ORDER BY 1, 2
+    `;
+  });
 }
 
 // ------------------------------------------- Catálogo de impactos (verdad de campo)
