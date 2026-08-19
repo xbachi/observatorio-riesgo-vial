@@ -111,15 +111,137 @@ def tope_usd_mensual(clave: str, *, por_defecto: float | None = None) -> float |
         return por_defecto
 
 
-def gasto_del_periodo(cur, clave: str, periodo: str | None = None) -> float:
-    """Gasto acumulado del mes, en dólares, para `clave`. Hermana de
-    `llamadas_del_mes`."""
+def desglose_gasto(cur, clave: str, periodo: str | None = None) -> dict:
+    """Las DOS mitades del gasto del período, sin sumarlas todavía.
+
+    `medido` es lo que el contador vio pasar en vivo (`registrar_gasto`);
+    `semilla` es lo que se reconstruyó después desde `ingestion_runs` para el
+    tramo del mes en que el contador todavía no existía (migración 105). No es
+    lo mismo y por eso viajan separadas: una es medición, la otra es
+    reconstrucción, y `semilla_hasta` dice hasta dónde llega la segunda.
+    """
     cur.execute(
-        "SELECT gasto_usd FROM api_call_counters WHERE source_clave = %s AND periodo = %s",
+        """SELECT gasto_usd, gasto_semilla_usd, semilla_hasta, semilla_motivo, tope_usd
+             FROM api_call_counters WHERE source_clave = %s AND periodo = %s""",
         (clave, periodo or periodo_actual()),
     )
     fila = cur.fetchone()
-    return float(fila["gasto_usd"]) if fila else 0.0
+    if not fila:
+        return {
+            "medido": 0.0,
+            "semilla": 0.0,
+            "total": 0.0,
+            "semilla_hasta": None,
+            "semilla_motivo": None,
+            "tope_usd": None,
+        }
+    medido = float(fila["gasto_usd"] or 0)
+    semilla = float(fila["gasto_semilla_usd"] or 0)
+    return {
+        "medido": medido,
+        "semilla": semilla,
+        "total": medido + semilla,
+        "semilla_hasta": fila["semilla_hasta"],
+        "semilla_motivo": fila["semilla_motivo"],
+        "tope_usd": float(fila["tope_usd"]) if fila["tope_usd"] is not None else None,
+    }
+
+
+def gasto_del_periodo(cur, clave: str, periodo: str | None = None) -> float:
+    """Gasto acumulado del mes, en dólares, para `clave`. Hermana de
+    `llamadas_del_mes`.
+
+    Suma las dos mitades: lo que el contador MIDIÓ en vivo (`gasto_usd`) y lo
+    que se RECONSTRUYÓ desde `ingestion_runs` para el tramo anterior a que el
+    contador existiera (`gasto_semilla_usd`, migración 105). Devolver sólo la
+    primera fue el bug del 2026-08: el tope de US$15 se comparaba contra US$1,31
+    cuando el mes llevaba US$6,98 gastados. Las dos mitades no se solapan
+    (`semilla_hasta` es el corte), así que sumarlas no cuenta nada dos veces.
+    """
+    return desglose_gasto(cur, clave, periodo)["total"]
+
+
+def sembrar_gasto_desde_corridas(
+    cur,
+    clave: str = "llm",
+    *,
+    periodo: str | None = None,
+    corte: datetime | None = None,
+) -> dict:
+    """Reconstruye `gasto_semilla_usd` de un período desde `ingestion_runs`.
+
+    Para qué: `api_call_counters` sólo sabe lo que pasó por él, y nació a mitad
+    del mes de agosto de 2026 (migración 100, aplicada el 18/08 19:28). Todo el
+    gasto anterior le es invisible, y el tope mensual —que es la única defensa
+    contra quedarse sin saldo en medio de una corrida— se calculaba sobre esa
+    verdad parcial.
+
+    Es IDEMPOTENTE porque SETEA la columna, nunca la acumula: sembrar dos veces
+    con el mismo corte da el mismo número. Y no puede contar doble contra
+    `gasto_usd` porque los dos tramos son disjuntos: la semilla cubre
+    `iniciada_en < corte` y el contador en vivo, de ahí en adelante.
+
+    `corte` por defecto es el que ya tiene la fila (`semilla_hasta`): volver a
+    sembrar no corre el límite sin que alguien lo pida. Si no hay fila y no se
+    pasa corte, se usa cuándo se aplicó la migración 100.
+
+    Cuenta también las corridas `--dry-run`, y no es un descuido: en dry-run
+    Sonnet no se llama pero **Haiku sí** (ver `core/llm.ClienteLLM`), así que esa
+    plata salió de la cuenta igual que cualquier otra. El tope mensual defiende
+    un saldo real, no una contabilidad de corridas productivas.
+    """
+    mes = periodo or periodo_actual()
+    if corte is None:
+        cur.execute(
+            "SELECT semilla_hasta FROM api_call_counters WHERE source_clave = %s AND periodo = %s",
+            (clave, mes),
+        )
+        fila = cur.fetchone()
+        corte = fila["semilla_hasta"] if fila else None
+    if corte is None:
+        cur.execute(
+            "SELECT aplicada_en FROM schema_migrations WHERE nombre = '100_cache_extraccion_llm.sql'"
+        )
+        fila = cur.fetchone()
+        corte = fila["aplicada_en"] if fila else datetime.now(TZ_ART)
+
+    cur.execute(
+        """
+        SELECT coalesce(round(sum(costo_llm_usd)::numeric, 6), 0) AS total,
+               count(*) AS corridas
+          FROM ingestion_runs
+         WHERE costo_llm_usd IS NOT NULL AND costo_llm_usd > 0
+           AND iniciada_en < %(corte)s
+           AND to_char(iniciada_en AT TIME ZONE 'America/Argentina/Buenos_Aires',
+                       'YYYY-MM') = %(mes)s
+        """,
+        {"corte": corte, "mes": mes},
+    )
+    fila = cur.fetchone()
+    semilla = float(fila["total"])
+    corridas = int(fila["corridas"])
+
+    motivo = (
+        f"sembrado desde ingestion_runs: {corridas} corridas anteriores a "
+        f"{corte.isoformat()}"
+    )
+    cur.execute(
+        """
+        INSERT INTO api_call_counters
+               (source_clave, periodo, gasto_semilla_usd, semilla_hasta, semilla_motivo)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (source_clave, periodo) DO UPDATE
+           SET gasto_semilla_usd = EXCLUDED.gasto_semilla_usd,
+               semilla_hasta     = EXCLUDED.semilla_hasta,
+               semilla_motivo    = EXCLUDED.semilla_motivo,
+               actualizado_en    = now()
+        """,
+        (clave, mes, semilla, corte, motivo),
+    )
+    salida = desglose_gasto(cur, clave, mes)
+    salida["periodo"] = mes
+    salida["corridas_sembradas"] = corridas
+    return salida
 
 
 def registrar_gasto(

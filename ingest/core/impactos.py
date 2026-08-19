@@ -692,8 +692,133 @@ def config_no_impactos(ruta: str | None = None) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def refrescar_vigilancia(cur, cfg_ni: dict | None = None) -> dict:
-    """(Re)calcula `tramo_vigilancia`. Cuasi-estatico: se corre a mano o a diario.
+# Cada cuanto se rehace el calculo COMPLETO aunque nada haya cambiado. El
+# camino incremental suma pero no puede restar: una observacion que la dedup
+# borro despues sigue contada en `observaciones`, y el `desde` mas viejo no
+# retrocede. Nada de eso cambia QUE tramos son observables (que es lo unico que
+# consume `_universo_observable`), pero la deriva tiene que tener cota conocida
+# y no "hasta que alguien se acuerde". 24 h cuesta ~20 s por dia.
+HORAS_REBUILD_COMPLETO = 24
+
+# El completo cruza ~370 geometrias distintas contra los 20.345 tramos con
+# `ST_DWithin` de 25 km: medido 2026-08-19 en 21 s. No entra en los 30 s que la
+# migracion 102 puso de default, y es una de las poquisimas operaciones que
+# legitimamente los necesita (misma figura que
+# `core.probabilidad.reconstruir_match`). `SET LOCAL`: dura esta transaccion,
+# nunca la conexion.
+TIMEOUT_VIGILANCIA_COMPLETA = "10min"
+# El incremental sólo mira las observaciones nuevas (decenas por corrida).
+# Si tarda mas de esto, algo se rompio y es mejor enterarse.
+TIMEOUT_VIGILANCIA_INCREMENTAL = "2min"
+
+
+def _huella_vigilancia_declarada(cur, claves: list[str], radio_cor: int) -> str:
+    """Huella de TODO lo que decide la via `declarada`, para no recalcularla al pedo.
+
+    La via declarada no depende de las observaciones: sale de que fuentes son
+    viales, que corredores declara cada una, la traza de cada corredor, el radio
+    y la red. Recalcularla cuesta 4,7 s (medido) y casi nunca cambia, asi que se
+    hace sólo cuando esta huella se mueve.
+
+    Incluye `red_vial` (conteo y ultima carga) porque un `red-vial cargar` con
+    tramos nuevos tiene que volver a repartir cobertura: los tramos borrados se
+    van solos por el `ON DELETE CASCADE` del FK, pero los nuevos nacen sin nadie
+    mirandolos y eso hay que arreglarlo, no heredarlo.
+    """
+    cur.execute(
+        """
+        SELECT md5(string_agg(t.linea, '|' ORDER BY t.linea)) AS huella
+          FROM (
+            SELECT 's:' || s.clave || ':' ||
+                   coalesce(array_to_string(s.corredores, ','), '') AS linea
+              FROM sources s WHERE s.clave = ANY(%(claves)s)
+            UNION ALL
+            SELECT 'c:' || c.id || ':' || c.activo::text || ':' ||
+                   coalesce(md5(ST_AsBinary(c.traza::geometry)), '-') AS linea
+              FROM corredores c
+            UNION ALL
+            SELECT 'r:' || count(*)::text || ':' ||
+                   coalesce(max(rv.cargado_en)::text, '-') AS linea
+              FROM red_vial rv
+            UNION ALL
+            SELECT 'radio:' || %(radio_cor)s::text AS linea
+          ) t
+        """,
+        {"claves": claves, "radio_cor": radio_cor},
+    )
+    return (cur.fetchone() or {}).get("huella") or ""
+
+
+def _meta_vigilancia(cur) -> dict | None:
+    cur.execute("SELECT * FROM vigilancia_meta WHERE unica")
+    return cur.fetchone()
+
+
+def _motivo_rebuild_completo(
+    meta: dict | None,
+    claves: list[str],
+    radio_obs: int,
+    radio_cor: int,
+    huella: str,
+    forzado: bool,
+) -> str | None:
+    """Por que hay que rehacer TODO. `None` = alcanza con lo incremental.
+
+    Devuelve el motivo y no un booleano a proposito: queda en el resumen y en el
+    log, asi que un rebuild de 20 s siempre dice por que ocurrio.
+    """
+    if forzado:
+        return "pedido explicito"
+    if meta is None:
+        return "primera corrida (sin vigilancia_meta)"
+    if sorted(meta["fuentes"] or []) != sorted(claves):
+        return "cambio la lista de fuentes_viales"
+    if int(meta["radio_obs_m"]) != radio_obs or int(meta["radio_cor_m"]) != radio_cor:
+        return "cambiaron los radios del YAML"
+    if (meta["declarada_huella"] or "") != huella:
+        return "cambiaron corredores, trazas o red_vial"
+    vencido = meta["recalculado_en"] + timedelta(hours=HORAS_REBUILD_COMPLETO)
+    if vencido < datetime.now(timezone.utc):
+        return f"pasaron mas de {HORAS_REBUILD_COMPLETO} h del ultimo completo"
+    return None
+
+
+# La via `demostrada`, con las geometrias DEDUPLICADAS antes del cruce. Es la
+# diferencia entre 10 min y 15 s, y no es una micro-optimizacion: las fuentes de
+# snapshot republican el mismo segmento en cada corrida, asi que de 4.229
+# observaciones con geometria salen **374 geometrias distintas** (medido
+# 2026-08-19) y 1.075.610 vertices se vuelven ~95.000. Cruzar la misma
+# LineString de 5.531 vertices once veces contra `red_vial` no agrega ni un par.
+_SQL_DEMOSTRADA = """
+    WITH geoms AS (
+        SELECT o.source_id, o.geom,
+               min(o.creado_en) AS desde,
+               max(o.creado_en) AS hasta,
+               count(*)::int    AS observaciones
+          FROM observations o
+          JOIN sources s ON s.id = o.source_id
+         WHERE o.geom IS NOT NULL
+           AND s.clave = ANY(%(claves)s)
+           AND o.id > %(desde_id)s
+           AND o.id <= %(hasta_id)s
+         GROUP BY o.source_id, o.geom
+    )
+    SELECT rv.id AS tramo_id, g.source_id,
+           min(ST_Distance(g.geom, rv.geom))::float8 AS metros,
+           min(g.desde) AS desde,
+           max(g.hasta) AS hasta,
+           sum(g.observaciones)::int AS observaciones
+      FROM geoms g
+      JOIN red_vial rv ON rv.geom IS NOT NULL
+                      AND ST_DWithin(g.geom, rv.geom, %(radio_obs)s)
+     GROUP BY rv.id, g.source_id
+"""
+
+
+def refrescar_vigilancia(
+    cur, cfg_ni: dict | None = None, *, completo: bool = False
+) -> dict:
+    """(Re)calcula `tramo_vigilancia`. Corre detras de cada ingesta (cada 30 min).
 
     Dos vias, con valor distinto (ver migracion 057):
 
@@ -705,57 +830,103 @@ def refrescar_vigilancia(cur, cfg_ni: dict | None = None) -> dict:
         lugares donde ademas hubo un hecho. El sesgo deja negativos afuera, que
         es la direccion segura.
 
-    Se recalcula ENTERA (delete + insert) y no incrementalmente: si una fuente
-    se desactiva o sale de la lista de `fuentes_viales`, su cobertura tiene que
-    desaparecer. Una vigilancia vieja es peor que ninguna: haria pasar por
-    observado un tramo que ya nadie mira.
+    POR QUE YA NO SE RECALCULA ENTERA CADA VEZ
+    ------------------------------------------
+    Lo hacia, y el motivo era bueno: si una fuente se desactiva o sale de
+    `fuentes_viales`, su cobertura TIENE que desaparecer — una vigilancia vieja
+    es peor que ninguna, porque hace pasar por observado un tramo que ya nadie
+    mira. Lo que estaba mal era el precio. El `DELETE` + `INSERT ... SELECT`
+    cruzaba TODAS las observaciones de las fuentes viales contra `red_vial` y
+    tardaba **mas de 10 minutos** (medido 2026-08-19; el log tiene corridas de 7
+    a 10 min). Desde que la migracion 102 puso `statement_timeout = 30 s`,
+    fallaba en TODAS las corridas — y como `job_impactos` la corria en el mismo
+    `try` que `registrar_no_impactos`, se llevaba puesta la mitad negativa del
+    catalogo, que es lo unico del sistema que no se puede reconstruir despues.
+
+    El invariante se conserva entero; lo que cambia es cuando se paga:
+
+      * cada corrida se procesan SOLO las observaciones nuevas (`id >` la marca
+        de agua de `vigilancia_meta`) y se borran las filas de fuentes que ya no
+        son viales. Costo: decimas de segundo.
+      * el calculo COMPLETO se rehace cuando cambia algo que lo invalida —lista
+        de fuentes, radios, corredores, trazas, `red_vial`— y ademas cada
+        `HORAS_REBUILD_COMPLETO`, para que la deriva del incremental (que suma y
+        no resta) tenga cota. Costo: ~21 s, con su `SET LOCAL statement_timeout`.
+
+    La marca de agua es `observations.id` y NO `creado_en`: un `reprocess`
+    reinserta la observacion con el `creado_en` del crudo, o sea hacia ATRAS, y
+    una marca temporal se saltearia esas filas para siempre. El id siempre
+    avanza. El precio de esa eleccion es que un reproceso cuenta la observacion
+    dos veces en la columna `observaciones` hasta el proximo completo; no afecta
+    a ningun consumidor (los tres leen `tramo_id`, `source_id` y `via`) y por eso
+    se acepta a cambio de no perder filas nunca.
+
+    `completo=True` fuerza el rebuild entero (lo usa `cli.py impactos vigilancia`).
     """
     cfg_ni = cfg_ni or config_no_impactos()
     claves = list(cfg_ni.get("fuentes_viales") or [])
     radio_obs = int(cfg_ni.get("radio_vigilancia_m", 25000))
     radio_cor = int(cfg_ni.get("radio_corredor_m", 2000))
 
-    cur.execute("DELETE FROM tramo_vigilancia")
+    meta = _meta_vigilancia(cur)
+    huella = _huella_vigilancia_declarada(cur, claves, radio_cor)
+    motivo = _motivo_rebuild_completo(meta, claves, radio_obs, radio_cor, huella, completo)
+
+    # El tope se fija ANTES de leer nada: lo que entre mientras corre esta
+    # transaccion queda para la proxima, y no se pierde porque la marca de agua
+    # queda en este tope y no en `max(id)` de despues.
+    cur.execute("SELECT coalesce(max(id), 0) AS tope FROM observations")
+    hasta_id = int((cur.fetchone() or {}).get("tope") or 0)
+
+    cur.execute(
+        "SELECT set_config('statement_timeout', %s, true)",
+        (TIMEOUT_VIGILANCIA_COMPLETA if motivo else TIMEOUT_VIGILANCIA_INCREMENTAL,),
+    )
+
+    if motivo:
+        desde_id = 0
+        cur.execute("DELETE FROM tramo_vigilancia")
+        escritas = _insertar_declarada(cur, claves, radio_cor)
+        escritas += _insertar_demostrada(cur, claves, radio_obs, 0, hasta_id)
+    else:
+        desde_id = int(meta["ultima_observacion_id"])
+        # Una fuente que salio de `fuentes_viales` (o que se borro) deja de
+        # mirar HOY, no en el proximo rebuild completo: es la mitad del
+        # invariante que no admite atraso.
+        cur.execute(
+            """DELETE FROM tramo_vigilancia tv
+                USING sources s
+                WHERE s.id = tv.source_id AND NOT (s.clave = ANY(%(claves)s))""",
+            {"claves": claves},
+        )
+        escritas = _insertar_demostrada(cur, claves, radio_obs, desde_id, hasta_id)
+
     cur.execute(
         """
-        WITH viales AS (
-            SELECT id, clave, corredores FROM sources WHERE clave = ANY(%(claves)s)
-        ),
-        declarada AS (
-            SELECT rv.id AS tramo_id, v.id AS source_id, 'declarada'::text AS via,
-                   0::float8 AS metros,
-                   NULL::timestamptz AS desde, NULL::timestamptz AS hasta,
-                   0 AS observaciones
-              FROM viales v
-              JOIN corredores c ON c.id = ANY(v.corredores) AND c.activo AND c.traza IS NOT NULL
-              JOIN red_vial rv ON rv.geom IS NOT NULL
-                              AND ST_DWithin(rv.geom, c.traza, %(radio_cor)s)
-             GROUP BY rv.id, v.id
-        ),
-        demostrada AS (
-            SELECT rv.id AS tramo_id, v.id AS source_id, 'demostrada'::text AS via,
-                   min(ST_Distance(o.geom, rv.geom)) AS metros,
-                   min(o.creado_en) AS desde, max(o.creado_en) AS hasta,
-                   count(*)::int AS observaciones
-              FROM viales v
-              JOIN observations o ON o.source_id = v.id AND o.geom IS NOT NULL
-              JOIN red_vial rv ON rv.geom IS NOT NULL
-                              AND ST_DWithin(o.geom, rv.geom, %(radio_obs)s)
-             GROUP BY rv.id, v.id
-        ),
-        todo AS (SELECT * FROM declarada UNION ALL SELECT * FROM demostrada)
-        INSERT INTO tramo_vigilancia
-               (tramo_id, source_id, via, metros, desde, hasta, observaciones)
-        SELECT DISTINCT ON (tramo_id, source_id)
-               tramo_id, source_id, via, metros, desde, hasta, observaciones
-          FROM todo
-         -- 'declarada' < 'demostrada' alfabeticamente: si una fuente cubre el
-         -- tramo por las dos vias gana la declarada, que es la que vale.
-         ORDER BY tramo_id, source_id, via
+        INSERT INTO vigilancia_meta
+               (unica, recalculado_en, actualizado_en, ultima_observacion_id,
+                radio_obs_m, radio_cor_m, fuentes, declarada_huella)
+        VALUES (true, now(), now(), %(hasta_id)s, %(radio_obs)s, %(radio_cor)s,
+                %(claves)s, %(huella)s)
+        ON CONFLICT (unica) DO UPDATE
+           SET recalculado_en = CASE WHEN %(completo)s THEN now()
+                                     ELSE vigilancia_meta.recalculado_en END,
+               actualizado_en = now(),
+               ultima_observacion_id = EXCLUDED.ultima_observacion_id,
+               radio_obs_m = EXCLUDED.radio_obs_m,
+               radio_cor_m = EXCLUDED.radio_cor_m,
+               fuentes = EXCLUDED.fuentes,
+               declarada_huella = EXCLUDED.declarada_huella
         """,
-        {"claves": claves, "radio_obs": radio_obs, "radio_cor": radio_cor},
+        {
+            "hasta_id": hasta_id,
+            "radio_obs": radio_obs,
+            "radio_cor": radio_cor,
+            "claves": claves,
+            "huella": huella,
+            "completo": bool(motivo),
+        },
     )
-    escritas = cur.rowcount or 0
 
     # `fuentes` se cuenta por `source_id` A PROPOSITO, no por
     # `sources.linaje_raiz` (migracion 067). El linaje colapsa TESTIGOS: sirve
@@ -770,7 +941,8 @@ def refrescar_vigilancia(cur, cfg_ni: dict | None = None) -> dict:
     # numero de las filas de `tramo_vigilancia` que resume.
     cur.execute(
         """
-        SELECT count(DISTINCT tramo_id) AS tramos,
+        SELECT count(*) AS pares,
+               count(DISTINCT tramo_id) AS tramos,
                count(DISTINCT tramo_id) FILTER (WHERE via = 'declarada') AS declarados,
                count(DISTINCT source_id) AS fuentes
           FROM tramo_vigilancia
@@ -780,13 +952,84 @@ def refrescar_vigilancia(cur, cfg_ni: dict | None = None) -> dict:
     cur.execute("SELECT count(*) AS total FROM red_vial")
     total = (cur.fetchone() or {}).get("total") or 0
     return {
-        "pares": escritas,
+        # `pares` sigue siendo el TOTAL de la tabla y no lo que escribio esta
+        # corrida: es la cobertura, y con el camino incremental las dos cosas
+        # dejaron de coincidir. Lo que escribio esta corrida va aparte.
+        "pares": fila.get("pares") or 0,
+        "pares_tocados": escritas,
+        "modo": "completo" if motivo else "incremental",
+        "motivo_completo": motivo,
+        "desde_observacion_id": desde_id,
+        "hasta_observacion_id": hasta_id,
         "tramos_observables": fila.get("tramos") or 0,
         "tramos_declarados": fila.get("declarados") or 0,
         "fuentes": fila.get("fuentes") or 0,
         "tramos_totales": total,
         "fuentes_viales": claves,
     }
+
+
+def _insertar_declarada(cur, claves: list[str], radio_cor: int) -> int:
+    """La via DECLARADA: los tramos que caen sobre la traza de un corredor que
+    la fuente declara barrer. Gana siempre sobre `demostrada` (es la fuerte),
+    asi que pisa cualquier fila previa del mismo par."""
+    cur.execute(
+        """
+        INSERT INTO tramo_vigilancia
+               (tramo_id, source_id, via, metros, desde, hasta, observaciones)
+        SELECT rv.id, v.id, 'declarada', 0, NULL, NULL, 0
+          FROM sources v
+          JOIN corredores c ON c.id = ANY(v.corredores) AND c.activo AND c.traza IS NOT NULL
+          JOIN red_vial rv ON rv.geom IS NOT NULL
+                          AND ST_DWithin(rv.geom, c.traza, %(radio_cor)s)
+         WHERE v.clave = ANY(%(claves)s)
+         GROUP BY rv.id, v.id
+            ON CONFLICT (tramo_id, source_id) DO UPDATE
+           SET via = 'declarada', metros = 0, desde = NULL, hasta = NULL,
+               observaciones = 0, calculado_en = now()
+        """,
+        {"claves": claves, "radio_cor": radio_cor},
+    )
+    return cur.rowcount or 0
+
+
+def _insertar_demostrada(
+    cur, claves: list[str], radio_obs: int, desde_id: int, hasta_id: int
+) -> int:
+    """La via DEMOSTRADA para las observaciones `(desde_id, hasta_id]`.
+
+    El `ON CONFLICT` es lo que hace que el camino incremental de el mismo
+    resultado que el completo:
+
+      * contra una fila `declarada` no hace NADA. Es lo mismo que decia el
+        `DISTINCT ON (tramo_id, source_id) ORDER BY via` de la version entera:
+        'declarada' gana entero, con su `metros = 0` y sus fechas en NULL.
+      * contra una fila `demostrada` combina los agregados como si las dos
+        tandas hubieran entrado juntas: la distancia mas corta, la primera y la
+        ultima observacion, y la suma de los conteos.
+    """
+    cur.execute(
+        f"""
+        INSERT INTO tramo_vigilancia
+               (tramo_id, source_id, via, metros, desde, hasta, observaciones)
+        SELECT tramo_id, source_id, 'demostrada', metros, desde, hasta, observaciones
+          FROM ({_SQL_DEMOSTRADA}) d
+            ON CONFLICT (tramo_id, source_id) DO UPDATE
+           SET metros = LEAST(tramo_vigilancia.metros, EXCLUDED.metros),
+               desde  = LEAST(tramo_vigilancia.desde, EXCLUDED.desde),
+               hasta  = GREATEST(tramo_vigilancia.hasta, EXCLUDED.hasta),
+               observaciones = tramo_vigilancia.observaciones + EXCLUDED.observaciones,
+               calculado_en = now()
+         WHERE tramo_vigilancia.via = 'demostrada'
+        """,
+        {
+            "claves": claves,
+            "radio_obs": radio_obs,
+            "desde_id": desde_id,
+            "hasta_id": hasta_id,
+        },
+    )
+    return cur.rowcount or 0
 
 
 # ---------------------------------------------------------------------------

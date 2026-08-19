@@ -55,7 +55,15 @@ def _tope_mensual_agotado_default() -> bool:
     """Implementación real (contra Postgres) de "¿ya gastamos el tope de este
     mes?". Abre su propia conexión (patrón `reservar_llamada_persistida`):
     `ClienteLLM` no tiene un cursor ambiente, se construye antes de que el
-    runner abra la transacción del documento."""
+    runner abra la transacción del documento.
+
+    `cuotas.gasto_del_periodo` suma las DOS mitades del gasto: lo que el
+    contador midió en vivo y la SEMILLA reconstruida desde `ingestion_runs`
+    (migración 105). Hizo falta porque este contador nació el 2026-08-18 19:28,
+    a mitad de mes, y comparaba el tope de US$15 contra US$1,31 cuando agosto
+    llevaba US$6,98 gastados — o sea que el 81 % del gasto del mes no existía
+    para el tope. Un contador que arranca de cero a mitad de mes no acota nada.
+    """
     tope = tope_usd_mensual_llm()
     if tope is None:
         return False
