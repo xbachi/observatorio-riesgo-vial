@@ -3,9 +3,11 @@ import { TarjetaRevision } from "@/components/tarjeta-revision";
 import { TarjetaImpacto } from "@/app/revision/tarjeta-impacto";
 import {
   contarColaImpactos,
+  contarPendientesRevision,
   listarColaImpactos,
   listarObservacionesDeEventos,
   listarPendientesRevision,
+  TOPE_PENDIENTES_REVISION,
   type ObservacionConEvento,
 } from "@/lib/consultas";
 
@@ -24,11 +26,13 @@ const CASOS_IMPACTO = 12;
 const RESERVA_MUESTRA = 4;
 
 export default async function PaginaRevision() {
-  const [pendientes, casos, totalImpactos] = await Promise.all([
+  const [pendientes, colaPendientes, casos, totalImpactos] = await Promise.all([
     listarPendientesRevision(),
+    contarPendientesRevision(),
     listarColaImpactos(CASOS_IMPACTO, RESERVA_MUESTRA),
     contarColaImpactos(),
   ]);
+  const cerradosEnCola = colaPendientes.total - colaPendientes.abiertos;
   const observaciones = await listarObservacionesDeEventos(
     pendientes.map((e) => e.id),
   );
@@ -85,11 +89,19 @@ export default async function PaginaRevision() {
       <section className="space-y-3">
         <div className="flex items-baseline justify-between">
           <h2 className="text-lg font-semibold tracking-tight">
-            ¿Acertó la fuente? — {pendientes.length} pendiente
-            {pendientes.length === 1 ? "" : "s"}
+            ¿Acertó la fuente? —{" "}
+            {colaPendientes.total > pendientes.length
+              ? `${pendientes.length} de ${colaPendientes.total} pendientes`
+              : `${pendientes.length} pendiente${pendientes.length === 1 ? "" : "s"}`}
           </h2>
           <p className="text-xs text-neutral-500">
             Confianza entre 0,30 y 0,70 o estado dudoso, sin revisar
+            {colaPendientes.total > pendientes.length
+              ? ` · tope de ${TOPE_PENDIENTES_REVISION} por página`
+              : ""}
+            {cerradosEnCola > 0
+              ? ` · ${cerradosEnCola} ya cerrados (van al final)`
+              : ""}
           </p>
         </div>
 

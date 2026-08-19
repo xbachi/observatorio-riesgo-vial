@@ -34,6 +34,7 @@ import {
 import {
   alertasExpiradasSinResponder,
   coberturaExposicion,
+  contarAlertas,
   listarAlertas,
   listarAmenazas,
   metaAmenazas,
@@ -88,16 +89,28 @@ export default async function PaginaAmenazas({
     : params.alertas;
   const historicoAlertas = alertasCrudo === "historico";
 
-  const [filas, meta, cobertura, alertas, marcador, vencidasSinResponder] =
-    await Promise.all([
-      listarAmenazas(ventana),
-      metaAmenazas(ventana),
-      coberturaExposicion(),
-      listarAlertas(15, false, historicoAlertas),
-      rendimientoAlertas(),
-      alertasExpiradasSinResponder(),
-    ]);
-  const sinResponder = alertas.filter((a) => !a.respondida).length;
+  const TOPE_ALERTAS = 15;
+  const [
+    filas,
+    meta,
+    cobertura,
+    alertas,
+    conteoAlertas,
+    marcador,
+    vencidasSinResponder,
+  ] = await Promise.all([
+    listarAmenazas(ventana),
+    metaAmenazas(ventana),
+    coberturaExposicion(),
+    listarAlertas(TOPE_ALERTAS, false, historicoAlertas),
+    // El conteo va aparte y SIN `LIMIT`: contar sobre las 15 tarjetas
+    // devolvía siempre «15 sin responder» hubiera 15 o 60.
+    contarAlertas(historicoAlertas),
+    rendimientoAlertas(),
+    alertasExpiradasSinResponder(),
+  ]);
+  const sinResponder = conteoAlertas.sin_responder;
+  const hayMasAlertas = conteoAlertas.total > alertas.length;
 
   const conteo = contarAmenazas(filas);
   const porSenal = contarPorSenal(filas);
@@ -130,7 +143,10 @@ export default async function PaginaAmenazas({
       </div>
 
       <AvisoAmenazas meta={meta} />
-      <LeyendaAlertas />
+      {/* El porcentaje de red sin mirada se calcula acá y no se escribe en el
+          componente: `filas` son los tramos que la corrida vigente alcanzó a
+          mirar en esta ventana y `cobertura.tramos` es la red entera. */}
+      <LeyendaAlertas tramos={cobertura.tramos} tramosMirados={filas.length} />
 
       {/* ------------------------------------------------------- Alertas
           Va PRIMERO, antes de cualquier lista, y no es una preferencia de
@@ -201,6 +217,14 @@ export default async function PaginaAmenazas({
           ) : (
             alertas.map((a) => <TarjetaAlerta key={a.id} a={a} />)
           )}
+          {hayMasAlertas ? (
+            <p className="text-[11px] text-neutral-500">
+              Mostrando las {alertas.length} más recientes de{" "}
+              {conteoAlertas.total}
+              {historicoAlertas ? " emitidas" : " vigentes"}
+              {sinResponder > 0 ? `, ${sinResponder} sin responder` : ""}.
+            </p>
+          ) : null}
           {/* El costo de filtrar por vigencia, dicho y no escondido: cada una
               de éstas es verdad de campo que se perdió. Si el número crece, el
               problema no es el vencimiento, es que la cola no se contesta. */}

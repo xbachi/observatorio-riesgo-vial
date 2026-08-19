@@ -602,6 +602,12 @@ function BloqueFenomeno({
  *      el id y el resumen que quedó congelado en `detalle`;
  *   c) la señal nunca nació de un reporte (clima, río, caudal, tasa base) → no
  *      hay evento que mostrar y el desglose numérico es toda la evidencia.
+ *
+ * Y en los casos (a) y (b), DOS MOMENTOS que no se mezclan: «al calcular» es
+ * la versión del evento que el motor usó (`event_revisiones` vía
+ * `event_revision_id`, migración 054) y «hoy» es lo que le pasó al hecho
+ * después. Hasta el 2026-08-19 la fila mostraba el evento de hoy sin decirlo,
+ * que es exactamente la fuga de información futura que la 054 cierra.
  */
 function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
   const detalle = (e.detalle ?? {}) as Record<string, unknown>;
@@ -609,6 +615,41 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
   const idAnotado = e.event_id_declarado;
   const eventoVive = e.evento_id !== null;
   const enlaceRoto = idAnotado !== null && !eventoVive;
+
+  // LO QUE EL MOTOR TUVO ENFRENTE. `events` se actualiza en su lugar, así que
+  // el JOIN por `event_id` devuelve el evento de HOY: juzgar la inferencia con
+  // eso es mirar información que en el momento de inferir no existía. La
+  // versión usada viene de `event_revisiones` vía `event_revision_id`
+  // (migración 054); si la fila es anterior a esa migración no hay versión y
+  // se cae al evento vivo, dicho como tal.
+  const hayRevision = e.revision_id !== null;
+  const usado = {
+    tipo: e.revision_tipo ?? e.evento_tipo,
+    estado: e.revision_estado ?? e.evento_estado,
+    ruta: e.revision_ruta ?? e.evento_ruta,
+    km_desde: e.revision_km_desde ?? e.evento_km_desde,
+    km_hasta: e.revision_km_hasta ?? e.evento_km_hasta,
+    confianza: e.revision_confianza ?? e.evento_confianza,
+  };
+  const hayEvento = hayRevision || eventoVive;
+  const idEvento = e.evento_id ?? idAnotado;
+  // Qué se movió DESPUÉS de que el motor mirara. Sin revisión no hay con qué
+  // comparar, y no comparar no es lo mismo que "no cambió".
+  const cambios = hayRevision && eventoVive
+    ? [
+        e.evento_tipo !== e.revision_tipo
+          ? `tipo → ${etiqueta(e.evento_tipo)}`
+          : null,
+        e.evento_estado !== e.revision_estado
+          ? `estado → ${etiqueta(e.evento_estado)}`
+          : null,
+        e.evento_confianza !== null &&
+        e.revision_confianza !== null &&
+        Math.abs(e.evento_confianza - e.revision_confianza) >= 0.005
+          ? `confianza → ${formatearConfianza(e.evento_confianza)}`
+          : null,
+      ].filter((c): c is string => c !== null)
+    : [];
 
   return (
     <div className="rounded border border-neutral-200 bg-white p-2">
@@ -628,41 +669,51 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
           {rol ? ` · ${etiquetaRol(rol)}` : ""}
         </span>
 
-        {eventoVive ? (
+        {hayEvento ? (
           <>
-            <span className="text-xs font-medium text-neutral-900">
-              {etiqueta(e.evento_tipo)}
+            <span
+              className="rounded border border-neutral-300 bg-white px-1 py-0.5 text-[10px] text-neutral-600"
+              title={
+                hayRevision
+                  ? "La versión del evento que el motor tuvo enfrente al calcular esta amenaza (event_revisiones, migración 054). No es el evento de hoy."
+                  : "Esta fila de evidencia es anterior a la migración 054: no quedó anotada qué versión del evento se usó, así que lo que se muestra es el evento de HOY."
+              }
+            >
+              {hayRevision ? "al calcular" : "sin versión anotada · hoy"}
             </span>
-            {e.evento_estado ? (
+            <span className="text-xs font-medium text-neutral-900">
+              {etiqueta(usado.tipo)}
+            </span>
+            {usado.estado ? (
               <span
                 className={cn(
                   "rounded border px-1 py-0.5 text-[10px]",
-                  clasesEstadoEvento(e.evento_estado),
+                  clasesEstadoEvento(usado.estado),
                 )}
-                // Estado de HOY (viene del evento vivo). El estado que tenía
-                // cuando se calculó esta amenaza va congelado en el desglose,
-                // como `estado del evento al calcular`.
                 title={
-                  e.evento_estado === "dudoso"
+                  usado.estado === "dudoso"
                     ? "Dudoso: una fuente oficial lo contradice. Sigue alimentando el motor, con la confianza ya penalizada (−0,30): pesa poco, pero no desaparece."
                     : undefined
                 }
               >
-                {etiqueta(e.evento_estado)}
+                {etiqueta(usado.estado)}
               </span>
             ) : null}
             <span className="text-[11px] text-neutral-500">
-              evento #{e.evento_id} · {e.evento_ruta ?? "sin ruta"}{" "}
-              {formatearKm(e.evento_km_desde, e.evento_km_hasta)}
+              evento #{idEvento} · {usado.ruta ?? "sin ruta"}{" "}
+              {formatearKm(usado.km_desde, usado.km_hasta)}
             </span>
-            {e.evento_confianza !== null ? (
+            {usado.confianza !== null ? (
               <span className="text-[11px] text-neutral-500">
-                confianza {formatearConfianza(e.evento_confianza)}
+                confianza {formatearConfianza(usado.confianza)}
               </span>
             ) : null}
-            {e.evento_visto ? (
-              <span className="text-[11px] text-neutral-500">
-                visto {formatearHace(e.evento_visto)}
+            {e.revision_motivo === "backfill" ? (
+              <span
+                className="rounded border border-violet-300 bg-violet-50 px-1 py-0.5 text-[10px] text-violet-900"
+                title="La revisión apuntada la reconstruyó la migración 053 con los valores de entonces: el enlace es correcto, el contenido NO es un estado observado."
+              >
+                versión reconstruida
               </span>
             ) : null}
           </>
@@ -679,9 +730,34 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
         )}
       </div>
 
+      {/* HOY, aparte y rotulado. Que el hecho haya cambiado después no es un
+          error de la inferencia: es lo que hay que ver para juzgarla. */}
+      {hayRevision && !eventoVive ? (
+        <p className="mt-1 text-[11px] text-amber-800">
+          hoy: el evento #{idEvento} ya no existe (se reprocesó el documento);
+          queda la versión que se usó.
+        </p>
+      ) : hayRevision && cambios.length > 0 ? (
+        <p className="mt-1 text-[11px] text-neutral-600">
+          <span className="text-neutral-400">hoy:</span> {cambios.join(" · ")}
+          {e.evento_visto ? ` · visto ${formatearHace(e.evento_visto)}` : ""}
+        </p>
+      ) : eventoVive ? (
+        <p className="mt-1 text-[11px] text-neutral-400">
+          {hayRevision ? "hoy: sin cambios" : "estado de hoy"}
+          {e.evento_visto ? ` · visto ${formatearHace(e.evento_visto)}` : ""}
+        </p>
+      ) : null}
+
       {eventoVive && e.evento_resumen ? (
         <p className="mt-1 text-[11px] leading-relaxed text-neutral-700">
           {e.evento_resumen}
+          {/* `event_revisiones` no guarda el texto del resumen: la versión
+              usada tiene tipo, estado, ruta y confianza, no la redacción. Se
+              dice de qué momento es el texto en vez de dejarlo ambiguo. */}
+          {hayRevision ? (
+            <span className="text-neutral-400"> (resumen de hoy)</span>
+          ) : null}
         </p>
       ) : typeof detalle.resumen === "string" ? (
         <p className="mt-1 text-[11px] leading-relaxed text-neutral-700">

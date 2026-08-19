@@ -38,19 +38,51 @@ import {
 /**
  * LA LÍNEA. Va en el cuerpo del webhook y va acá, con el mismo texto.
  *
- * No es una fórmula legal: con los umbrales sin calibrar y el 82,7 % de la red
- * sin ninguna fuente que la mire, el silencio del sistema no significa que la
- * ruta esté bien. Decirlo en la alerta y no en el tablero (o al revés) sería
- * decirlo a medias.
+ * No es una fórmula legal: con los umbrales sin calibrar y buena parte de la
+ * red sin ninguna fuente que la mire, el silencio del sistema no significa que
+ * la ruta esté bien. Decirlo en la alerta y no en el tablero (o al revés)
+ * sería decirlo a medias.
+ *
+ * El «cuánto» de esa parte se CALCULA y no se escribe a mano. Hasta el
+ * 2026-08-19 el texto decía «el 82,7 %», un número fijo en el JSX que ya no
+ * daba con ningún corte de `/cobertura` (señal histórica 69,9 %, amenaza
+ * calculada 69,9 %, sin ninguna capa 0,1 %). Es exactamente lo que el
+ * comentario de `coberturaExposicion` pide evitar: un cartel que discute con
+ * la base y no deja saber cuál de los dos está viejo.
+ *
+ * La medida que se usa es la de esta misma pantalla: los tramos de `red_vial`
+ * para los que la corrida vigente NO produjo ninguna fila de amenaza. Si el
+ * motor no tuvo nada que decir de un tramo es porque ninguna señal lo alcanzó.
+ * Con `tramos = 0` (base vacía) no se afirma ningún porcentaje.
  */
-export function LeyendaAlertas() {
+export function LeyendaAlertas({
+  tramos,
+  tramosMirados,
+}: {
+  /** Total de tramos de `red_vial`. */
+  tramos: number;
+  /** Tramos con al menos una fila en la corrida vigente de esta ventana. */
+  tramosMirados: number;
+}) {
+  const sinMirada = Math.max(0, tramos - tramosMirados);
+  const porcentaje = tramos > 0 ? (sinMirada / tramos) * 100 : null;
+
   return (
     <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
       {LEYENDA_ALERTAS}{" "}
       <span className="font-normal">
-        Los umbrales no están calibrados y el 82,7 % de la red no tiene ninguna
-        fuente que la mire: que no haya un aviso sobre un tramo no es evidencia
-        de que ese tramo esté bien, es evidencia de que nadie lo está mirando.
+        Los umbrales no están calibrados y{" "}
+        {porcentaje === null ? (
+          <>no hay red cargada sobre la que medir la cobertura</>
+        ) : (
+          <>
+            el {formatearNumero(porcentaje, 1)} % de la red (
+            {formatearNumero(sinMirada, 0)} de {formatearNumero(tramos, 0)}{" "}
+            tramos) no tiene ninguna fuente que la mire en esta ventana
+          </>
+        )}
+        : que no haya un aviso sobre un tramo no es evidencia de que ese tramo
+        esté bien, es evidencia de que nadie lo está mirando.
       </span>
     </p>
   );

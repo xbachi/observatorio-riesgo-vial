@@ -1011,7 +1011,15 @@ export type FilaMedicionAhora = {
  *
  * Se filtra por `aporte > 0` a propósito: una señal que se leyó y no aportó
  * nada (magnitud por debajo del umbral) no es lo que hay que mirar ahora.
- * `evento_*` queda afuera porque eso ya lo muestra el feed.
+ * `evento_*` queda afuera porque eso ya lo muestra el feed, y también lo que
+ * no es una medición: `prior_crecida` (climatología, sin rol a propósito según
+ * `reglas_probabilidad.yaml`), `alerta_smn` (un aviso publicado es un hecho
+ * reportado) y cualquier lectura a la que el motor no le reconoce rol. Hasta
+ * el 2026-08-19 la climatología figuraba como «crecida · prior_crecida · ina ·
+ * 632 tramos» bajo el título "lo que las fuentes midieron".
+ *
+ * `calculado` es `max(amenazas.calculado_en)`: cuándo el MOTOR miró la
+ * medición, no cuándo se midió. La pantalla lo rotula así.
  */
 export async function medicionAhora(
   ventanaHoras = 24,
@@ -1031,6 +1039,12 @@ export async function medicionAhora(
      WHERE ae.aporte > 0
        AND ae.senal NOT LIKE 'evento_%'
        AND ae.fenomeno IS NOT NULL
+       -- Sólo mediciones con una mirada declarada sobre el hecho de hoy:
+       -- rol NULL es como el motor dice "esto no es una mirada independiente"
+       -- (climatología, foco que se sospecha antorcha), y alerta_smn es un
+       -- aviso publicado, no algo medido. Ver la nota de la función.
+       AND ae.rol IS NOT NULL
+       AND ae.senal NOT IN ('prior_crecida', 'alerta_smn')
      GROUP BY 1, 2, 3
      ORDER BY 4 DESC
   `;
@@ -1241,14 +1255,32 @@ export async function listarFallosParseo(): Promise<FalloParseo[]> {
 
 // ------------------------------------------------------ Cola de revisión
 
+/**
+ * Tope de la cola de revisión. Se exporta porque la pantalla tiene que poder
+ * decir «100 de N» en vez de «100 pendientes», que es el tope disfrazado de
+ * total (el badge de la navegación contaba sin tope y decía 982).
+ */
+export const TOPE_PENDIENTES_REVISION = 100;
+
+/**
+ * La cola de revisión humana, con lo ABIERTO primero.
+ *
+ * El criterio de entrada (confianza entre 0,30 y 0,70 o estado dudoso, sin
+ * revisar) no mira el estado, así que la cola se llena de `vencido`: el
+ * 2026-08-19 eran 680 de 978. Un veredicto sobre un hecho ya cerrado sigue
+ * sirviendo —mide si la fuente acertó, que es de lo que se trata— pero no es
+ * lo que hay que mirar primero, y ordenados por `ultima_actualizacion` los
+ * cerrados recientes empujaban a los activos fuera de las 100 filas.
+ */
 export async function listarPendientesRevision(): Promise<FilaEvento[]> {
   return sql<FilaEvento[]>`
     SELECT ${CAMPOS_EVENTO}
     FROM events e
     WHERE ((e.confianza BETWEEN 0.3 AND 0.7) OR e.estado = 'dudoso')
       AND e.revisado_por_humano = false
-    ORDER BY e.ultima_actualizacion DESC
-    LIMIT 100
+    ORDER BY (e.estado IN ('activo', 'dudoso')) DESC,
+             e.ultima_actualizacion DESC
+    LIMIT ${TOPE_PENDIENTES_REVISION}
   `;
 }
 
@@ -1521,14 +1553,32 @@ export async function resumenGeneral(dias: number): Promise<ResumenGeneral> {
   );
 }
 
-export async function contarPendientesRevision(): Promise<number> {
-  const rows = await sql<{ pendientes: number }[]>`
-    SELECT COUNT(*)::int AS pendientes
+export type PendientesRevision = {
+  /** Todo lo que cumple el criterio de entrada, cerrados incluidos. */
+  total: number;
+  /** Los que todavía están abiertos (`activo`/`dudoso`): lo que el badge cuenta. */
+  abiertos: number;
+};
+
+/**
+ * Cuánta cola de revisión hay, separando lo abierto de lo ya cerrado.
+ *
+ * El badge de la navegación mostraba el total (982) y `/revision` mostraba el
+ * largo de la página (100): dos números distintos para lo mismo, y ninguno de
+ * los dos era la cantidad de casos que piden atención hoy. El badge pasa a
+ * contar `abiertos` (298 el 2026-08-19) porque es lo que se puede ir a hacer;
+ * el total sigue disponible y la pantalla lo dice.
+ */
+export async function contarPendientesRevision(): Promise<PendientesRevision> {
+  const [fila] = await sql<PendientesRevision[]>`
+    SELECT
+      COUNT(*)::int AS total,
+      COUNT(*) FILTER (WHERE e.estado IN ('activo', 'dudoso'))::int AS abiertos
     FROM events e
     WHERE ((e.confianza BETWEEN 0.3 AND 0.7) OR e.estado = 'dudoso')
       AND e.revisado_por_humano = false
   `;
-  return rows[0]?.pendientes ?? 0;
+  return fila ?? { total: 0, abiertos: 0 };
 }
 
 // ==========================================================================
@@ -1946,7 +1996,7 @@ export type FilaEvidencia = {
   /** Id que la corrida dejó anotado en `detalle`, exista o no todavía. */
   event_id_declarado: number | null;
   observation_id_declarado: number | null;
-  /** Datos del evento SI TODAVÍA EXISTE; si no, todo en null. */
+  /** Datos del evento HOY, si todavía existe; si no, todo en null. */
   evento_id: number | null;
   evento_tipo: string | null;
   evento_estado: string | null;
@@ -1956,6 +2006,22 @@ export type FilaEvidencia = {
   evento_resumen: string | null;
   evento_confianza: number | null;
   evento_visto: Date | null;
+  /**
+   * La VERSIÓN del evento que el motor usó (`amenaza_evidencia.event_revision_id`,
+   * migración 054). `null` = la fila es anterior a la 054, o la señal no nace
+   * de un reporte. `revision_motivo = 'backfill'` NO es un estado observado:
+   * lo reconstruyó la migración 053 con los valores de entonces.
+   */
+  revision_id: number | null;
+  revision_motivo: string | null;
+  revision_desde: Date | null;
+  revision_tipo: string | null;
+  revision_estado: string | null;
+  revision_severidad: string | null;
+  revision_ruta: string | null;
+  revision_km_desde: number | null;
+  revision_km_hasta: number | null;
+  revision_confianza: number | null;
   obs_id: number | null;
   raw_document_id: number | null;
   descripcion_original: string | null;
@@ -1972,6 +2038,17 @@ export type FilaEvidencia = {
  * evidencia sobreviva con su aporte). Por eso se busca el evento por
  * `COALESCE(FK, el id anotado en detalle)`: si el evento sigue vivo se lo
  * muestra, y si ya no existe la pantalla lo dice en lugar de ocultar el hueco.
+ *
+ * DOS EVENTOS, NO UNO. `events` se actualiza EN SU LUGAR: un corte que entró
+ * como `corte_parcial` media y hoy es `corte_total` alta sigue teniendo el
+ * mismo `id`. Mostrar sólo el JOIN por `event_id` es contestar «¿sobre qué se
+ * calculó esto?» con el evento de HOY —la fuga de información futura que la
+ * migración 054 existe para cerrar—. Por eso viajan las dos versiones,
+ * rotuladas: la de `event_revisiones` apuntada por `event_revision_id` es la
+ * que el motor tuvo enfrente («al calcular»), y la de `events` es el estado de
+ * hoy, que sirve para ver si el hecho cambió después. La revisión sobrevive
+ * incluso a que `event_id` quede en NULL, así que hay filas con versión usada
+ * y sin evento vivo.
  */
 export async function listarEvidenciaDeAmenaza(
   amenazaId: number,
@@ -2005,6 +2082,16 @@ export async function listarEvidenciaDeAmenaza(
       e.resumen                     AS evento_resumen,
       e.confianza::float8           AS evento_confianza,
       e.primera_vez_visto           AS evento_visto,
+      r.id::int                     AS revision_id,
+      r.motivo::text                AS revision_motivo,
+      r.conocido_desde              AS revision_desde,
+      r.tipo::text                  AS revision_tipo,
+      r.estado::text                AS revision_estado,
+      r.severidad::text             AS revision_severidad,
+      r.ruta                        AS revision_ruta,
+      r.km_desde::float8            AS revision_km_desde,
+      r.km_hasta::float8            AS revision_km_hasta,
+      r.confianza::float8           AS revision_confianza,
       o.id::int                     AS obs_id,
       o.raw_document_id::int        AS raw_document_id,
       o.descripcion_original,
@@ -2013,6 +2100,10 @@ export async function listarEvidenciaDeAmenaza(
     FROM ev
     LEFT JOIN events e
       ON e.id = COALESCE(ev.event_id, ev.ev_declarado)
+    -- La versión que el motor usó. Es un dato guardado, no un cruce por
+    -- timestamp: sobrevive a que event_id se pierda (migración 054).
+    LEFT JOIN event_revisiones r
+      ON r.id = ev.event_revision_id
     LEFT JOIN observations o
       ON o.id = COALESCE(ev.observation_id, ev.obs_declarada)
     LEFT JOIN sources s ON s.id = o.source_id
@@ -3186,6 +3277,30 @@ export async function listarAlertas(
     ORDER BY a.emitida_en DESC, a.id DESC
     LIMIT ${limite}
   `;
+}
+
+export type ConteoAlertas = { total: number; sin_responder: number };
+
+/**
+ * Cuántas alertas hay con el MISMO filtro que `listarAlertas`, sin el `LIMIT`.
+ *
+ * `listarAlertas(15, …)` devuelve 15 tarjetas y contar los `!respondida` sobre
+ * ese array topea el número en 15: el 2026-08-19 la pantalla decía «15 sin
+ * responder» cuando en la base había 60 (44 vigentes + 16 sin vencimiento).
+ * Un contador que se topea solo no es un contador, es el largo de la página —
+ * y acá el número es justamente el tamaño de la deuda de respuestas.
+ */
+export async function contarAlertas(
+  incluirExpiradas = false,
+): Promise<ConteoAlertas> {
+  const [fila] = await sql<ConteoAlertas[]>`
+    SELECT
+      count(*)::int                              AS total,
+      count(*) FILTER (WHERE NOT a.respondida)::int AS sin_responder
+    FROM alertas_con_respuesta a
+    WHERE ${incluirExpiradas ? sql`true` : sql`a.vigencia <> 'expirada'`}
+  `;
+  return fila ?? { total: 0, sin_responder: 0 };
 }
 
 /**

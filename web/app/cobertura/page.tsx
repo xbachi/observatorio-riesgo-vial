@@ -135,10 +135,18 @@ export default async function PaginaCobertura() {
       glosa: "Tránsito medio diario anual por tramo",
       cubiertos: resumen.con_tmda,
       total,
+      // El aviso «sin fuente» valía cuando la vista devolvía `false` para
+      // todos los tramos. Desde que hay TMDA cargado (3.399 tramos, año 2025)
+      // contradecía al número que tenía debajo, y un rótulo que discute con su
+      // propio dato hace dudar de los dos. Se muestra sólo si de verdad no hay
+      // nada: la ausencia de fuente es una afirmación sobre los datos, no una
+      // constante del código.
       pendiente:
-        "Todavía no hay ninguna fuente de TMDA ingerida: la vista devuelve " +
-        "`false` a propósito para todos los tramos. Es un hueco conocido del " +
-        "plan, no una falla de cálculo.",
+        resumen.con_tmda === 0
+          ? "Todavía no hay ninguna fuente de TMDA ingerida: la vista devuelve " +
+            "`false` a propósito para todos los tramos. Es un hueco conocido " +
+            "del plan, no una falla de cálculo."
+          : undefined,
     },
     {
       clave: "senal",

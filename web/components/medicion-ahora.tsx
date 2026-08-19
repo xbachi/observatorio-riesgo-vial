@@ -84,7 +84,15 @@ export function MedicionAhora({
                   <th className="px-2 py-1 text-right font-normal">Midió</th>
                   <th className="px-2 py-1 text-right font-normal">Umbral</th>
                   <th className="px-2 py-1 text-left font-normal">Nivel</th>
-                  <th className="px-2 py-1 text-right font-normal">Dato</th>
+                  {/* «Calculado», no «Dato»: la columna es
+                      `max(amenazas.calculado_en)`, o sea cuándo el MOTOR miró
+                      esta medición, no cuándo se midió. */}
+                  <th
+                    className="px-2 py-1 text-right font-normal"
+                    title="Cuándo el motor leyó esta señal por última vez (max de `amenazas.calculado_en`). No es la hora de la medición ni la de publicación de la fuente."
+                  >
+                    Calculado
+                  </th>
                 </tr>
               </thead>
               <tbody>

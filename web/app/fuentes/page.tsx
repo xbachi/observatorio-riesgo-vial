@@ -23,6 +23,26 @@ import {
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Fuentes cuya cuota NO se cuenta bajo su propia clave.
+ *
+ * `api_call_counters` es genérico por `source_clave`, pero el tope es del
+ * PROVEEDOR, no de la fuente: `clima` e `inundacion` pegan las dos contra
+ * Open-Meteo y comparten el contador `open_meteo`
+ * (`ingest/sources/{clima,inundacion}/fuente.py`, `CLAVE_CUOTA`). Buscando por
+ * `f.clave` la tarjeta no encontraba nada y mostraba las dos fuentes como si
+ * no tuvieran cuota, cuando en realidad comparten una.
+ */
+const CLAVE_CUOTA: Record<string, string> = {
+  clima: "open_meteo",
+  inundacion: "open_meteo",
+};
+
+/** Con quién se comparte el contador, para decirlo en la tarjeta. */
+const COMPARTEN_CUOTA: Record<string, string[]> = {
+  open_meteo: ["clima", "inundacion"],
+};
+
 export default async function PaginaFuentes() {
   const [fuentes, metricas, corridas, contadores, fallos] = await Promise.all([
     listarFuentes(),
@@ -112,7 +132,11 @@ export default async function PaginaFuentes() {
           // un error franco, porque el error se ve y la parcial se disfraza.
           const fallidas24 = m?.fallidas_24h ?? 0;
           const tasaFalla = runs24 > 0 ? (fallidas24 / runs24) * 100 : null;
-          const contador = contadorPorClave.get(f.clave);
+          const claveCuota = CLAVE_CUOTA[f.clave] ?? f.clave;
+          const contador = contadorPorClave.get(claveCuota);
+          const compartenCuota = (COMPARTEN_CUOTA[claveCuota] ?? []).filter(
+            (c) => c !== f.clave,
+          );
           const propias = corridasPorId.get(f.id) ?? [];
 
           return (
@@ -262,6 +286,16 @@ export default async function PaginaFuentes() {
                         {contador.tope
                           ? ` / ${formatearNumero(contador.tope)}`
                           : " (sin tope)"}
+                        {claveCuota !== f.clave ? (
+                          <span
+                            className="text-neutral-500"
+                            title={`El tope es del proveedor, no de la fuente: se cuenta bajo la clave \`${claveCuota}\` y se comparte con ${compartenCuota.join(", ")}.`}
+                          >
+                            {" "}
+                            · contador `{claveCuota}`, compartido con{" "}
+                            {compartenCuota.join(", ")}
+                          </span>
+                        ) : null}
                       </span>
                       {contador.tope ? (
                         <span className="tabular-nums">

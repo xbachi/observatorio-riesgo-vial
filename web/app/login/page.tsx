@@ -2,7 +2,13 @@ import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { COOKIE_AUTH, hashear, obtenerPassword } from "@/lib/auth";
+import {
+  COOKIE_AUTH,
+  destinoInterno,
+  hashear,
+  obtenerPassword,
+  opcionesCookie,
+} from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -15,15 +21,17 @@ export default async function PaginaLogin({
   const volverCrudo = params.volver;
   const volver =
     (Array.isArray(volverCrudo) ? volverCrudo[0] : volverCrudo) ?? "/";
-  const destino = volver.startsWith("/") ? volver : "/";
+  // `destinoInterno` y no `startsWith("/")`: ver la nota en `lib/auth.ts`.
+  const destino = destinoInterno(volver);
   const huboError = params.error === "1";
 
   async function ingresar(datos: FormData) {
     "use server";
     const password = obtenerPassword();
     const ingresada = String(datos.get("password") ?? "");
-    const a = String(datos.get("volver") ?? "/");
-    const rutaDestino = a.startsWith("/") ? a : "/";
+    // El campo oculto llega del cliente: se vuelve a validar acá, no se
+    // confía en que lo haya escrito el render de arriba.
+    const rutaDestino = destinoInterno(String(datos.get("volver") ?? "/"));
 
     if (!password) redirect(rutaDestino);
 
@@ -32,12 +40,7 @@ export default async function PaginaLogin({
     }
 
     const almacen = await cookies();
-    almacen.set(COOKIE_AUTH, await hashear(password), {
-      httpOnly: true,
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 30,
-    });
+    almacen.set(COOKIE_AUTH, await hashear(password), opcionesCookie());
     redirect(rutaDestino);
   }
 

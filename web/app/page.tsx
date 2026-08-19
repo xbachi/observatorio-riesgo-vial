@@ -31,6 +31,30 @@ function texto(v: string | string[] | undefined): string | null {
   return s && s.trim() !== "" ? s.trim() : null;
 }
 
+/**
+ * Una fecha `YYYY-MM-DD` que además EXISTE en el calendario, o `null`.
+ *
+ * `listarEventos` pega el valor a `' 00:00:00 America/…'` y lo castea a
+ * `timestamptz` en Postgres: cualquier cosa que no sea una fecha revienta la
+ * consulta y la pantalla principal devuelve 500 (medido: `/?desde=hola` y
+ * `/?desde=2026-13-45`). El formulario usa `type="date"`, pero un link
+ * compartido con un typo no tiene por qué tumbar la home.
+ *
+ * La regex sola no alcanza —`2026-13-45` la pasa— así que se comprueba que
+ * `Date` devuelva exactamente la misma fecha (UTC para que el huso no corra el
+ * día). Se descarta el filtro y se avisa; no se "corrige" a otra fecha, porque
+ * mostrar un rango distinto del pedido sin decirlo es peor que no filtrar.
+ */
+function fechaISO(v: string | string[] | undefined): string | null {
+  const s = texto(v);
+  if (s === null) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
+    ? s
+    : null;
+}
+
 export default async function PaginaFeed({
   searchParams,
 }: {
@@ -56,11 +80,21 @@ export default async function PaginaFeed({
     severidad: texto(params.severidad),
     estado: estadoElegido === ESTADO_TODOS ? null : estadoElegido,
     naturaleza: texto(params.naturaleza),
-    desde: texto(params.desde),
-    hasta: texto(params.hasta),
+    desde: fechaISO(params.desde),
+    hasta: fechaISO(params.hasta),
     confianzaMin,
     soloFuturos: texto(params.futuros) === "1",
   };
+
+  // Un filtro de fecha que se descarta en silencio deja creer que se aplicó.
+  const fechasDescartadas = (
+    [
+      ["Desde", texto(params.desde), filtros.desde],
+      ["Hasta", texto(params.hasta), filtros.hasta],
+    ] as const
+  )
+    .filter(([, crudo, valido]) => crudo !== null && valido === null)
+    .map(([nombre]) => nombre);
 
   const valores: Record<string, string> = {
     corredor: filtros.corredor ?? "",
@@ -153,6 +187,15 @@ export default async function PaginaFeed({
         <p className="text-[11px] text-neutral-500">
           No se muestran los vencidos: cambiá el filtro Estado a &laquo;Todos
           (incluye vencidos)&raquo; para verlos.
+        </p>
+      ) : null}
+
+      {fechasDescartadas.length > 0 ? (
+        <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {fechasDescartadas.join(" y ")}{" "}
+          {fechasDescartadas.length === 1 ? "no es" : "no son"} una fecha válida
+          (formato AAAA-MM-DD): el filtro se ignoró y el feed muestra el rango
+          completo.
         </p>
       ) : null}
 

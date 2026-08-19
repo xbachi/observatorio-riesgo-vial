@@ -13,9 +13,12 @@ export const dynamic = "force-dynamic";
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  // El badge cuenta lo ABIERTO, no el total: 680 de los 978 «pendientes» del
+  // 2026-08-19 eran eventos ya vencidos, y un badge que pide atención sobre
+  // hechos cerrados se deja de mirar. El total se dice en `/revision`.
   let pendientes = 0;
   try {
-    pendientes = await contarPendientesRevision();
+    pendientes = (await contarPendientesRevision()).abiertos;
   } catch {
     // Si la base no está disponible el layout igual se renderiza.
     pendientes = 0;
