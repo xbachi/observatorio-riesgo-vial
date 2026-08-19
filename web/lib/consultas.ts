@@ -831,16 +831,46 @@ export async function geojsonAmenazas(
         ${bbox[0]}, ${bbox[1]}, ${bbox[2]}, ${bbox[3]}, 4326)::geography)`
     : sql``;
 
+  // Vigentes de TODAS las ventanas, sólo ≥ WATCH, sin pasar por la vista.
+  //
+  // `amenazas_vigentes` sin filtro de ventana es un DISTINCT ON sobre la tabla
+  // entera (709 k filas, 3,5–5,5 s medidos el 2026-08-19) para quedarse con
+  // ~960 filas. Una vigente ≥ WATCH es por fuerza una fila no-INFO, así que
+  // alcanza con mirar los pares (tramo, ventana) que tienen ALGUNA fila no-INFO
+  // (12.920 filas en el índice parcial `ix_amenazas_estado_calculado_en`,
+  // 3.309 pares) y, para cada par, la fila más nueva por
+  // `ix_amenazas_tramo_ventana`; si esa fila más nueva es ≥ WATCH, es vigente
+  // y entra. Mismo conjunto que la vista filtrada; 25–160 ms en caliente. El
+  // costo crece con las filas no-INFO (1,8 % de la tabla), no con la tabla.
   const rows = await sql<ColeccionGeoJson[]>`
-    WITH candidatas AS (
+    WITH pares AS (
+      SELECT DISTINCT a.tramo_id, a.ventana_horas
+      FROM amenazas a
+      WHERE a.estado <> 'INFO'
+    ),
+    vigentes AS (
+      SELECT u.*
+      FROM pares p
+      CROSS JOIN LATERAL (
+        SELECT a.id, a.tramo_id, a.ventana_horas, a.desde, a.hasta,
+               a.probabilidad, a.estado, a.forzada_por_cierre,
+               a.cobertura_degradada, a.calculado_en, a.riesgo
+        FROM amenazas a
+        WHERE a.tramo_id = p.tramo_id
+          AND a.ventana_horas = p.ventana_horas
+        ORDER BY a.calculado_en DESC
+        LIMIT 1
+      ) u
+      WHERE u.estado IN ('WATCH', 'WARNING', 'CRITICAL')
+    ),
+    candidatas AS (
       SELECT a.id, a.tramo_id, a.ventana_horas, a.desde, a.hasta,
              a.probabilidad, a.estado, a.forzada_por_cierre,
              a.cobertura_degradada, a.calculado_en, a.riesgo,
              t.ruta, t.km_desde, t.km_hasta, t.provincia, t.geom
-      FROM amenazas_vigentes a
+      FROM vigentes a
       JOIN red_vial t ON t.id = a.tramo_id
-      WHERE a.estado IN ('WATCH', 'WARNING', 'CRITICAL')
-        AND t.geom IS NOT NULL
+      WHERE t.geom IS NOT NULL
         ${filtroEspacial}
     ),
     recortadas AS (
@@ -932,6 +962,7 @@ export async function medicionAhora(
   ventanaHoras = 24,
 ): Promise<FilaMedicionAhora[]> {
   return sql<FilaMedicionAhora[]>`
+    WITH av AS (${vigentesDeVentana(ventanaHoras)})
     SELECT ae.fenomeno,
            ae.senal,
            ae.rol,
@@ -940,10 +971,9 @@ export async function medicionAhora(
            max(ae.detalle->>'nivel_intensidad')                    AS peor_nivel,
            max(ae.detalle->>'umbral_aplicado')                     AS umbral,
            max(av.calculado_en)                                    AS calculado
-      FROM amenazas_vigentes av
+      FROM av
       JOIN amenaza_evidencia ae ON ae.amenaza_id = av.id
-     WHERE av.ventana_horas = ${ventanaHoras}
-       AND ae.aporte > 0
+     WHERE ae.aporte > 0
        AND ae.senal NOT LIKE 'evento_%'
        AND ae.fenomeno IS NOT NULL
      GROUP BY 1, 2, 3
@@ -1455,6 +1485,42 @@ export async function contarPendientesRevision(): Promise<number> {
 // mismo; los eventos aparecen solo como EVIDENCIA de una amenaza, colgados de
 // `amenaza_evidencia`.
 
+/**
+ * Las amenazas VIGENTES de una ventana —la última fila por tramo— sin pasar
+ * por la vista `amenazas_vigentes`.
+ *
+ * La vista hace `DISTINCT ON (tramo_id, ventana_horas)` sobre la tabla entera
+ * y ordena; con `WHERE ventana_horas = N` empujado adentro igual recorre las
+ * ~140.000 filas de esa ventana (Index Only Scan de `amenazas_unica` o
+ * Parallel Seq Scan + sort externo, según el cache), y `amenazas` crece
+ * 110–215 k filas/día: medido 2,5–5 s por llamada el 2026-08-19 con 716 k
+ * filas. Esto, en cambio, hace UNA búsqueda por tramo en
+ * `ix_amenazas_tramo_ventana (tramo_id, ventana_horas, calculado_en DESC)`:
+ * 20.345 probes que devuelven la fila más nueva y paran. Mismo resultado que
+ * la vista (`amenazas.tramo_id` es FK a `red_vial`, y `amenazas_unica` hace que
+ * no haya empates en `calculado_en`), pero el costo es función del número de
+ * tramos, no del tamaño de la tabla: medido 1,1–1,8 s contra 3,1–5,2 s para
+ * `listarAmenazas`, y ~0,1 s para la parte de vigentes de `medicionAhora`.
+ *
+ * Se usa como `WITH vig AS (${vigentesDeVentana(n)})`. Para "todas las
+ * ventanas, sólo ≥ WATCH" ver `geojsonAmenazas`, que arranca por el índice
+ * parcial de no-INFO en vez de por `red_vial`.
+ */
+function vigentesDeVentana(ventana: number) {
+  return sql`
+    SELECT u.*
+    FROM red_vial t
+    CROSS JOIN LATERAL (
+      SELECT a.*
+      FROM amenazas a
+      WHERE a.tramo_id = t.id
+        AND a.ventana_horas = ${ventana}
+      ORDER BY a.calculado_en DESC
+      LIMIT 1
+    ) u
+  `;
+}
+
 export type FilaAmenaza = {
   id: number;
   tramo_id: number;
@@ -1483,7 +1549,11 @@ export type FilaAmenaza = {
   desde: Date;
   hasta: Date;
   calculado_en: Date;
-  /** Inicio de la racha actual en este estado (ver nota en la consulta). */
+  /**
+   * Inicio de la racha actual en este estado (ver nota en la consulta). En el
+   * LISTADO (`listarAmenazas`) sólo se calcula para las filas que lo muestran
+   * —no-INFO o forzadas por cierre—; para las INFO vale `calculado_en`.
+   */
   estado_desde: Date;
   version_reglas: string;
   // ---------------------------------------------------------------------
@@ -1534,6 +1604,24 @@ const ESTADO_DESDE = sql`
   ), v.calculado_en)
 `;
 
+/**
+ * `ESTADO_DESDE` sólo donde la pantalla lo muestra.
+ *
+ * La subconsulta correlacionada de arriba cuesta dos búsquedas por fila, y el
+ * listado de una ventana son ~14.000 filas de las cuales ~13.800 son INFO: la
+ * `TablaInformativas` no muestra "en este estado desde", así que se estaba
+ * pagando el 98 % del cálculo por nada. Medido el 2026-08-19: 7,3 s con la
+ * expresión para todas las filas, 1,3 s sin ella. `CASE` en Postgres evalúa
+ * la rama perezosamente, así que las INFO no ejecutan la subconsulta; para
+ * ellas vale `calculado_en` (el mismo valor de reserva que ya usaba el
+ * `COALESCE`).
+ */
+const ESTADO_DESDE_SI_SE_MUESTRA = sql`
+  CASE WHEN v.estado <> 'INFO' OR v.forzada_por_cierre
+       THEN ${ESTADO_DESDE}
+       ELSE v.calculado_en END
+`;
+
 /** Nombres de las señales que aportaron, sin traerse el jsonb entero. */
 const NOMBRES_SENALES = sql`
   COALESCE(
@@ -1567,15 +1655,17 @@ const RIESGO = sql`
 /**
  * Estado actual de todos los tramos con al menos una señal, para una ventana.
  *
- * Se trae la ventana entera (≈3.500 filas) y se agrupa en el servidor: son
+ * Se trae la ventana entera (≈14.000 filas) y se agrupa en el servidor: son
  * filas chicas (sin el jsonb de señales) y agrupar por ruta y por tramos
  * contiguos en SQL sería mucho menos legible que hacerlo en TypeScript.
+ *
+ * Las vigentes salen de `vigentesDeVentana` y no de la vista, y el "desde
+ * cuándo" sólo se calcula para las filas que lo muestran: ver las notas de
+ * cada uno. Entre las dos cosas la consulta pasó de 6,6–7,5 s a 1,1–1,8 s.
  */
 export async function listarAmenazas(ventana: number): Promise<FilaAmenaza[]> {
   return sql<FilaAmenaza[]>`
-    WITH vig AS (
-      SELECT * FROM amenazas_vigentes WHERE ventana_horas = ${ventana}
-    )
+    WITH vig AS (${vigentesDeVentana(ventana)})
     SELECT
       v.id::int                 AS id,
       v.tramo_id::int           AS tramo_id,
@@ -1593,7 +1683,7 @@ export async function listarAmenazas(ventana: number): Promise<FilaAmenaza[]> {
       v.desde,
       v.hasta,
       v.calculado_en,
-      ${ESTADO_DESDE}           AS estado_desde,
+      ${ESTADO_DESDE_SI_SE_MUESTRA} AS estado_desde,
       v.version_reglas,
       ${RIESGO}
     FROM vig v
@@ -1640,6 +1730,21 @@ export type MetaAmenazas = {
 /**
  * Cuánta historia hay detrás de la pantalla. Es lo que permite decir en la UI
  * "esto se calculó una sola vez" en vez de fingir una serie temporal.
+ *
+ * Se llama en `/amenazas` y en CADA `/amenazas/[id]`, así que tiene que ser
+ * barata. La versión anterior —`count(DISTINCT calculado_en) … WHERE
+ * ventana_horas = N` sobre la tabla entera— recorría `ix_amenazas_calculado_en`
+ * al revés descartando 570.000 filas por filtro: 7–9 s por llamada el
+ * 2026-08-19, y creciendo linealmente con la tabla (110–215 k filas/día),
+ * rumbo al `statement_timeout` de 30 s en ~2 semanas.
+ *
+ * Ahora recorre las CORRIDAS, no las filas: un "loose index scan" recursivo
+ * sobre `ix_amenazas_ventana_calculado_en (ventana_horas, calculado_en)`
+ * (migración 104) que salta de un `calculado_en` distinto al siguiente —una
+ * búsqueda por corrida, ~150 hoy— y `min`/`max` por los extremos del mismo
+ * índice. El costo es función del número de corridas, que crece de a ~40 por
+ * día, no del número de filas. Postgres 17 no hace este salto solo (el skip
+ * scan nativo llega en 18); de ahí la recursión explícita.
  */
 export async function metaAmenazas(ventana: number): Promise<MetaAmenazas> {
   const filas = await sql<
@@ -1650,15 +1755,30 @@ export async function metaAmenazas(ventana: number): Promise<MetaAmenazas> {
       version_reglas: string | null;
     }[]
   >`
+    WITH RECURSIVE corridas AS (
+      (SELECT a.calculado_en
+         FROM amenazas a
+        WHERE a.ventana_horas = ${ventana}
+        ORDER BY a.calculado_en
+        LIMIT 1)
+      UNION ALL
+      SELECT (SELECT a.calculado_en
+                FROM amenazas a
+               WHERE a.ventana_horas = ${ventana}
+                 AND a.calculado_en > c.calculado_en
+               ORDER BY a.calculado_en
+               LIMIT 1)
+        FROM corridas c
+       WHERE c.calculado_en IS NOT NULL
+    )
     SELECT
-      count(DISTINCT calculado_en)::int AS corridas,
-      min(calculado_en)                 AS primera,
-      max(calculado_en)                 AS ultima,
-      (SELECT version_reglas FROM amenazas
-        WHERE ventana_horas = ${ventana}
-        ORDER BY calculado_en DESC LIMIT 1) AS version_reglas
-    FROM amenazas
-    WHERE ventana_horas = ${ventana}
+      count(c.calculado_en)::int AS corridas,
+      min(c.calculado_en)        AS primera,
+      max(c.calculado_en)        AS ultima,
+      (SELECT a.version_reglas FROM amenazas a
+        WHERE a.ventana_horas = ${ventana}
+        ORDER BY a.calculado_en DESC LIMIT 1) AS version_reglas
+    FROM corridas c
   `;
   const f = filas[0];
   const dias =
