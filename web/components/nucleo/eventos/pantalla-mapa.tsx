@@ -19,13 +19,14 @@ import {
   repositorio,
   SUBCATEGORIAS,
   useAmenazas,
+  USA_MOCK,
   useEvento,
   useEventos,
   useFuentes,
   useInstantanea,
   useSalud,
 } from '@/data';
-import type { CambiosEdicion, CapasVisibles, CategoriaAmenaza, EventoNucleo, FiltrosEventos as FiltrosEventosValor, Subcategoria } from '@/data';
+import type { CambiosEdicion, CapasVisibles, CategoriaAmenaza, EventoNucleo, FiltrosEventos as FiltrosEventosValor, Subcategoria, CapaConceptual } from '@/data';
 import { useAtajos } from '@/lib/nucleo/atajos';
 import { useTema } from '@/lib/nucleo/tema';
 import { useParametroUrl } from '@/lib/nucleo/url';
@@ -41,8 +42,12 @@ import { PanelLateral } from './panel-lateral';
 import { RailMapa } from './rail-mapa';
 import { TarjetasSalud } from './tarjetas-salud';
 
+// `observaciones` arranca APAGADA con datos reales: la instantánea no trae las
+// 11.912 observaciones (ver `consultas-nucleo.instantaneaInicial`), así que la
+// capa no dibujaría nada y una casilla prendida sobre un mapa sin puntos se lee
+// como un error del mapa.
 const VISIBLES_INICIAL: CapasVisibles = {
-  conceptuales: { eventos: true, observaciones: true, predicciones: true, crudos: false },
+  conceptuales: { eventos: true, observaciones: USA_MOCK, predicciones: true, crudos: false },
   subcategorias: new Set(SUBCATEGORIAS),
 };
 
@@ -167,6 +172,15 @@ export function PantallaMapa() {
     }),
     [eventosFiltrados, inst.observaciones, amenazas, inst.documentos],
   );
+
+  // Se calcula sobre las colecciones YA armadas y no sobre el flag del
+  // repositorio: así vale igual para el escenario vacío del mock.
+  const capasVacias = useMemo(() => {
+    const vacias = new Set<CapaConceptual>();
+    if (colecciones.observaciones.features.length === 0) vacias.add('observaciones');
+    if (colecciones.crudos.features.length === 0) vacias.add('crudos');
+    return vacias;
+  }, [colecciones]);
 
   const fuentesConProblema = useMemo(() => fuentes.filter((f) => ESTADOS_SALUD_PROBLEMA.has(f.estado_salud)), [fuentes]);
 
@@ -359,6 +373,7 @@ export function PantallaMapa() {
             visibles={visibles}
             onCambiarVisibles={setVisibles}
             conteos={conteosSubcategoria}
+            capasVacias={capasVacias}
             tratamiento={tratamiento}
             onCambiarTratamiento={(t) => setTratamientoUrl(t)}
           />

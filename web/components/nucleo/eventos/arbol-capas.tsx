@@ -30,11 +30,13 @@ interface ArbolCapasProps {
   visibles: CapasVisibles;
   onCambiar: (visibles: CapasVisibles) => void;
   conteos: Partial<Record<Subcategoria, number>>;
+  /** capas conceptuales que hoy no tienen NADA que dibujar: se muestran apagadas y sin control */
+  capasVacias: ReadonlySet<CapaConceptual>;
   className?: string;
 }
 
 /** Panel flotante y colapsable: 4 capas conceptuales + árbol categoría → subcategoría. */
-export function ArbolCapas({ visibles, onCambiar, conteos, className }: ArbolCapasProps) {
+export function ArbolCapas({ visibles, onCambiar, conteos, capasVacias, className }: ArbolCapasProps) {
   function alternarCapaConceptual(capa: CapaConceptual) {
     onCambiar({ ...visibles, conceptuales: { ...visibles.conceptuales, [capa]: !visibles.conceptuales[capa] } });
   }
@@ -58,13 +60,20 @@ export function ArbolCapas({ visibles, onCambiar, conteos, className }: ArbolCap
       </CollapsibleTrigger>
       <CollapsibleContent className="flex max-h-[70dvh] flex-col gap-2 overflow-y-auto border-t border-border px-3 py-2">
         <div className="flex flex-col gap-1.5">
-          {CAPAS_CONCEPTUALES.map((capa) => (
-            <Label key={capa} className="flex items-center gap-2 font-normal">
-              <Checkbox checked={visibles.conceptuales[capa]} onCheckedChange={() => alternarCapaConceptual(capa)} />
-              <span className={cn('size-2.5 shrink-0 rounded-sm', COLOR_CAPA[capa])} aria-hidden="true" />
-              {ETIQUETA_CAPA[capa]}
-            </Label>
-          ))}
+          {/* Una capa sin nada que dibujar se muestra apagada y SIN control, no
+              con la casilla habilitada: prenderla no cambiaría nada en pantalla
+              y el usuario no tendría cómo distinguir "no hay" de "está roto". */}
+          {CAPAS_CONCEPTUALES.map((capa) => {
+            const vacia = capasVacias.has(capa);
+            return (
+              <Label key={capa} className={cn('flex items-center gap-2 font-normal', vacia && 'text-muted-foreground')}>
+                <Checkbox checked={!vacia && visibles.conceptuales[capa]} disabled={vacia} onCheckedChange={() => alternarCapaConceptual(capa)} />
+                <span className={cn('size-2.5 shrink-0 rounded-sm', COLOR_CAPA[capa], vacia && 'opacity-40')} aria-hidden="true" />
+                {ETIQUETA_CAPA[capa]}
+                {vacia && <span className="ml-auto text-[0.65rem]">sin datos</span>}
+              </Label>
+            );
+          })}
           <p className="pl-6 text-[0.65rem] text-muted-foreground">Predicciones = amenazas del motor (inferencia propia)</p>
         </div>
 
