@@ -70,13 +70,23 @@ function convertirParaEnvio(borrador: BorradorCarga): CargaManual {
 /** Pantalla D: carga manual. Crea observaciones/eventos con la misma forma que las automáticas. */
 export function PantallaCarga() {
   const instantanea = useInstantanea();
-  const [cargadoPorInicial] = useState(leerCargadoPorGuardado);
-  const [carga, setCarga] = useState<BorradorCarga>(() => borradorVacio(cargadoPorInicial));
+  const [carga, setCarga] = useState<BorradorCarga>(() => borradorVacio(''));
+
+  // El nombre recordado se lee DESPUÉS de montar, no en el `useState` inicial.
+  // `localStorage` no existe en el servidor, así que leerlo durante el primer
+  // render daba dos árboles distintos —el servidor sin nombre y el cliente con
+  // el guardado— y React abortaba la hidratación de la pantalla entera con
+  // "server rendered HTML didn't match the client".
+  useEffect(() => {
+    const guardado = leerCargadoPorGuardado();
+    if (guardado) setCarga((actual) => (actual.cargado_por ? actual : { ...actual, cargado_por: guardado }));
+  }, []);
   const [modoUbicacion, setModoUbicacion] = useState<ModoUbicacion>('pin');
   const [verticesDibujo, setVerticesDibujo] = useState<VerticesDibujo>(VERTICES_DIBUJO_VACIO);
   const [enviando, setEnviando] = useState(false);
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [resultado, setResultado] = useState<ResultadoCargaTipo | null>(null);
+  const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
 
   const mapaRef = useRef<RefMapaNucleo>(null);
   const resultadoRef = useRef<HTMLDivElement>(null);
@@ -118,6 +128,7 @@ export function PantallaCarga() {
     }
 
     setEnviando(true);
+    setErrorEnvio(null);
     try {
       const cargaCompleta = convertirParaEnvio(carga);
       const creado = await repositorio.crearCargaManual(cargaCompleta);
@@ -125,6 +136,14 @@ export function PantallaCarga() {
       guardarCargadoPor(carga.cargado_por.trim());
       const parteEvento = creado.evento ? ` · evento #${creado.evento.id}` : '';
       anunciar(`Creado: observación #${creado.observacion.id}${parteEvento} · documento #${creado.documento.id}`);
+    } catch (error) {
+      // Sin este `catch` el fallo del servidor sólo aparecía en la consola: el
+      // formulario quedaba lleno y aparentemente listo, y quien cargó el parte
+      // se iba creyendo que lo había guardado. Lo peor que puede hacer esta
+      // pantalla es perder un dato en silencio.
+      const mensaje = error instanceof Error ? error.message : 'error desconocido';
+      setErrorEnvio(mensaje);
+      anunciar(`No se pudo guardar la carga: ${mensaje}`);
     } finally {
       setEnviando(false);
     }
@@ -133,6 +152,7 @@ export function PantallaCarga() {
   function manejarCargarOtra() {
     setResultado(null);
     setErrores({});
+    setErrorEnvio(null);
     setModoUbicacion('pin');
     setVerticesDibujo(VERTICES_DIBUJO_VACIO);
     setCarga((actual) => ({ ...borradorVacio(actual.cargado_por), origen: actual.origen }));
@@ -143,7 +163,10 @@ export function PantallaCarga() {
       <div className="mx-auto grid max-w-[1600px] grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_480px]">
         <div className="animar-aparecer flex flex-col gap-1 xl:col-span-2">
           <h1 className="text-[22px] font-semibold text-foreground">Carga manual</h1>
-          <p className="text-[13px] text-muted-foreground">Crea una observación con la misma forma que las automáticas; queda persistida en esta sesión (fixtures).</p>
+          <p className="text-[13px] text-muted-foreground">
+            Crea una observación con la misma forma que las automáticas y la guarda en la base, bajo la fuente <span className="dato-mono">manual</span>. Los adjuntos no se
+            suben: sólo se guarda la URL o el texto que pegues.
+          </p>
         </div>
 
         <div className="flex flex-col gap-5">
@@ -160,6 +183,14 @@ export function PantallaCarga() {
             onCambiarUbicacion={cambiarUbicacion}
             refMapa={mapaRef}
           />
+
+          {errorEnvio !== null && (
+            <div role="alert" className="card-app flex flex-col gap-1 border-(--salud-error) p-4">
+              <p className="text-[13px] font-medium text-(--salud-error)">No se pudo guardar la carga</p>
+              <p className="dato-mono text-[12px] break-words text-muted-foreground">{errorEnvio}</p>
+              <p className="text-[12px] text-muted-foreground">El formulario quedó como estaba: podés reintentar sin volver a cargar nada.</p>
+            </div>
+          )}
 
           {resultado && (
             <div ref={resultadoRef}>

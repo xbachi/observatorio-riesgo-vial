@@ -24,7 +24,7 @@ interface Destino {
 const DESTINOS: Destino[] = [
   { href: '/mapa', etiqueta: 'Mapa', Icono: Map },
   { href: '/fuentes', etiqueta: 'Fuentes', Icono: Radio },
-  { href: '/nucleo/carga', etiqueta: 'Carga', Icono: FilePlus2 },
+  { href: '/carga', etiqueta: 'Carga', Icono: FilePlus2 },
 ];
 
 const ETIQUETA_ESCENARIO_CORTA: Record<NombreEscenario, string> = {

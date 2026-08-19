@@ -47,7 +47,16 @@ interface AdjuntosEvidenciaProps {
   onCambiar: (evidencia: EvidenciaAdjunta[]) => void;
 }
 
-/** Archivos (blob URL local), URL y texto libre. Nada se sube a ningún lado: son fixtures de sesión. */
+/**
+ * Archivos (blob URL local), URL y texto libre.
+ *
+ * NADA se sube: del adjunto sólo persiste lo que se puede escribir en el
+ * `metadatos` jsonb del `raw_documents` —nombre, tipo, URL, texto—. Un archivo
+ * elegido acá vive en un blob URL que muere con la pestaña, así que la carga
+ * guarda su nombre y no su contenido. Subir archivos de verdad es otra
+ * conversación (dónde viven, quién los borra, qué pasa con los datos
+ * personales de una foto).
+ */
 export function AdjuntosEvidencia({ evidencia, onCambiar }: AdjuntosEvidenciaProps) {
   const [urlNueva, setUrlNueva] = useState('');
   const [textoNuevo, setTextoNuevo] = useState('');

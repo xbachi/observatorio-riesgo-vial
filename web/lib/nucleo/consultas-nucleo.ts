@@ -723,9 +723,18 @@ export async function crearCargaManual(
         RETURNING id
       `;
 
+      // Los `::text`/`::numeric` NO son decorativos: postgres.js manda los
+      // parámetros sin tipo declarado y Postgres no puede resolver la
+      // sobrecarga, así que sin ellos falla con "function
+      // st_geogfromgeojson(unknown) does not exist" — y recién al enviar el
+      // formulario, no al compilar.
       const geom = ubic.geojson
-        ? tx`ST_GeogFromGeoJSON(${ubic.geojson})`
-        : tx`geom_por_ruta_km_nucleo(${ubic.ruta}, ${ubic.km_desde}, ${ubic.km_hasta})`;
+        // `ST_GeogFromGeoJSON` NO EXISTE en PostGIS: la única familia que lee
+        // GeoJSON es `ST_GeomFromGeoJSON`, y devuelve `geometry`. El cast a
+        // `geography` es el que corresponde porque `events.geom` y
+        // `observations.geom` son geography (CLAUDE.md).
+        ? tx`ST_GeomFromGeoJSON(${ubic.geojson}::text)::geography`
+        : tx`geom_por_ruta_km_nucleo(${ubic.ruta}::text, ${ubic.km_desde}::numeric, ${ubic.km_hasta}::numeric)`;
 
       const [obs] = await tx`
         INSERT INTO observations (raw_document_id, source_id, tipo, ruta, km_desde,
