@@ -29,7 +29,7 @@ export function FilaObservacion({ observacion: o, fuente, documento }: FilaObser
         <span className="ml-auto flex items-center gap-2">
           {o.raw_document_id !== null ? (
             <Link
-              href={`/nucleo/documentos/${o.raw_document_id}`}
+              href={`/documentos/${o.raw_document_id}`}
               className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline"
             >
               <FileText className="size-3" aria-hidden="true" />

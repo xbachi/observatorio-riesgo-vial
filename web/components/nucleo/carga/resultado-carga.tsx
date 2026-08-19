@@ -43,11 +43,11 @@ export function ResultadoCarga({ resultado, onOtra }: ResultadoCargaProps) {
           Ver en el mapa
         </Button>
         {evento && (
-          <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={`/nucleo/eventos/${evento.id}`} />}>
+          <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={`/eventos/${evento.id}`} />}>
             Abrir ficha
           </Button>
         )}
-        <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={`/nucleo/documentos/${documento.id}`} />}>
+        <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={`/documentos/${documento.id}`} />}>
           Ver crudo
         </Button>
         <Button size="sm" type="button" className="rounded-full" onClick={onOtra}>

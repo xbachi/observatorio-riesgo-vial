@@ -61,7 +61,7 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
                   </>
                 )}
                 {c.evento_contrario !== evento.id && (
-                  <Link href={`/nucleo/eventos/${c.evento_contrario}`} className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                  <Link href={`/eventos/${c.evento_contrario}`} className="text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
                     ver evento #{c.evento_contrario} →
                   </Link>
                 )}

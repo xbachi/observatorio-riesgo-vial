@@ -133,7 +133,7 @@ export function VisorDocumento({ id }: VisorDocumentoProps) {
                     <span className="text-foreground">{etiqueta(o.tipo)}</span>
                     <MarcaTiempo valor={o.publicado_en ?? o.creado_en} modo="relativo" className="dato-mono text-[11px] text-muted-foreground" />
                     {evento ? (
-                      <Link href={`/nucleo/eventos/${evento.id}`} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline">
+                      <Link href={`/eventos/${evento.id}`} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline">
                         <InsigniaSituacion situacion={evento.situacion} severidad={evento.severidad} compacta />
                         ver evento #{evento.id} →
                       </Link>

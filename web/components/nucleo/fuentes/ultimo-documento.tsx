@@ -47,7 +47,7 @@ export function UltimoDocumento({ documento }: UltimoDocumentoProps) {
               {documento.contenido_texto.split('\n').slice(0, 3).join('\n')}
             </pre>
           )}
-          <Link href={`/nucleo/documentos/${documento.id}`} className="w-fit text-[12px] text-(--mapa-seleccion) hover:underline">
+          <Link href={`/documentos/${documento.id}`} className="w-fit text-[12px] text-(--mapa-seleccion) hover:underline">
             Abrir crudo →
           </Link>
         </div>

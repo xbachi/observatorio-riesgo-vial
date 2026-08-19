@@ -123,7 +123,7 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
               <span className="truncate font-medium text-foreground">{fuentePorClave.get(o.fuente_clave)?.nombre ?? o.fuente_clave}</span>
               <MarcaTiempo valor={o.creado_en} modo="relativo" className="dato-mono shrink-0 text-muted-foreground" />
               {o.raw_document_id !== null && (
-                <Link href={`/nucleo/documentos/${o.raw_document_id}`} className="shrink-0 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                <Link href={`/documentos/${o.raw_document_id}`} className="shrink-0 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
                   ver
                 </Link>
               )}
@@ -158,7 +158,7 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
         </div>
       )}
 
-      <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/nucleo/eventos/${evento.id}`} />}>
+      <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/eventos/${evento.id}`} />}>
         Abrir ficha
       </Button>
 

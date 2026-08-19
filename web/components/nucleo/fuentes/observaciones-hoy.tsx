@@ -30,12 +30,12 @@ export function ObservacionesHoy({ observaciones }: ObservacionesHoyProps) {
               <span className="text-muted-foreground">{ubicacion(o)}</span>
               <MarcaTiempo valor={o.creado_en} modo="relativo" className="text-muted-foreground" />
               {o.event_id !== null && (
-                <Link href={`/nucleo/eventos/${o.event_id}`} className="text-(--mapa-seleccion) hover:underline">
+                <Link href={`/eventos/${o.event_id}`} className="text-(--mapa-seleccion) hover:underline">
                   evento →
                 </Link>
               )}
               {o.raw_document_id !== null && (
-                <Link href={`/nucleo/documentos/${o.raw_document_id}`} className="text-(--mapa-seleccion) hover:underline">
+                <Link href={`/documentos/${o.raw_document_id}`} className="text-(--mapa-seleccion) hover:underline">
                   crudo →
                 </Link>
               )}

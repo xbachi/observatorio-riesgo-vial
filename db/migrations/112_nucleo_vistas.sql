@@ -27,10 +27,22 @@
 -- 2. `certeza`: la regla acordada es `revisado ∨ cantidad_fuentes≥2` →
 --    observada, 1 fuente oficial → probable, resto → posible, y
 --    `naturaleza_ventana='desconocida'` → desconocida. El orden entre la
---    última y las otras estaba sin fijar. Va PRIMERA, como guarda: si no
---    sabemos caracterizar la ventana temporal del hecho, no afirmamos que
---    está "observado". Cuesta 106 de los 1.050 eventos de hoy, que pasan a
---    `desconocida` en vez de heredar la certeza de sus fuentes.
+--    última y las otras estaba sin fijar, y el orden ES la regla. Queda así:
+--
+--      1º  revisado por un humano  → observada
+--      2º  ventana desconocida     → desconocida
+--      3º  ≥2 fuentes              → observada
+--      4º  1 fuente oficial        → probable
+--      5º  resto                   → posible
+--
+--    La guarda de la ventana va antes que el conteo de fuentes —si no sabemos
+--    caracterizar CUÁNDO pasa el hecho, no afirmamos que está "observado";
+--    cuesta 106 de los 1.050 eventos de hoy— pero DESPUÉS de la revisión
+--    humana, y eso se corrigió con un caso a la vista: una carga manual
+--    confirmada a mano salía `certeza = desconocida`, o sea que el sistema
+--    decía no saber sobre un hecho que una persona acababa de mirar. La
+--    revisión humana es la evidencia más fuerte que hay; no la puede tapar la
+--    ausencia de una ventana temporal.
 -- 3. `estado='dudoso'` (1 evento hoy) no tiene `Situacion` propia en el front.
 --    Entra por la rama SIN_CONFIRMAR, que es lo que significa, y no por el
 --    `ELSE` que lo mostraría como ACTIVO.
@@ -266,8 +278,9 @@ CROSS JOIN LATERAL (
         -- Certeza CAP. La guarda de `desconocida` va primera a propósito
         -- (ver fallback 2 en el encabezado).
         CASE
+            WHEN e.revisado_por_humano                                     THEN 'observada'
             WHEN e.naturaleza_ventana = 'desconocida'                      THEN 'desconocida'
-            WHEN e.revisado_por_humano OR e.cantidad_fuentes >= 2          THEN 'observada'
+            WHEN e.cantidad_fuentes >= 2                                   THEN 'observada'
             WHEN e.cantidad_fuentes = 1 AND EXISTS (
                      SELECT 1 FROM observations o
                      JOIN sources s ON s.id = o.source_id

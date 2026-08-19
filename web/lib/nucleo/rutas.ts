@@ -9,7 +9,7 @@
  * a una; mientras dure la mudanza conviven las dos formas, y este arreglo es
  * el único lugar donde eso se declara.
  */
-export const PREFIJOS_NUCLEO = ["/nucleo", "/mapa"] as const;
+export const PREFIJOS_NUCLEO = ["/nucleo", "/mapa", "/eventos", "/documentos"] as const;
 
 /** ¿`pathname` cae bajo el núcleo? */
 export function esRutaNucleo(pathname: string): boolean {
