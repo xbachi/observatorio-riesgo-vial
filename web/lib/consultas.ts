@@ -690,7 +690,16 @@ export type OpcionesGeojson = {
   limite?: number;
 };
 
-/** Eventos con geometría: no vencidos + los vencidos de las últimas 24 h. */
+/**
+ * Eventos con geometría: los no cerrados + los `vencido` de las últimas 24 h.
+ *
+ * Los vencidos recientes viajan A PROPÓSITO (el deslizador del mapa mira hasta
+ * 24 h atrás y un corte que terminó hace 3 h es parte de lo que pasaba a −6 h),
+ * pero el cliente los dibuja con otro estilo y sólo hasta su último reporte:
+ * ver `mapa-cliente.tsx`. `desmentido` no viaja: un hecho que una persona
+ * marcó como incorrecto no es un hecho "cerrado", es un no-hecho, y en el mapa
+ * no tiene nada que decir.
+ */
 export async function geojsonEventos(
   opciones: OpcionesGeojson = {},
 ): Promise<unknown> {
@@ -709,6 +718,7 @@ export async function geojsonEventos(
       SELECT e.*
       FROM events e
       WHERE e.geom IS NOT NULL
+        AND e.estado <> 'desmentido'
         AND (e.estado <> 'vencido'
              OR e.ultima_actualizacion >= now() - interval '24 hours')
         ${filtroEspacial}

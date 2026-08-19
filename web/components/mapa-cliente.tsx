@@ -139,6 +139,39 @@ const OPACIDAD_POR_NATURALEZA = [
   0.75,
 ];
 
+/**
+ * Un evento CERRADO (`estado = 'vencido'`) no se dibuja como si estuviera
+ * pasando, y por eso hay capas aparte para él.
+ *
+ * La API manda los vencidos de las últimas 24 h a propósito: el deslizador
+ * mira hasta 24 h atrás y un corte que terminó hace 3 h es parte de lo que
+ * pasaba a −6 h. Pero hasta el 2026-08-19 se pintaban con el color de su
+ * severidad y sin fin: 147 vencidos sin `ocurrido_hasta` ni `vigencia_hasta`
+ * tenían `fin = Infinity` y se veían en "ahora" y en +72 h igual que los 275
+ * activos, indistinguibles salvo abriendo el popup. El mapa decía "pasa" donde
+ * el feed decía "pasó".
+ *
+ * Dos cosas lo arreglan, y las dos hacen falta: (1) el FIN de un vencido es su
+ * último reporte (`ultima_actualizacion`) o el fin declarado, lo que llegue
+ * antes —`marcar_vencidos` no toca `ultima_actualizacion`, así que es la mejor
+ * marca que tenemos de "hasta cuándo lo sostuvo alguien"—, con lo que en
+ * "ahora" no aparece ninguno; y (2) cuando el deslizador sí lo alcanza, se
+ * dibuja GRIS y punteado, no con su severidad. Igual que con las amenazas
+ * forzadas, el punteado va en una capa propia porque `line-dasharray` no es
+ * data-driven.
+ */
+const COLOR_CERRADO = "#a3a3a3";
+const ES_CERRADO = ["==", ["get", "estado"], "vencido"];
+const NO_CERRADO = ["!=", ["get", "estado"], "vencido"];
+const ES_LINEA = [
+  "match",
+  ["geometry-type"],
+  ["LineString", "MultiLineString"],
+  true,
+  false,
+];
+const ES_PUNTO = ["match", ["geometry-type"], ["Point", "MultiPoint"], true, false];
+
 const COLOR_POR_ESTADO_AMENAZA = [
   "match",
   ["get", "estado"],
@@ -219,6 +252,9 @@ export function MapaCliente() {
   const [eventos, setEventos] = useState<ColeccionEventos>(VACIA);
   const [amenazas, setAmenazas] = useState<ColeccionAmenazas>(VACIA_AMENAZAS);
   const [verAmenazas, setVerAmenazas] = useState(true);
+  // Cerrados en las últimas 24 h: se pueden apagar, y aun prendidos sólo se
+  // ven cuando el deslizador vuelve a un instante en que todavía pasaban.
+  const [verCerrados, setVerCerrados] = useState(true);
   const [corredores, setCorredores] =
     useState<ColeccionCorredores>(VACIA_CORREDORES);
   const [horas, setHoras] = useState(0);
@@ -228,19 +264,38 @@ export function MapaCliente() {
   // Instante elegido con el deslizador.
   const instante = useMemo(() => ahora + horas * 3600 * 1000, [ahora, horas]);
 
+  const cerradosCargados = useMemo(
+    () => eventos.features.filter((f) => f.properties.estado === "vencido").length,
+    [eventos],
+  );
+
   // Eventos cuya ventana [inicio, fin) contiene el instante elegido.
   const visibles = useMemo<ColeccionEventos>(() => {
     const features = eventos.features.filter((f) => {
       const p = f.properties;
+      const cerrado = p.estado === "vencido";
+      if (cerrado && !verCerrados) return false;
       const inicioTexto =
         p.ocurrido_desde ?? p.vigencia_desde ?? p.primera_vez_visto;
       const inicio = inicioTexto ? new Date(inicioTexto).getTime() : -Infinity;
       const finTexto = p.ocurrido_hasta ?? p.vigencia_hasta;
-      const fin = finTexto ? new Date(finTexto).getTime() : Infinity;
+      const finDeclarado = finTexto ? new Date(finTexto).getTime() : Infinity;
+      // Un vencido terminó cuando lo dijo la fuente o cuando dejó de
+      // sostenerlo, lo que pase primero. Sin esto, 147 cerrados sin fin
+      // declarado eran eternos (ver la nota de `COLOR_CERRADO`).
+      const fin =
+        cerrado && p.ultima_actualizacion
+          ? Math.min(finDeclarado, new Date(p.ultima_actualizacion).getTime())
+          : finDeclarado;
       return instante >= inicio && instante < fin;
     });
     return { type: "FeatureCollection", features };
-  }, [eventos, instante]);
+  }, [eventos, instante, verCerrados]);
+
+  const cerradosVisibles = useMemo(
+    () => visibles.features.filter((f) => f.properties.estado === "vencido").length,
+    [visibles],
+  );
 
   /**
    * Amenazas vigentes en el instante elegido, UNA POR TRAMO.
@@ -343,17 +398,38 @@ export function MapaCliente() {
           "line-dasharray": [1, 1.2],
         },
       },
+      // Cerrados primero (abajo): un hecho vigente nunca queda tapado por uno
+      // que ya terminó.
+      {
+        id: "eventos-linea-cerrado",
+        type: "line",
+        source: "eventos",
+        filter: ["all", ES_LINEA, ES_CERRADO],
+        paint: {
+          "line-color": COLOR_CERRADO,
+          "line-width": 4,
+          "line-opacity": 0.8,
+          "line-dasharray": [1.5, 1.5],
+        },
+      },
+      {
+        id: "eventos-punto-cerrado",
+        type: "circle",
+        source: "eventos",
+        filter: ["all", ES_PUNTO, ES_CERRADO],
+        paint: {
+          "circle-radius": 5,
+          "circle-color": "#ffffff",
+          "circle-opacity": 0.9,
+          "circle-stroke-color": COLOR_CERRADO,
+          "circle-stroke-width": 2,
+        },
+      },
       {
         id: "eventos-linea",
         type: "line",
         source: "eventos",
-        filter: [
-          "match",
-          ["geometry-type"],
-          ["LineString", "MultiLineString"],
-          true,
-          false,
-        ],
+        filter: ["all", ES_LINEA, NO_CERRADO],
         paint: {
           "line-color": COLOR_POR_SEVERIDAD,
           "line-width": 6,
@@ -364,7 +440,7 @@ export function MapaCliente() {
         id: "eventos-punto",
         type: "circle",
         source: "eventos",
-        filter: ["match", ["geometry-type"], ["Point", "MultiPoint"], true, false],
+        filter: ["all", ES_PUNTO, NO_CERRADO],
         paint: {
           "circle-radius": 6,
           "circle-color": COLOR_POR_SEVERIDAD,
@@ -421,7 +497,13 @@ export function MapaCliente() {
              }</div>
              <div style="margin-top:2px;color:#737373">Evento #${p.id} · ${escapar(
                etiqueta(p.estado),
-             )}</div>
+             )}${
+               p.estado === "vencido"
+                 ? ` — cerrado; último reporte ${escapar(
+                     formatearFechaHora(p.ultima_actualizacion),
+                   )}`
+                 : ""
+             }</div>
            </div>`,
         )
         .addTo(m);
@@ -479,7 +561,12 @@ export function MapaCliente() {
         .addTo(m);
     };
 
-    for (const capa of ["eventos-punto", "eventos-linea"]) {
+    for (const capa of [
+      "eventos-punto",
+      "eventos-linea",
+      "eventos-punto-cerrado",
+      "eventos-linea-cerrado",
+    ]) {
       m.on("click", capa, abrirPopup);
       m.on("mouseenter", capa, () => {
         m.getCanvas().style.cursor = "pointer";
@@ -669,6 +756,24 @@ export function MapaCliente() {
             />
             Anuncio / pronóstico
           </span>
+          <label
+            className="flex items-center gap-1.5 text-neutral-600"
+            title="Eventos con estado «vencido» en las últimas 24 h. Se dibujan sólo hasta su último reporte (o su fin declarado, lo que llegue antes), en gris y punteado: en «Ahora» no aparece ninguno; hay que mover el deslizador hacia atrás."
+          >
+            <input
+              type="checkbox"
+              checked={verCerrados}
+              onChange={(e) => setVerCerrados(e.target.checked)}
+              className="size-3.5 accent-neutral-900"
+            />
+            <span
+              className="inline-block h-1 w-5"
+              style={{
+                backgroundImage: `repeating-linear-gradient(90deg,${COLOR_CERRADO} 0 3px,transparent 3px 6px)`,
+              }}
+            />
+            Cerrados (últimas 24 h)
+          </label>
         </div>
 
         {/* Amenazas: la inferencia propia, con paleta distinta de la de
@@ -721,7 +826,13 @@ export function MapaCliente() {
         <div className="flex items-center gap-2 text-xs text-neutral-500">
           <span>
             {visibles.features.length} de {eventos.features.length} evento(s) con
-            geometría
+            geometría en este instante
+            {cerradosVisibles > 0
+              ? ` (${cerradosVisibles} ya cerrado${cerradosVisibles === 1 ? "" : "s"}, en gris)`
+              : ""}
+            {cerradosCargados > 0
+              ? ` · ${cerradosCargados} cerrado${cerradosCargados === 1 ? "" : "s"} en las últimas 24 h${verCerrados ? "" : " (ocultos)"}`
+              : ""}
             {eventos.truncado
               ? ` · recortado al tope de ${eventos.limite} sobre ${eventos.total} (se priorizan los más graves)`
               : ""}
