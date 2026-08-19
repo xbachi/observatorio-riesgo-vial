@@ -41,7 +41,7 @@ function TituloBloque({ children }: { children: React.ReactNode }) {
 export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfirmar, onEditar, onDescartar, onCombinar }: PanelLateralProps) {
   if (!evento) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-1 p-4 text-center">
+      <div className="animar-panel flex h-full flex-col items-center justify-center gap-1 p-4 text-center">
         <p className="text-sm text-muted-foreground">Seleccioná un evento en la lista o el mapa</p>
         <p className="text-[11px] text-muted-foreground">↑↓ para recorrer, Enter para seleccionar</p>
       </div>
@@ -53,7 +53,7 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
   const pctConfianza = Math.round(Math.max(0, Math.min(1, evento.confianza)) * 100);
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-y-auto p-3 text-sm">
+    <div className="animar-panel flex h-full flex-col gap-3 overflow-y-auto p-3 text-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2">
           <SimboloSituacion situacion={evento.situacion} severidad={evento.severidad} tamano={28} />

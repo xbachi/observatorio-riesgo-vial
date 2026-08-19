@@ -139,37 +139,39 @@ export function PantallaCarga() {
   }
 
   return (
-    <div className="mx-auto grid max-w-[1600px] grid-cols-1 gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_480px]">
-      <div className="flex flex-col gap-1 xl:col-span-2">
-        <h1 className="text-lg font-semibold text-foreground">Carga manual</h1>
-        <p className="text-[13px] text-muted-foreground">Crea una observación con la misma forma que las automáticas; queda persistida en esta sesión (fixtures).</p>
-      </div>
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto grid max-w-[1600px] grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_480px]">
+        <div className="animar-aparecer flex flex-col gap-1 xl:col-span-2">
+          <h1 className="text-[22px] font-semibold text-foreground">Carga manual</h1>
+          <p className="text-[13px] text-muted-foreground">Crea una observación con la misma forma que las automáticas; queda persistida en esta sesión (fixtures).</p>
+        </div>
 
-      <div className="flex flex-col gap-4">
-        <FormularioCarga
-          borrador={carga}
-          onCambiar={actualizarCarga}
-          onEnviar={manejarEnviar}
-          enviando={enviando}
-          errores={errores}
-          modoUbicacion={modoUbicacion}
-          onCambiarModoUbicacion={cambiarModoUbicacion}
-          verticesDibujo={verticesDibujo}
-          onCambiarVerticesDibujo={cambiarVerticesDibujo}
-          onCambiarUbicacion={cambiarUbicacion}
-          refMapa={mapaRef}
-        />
+        <div className="flex flex-col gap-5">
+          <FormularioCarga
+            borrador={carga}
+            onCambiar={actualizarCarga}
+            onEnviar={manejarEnviar}
+            enviando={enviando}
+            errores={errores}
+            modoUbicacion={modoUbicacion}
+            onCambiarModoUbicacion={cambiarModoUbicacion}
+            verticesDibujo={verticesDibujo}
+            onCambiarVerticesDibujo={cambiarVerticesDibujo}
+            onCambiarUbicacion={cambiarUbicacion}
+            refMapa={mapaRef}
+          />
 
-        {resultado && (
-          <div ref={resultadoRef}>
-            <ResultadoCarga resultado={resultado} onOtra={manejarCargarOtra} />
-          </div>
-        )}
-      </div>
+          {resultado && (
+            <div ref={resultadoRef}>
+              <ResultadoCarga resultado={resultado} onOtra={manejarCargarOtra} />
+            </div>
+          )}
+        </div>
 
-      <div className="flex flex-col gap-4 xl:sticky xl:top-4 xl:self-start">
-        <MapaCarga ubicacion={carga.ubicacion} modo={modoUbicacion} verticesDibujo={verticesDibujo} onCambioDibujo={cambiarVerticesDibujo} refMapa={mapaRef} />
-        <ResumenPrevio borrador={carga} ahora={instantanea.ahora} />
+        <div className="animar-escalonado flex flex-col gap-5 xl:sticky xl:top-5 xl:self-start">
+          <MapaCarga ubicacion={carga.ubicacion} modo={modoUbicacion} verticesDibujo={verticesDibujo} onCambioDibujo={cambiarVerticesDibujo} refMapa={mapaRef} />
+          <ResumenPrevio borrador={carga} ahora={instantanea.ahora} />
+        </div>
       </div>
     </div>
   );

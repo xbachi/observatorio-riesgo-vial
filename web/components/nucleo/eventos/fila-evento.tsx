@@ -57,13 +57,13 @@ function FilaEventoBase({ evento, seleccionado, activo, onSeleccionar, onHover }
       onMouseEnter={() => onHover(evento)}
       onMouseLeave={() => onHover(null)}
       className={cn(
-        'flex min-h-(--densidad-fila) cursor-pointer flex-col justify-center gap-0.5 overflow-hidden border-l-[3px] border-transparent py-1.5 pr-2 pl-3 leading-tight outline-none',
+        'transicion-rapida flex min-h-(--densidad-fila) cursor-pointer flex-col justify-center gap-0.5 overflow-hidden border-l-[3px] border-transparent py-1.5 pr-2 pl-3 leading-tight outline-none',
         '[content-visibility:auto] [contain-intrinsic-size:auto_var(--densidad-fila)]',
         'hover:bg-accent/60 focus-visible:bg-accent/60',
         seleccionado && 'border-(--mapa-seleccion) bg-accent',
       )}
     >
-      <div className="flex items-center gap-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
         <span className={cn('h-4 w-[3px] shrink-0 rounded-full', BARRA_POR_SEVERIDAD[clave])} aria-hidden="true" />
         <SimboloSituacion situacion={evento.situacion} severidad={evento.severidad} tamano={16} />
         <span className={cn('truncate text-[13px] font-semibold text-foreground', generico && 'dato-mono')}>{titulo}</span>

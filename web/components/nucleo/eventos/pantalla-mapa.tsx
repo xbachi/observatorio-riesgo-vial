@@ -32,11 +32,11 @@ import { AvisoCobertura } from './aviso-cobertura';
 import type { ClaveBloque } from './bloque-eventos';
 import { DialogoCombinar } from './dialogo-combinar';
 import { DialogoEditar } from './dialogo-editar';
-import { EncabezadoSalud } from './encabezado-salud';
 import { FiltrosEventos } from './filtros-eventos';
 import { ListaEventos } from './lista-eventos';
 import { PanelLateral } from './panel-lateral';
 import { RailMapa } from './rail-mapa';
+import { TarjetasSalud } from './tarjetas-salud';
 
 const VISIBLES_INICIAL: CapasVisibles = {
   conceptuales: { eventos: true, observaciones: true, predicciones: true, crudos: false },
@@ -49,15 +49,16 @@ function esTratamientoValido(v: string): v is Tratamiento {
   return v === 'a' || v === 'b' || v === 'c';
 }
 
-/** `true` desde el breakpoint `xl` de Tailwind (1280px por defecto): decide lista fija vs. `Sheet`. */
+/** `true` desde 1440px (breakpoint arbitrario `min-[1440px]`, por encima de un `xl` que a 1280px deja el panel
+ * derecho vacío comiéndose 360px mientras la lista queda apretada): decide lista fija vs. `Sheet`. */
 function useEsPantallaAncha(): boolean {
   return useSyncExternalStore(
     (cb) => {
-      const mq = window.matchMedia('(min-width: 1280px)');
+      const mq = window.matchMedia('(min-width: 1440px)');
       mq.addEventListener('change', cb);
       return () => mq.removeEventListener('change', cb);
     },
-    () => window.matchMedia('(min-width: 1280px)').matches,
+    () => window.matchMedia('(min-width: 1440px)').matches,
     () => false,
   );
 }
@@ -243,6 +244,7 @@ export function PantallaMapa() {
 
   const panel = (
     <PanelLateral
+      key={eventoSeleccionado?.id ?? 'vacio'}
       evento={eventoSeleccionado}
       observaciones={observacionesSeleccionado}
       fuentes={fuentes}
@@ -258,48 +260,55 @@ export function PantallaMapa() {
   const variante = sinDatosPorFuentes ? 'sin-datos' : total > 0 ? 'sin-resultados' : 'sin-eventos';
 
   return (
-    <div className="grid h-[calc(100dvh-2.75rem)] grid-cols-[320px_1fr] xl:grid-cols-[320px_1fr_360px]">
-      <div className="flex min-h-0 flex-col border-r border-border">
-        <FiltrosEventos
-          filtros={filtros}
-          onCambiar={setFiltros}
-          total={total}
-          visibles={eventosFiltrados.length}
-          soloEnVista={soloEnVista}
-          onSoloEnVista={setSoloEnVista}
-          pendientes={pendientesTotal}
-          refTexto={refTexto}
-        />
-        <div className="min-h-0 flex-1">
-          {inst.cargando ? (
-            <EstadoVacio variante="cargando" />
-          ) : eventosFiltrados.length === 0 ? (
-            <EstadoVacio variante={variante} fuentesConProblema={salud.fuentes_con_error} ultimaActualizacion={inst.ahora} onLimpiarFiltros={total > 0 ? () => setFiltros({}) : undefined} />
-          ) : (
-            <ListaEventos
-              eventos={eventosFiltrados}
-              conteosTotal={conteosPorCategoriaTotal}
-              seleccionadoId={eventoSeleccionado?.id ?? null}
-              onSeleccionar={manejarSeleccionLista}
-              onHover={manejarHoverFila}
-              onFiltrarCategoria={manejarFiltrarCategoria}
-              refLista={listaRef}
-            />
-          )}
-        </div>
-      </div>
+    <div className="animar-aparecer flex h-full min-h-0 flex-col gap-3 p-3">
+      <h1 className="shrink-0 text-lg font-semibold tracking-tight text-foreground">Mapa de eventos</h1>
 
-      <div className="flex min-h-0 flex-col">
-        <EncabezadoSalud
-          salud={salud}
-          escenario={inst.escenario}
-          ahora={inst.ahora}
-          onFiltrarPendientes={() => setFiltros((f) => ({ ...f, soloPendientes: true }))}
-          onVerFuentes={() => setAvisoExpandido(true)}
-          cargando={inst.cargando}
-        />
-        {fuentesConProblema.length > 0 && <AvisoCobertura fuentes={fuentesConProblema} expandido={avisoExpandido} onAlternar={() => setAvisoExpandido((v) => !v)} />}
-        <div className="relative min-h-0 flex-1">
+      <TarjetasSalud
+        salud={salud}
+        escenario={inst.escenario}
+        ahora={inst.ahora}
+        onLimpiarFiltros={() => setFiltros({})}
+        onFiltrarPendientes={() => setFiltros((f) => ({ ...f, soloPendientes: true }))}
+        onActivarObservaciones={() => setVisibles((v) => ({ ...v, conceptuales: { ...v.conceptuales, observaciones: true } }))}
+        cargando={inst.cargando}
+      />
+
+      {fuentesConProblema.length > 0 && (
+        <AvisoCobertura fuentes={fuentesConProblema} expandido={avisoExpandido} onAlternar={() => setAvisoExpandido((v) => !v)} />
+      )}
+
+      <div className="grid min-h-0 flex-1 grid-cols-[360px_1fr] gap-3 min-[1440px]:grid-cols-[340px_1fr_360px]">
+        <div className="card-app flex min-h-0 min-w-0 flex-col overflow-hidden">
+          <FiltrosEventos
+            filtros={filtros}
+            onCambiar={setFiltros}
+            total={total}
+            visibles={eventosFiltrados.length}
+            soloEnVista={soloEnVista}
+            onSoloEnVista={setSoloEnVista}
+            pendientes={pendientesTotal}
+            refTexto={refTexto}
+          />
+          <div className="flex min-h-0 flex-1">
+            {inst.cargando ? (
+              <EstadoVacio variante="cargando" />
+            ) : eventosFiltrados.length === 0 ? (
+              <EstadoVacio variante={variante} fuentesConProblema={salud.fuentes_con_error} ultimaActualizacion={inst.ahora} onLimpiarFiltros={total > 0 ? () => setFiltros({}) : undefined} />
+            ) : (
+              <ListaEventos
+                eventos={eventosFiltrados}
+                conteosTotal={conteosPorCategoriaTotal}
+                seleccionadoId={eventoSeleccionado?.id ?? null}
+                onSeleccionar={manejarSeleccionLista}
+                onHover={manejarHoverFila}
+                onFiltrarCategoria={manejarFiltrarCategoria}
+                refLista={listaRef}
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="card-app relative min-h-0 overflow-hidden">
           <MapaNucleo
             ref={mapaRef}
             colecciones={colecciones}
@@ -315,15 +324,12 @@ export function PantallaMapa() {
             className="absolute inset-0"
           />
           {fuentesConProblema.length > 0 && (
-            <>
-              <div className="patron-rayado-error absolute inset-x-0 top-0 z-10 h-[3px]" aria-hidden="true" />
-              <div
-                className="absolute top-2 right-12 z-20 flex size-6 items-center justify-center rounded-full bg-(--salud-error) shadow-[var(--sombra-flotante)]"
-                title="Cobertura degradada"
-              >
-                <AlertTriangle className="size-3.5 text-(--mapa-halo)" aria-hidden="true" />
-              </div>
-            </>
+            <div
+              className="absolute top-2 right-12 z-20 flex size-6 items-center justify-center rounded-full bg-(--salud-error) shadow-[var(--sombra-flotante)]"
+              title="Cobertura degradada"
+            >
+              <AlertTriangle className="size-3.5 text-(--mapa-halo)" aria-hidden="true" />
+            </div>
           )}
           <RailMapa
             visibles={visibles}
@@ -334,9 +340,9 @@ export function PantallaMapa() {
           />
           {dev && <PanelRendimiento primerRenderMs={primerRenderMs} ultimaMedicion={ultimaMedicion} midiendo={midiendo} onMedir={manejarMedirPan} />}
         </div>
-      </div>
 
-      <div className="hidden border-l border-border xl:block">{panel}</div>
+        <div className="card-app hidden min-h-0 overflow-hidden min-[1440px]:block">{panel}</div>
+      </div>
 
       <Sheet open={!esPantallaAncha && !!eventoSeleccionado} onOpenChange={(o) => !o && setSeleccionado(null)}>
         <SheetContent side="right">

@@ -38,7 +38,7 @@ export function HistorialCorridas({ corridas, ahora, frecuenciaMinutos }: Histor
   const ultimas8 = [...ultimas24h].sort((a, b) => b.iniciada_en.localeCompare(a.iniciada_en)).slice(0, 8);
 
   return (
-    <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-3 p-4">
       <TituloBloque>Corridas · últimas 24 h</TituloBloque>
 
       {ordenAsc.length === 0 ? (
@@ -98,7 +98,7 @@ export function HistorialCorridas({ corridas, ahora, frecuenciaMinutos }: Histor
             </thead>
             <tbody>
               {ultimas8.map((c) => (
-                <tr key={c.id} className="border-t border-border">
+                <tr key={c.id} className="border-t border-border/60 transition-colors hover:bg-muted/40">
                   <td className="py-1 pr-2">{formatearHora(c.iniciada_en)}</td>
                   <td className="py-1 pr-2">{c.estado ? etiqueta(c.estado) : 'sin cerrar'}</td>
                   <td className="py-1 pr-2">

@@ -10,7 +10,7 @@ interface PrecisionHistoricaProps {
 /** Tarjeta "Precisión histórica (veredictos humanos)": barra apilada + leyenda con conteos y porcentajes. No inventa un score único. */
 export function PrecisionHistorica({ precision }: PrecisionHistoricaProps) {
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-2 p-4">
       <TituloBloque>Precisión histórica (veredictos humanos)</TituloBloque>
       {!precision ? (
         <p className="text-[12px] text-muted-foreground">Sin veredictos humanos todavía.</p>

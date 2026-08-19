@@ -13,7 +13,7 @@ interface RepetidorasProps {
 /** Tarjeta "Linaje": hacia dónde repite esta fuente (si es repetidora) o quién la repite a ella (si es originadora). */
 export function Repetidoras({ repetidoras, originadora }: RepetidorasProps) {
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-2 p-4">
       <TituloBloque>Linaje</TituloBloque>
       {originadora ? (
         <p className="text-[12px] text-foreground">

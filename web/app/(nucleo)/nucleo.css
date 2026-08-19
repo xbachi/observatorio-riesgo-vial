@@ -180,22 +180,33 @@
    tocan acá: viven arriba, en :root/.dark. */
 /* -------------------------------------------------------------------- */
 body:has([data-nucleo]) {
-  --background: #f3f4f6;
+  --background: #f4f6f8;
   --card: #ffffff;
   --popover: #ffffff;
-  --muted: #eef0f3;
+  --muted: #eef1f5;
   --accent: #e8edf7;
   --accent-foreground: var(--foreground);
-  --border: #e2e5ea;
+  --border: #e6e9ef;
   --foreground: #14171c;
   --muted-foreground: #5b6472;
   --ring: #2563eb;
 
   --salud-error-suave: var(--sev-critica-suave);
   --salud-atencion-suave: var(--sev-media-suave);
+
+  /* Elevación: en "modo app" la jerarquía la da la sombra, no el borde. */
+  --sombra-card:
+    0 1px 2px rgba(16, 24, 40, 0.04),
+    0 1px 3px rgba(16, 24, 40, 0.06);
+  --sombra-card-hover:
+    0 2px 4px rgba(16, 24, 40, 0.06),
+    0 4px 12px -2px rgba(16, 24, 40, 0.1);
   --sombra-flotante:
     0 2px 8px -2px rgba(15, 23, 42, 0.14),
     0 1px 2px rgba(15, 23, 42, 0.06);
+  --sombra-panel:
+    0 8px 32px -8px rgba(15, 23, 42, 0.18),
+    0 2px 8px -2px rgba(15, 23, 42, 0.08);
 }
 
 .dark body:has([data-nucleo]) {
@@ -210,9 +221,18 @@ body:has([data-nucleo]) {
   --muted-foreground: #9199a6;
   --ring: #60a5fa;
 
+  --sombra-card:
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 1px 3px rgba(0, 0, 0, 0.3);
+  --sombra-card-hover:
+    0 2px 6px rgba(0, 0, 0, 0.45),
+    0 8px 20px -6px rgba(0, 0, 0, 0.5);
   --sombra-flotante:
     0 4px 16px -4px rgba(0, 0, 0, 0.55),
     0 1px 2px rgba(0, 0, 0, 0.35);
+  --sombra-panel:
+    0 12px 40px -12px rgba(0, 0, 0, 0.7),
+    0 2px 8px -2px rgba(0, 0, 0, 0.5);
 }
 
 /* -------------------------------------------------------------------- */
@@ -240,7 +260,8 @@ body:has([data-nucleo]) {
 }
 
 [data-nucleo] {
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--background);
@@ -248,8 +269,98 @@ body:has([data-nucleo]) {
 }
 
 /* -------------------------------------------------------------------- */
+/* Forma y movimiento — el contrato de "modo app". Todo lo que se mueve o
+   se redondea sale de acá, para que las cuatro pantallas se sientan la
+   misma aplicación y una sola línea cambie el ritmo de todas. */
+/* -------------------------------------------------------------------- */
+[data-nucleo] {
+  --radio-card: 14px;
+  --radio-control: 10px;
+  --radio-pastilla: 999px;
+
+  --curva: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --curva-entrada: cubic-bezier(0.16, 1, 0.3, 1);
+  --tiempo-rapido: 120ms;
+  --tiempo: 200ms;
+  --tiempo-lento: 320ms;
+
+  --carril-ancho: 68px;
+}
+
+/* -------------------------------------------------------------------- */
 /* Utilidades */
 /* -------------------------------------------------------------------- */
+
+/* Tarjeta de la app: sin borde duro, elevación suave, esquinas amplias. */
+.card-app {
+  background: var(--card);
+  border-radius: var(--radio-card);
+  box-shadow: var(--sombra-card);
+  transition:
+    box-shadow var(--tiempo) var(--curva),
+    transform var(--tiempo) var(--curva);
+}
+
+.card-app-interactiva:hover {
+  box-shadow: var(--sombra-card-hover);
+}
+
+@keyframes nucleo-aparecer {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nucleo-entrar-derecha {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nucleo-desplegar {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animar-aparecer {
+  animation: nucleo-aparecer var(--tiempo-lento) var(--curva-entrada) both;
+}
+
+.animar-panel {
+  animation: nucleo-entrar-derecha var(--tiempo) var(--curva-entrada) both;
+}
+
+.animar-desplegar {
+  animation: nucleo-desplegar var(--tiempo) var(--curva) both;
+}
+
+/* Escalona la entrada de una lista de hermanos (bloques, tarjetas). */
+.animar-escalonado > * {
+  animation: nucleo-aparecer var(--tiempo-lento) var(--curva-entrada) both;
+}
+.animar-escalonado > *:nth-child(1) { animation-delay: 0ms; }
+.animar-escalonado > *:nth-child(2) { animation-delay: 40ms; }
+.animar-escalonado > *:nth-child(3) { animation-delay: 80ms; }
+.animar-escalonado > *:nth-child(4) { animation-delay: 120ms; }
+.animar-escalonado > *:nth-child(5) { animation-delay: 160ms; }
+.animar-escalonado > *:nth-child(n + 6) { animation-delay: 200ms; }
+
 
 .dato-mono {
   font-family: var(--fuente-datos);
@@ -291,6 +402,38 @@ body:has([data-nucleo]) {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Acordeón con altura animada: Base UI Collapsible mide el panel y expone
+   --collapsible-panel-height + data-starting-style/data-ending-style; acá
+   sólo se declara la transición. Alcanza a todo Collapsible del núcleo
+   (bloques de la lista, árbol de capas, leyenda, ficha), no sólo Pantalla A,
+   así que las cuatro pantallas comparten el mismo ritmo de acordeón. */
+[data-nucleo] [data-slot='collapsible-content'] {
+  overflow: hidden;
+  height: var(--collapsible-panel-height, auto);
+  transition: height var(--tiempo) var(--curva);
+}
+[data-nucleo] [data-slot='collapsible-content'][data-starting-style],
+[data-nucleo] [data-slot='collapsible-content'][data-ending-style] {
+  height: 0;
+}
+/* Una vez terminada la transición de apertura, soltar la altura medida:
+   con el panel quieto en `height:auto` y `overflow:visible` el contenido
+   puede crecer libre (filas con `content-visibility:auto` que recién miden
+   su tamaño real al entrar en vista) en vez de recortarse contra el alto
+   fijado por `--collapsible-panel-height` en el instante de la medición. */
+[data-nucleo] [data-slot='collapsible-content'][data-open]:not([data-starting-style]):not([data-ending-style]) {
+  height: auto;
+  overflow: visible;
+}
+
+/* Transición corta de color/fondo/borde: filas con hover, rail, pastillas. */
+.transicion-rapida {
+  transition:
+    background-color var(--tiempo-rapido) var(--curva),
+    color var(--tiempo-rapido) var(--curva),
+    border-color var(--tiempo-rapido) var(--curva);
 }
 
 /* MapLibre importa su propio CSS (maplibre-gl/dist/maplibre-gl.css) desde

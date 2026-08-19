@@ -85,7 +85,11 @@ export function BloqueEventos({
   const conteoTexto = eventos.length !== total ? `${eventos.length}/${total}` : `${eventos.length}`;
 
   return (
-    <div data-bloque={clave} className="overflow-hidden rounded-lg border border-border">
+    // `shrink-0`: dentro del `flex-col` de la lista, `overflow-hidden` (necesario para recortar las esquinas
+    // redondeadas contra la cabecera de color y las filas) anula el tamaño mínimo automático del bloque como
+    // ítem flex (la spec lo fija en 0 si `overflow` no es `visible`), así que sin esto flexbox comprime los
+    // ocho bloques para que "entren" en el alto visible en vez de dejar que el listado overflowee y scrollee.
+    <div data-bloque={clave} className="shrink-0 overflow-hidden rounded-(--radio-control) border border-border">
       <Collapsible open={!colapsado} onOpenChange={(abierto) => onCambiarColapsado(!abierto)}>
         <div
           className={cn(
@@ -99,7 +103,7 @@ export function BloqueEventos({
             ) : (
               <IconoFenomeno fenomeno={null} categoria={clave} tamano={16} />
             )}
-            <span className={cn('truncate text-[13px] font-semibold', esSinGeolocalizar ? 'text-muted-foreground' : 'text-foreground')}>{titulo}</span>
+            <span className={cn('min-w-0 truncate text-[13px] font-semibold', esSinGeolocalizar ? 'text-muted-foreground' : 'text-foreground')}>{titulo}</span>
             {resumen.length > 0 && (
               <span className="flex shrink-0 items-center gap-1.5">
                 {resumen.map(({ severidad, cantidad }) => (
@@ -111,7 +115,10 @@ export function BloqueEventos({
               </span>
             )}
             <span className="dato-mono ml-auto shrink-0 text-[12px] text-muted-foreground">{conteoTexto}</span>
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[panel-open]:rotate-180" aria-hidden="true" />
+            <ChevronDown
+              className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-(--tiempo) ease-(--curva) group-data-[panel-open]:rotate-180"
+              aria-hidden="true"
+            />
           </CollapsibleTrigger>
           {onFiltroRapido && (
             <button
@@ -119,7 +126,7 @@ export function BloqueEventos({
               onClick={onFiltroRapido}
               aria-label={`Ver sólo ${titulo}`}
               title={`Ver sólo ${titulo}`}
-              className="mr-2 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
+              className="mr-2 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity duration-(--tiempo) hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
             >
               <Filter className="size-3.5" aria-hidden="true" />
             </button>

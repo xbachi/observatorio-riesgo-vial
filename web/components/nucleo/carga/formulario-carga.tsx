@@ -91,15 +91,15 @@ export function FormularioCarga({
   }
 
   return (
-    <form noValidate onSubmit={manejarSubmit} className="flex flex-col gap-4">
+    <form noValidate onSubmit={manejarSubmit} className="animar-escalonado flex flex-col gap-5">
       {/* 1. Clase */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
+      <div className="card-app flex flex-col gap-3 p-5">
         <TituloBloque>Clase de carga</TituloBloque>
         <SelectorClaseCarga value={borrador.clase} onChange={(clase) => onCambiar({ clase })} error={errores.clase} />
       </div>
 
       {/* 2. Qué */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
+      <div className="card-app flex flex-col gap-3 p-5">
         <TituloBloque>Qué</TituloBloque>
 
         <div className="flex flex-col gap-1">
@@ -125,7 +125,7 @@ export function FormularioCarga({
 
         {taxonomia && (
           <div
-            className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[13px]"
+            className="flex items-center gap-1.5 rounded-[var(--radio-control)] bg-muted/50 px-3 py-2 text-[13px]"
             title="la clasificación la asigna el sistema a partir del tipo"
           >
             <IconoFenomeno fenomeno={taxonomia.fenomeno} categoria={taxonomia.categoria} tamano={16} />
@@ -140,13 +140,13 @@ export function FormularioCarga({
           <ToggleGroup
             value={[borrador.severidad ?? SEVERIDAD_SENTINEL]}
             onValueChange={(v) => onCambiar({ severidad: v[0] && v[0] !== SEVERIDAD_SENTINEL ? (v[0] as Severidad) : null })}
-            className="flex flex-wrap gap-1"
+            className="flex flex-wrap gap-1.5"
           >
-            <ToggleGroupItem value={SEVERIDAD_SENTINEL} className="gap-1 px-2 text-[13px]">
+            <ToggleGroupItem value={SEVERIDAD_SENTINEL} className="gap-1 rounded-full px-3 text-[13px] data-pressed:bg-accent">
               Sin severidad
             </ToggleGroupItem>
             {SEVERIDADES.map((s) => (
-              <ToggleGroupItem key={s} value={s} className="gap-1 px-2 text-[13px]">
+              <ToggleGroupItem key={s} value={s} className="gap-1 rounded-full px-3 text-[13px] data-pressed:bg-accent">
                 <span className={cn('inline-block size-2 rounded-full', PUNTO_POR_SEVERIDAD[s])} aria-hidden={true} />
                 {etiqueta(s)}
               </ToggleGroupItem>
@@ -180,7 +180,7 @@ export function FormularioCarga({
       </div>
 
       {/* 3. Dónde */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
+      <div className="card-app flex flex-col gap-3 p-5">
         <TituloBloque>Dónde</TituloBloque>
         <SelectorUbicacion
           modo={modoUbicacion}
@@ -194,7 +194,7 @@ export function FormularioCarga({
       </div>
 
       {/* 4. Cuándo */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
+      <div className="card-app flex flex-col gap-3 p-5">
         <TituloBloque>Cuándo</TituloBloque>
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
@@ -237,7 +237,7 @@ export function FormularioCarga({
       <AdjuntosEvidencia evidencia={borrador.evidencia} onCambiar={(evidencia) => onCambiar({ evidencia })} />
 
       {/* 6. Fuente / origen */}
-      <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
+      <div className="card-app flex flex-col gap-3 p-5">
         <TituloBloque>Fuente / origen</TituloBloque>
 
         <RadioGroup
@@ -252,8 +252,8 @@ export function FormularioCarga({
               key={tipo}
               htmlFor={`carga-origen-${tipo}`}
               className={cn(
-                'flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-2 py-1.5 text-[13px]',
-                borrador.origen.tipo === tipo && 'border-primary bg-primary/5',
+                'flex cursor-pointer items-center gap-1.5 rounded-[var(--radio-control)] bg-muted/50 px-2.5 py-2 text-[13px] ring-2 ring-transparent transition-[box-shadow,background-color] duration-(--tiempo)',
+                borrador.origen.tipo === tipo && 'bg-primary/5 ring-primary',
               )}
             >
               <RadioGroupItem value={tipo} id={`carga-origen-${tipo}`} />
@@ -314,7 +314,7 @@ export function FormularioCarga({
             {cantidadErrores} error{cantidadErrores === 1 ? '' : 'es'} en el formulario
           </p>
         )}
-        <Button type="submit" disabled={enviando} className="ml-auto">
+        <Button type="submit" disabled={enviando} size="lg" className="ml-auto rounded-full px-5">
           {enviando ? 'Creando…' : `Crear ${ETIQUETA_BOTON[borrador.clase ?? 'observacion']}`}
         </Button>
       </div>

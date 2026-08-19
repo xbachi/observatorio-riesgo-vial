@@ -4,7 +4,7 @@ import { useEffect } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Anunciador } from "@/components/nucleo/cascara/anunciador";
-import { EncabezadoNucleo } from "@/components/nucleo/cascara/encabezado-nucleo";
+import { RailNucleo } from "@/components/nucleo/cascara/rail-nucleo";
 import { aplicarTema, leerTemaGuardado, quitarTemaDelDocumento } from "@/lib/nucleo/tema";
 import { useParametroUrl } from "@/lib/nucleo/url";
 
@@ -22,8 +22,10 @@ export function CascaraNucleo({ children }: { children: React.ReactNode }) {
   return (
     <div data-nucleo data-vertical={vertical ?? undefined}>
       <TooltipProvider>
-        <EncabezadoNucleo />
-        <div className="flex-1 min-h-0">{children}</div>
+        <div className="flex min-h-0 flex-1">
+          <RailNucleo />
+          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+        </div>
         <Anunciador />
       </TooltipProvider>
     </div>

@@ -91,10 +91,10 @@ export function MapaCarga({ ubicacion, modo, verticesDibujo, onCambioDibujo, ref
   const resumen = resumenGeometria(ubicacion);
 
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-2 p-5">
       <TituloBloque>Ubicación en el mapa</TituloBloque>
       <p className="text-[11px] text-muted-foreground">{AYUDA_POR_MODO[modo]}</p>
-      <div className="relative h-80 overflow-hidden rounded-lg border border-border">
+      <div className="relative h-80 overflow-hidden rounded-[var(--radio-control)] shadow-[var(--sombra-card)]">
         <MapaNucleo
           ref={refMapa}
           colecciones={colecciones}
@@ -106,7 +106,7 @@ export function MapaCarga({ ubicacion, modo, verticesDibujo, onCambioDibujo, ref
           ariaLabel="Mapa para ubicar la carga"
           className="absolute inset-0"
         />
-        <Button type="button" variant="outline" size="sm" onClick={() => refMapa.current?.encuadrar(CAJA_ARGENTINA)} className="absolute bottom-2 left-2 z-10 bg-card/95">
+        <Button type="button" variant="outline" size="sm" onClick={() => refMapa.current?.encuadrar(CAJA_ARGENTINA)} className="absolute bottom-2 left-2 z-10 rounded-full bg-card/95">
           Encuadrar
         </Button>
       </div>

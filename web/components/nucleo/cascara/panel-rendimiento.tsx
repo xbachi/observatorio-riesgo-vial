@@ -23,7 +23,7 @@ export interface PanelRendimientoProps {
  */
 export function PanelRendimiento({ primerRenderMs, ultimaMedicion, onMedir, midiendo }: PanelRendimientoProps) {
   return (
-    <div className="fixed bottom-3 left-3 z-30 flex flex-col gap-1 rounded-md border border-border bg-card/95 px-2.5 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur-sm">
+    <div className="fixed bottom-3 left-[calc(var(--carril-ancho)+0.75rem)] z-30 flex flex-col gap-1 rounded-md border border-border bg-card/95 px-2.5 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur-sm">
       <div className="flex items-center justify-between gap-3">
         <span className="font-medium text-foreground">Rendimiento</span>
         <Button size="xs" variant="outline" onClick={onMedir} disabled={midiendo}>

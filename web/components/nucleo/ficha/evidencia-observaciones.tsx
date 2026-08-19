@@ -35,7 +35,7 @@ export function EvidenciaObservaciones({ observaciones, documentos, fuentes, can
     .sort((a, b) => a.primeraHora.localeCompare(b.primeraHora));
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-4 p-5">
       <TituloBloque>
         Evidencia · {observaciones.length} {observaciones.length === 1 ? 'observación' : 'observaciones'} · {cantidadFuentes} {cantidadFuentes === 1 ? 'linaje independiente' : 'linajes independientes'}
       </TituloBloque>

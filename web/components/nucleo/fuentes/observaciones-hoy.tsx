@@ -18,14 +18,14 @@ function ubicacion(o: ObservacionNucleo): string {
 /** Tarjeta "Observaciones de hoy": lo que esta fuente aportó hoy, con salida a su evento y a su documento crudo. */
 export function ObservacionesHoy({ observaciones }: ObservacionesHoyProps) {
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-2 p-4">
       <TituloBloque>Observaciones de hoy ({observaciones.length})</TituloBloque>
       {observaciones.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">Ninguna observación hoy.</p>
       ) : (
-        <ul className="flex flex-col gap-1.5">
+        <ul className="flex flex-col gap-1">
           {observaciones.map((o) => (
-            <li key={o.id} className="flex flex-wrap items-center gap-1.5 text-[12px]">
+            <li key={o.id} className="flex flex-wrap items-center gap-1.5 rounded-[var(--radio-control)] p-1.5 text-[12px] transition-colors hover:bg-muted/50">
               <span className="font-medium text-foreground">{etiqueta(o.tipo)}</span>
               <span className="text-muted-foreground">{ubicacion(o)}</span>
               <MarcaTiempo valor={o.creado_en} modo="relativo" className="text-muted-foreground" />

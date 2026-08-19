@@ -16,18 +16,18 @@ export function EncabezadoFicha({ evento }: EncabezadoFichaProps) {
   const motivoCorto = evento.notas_revision ?? evento.resumen;
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3 shadow-[var(--sombra-flotante)]">
+    <div className="card-app animar-aparecer flex flex-col gap-4 p-5">
       <Link href={`/nucleo?seleccionado=${evento.id}`} className="inline-flex w-fit items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
         <ArrowLeft className="size-3.5" aria-hidden="true" />
         Mapa
       </Link>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-2">
-          <SimboloSituacion situacion={evento.situacion} severidad={evento.severidad} tamano={28} />
+        <div className="flex items-start gap-3">
+          <SimboloSituacion situacion={evento.situacion} severidad={evento.severidad} tamano={32} />
           <div className="flex flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[15px] font-semibold text-foreground">
+              <span className="text-[20px] font-semibold text-foreground">
                 {etiqueta(evento.tipo)} · {ubicacion}
               </span>
               <span className="dato-mono text-[11px] text-muted-foreground">#{evento.id}</span>

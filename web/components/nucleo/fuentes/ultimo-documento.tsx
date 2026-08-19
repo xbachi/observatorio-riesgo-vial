@@ -13,13 +13,13 @@ interface UltimoDocumentoProps {
 /** Tarjeta "Último documento": metadatos de captura + primeras líneas del crudo + salida al visor completo. */
 export function UltimoDocumento({ documento }: UltimoDocumentoProps) {
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-2 p-4">
       <TituloBloque>Último documento</TituloBloque>
       {!documento ? (
         <p className="text-[12px] text-muted-foreground">Sin documentos.</p>
       ) : (
         <div className="flex flex-col gap-2">
-          <dl className="dato-mono grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-[12px]">
+          <dl className="dato-mono grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 rounded-[var(--radio-control)] bg-muted/40 p-2.5 text-[12px]">
             <dt className="text-muted-foreground">Capturado</dt>
             <dd>
               <MarcaTiempo valor={documento.capturado_en} modo="ambos" />
@@ -43,7 +43,7 @@ export function UltimoDocumento({ documento }: UltimoDocumentoProps) {
             )}
           </dl>
           {documento.contenido_texto && (
-            <pre className="dato-mono max-h-16 overflow-hidden rounded border border-border bg-muted p-2 text-[11px] whitespace-pre-wrap text-muted-foreground">
+            <pre className="dato-mono max-h-16 overflow-hidden rounded-[var(--radio-control)] bg-muted p-2.5 text-[11px] whitespace-pre-wrap text-muted-foreground">
               {documento.contenido_texto.split('\n').slice(0, 3).join('\n')}
             </pre>
           )}

@@ -84,7 +84,7 @@ export function AdjuntosEvidencia({ evidencia, onCambiar }: AdjuntosEvidenciaPro
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-3 p-5">
       <TituloBloque>Evidencia adjunta</TituloBloque>
 
       <div className="flex flex-col gap-1">
@@ -132,11 +132,11 @@ export function AdjuntosEvidencia({ evidencia, onCambiar }: AdjuntosEvidenciaPro
       </div>
 
       {evidencia.length > 0 && (
-        <ul className="flex flex-col gap-1">
+        <ul className="flex flex-col gap-1.5">
           {evidencia.map((item, indice) => {
             const Icono = iconoPorTipo(item.tipo);
             return (
-              <li key={`${item.tipo}-${item.nombre}-${indice}`} className="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[13px]">
+              <li key={`${item.tipo}-${item.nombre}-${indice}`} className="flex items-center gap-2 rounded-[var(--radio-control)] bg-muted/50 px-3 py-2 text-[13px]">
                 <Icono className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={true} />
                 <span className="flex-1 truncate text-foreground">{item.nombre}</span>
                 {item.tamano_bytes !== null && <span className="dato-mono text-[11px] text-muted-foreground">{formatearNumero(item.tamano_bytes / 1024, 0)} KB</span>}

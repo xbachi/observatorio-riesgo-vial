@@ -19,16 +19,16 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
   const observacionDe = (clave: string) => observaciones.find((o) => o.fuente_clave === clave) ?? null;
 
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-(--conflicto) bg-card">
-      <div className="patron-conflicto flex items-center border-b border-(--conflicto) px-3 py-2">
+    <div className="animar-aparecer flex flex-col overflow-hidden rounded-[var(--radio-card)] border-2 border-(--conflicto) bg-card shadow-[var(--sombra-card)]">
+      <div className="patron-conflicto flex items-center px-4 py-2.5">
         {/* El texto va sobre un chip opaco: escrito directo sobre la trama no se lee. */}
-        <span className="inline-flex items-center gap-1.5 rounded bg-card px-2 py-0.5 text-[12px] font-semibold text-foreground">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-card px-2.5 py-1 text-[12px] font-semibold text-foreground">
           <Zap className="size-4 text-(--conflicto)" aria-hidden="true" />
           En conflicto — sin resolver · {evento.contradicciones.length} {evento.contradicciones.length === 1 ? 'contradicción' : 'contradicciones'}
         </span>
       </div>
 
-      <div className="flex flex-col gap-3 p-3">
+      <div className="flex flex-col gap-3 p-4">
         {evento.contradicciones.map((c, i) => {
           const obsPropia = observacionDe(c.fuente);
           const obsContraria = observacionDe(c.fuente_contraria);
@@ -37,7 +37,7 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
 
           return (
             <div key={i} className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1 rounded-md border border-border bg-background/40 p-2 text-[12px]">
+              <div className="flex flex-col gap-1 rounded-[var(--radio-control)] bg-muted/50 p-3 text-[12px]">
                 <span className="text-[11px] text-muted-foreground">
                   {fuentePropia?.nombre ?? c.fuente} · {etiqueta(c.categoria)}
                 </span>
@@ -49,7 +49,7 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
                   </>
                 )}
               </div>
-              <div className="flex flex-col gap-1 rounded-md border border-border bg-background/40 p-2 text-[12px]">
+              <div className="flex flex-col gap-1 rounded-[var(--radio-control)] bg-muted/50 p-3 text-[12px]">
                 <span className="text-[11px] text-muted-foreground">
                   {fuenteContraria?.nombre ?? c.fuente_contraria} · {etiqueta(c.categoria_contraria)}
                 </span>
@@ -71,7 +71,7 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
         })}
       </div>
 
-      <p className="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
+      <p className="px-4 pb-3 text-[11px] text-muted-foreground">
         No se promedia ni se elige un lado: las dos afirmaciones siguen vigentes hasta que una fuente actualice.
       </p>
     </div>

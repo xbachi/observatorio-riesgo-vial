@@ -28,7 +28,7 @@ interface RailMapaProps {
 /** Rail flotante con 3 popovers: capas, leyenda y tratamiento de superposición. Reemplaza los paneles fijos. */
 export function RailMapa({ visibles, onCambiarVisibles, conteos, tratamiento, onCambiarTratamiento, className }: RailMapaProps) {
   return (
-    <div className={cn('absolute top-2 left-2 z-20 flex flex-col gap-1 rounded-lg border border-border bg-(--popover) p-1 shadow-[var(--sombra-flotante)]', className)}>
+    <div className={cn('absolute top-2 left-2 z-20 flex flex-col gap-1 rounded-(--radio-control) border border-border bg-(--popover) p-1 shadow-[var(--sombra-flotante)]', className)}>
       <Popover>
         <PopoverTrigger render={<button type="button" aria-label="Capas del mapa" title="Capas del mapa" className={CLASE_BOTON_RAIL} />}>
           <Layers className="size-4" aria-hidden="true" />

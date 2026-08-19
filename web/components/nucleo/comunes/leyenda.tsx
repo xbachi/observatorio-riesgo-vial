@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { CLAVES_GLIFO, type ClaveGlifo, ETIQUETA_CLAVE_GLIFO, svgGlifo, TOKENS_SIMBOLO_CSS } from '@/components/nucleo/mapa/simbolos';
 import type { CapaConceptual, Situacion } from '@/data';
 import { CAPAS_CONCEPTUALES, SEVERIDADES, SITUACIONES } from '@/data';
 import { cn } from '@/lib/utils';
@@ -44,6 +45,22 @@ function leerAbierta(): boolean {
   return crudo === null ? true : crudo === '1';
 }
 
+/**
+ * Mismo dibujo que el mapa: glifo calado en blanco (`TOKENS_SIMBOLO_CSS.halo`,
+ * el mismo `colorGlifo` que recibe `registrarSimbolos`) sobre una ficha de
+ * color, no una aproximación en `currentColor` sobre fondo plano.
+ */
+function ChipGlifo({ clave }: { clave: ClaveGlifo }) {
+  const svg = svgGlifo(clave, TOKENS_SIMBOLO_CSS.halo, 14);
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-(--capa-evento)"
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
+}
+
 /** Leyenda compacta y colapsable: situaciones, severidades y capas conceptuales. Abierto/cerrado persiste en `sessionStorage`. */
 export function Leyenda({ className }: { className?: string }) {
   const [abierta, setAbierta] = useState(leerAbierta);
@@ -71,6 +88,14 @@ export function Leyenda({ className }: { className?: string }) {
         <div className="flex flex-wrap gap-x-3 gap-y-1.5">
           {SEVERIDADES.map((severidad) => (
             <InsigniaSeveridad key={severidad} severidad={severidad} />
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-x-2.5 gap-y-1.5">
+          {CLAVES_GLIFO.map((clave) => (
+            <span key={clave} className="inline-flex items-center gap-1 text-muted-foreground">
+              <ChipGlifo clave={clave} />
+              {ETIQUETA_CLAVE_GLIFO[clave]}
+            </span>
           ))}
         </div>
         <div className="flex flex-wrap gap-x-3 gap-y-1.5">

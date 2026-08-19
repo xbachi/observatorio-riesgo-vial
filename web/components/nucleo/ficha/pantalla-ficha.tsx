@@ -25,16 +25,16 @@ interface PantallaFichaProps {
 
 function EsqueletoFicha() {
   return (
-    <div className="mx-auto grid max-w-[1600px] grid-cols-1 gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_400px]" role="status" aria-label="Cargando evento">
-      <div className="flex flex-col gap-4">
-        <div className="h-24 animate-pulse rounded-lg bg-muted" />
-        <div className="h-72 animate-pulse rounded-lg bg-muted" />
-        <div className="h-56 animate-pulse rounded-lg bg-muted" />
+    <div className="mx-auto grid h-full max-w-[1600px] grid-cols-1 gap-5 overflow-y-auto p-5 xl:grid-cols-[minmax(0,1fr)_420px]" role="status" aria-label="Cargando evento">
+      <div className="flex flex-col gap-5">
+        <div className="h-24 animate-pulse rounded-[var(--radio-card)] bg-muted" />
+        <div className="h-72 animate-pulse rounded-[var(--radio-card)] bg-muted" />
+        <div className="h-56 animate-pulse rounded-[var(--radio-card)] bg-muted" />
       </div>
-      <div className="flex flex-col gap-4">
-        <div className="h-32 animate-pulse rounded-lg bg-muted" />
-        <div className="h-48 animate-pulse rounded-lg bg-muted" />
-        <div className="h-32 animate-pulse rounded-lg bg-muted" />
+      <div className="flex flex-col gap-5">
+        <div className="h-32 animate-pulse rounded-[var(--radio-card)] bg-muted" />
+        <div className="h-48 animate-pulse rounded-[var(--radio-card)] bg-muted" />
+        <div className="h-32 animate-pulse rounded-[var(--radio-card)] bg-muted" />
       </div>
     </div>
   );
@@ -53,7 +53,7 @@ export function PantallaFicha({ id }: PantallaFichaProps) {
 
   if (detalle === null) {
     return (
-      <div className="flex h-[60dvh] flex-col items-center justify-center gap-3 p-6 text-center">
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-sm font-medium text-foreground">Evento #{id} no existe en el escenario actual</p>
         <Link href="/nucleo" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
           ← Volver al mapa
@@ -87,28 +87,33 @@ export function PantallaFicha({ id }: PantallaFichaProps) {
   }
 
   return (
-    <div className="mx-auto grid max-w-[1600px] grid-cols-1 gap-4 p-4 xl:grid-cols-[minmax(0,1fr)_400px]">
-      <div className="flex flex-col gap-4">
-        <EncabezadoFicha evento={evento} />
-        <MapaFicha evento={evento} observaciones={observaciones} documentos={documentos} amenazas={amenazas} />
-        <EvidenciaObservaciones observaciones={observaciones} documentos={documentos} fuentes={fuentes} cantidadFuentes={evento.cantidad_fuentes} />
-        {evento.contradicciones.length > 0 && <PanelConflicto evento={evento} observaciones={observaciones} fuentes={fuentes} />}
-        {evento.pendiente_validacion && (
-          <PanelValidacion
-            evento={evento}
-            onConfirmar={manejarConfirmar}
-            onEditar={() => setDialogoEditarAbierto(true)}
-            onDescartar={manejarDescartar}
-            onCombinar={() => setDialogoCombinarAbierto(true)}
-          />
-        )}
-      </div>
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto grid max-w-[1600px] grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_420px]">
+        <div className="animar-escalonado flex flex-col gap-5">
+          <EncabezadoFicha evento={evento} />
+          <MapaFicha evento={evento} observaciones={observaciones} documentos={documentos} amenazas={amenazas} />
+          <EvidenciaObservaciones observaciones={observaciones} documentos={documentos} fuentes={fuentes} cantidadFuentes={evento.cantidad_fuentes} />
+          {evento.contradicciones.length > 0 && <PanelConflicto evento={evento} observaciones={observaciones} fuentes={fuentes} />}
+          {evento.pendiente_validacion && (
+            <PanelValidacion
+              evento={evento}
+              onConfirmar={manejarConfirmar}
+              onEditar={() => setDialogoEditarAbierto(true)}
+              onDescartar={manejarDescartar}
+              onCombinar={() => setDialogoCombinarAbierto(true)}
+            />
+          )}
+        </div>
 
-      <div className="flex flex-col gap-4">
-        <VigenciaEvento evento={evento} ahora={instantanea.ahora} />
-        <LineaDeTiempo hitos={hitos} fuentes={fuentes} />
-        <AmenazasRelacionadas amenazas={amenazas} />
-        <RevisionesEvento revisiones={revisiones} />
+        <div className="animar-escalonado flex flex-col gap-5">
+          <VigenciaEvento evento={evento} ahora={instantanea.ahora} />
+          <LineaDeTiempo hitos={hitos} fuentes={fuentes} />
+          <AmenazasRelacionadas amenazas={amenazas} />
+        </div>
+
+        <div className="animar-aparecer xl:col-span-2">
+          <RevisionesEvento revisiones={revisiones} />
+        </div>
       </div>
 
       <DialogoEditar evento={evento} abierto={dialogoEditarAbierto} onCerrar={() => setDialogoEditarAbierto(false)} onGuardar={manejarGuardarEdicion} />

@@ -50,7 +50,7 @@ function detalleSalud(fuente: FuenteNucleo): string | undefined {
 /** Identidad + salud de la fuente: la `dl` separa "corrió" / "corrió OK" / "dato nuevo" — las tres fechas que distinguen el caso `OK · sin dato nuevo`. */
 export function EncabezadoFuente({ fuente, originadora }: EncabezadoFuenteProps) {
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3 shadow-[var(--sombra-flotante)]">
+    <div className="card-app animar-aparecer flex flex-col gap-4 p-5">
       <Link href="/nucleo/fuentes" className="inline-flex w-fit items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
         ← Fuentes
       </Link>
@@ -58,7 +58,7 @@ export function EncabezadoFuente({ fuente, originadora }: EncabezadoFuenteProps)
       <div className="flex flex-col gap-1.5">
         <InsigniaSalud estado={fuente.estado_salud} detalle={detalleSalud(fuente)} />
         <div className="flex flex-wrap items-center gap-1.5">
-          <h1 className="text-[15px] font-semibold text-foreground">{fuente.nombre}</h1>
+          <h1 className="text-[20px] font-semibold text-foreground">{fuente.nombre}</h1>
           <span className="dato-mono text-[11px] text-muted-foreground">{fuente.clave}</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -105,7 +105,7 @@ export function EncabezadoFuente({ fuente, originadora }: EncabezadoFuenteProps)
       </div>
 
       <TituloBloque>Frecuencia y estado</TituloBloque>
-      <dl className="dato-mono grid grid-cols-2 gap-x-4 gap-y-2 text-[12px] sm:grid-cols-3">
+      <dl className="dato-mono grid grid-cols-2 gap-x-4 gap-y-3 rounded-[var(--radio-control)] bg-muted/40 p-3 text-[12px] sm:grid-cols-3">
         <div className="flex flex-col gap-0.5">
           <dt className="text-[11px] font-normal text-muted-foreground">Frecuencia</dt>
           <dd>{fuente.frecuencia_minutos > 0 ? `${formatearNumero(fuente.frecuencia_minutos)} min` : 'no programada'}</dd>

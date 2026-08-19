@@ -90,7 +90,7 @@ export function InsigniaSalud({ estado, detalle, compacta = false, className }: 
     );
   }
   return (
-    <span className={cn('inline-flex items-center gap-1.5 text-sm', className)}>
+    <span className={cn('inline-flex items-center gap-1.5 rounded-full bg-muted/60 py-1 pr-2.5 pl-1 text-sm', className)}>
       <ChipSalud estado={estado} />
       <span className={cn('font-medium text-foreground', estado === 'apagada' && 'line-through')}>{etiqueta}</span>
       {detalle && <span className="text-muted-foreground">{detalle}</span>}

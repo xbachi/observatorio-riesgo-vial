@@ -14,7 +14,7 @@ export function ErroresParser({ corridas, erroresParser24h }: ErroresParserProps
   const fallidas = [...corridas].filter((c) => c.estado === 'error' || c.estado === 'parcial').sort((a, b) => b.iniciada_en.localeCompare(a.iniciada_en));
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-2 p-4">
       <TituloBloque>Errores · 24 h</TituloBloque>
       <p className="text-[12px] text-muted-foreground">
         <span className={cn('dato-mono font-semibold', erroresParser24h > 0 ? 'text-(--salud-atencion)' : 'text-foreground')}>

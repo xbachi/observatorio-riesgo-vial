@@ -14,7 +14,7 @@ interface FilaObservacionProps {
 /** Una observación de la evidencia: quién la dijo, cuándo, cómo se extrajo y el link al crudo. */
 export function FilaObservacion({ observacion: o, fuente, documento }: FilaObservacionProps) {
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-border bg-background/40 p-2 text-[13px]">
+    <div className="flex flex-col gap-1 rounded-[var(--radio-control)] bg-muted/50 p-3 text-[13px] transition-colors hover:bg-muted">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {o.severidad && <InsigniaSeveridad severidad={o.severidad} compacta />}
         <span className="text-foreground">{etiqueta(o.tipo)}</span>
@@ -52,13 +52,13 @@ export function FilaObservacion({ observacion: o, fuente, documento }: FilaObser
       {(o.restriccion_tonelaje_max_kg !== null || o.restriccion_cadenas !== null || o.restriccion_clase_vehiculo !== null) && (
         <div className="flex flex-wrap gap-1">
           {o.restriccion_tonelaje_max_kg !== null && (
-            <span className="dato-mono rounded border border-border px-1 text-[10px] text-muted-foreground">≤ {formatearNumero(o.restriccion_tonelaje_max_kg)} kg</span>
+            <span className="dato-mono rounded-full bg-card px-2 py-0.5 text-[10px] text-muted-foreground">≤ {formatearNumero(o.restriccion_tonelaje_max_kg)} kg</span>
           )}
           {o.restriccion_cadenas !== null && (
-            <span className="dato-mono rounded border border-border px-1 text-[10px] text-muted-foreground">{o.restriccion_cadenas ? 'cadenas obligatorias' : 'sin cadenas'}</span>
+            <span className="dato-mono rounded-full bg-card px-2 py-0.5 text-[10px] text-muted-foreground">{o.restriccion_cadenas ? 'cadenas obligatorias' : 'sin cadenas'}</span>
           )}
           {o.restriccion_clase_vehiculo !== null && (
-            <span className="dato-mono rounded border border-border px-1 text-[10px] text-muted-foreground">{etiqueta(o.restriccion_clase_vehiculo)}</span>
+            <span className="dato-mono rounded-full bg-card px-2 py-0.5 text-[10px] text-muted-foreground">{etiqueta(o.restriccion_clase_vehiculo)}</span>
           )}
         </div>
       )}

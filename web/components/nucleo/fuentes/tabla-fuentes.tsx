@@ -123,19 +123,19 @@ export function TablaFuentes({ fuentes, ahora, orden, filtro }: TablaFuentesProp
 
   if (ordenadas.length === 0) {
     return (
-      <div className="rounded-lg border border-border bg-card">
+      <div className="card-app">
         <EstadoVacio variante="sin-resultados" />
       </div>
     );
   }
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-card">
+    <div className="card-app animar-aparecer overflow-hidden">
       <Table className="text-[12px]">
         <TableCaption className="sr-only">Estado de fuentes al {formatearFechaHora(ahora)}</TableCaption>
         <TableHeader>
-          <TableRow className="h-9 hover:bg-transparent">
-            <TableHead scope="col" aria-sort={orden === 'nombre' ? 'ascending' : 'none'}>
+          <TableRow className="sticky top-0 z-10 h-11 bg-card hover:bg-card">
+            <TableHead scope="col" className="pl-4" aria-sort={orden === 'nombre' ? 'ascending' : 'none'}>
               Fuente
             </TableHead>
             <TableHead scope="col">Categoría</TableHead>
@@ -153,7 +153,7 @@ export function TablaFuentes({ fuentes, ahora, orden, filtro }: TablaFuentesProp
             <TableHead scope="col" className="text-right">
               Hoy
             </TableHead>
-            <TableHead scope="col" className="text-right">
+            <TableHead scope="col" className="pr-4 text-right">
               Parser 24 h
             </TableHead>
           </TableRow>
@@ -169,20 +169,20 @@ export function TablaFuentes({ fuentes, ahora, orden, filtro }: TablaFuentesProp
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') router.push(`/nucleo/fuentes/${f.id}`);
                 }}
-                className={cn('h-10 cursor-pointer focus-visible:bg-accent focus-visible:outline-none', CLASE_FILA_POR_ESTADO[f.estado_salud])}
+                className={cn('h-[52px] cursor-pointer transition-colors focus-visible:bg-accent focus-visible:outline-none', CLASE_FILA_POR_ESTADO[f.estado_salud])}
               >
-                <TableCell>
+                <TableCell className="pl-4">
                   <Link href={`/nucleo/fuentes/${f.id}`} className="flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()} tabIndex={-1}>
                     <span className="flex items-center gap-1.5">
                       <span className="font-medium text-foreground">{f.nombre}</span>
-                      {f.metodo_ingesta === 'manual' && <span className="rounded border border-border px-1 text-[10px] text-muted-foreground">manual</span>}
+                      {f.metodo_ingesta === 'manual' && <span className="rounded-full bg-muted px-1.5 text-[10px] text-muted-foreground">manual</span>}
                     </span>
                     <span className="flex items-center gap-1.5">
                       <span className="dato-mono text-[11px] text-muted-foreground">{f.clave}</span>
                       {f.linaje_raiz !== f.clave && (
                         <span
                           title={`repite a ${f.linaje_raiz}`}
-                          className="inline-flex items-center gap-0.5 rounded border border-border px-1 text-[10px] text-muted-foreground"
+                          className="inline-flex items-center gap-0.5 rounded-full bg-muted px-1.5 text-[10px] text-muted-foreground"
                         >
                           <Repeat className="size-2.5" aria-hidden="true" />
                           repite a {f.linaje_raiz}
@@ -213,7 +213,7 @@ export function TablaFuentes({ fuentes, ahora, orden, filtro }: TablaFuentesProp
                   </div>
                 </TableCell>
                 <TableCell className="dato-mono text-right">{formatearNumero(f.observaciones_hoy)}</TableCell>
-                <TableCell className={cn('dato-mono text-right', f.errores_parser_24h > 0 && 'text-(--salud-atencion)')}>
+                <TableCell className={cn('dato-mono pr-4 text-right', f.errores_parser_24h > 0 && 'text-(--salud-atencion)')}>
                   {formatearNumero(f.errores_parser_24h)}
                 </TableCell>
               </TableRow>

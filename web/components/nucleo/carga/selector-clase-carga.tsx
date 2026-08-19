@@ -49,20 +49,20 @@ export function SelectorClaseCarga({ value, onChange, error }: SelectorClaseCarg
               key={clase}
               htmlFor={`carga-clase-${clase}`}
               className={cn(
-                'flex cursor-pointer flex-col gap-2 rounded-lg border border-border bg-card p-3 text-left transition-colors hover:border-ring',
-                seleccionado && 'border-primary bg-primary/5',
+                'card-app-interactiva flex cursor-pointer flex-col gap-2.5 rounded-[var(--radio-card)] bg-card p-4 text-left ring-2 ring-transparent transition-[box-shadow,background-color] duration-(--tiempo)',
+                seleccionado ? 'bg-primary/5 ring-primary' : 'shadow-[var(--sombra-card)]',
               )}
             >
               <div className="flex items-center justify-between gap-2">
-                <Icono className="size-4 text-muted-foreground" aria-hidden={true} />
-                <RadioGroupItem value={clase} id={`carga-clase-${clase}`} />
+                <Icono className="size-5 text-muted-foreground" aria-hidden={true} />
+                <RadioGroupItem value={clase} id={`carga-clase-${clase}`} className="size-5" />
               </div>
-              <span className="text-[13px] font-medium text-foreground">{info.titulo}</span>
+              <span className="text-[14px] font-medium text-foreground">{info.titulo}</span>
               <span className="text-[11px] text-muted-foreground">{info.ayuda}</span>
               {info.situacion ? (
                 <InsigniaSituacion situacion={info.situacion} />
               ) : (
-                <span className="inline-flex w-fit items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Sin evento</span>
+                <span className="inline-flex w-fit items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Sin evento</span>
               )}
             </label>
           );

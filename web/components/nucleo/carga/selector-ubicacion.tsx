@@ -90,9 +90,9 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
     <div className="flex flex-col gap-2">
       <div id="carga-ubicacion-tabs" role="group" aria-label="Ubicación" tabIndex={-1} aria-describedby={error ? 'carga-ubicacion-error' : undefined}>
         <Tabs value={modo} onValueChange={(v) => manejarCambiarModo(String(v))}>
-          <TabsList className="w-full">
+          <TabsList className="w-full rounded-full">
             {PESTANAS.map((p) => (
-              <TabsTrigger key={p.valor} value={p.valor} className="flex-1">
+              <TabsTrigger key={p.valor} value={p.valor} className="flex-1 rounded-full">
                 {p.etiqueta}
               </TabsTrigger>
             ))}
@@ -118,7 +118,7 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
                 <Input id="carga-ubicacion-lng" type="number" step="any" min={-180} max={180} value={campos.lng} onChange={(e) => actualizarCampos({ lng: e.target.value })} />
               </div>
             </div>
-            <Button type="button" variant="outline" size="sm" className="w-fit" onClick={manejarUbicar}>
+            <Button type="button" variant="outline" size="sm" className="w-fit rounded-full" onClick={manejarUbicar}>
               Ubicar
             </Button>
             {campos.puntoConfirmado && <p className="dato-mono text-[13px] text-foreground">{mono(campos.puntoConfirmado)}</p>}
@@ -129,7 +129,7 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
             {verticesDibujo.linea.length > 0 ? (
               <ul className="flex flex-col gap-1">
                 {verticesDibujo.linea.map((v, i) => (
-                  <li key={i} className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2 py-1 text-[13px]">
+                  <li key={i} className="flex items-center justify-between gap-2 rounded-[var(--radio-control)] bg-muted/50 px-3 py-1.5 text-[13px]">
                     <span className="dato-mono text-foreground">{mono(v)}</span>
                     <Button type="button" variant="ghost" size="icon-sm" onClick={() => quitarVertice('linea', i)} aria-label={`Quitar vértice ${i + 1}`}>
                       <Trash2 className="size-3.5" aria-hidden={true} />
@@ -147,7 +147,7 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
             {verticesDibujo.poligono.length > 0 ? (
               <ul className="flex flex-col gap-1">
                 {verticesDibujo.poligono.map((v, i) => (
-                  <li key={i} className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2 py-1 text-[13px]">
+                  <li key={i} className="flex items-center justify-between gap-2 rounded-[var(--radio-control)] bg-muted/50 px-3 py-1.5 text-[13px]">
                     <span className="dato-mono text-foreground">{mono(v)}</span>
                     <Button type="button" variant="ghost" size="icon-sm" onClick={() => quitarVertice('poligono', i)} aria-label={`Quitar vértice ${i + 1}`}>
                       <Trash2 className="size-3.5" aria-hidden={true} />
@@ -215,7 +215,7 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
       </div>
 
       <div className="flex items-center justify-between gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={limpiar} className="w-fit">
+        <Button type="button" variant="ghost" size="sm" onClick={limpiar} className="w-fit rounded-full">
           Limpiar ubicación
         </Button>
         {error && (

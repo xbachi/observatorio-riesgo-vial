@@ -30,7 +30,7 @@ interface AmenazasRelacionadasProps {
 /** Amenazas del motor de predicción que citan este evento como evidencia — capa de inferencia propia, no un hecho. */
 export function AmenazasRelacionadas({ amenazas }: AmenazasRelacionadasProps) {
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-3 p-4">
       <TituloBloque>Amenazas del motor que usan este evento</TituloBloque>
       {amenazas.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">Ninguna amenaza referencia este evento.</p>
@@ -39,7 +39,7 @@ export function AmenazasRelacionadas({ amenazas }: AmenazasRelacionadasProps) {
           {amenazas.map((a) => {
             const Icono = ICONO_POR_ESTADO[a.estado];
             return (
-              <li key={a.id} className="flex flex-wrap items-center gap-1.5 rounded-md border border-border p-2 text-[12px]">
+              <li key={a.id} className="flex flex-wrap items-center gap-1.5 rounded-[var(--radio-control)] bg-muted/40 p-2.5 text-[12px] transition-colors hover:bg-muted">
                 <Badge variant="outline" className={cn('gap-1 border-transparent', CLASES_POR_ESTADO[a.estado])}>
                   <Icono className="size-3" aria-hidden="true" />
                   {etiquetaEstadoAmenaza(a.estado)}

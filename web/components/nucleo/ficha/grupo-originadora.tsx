@@ -34,7 +34,7 @@ export function GrupoOriginadora({ linaje, originadora, observacionesPropias, re
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
         {originadora && <InsigniaSalud estado={originadora.estado_salud} compacta />}
         <span className="text-[13px] font-medium text-foreground">{originadora ? originadora.nombre : <span className="dato-mono">{linaje}</span>}</span>
@@ -54,11 +54,11 @@ export function GrupoOriginadora({ linaje, originadora, observacionesPropias, re
 
       {repetidoras.length > 0 && (
         <Collapsible open={abierto} onOpenChange={setAbierto}>
-          <CollapsibleTrigger className="flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground">
+          <CollapsibleTrigger className="flex items-center gap-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground">
             <Repeat className="size-3" aria-hidden="true" />
             Repetida por {repetidoras.length} {repetidoras.length === 1 ? 'fuente' : 'fuentes'} — no cuenta como evidencia independiente
           </CollapsibleTrigger>
-          <CollapsibleContent className="flex flex-col gap-3 border-l-2 border-border py-2 pl-3">
+          <CollapsibleContent className="animar-desplegar flex flex-col gap-3 border-l-2 border-border py-2 pl-3">
             {repetidoras.map((r) => (
               <div key={r.clave} className="flex flex-col gap-1.5">
                 <span className="text-[12px] font-medium text-foreground">{r.fuente?.nombre ?? r.clave}</span>

@@ -23,14 +23,14 @@ export function RevisionesEvento({ revisiones }: RevisionesEventoProps) {
   const ordenadas = [...revisiones].sort((a, b) => b.conocido_desde.localeCompare(a.conocido_desde));
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-3 p-5">
       <TituloBloque>Historial de revisiones (lo que sabía el sistema en cada momento)</TituloBloque>
       {ordenadas.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">Sin revisiones registradas.</p>
       ) : (
         <Table>
           <TableHeader>
-            <TableRow>
+            <TableRow className="hover:bg-transparent">
               <TableHead className="text-[11px]">Vigencia (nuestro conocimiento)</TableHead>
               <TableHead className="text-[11px]">Motivo</TableHead>
               <TableHead className="text-[11px]">Campos cambiados</TableHead>
@@ -39,13 +39,13 @@ export function RevisionesEvento({ revisiones }: RevisionesEventoProps) {
           </TableHeader>
           <TableBody>
             {ordenadas.map((r) => (
-              <TableRow key={r.id}>
+              <TableRow key={r.id} className="h-[52px]">
                 <TableCell className="dato-mono text-[11px] whitespace-nowrap">
                   {formatearFechaHora(r.conocido_desde)} → {r.conocido_hasta ? formatearFechaHora(r.conocido_hasta) : 'abierta'}
                 </TableCell>
                 <TableCell className="text-[11px]">
                   <span
-                    className={cn('rounded border border-border px-1.5 py-0.5', r.motivo === 'backfill' && 'text-muted-foreground')}
+                    className={cn('rounded-full bg-muted px-2 py-0.5', r.motivo === 'backfill' && 'text-muted-foreground')}
                     title={r.motivo === 'backfill' ? 'reconstruido, no observado' : undefined}
                   >
                     {ETIQUETA_MOTIVO[r.motivo]}
@@ -57,7 +57,7 @@ export function RevisionesEvento({ revisiones }: RevisionesEventoProps) {
                       <span className="text-[11px] text-muted-foreground">—</span>
                     ) : (
                       r.campos_cambiados.map((c) => (
-                        <span key={c} className="dato-mono rounded border border-border px-1 text-[10px] text-muted-foreground">
+                        <span key={c} className="dato-mono rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
                           {c}
                         </span>
                       ))

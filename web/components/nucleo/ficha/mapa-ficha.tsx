@@ -25,7 +25,7 @@ export function MapaFicha({ evento, observaciones, documentos, amenazas }: MapaF
 
   if (evento.geom === null) {
     return (
-      <div className="flex h-72 flex-col items-center justify-center gap-2 rounded-lg border border-border bg-muted/40 p-4 text-center">
+      <div className="flex h-72 flex-col items-center justify-center gap-2 rounded-[var(--radio-card)] bg-muted/40 p-4 text-center shadow-[var(--sombra-card)]">
         <MapPinOff className="size-6 text-muted-foreground" aria-hidden="true" />
         <p className="max-w-sm text-[13px] text-muted-foreground">Sin geolocalizar — la fuente no dio coordenadas ni ruta+km utilizables</p>
         {(evento.ruta || evento.localidad) && <p className="dato-mono text-[11px] text-muted-foreground">{evento.ruta ?? evento.localidad}</p>}
@@ -41,8 +41,8 @@ export function MapaFicha({ evento, observaciones, documentos, amenazas }: MapaF
   };
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="relative h-72 overflow-hidden rounded-lg border border-border">
+    <div className="animar-aparecer flex flex-col gap-1.5">
+      <div className="card-app relative h-72 overflow-hidden p-0">
         <MapaNucleo
           colecciones={colecciones}
           visibles={VISIBLES}

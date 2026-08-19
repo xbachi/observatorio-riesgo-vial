@@ -18,7 +18,11 @@ export function AvisoCobertura({ fuentes, expandido, onAlternar }: AvisoCobertur
   if (fuentes.length === 0) return null;
 
   return (
-    <div role="status" aria-live="polite" className="flex flex-col border-b border-l-2 border-border border-l-(--salud-error) bg-(--salud-error-suave) text-[12px]">
+    <div
+      role="status"
+      aria-live="polite"
+      className="animar-desplegar flex shrink-0 flex-col overflow-hidden rounded-(--radio-card) border-l-4 border-l-(--salud-error) bg-(--salud-error-suave) text-[12px] shadow-(--sombra-card)"
+    >
       <div className="flex h-8 items-center gap-2 px-2.5">
         <AlertTriangle className="size-3.5 shrink-0 text-(--salud-error)" aria-hidden="true" />
         <button
@@ -39,7 +43,7 @@ export function AvisoCobertura({ fuentes, expandido, onAlternar }: AvisoCobertur
       </div>
 
       {expandido && (
-        <div className="flex flex-col gap-1.5 border-t border-border px-2.5 py-2">
+        <div className="animar-desplegar flex flex-col gap-1.5 border-t border-border px-2.5 py-2">
           <p className="text-muted-foreground">{CLAUSULA}</p>
           <div className="flex flex-wrap gap-x-4 gap-y-1.5">
             {fuentes.map((f) => (

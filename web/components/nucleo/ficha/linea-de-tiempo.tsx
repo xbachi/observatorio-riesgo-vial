@@ -34,7 +34,7 @@ export function LineaDeTiempo({ hitos, fuentes }: LineaDeTiempoProps) {
   const ordenados = [...hitos].sort((a, b) => a.en.localeCompare(b.en));
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-3 p-4">
       <TituloBloque>Evolución</TituloBloque>
       {ordenados.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">Sin hitos registrados.</p>

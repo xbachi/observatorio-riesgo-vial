@@ -150,7 +150,7 @@ export function ListaEventos({ eventos, conteosTotal, seleccionadoId, onSeleccio
   const indiceActivoId = filasVisibles[indiceActivo]?.id ?? null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex h-7 shrink-0 items-center justify-end gap-2 border-b border-border px-2.5 text-[11px] text-muted-foreground">
         <button type="button" onClick={expandirTodo} className="hover:text-foreground hover:underline">
           Expandir todo
@@ -160,7 +160,13 @@ export function ListaEventos({ eventos, conteosTotal, seleccionadoId, onSeleccio
           Colapsar todo
         </button>
       </div>
-      <div ref={refLista} role="listbox" aria-label="Eventos" onKeyDown={onKeyDown} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
+      <div
+        ref={refLista}
+        role="listbox"
+        aria-label="Eventos"
+        onKeyDown={onKeyDown}
+        className="animar-escalonado flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2"
+      >
         {bloques.map((bloque) => {
           const clave = bloque.clave;
           return (

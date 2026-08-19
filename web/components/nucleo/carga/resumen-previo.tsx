@@ -58,19 +58,19 @@ export function ResumenPrevio({ borrador, ahora }: ResumenPrevioProps) {
   if (borrador.clase === 'prediccion' && !borrador.ocurrido_desde) faltantes.push('Inicio estimado (requerido en una predicción)');
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3">
+    <div className="card-app flex flex-col gap-3 p-5">
       <TituloBloque>Así va a quedar</TituloBloque>
 
       <div className="flex flex-wrap items-center gap-1.5">
         {situacion ? (
           <InsigniaSituacion situacion={situacion} severidad={borrador.severidad} />
         ) : (
-          <span className="inline-flex w-fit items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Sin evento</span>
+          <span className="inline-flex w-fit items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Sin evento</span>
         )}
         {borrador.severidad && <InsigniaSeveridad severidad={borrador.severidad} />}
       </div>
 
-      <dl className="flex flex-col gap-1 text-[13px]">
+      <dl className="flex flex-col gap-1.5 rounded-[var(--radio-control)] bg-muted/40 p-3 text-[13px]">
         <div className="flex justify-between gap-2">
           <dt className="text-muted-foreground">Tipo</dt>
           <dd className="text-foreground">{borrador.tipo ? etiqueta(borrador.tipo) : '—'}</dd>
@@ -119,11 +119,11 @@ export function ResumenPrevio({ borrador, ahora }: ResumenPrevioProps) {
       )}
 
       {faltantes.length > 0 && (
-        <div className="flex flex-col gap-1 rounded-md border border-dashed border-border bg-muted/40 p-2">
+        <div className="flex flex-col gap-1.5 rounded-[var(--radio-control)] border border-dashed border-border bg-muted/40 p-3">
           <p className="text-[11px] font-medium text-muted-foreground">Falta completar</p>
           <ul className="flex flex-wrap gap-1">
             {faltantes.map((f) => (
-              <li key={f} className="rounded-full border border-border bg-card px-2 py-0.5 text-[11px] text-muted-foreground">
+              <li key={f} className="rounded-full bg-card px-2 py-0.5 text-[11px] text-muted-foreground shadow-[var(--sombra-card)]">
                 {f}
               </li>
             ))}

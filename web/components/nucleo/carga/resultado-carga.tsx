@@ -18,7 +18,7 @@ export function ResultadoCarga({ resultado, onOtra }: ResultadoCargaProps) {
   const hrefMapa = evento ? `/nucleo?seleccionado=${evento.id}` : '/nucleo';
 
   return (
-    <div role="status" className="flex flex-col gap-3 rounded-lg border border-(--salud-sana) bg-card p-3">
+    <div role="status" className="animar-aparecer flex flex-col gap-3 rounded-[var(--radio-card)] border-2 border-(--salud-sana) bg-card p-5 shadow-[var(--sombra-card)]">
       <div className="flex items-center gap-2">
         <CheckCircle2 className="size-4 shrink-0 text-(--salud-sana)" aria-hidden={true} />
         <TituloBloque>Creado</TituloBloque>
@@ -39,18 +39,18 @@ export function ResultadoCarga({ resultado, onOtra }: ResultadoCargaProps) {
       </p>
 
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" nativeButton={false} render={<Link href={hrefMapa} />}>
+        <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={hrefMapa} />}>
           Ver en el mapa
         </Button>
         {evento && (
-          <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/nucleo/eventos/${evento.id}`} />}>
+          <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={`/nucleo/eventos/${evento.id}`} />}>
             Abrir ficha
           </Button>
         )}
-        <Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/nucleo/documentos/${documento.id}`} />}>
+        <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={`/nucleo/documentos/${documento.id}`} />}>
           Ver crudo
         </Button>
-        <Button size="sm" type="button" onClick={onOtra}>
+        <Button size="sm" type="button" className="rounded-full" onClick={onOtra}>
           Cargar otra
         </Button>
       </div>
