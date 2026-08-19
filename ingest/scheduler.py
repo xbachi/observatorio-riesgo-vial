@@ -60,18 +60,99 @@ def gracia_misfire(frecuencia_minutos: int) -> int:
 
 
 def leer_fuentes_activas() -> list[dict]:
-    """Fuentes activas en DB que además tienen implementación."""
+    """Fuentes activas en DB que además tienen implementación.
+
+    Trae también `ultima_corrida` (`max(ingestion_runs.iniciada_en)`), que es lo
+    que le permite a `sincronizar` reanclar cada intervalo donde iba y no en
+    `ahora + frecuencia`. Ver `proximo_disparo`.
+    """
     implementadas = set(fuentes_implementadas())
     con = obtener_conexion()
     try:
         with con.cursor() as cur:
             cur.execute(
-                "SELECT clave, frecuencia_minutos, corredores FROM sources WHERE activa ORDER BY clave"
+                """
+                SELECT s.clave, s.frecuencia_minutos, s.corredores,
+                       (SELECT max(r.iniciada_en) FROM ingestion_runs r
+                         WHERE r.source_id = s.id AND NOT r.dry_run) AS ultima_corrida
+                  FROM sources s
+                 WHERE s.activa
+                 ORDER BY s.clave
+                """
             )
             filas = cur.fetchall()
     finally:
         con.close()
     return [f for f in filas if f["clave"] in implementadas]
+
+
+# ---------------------------------------------------------------------------
+# A-1: EL PRIMER DISPARO DE CADA INTERVALO
+# ---------------------------------------------------------------------------
+# `IntervalTrigger(minutes=N)` sin `next_run_time` arranca en `ahora + N`. Con
+# un proceso que vive semanas eso es inofensivo; con 13 reinicios en 72 h
+# (medido 16–19/08/2026) es una pérdida de datos silenciosa, porque cada
+# reinicio TIRA la parte del ciclo que ya había transcurrido y vuelve a empezar
+# de cero. Las fuentes de período largo casi no llegan a correr:
+#
+#   * `conae` (1440 min): CERO corridas entre el 16/08 16:21 y el 19/08.
+#   * `fwi`, `dvba`, `fadeeac`, `inundacion`, `sernageomin_alertas` (720 min):
+#     UNA corrida en 72 h, las cinco a la misma hora (el último arranque + 12 h).
+#   * `tiepre` (60 min y SIN backfill posible: el archivo del SMN se borra al
+#     día siguiente): 63 de 168 corridas en 7 días. Esas horas no vuelven.
+#
+# El arreglo es anclar el primer disparo a la ÚLTIMA CORRIDA REAL y no al
+# arranque del proceso: el reloj de la fuente vive en `ingestion_runs`, que
+# sobrevive a los reinicios, y no en la memoria de APScheduler, que no.
+
+
+# Separación mínima entre los primeros disparos de dos fuentes vencidas. Sin
+# esto, un arranque después de una noche caída largaría las ~20 fuentes en el
+# mismo segundo: 20 descargas y 20 conexiones compitiendo, con el pool de hilos
+# lleno y el resto misfireando. 20 s las escalona en ~7 min, que para una fuente
+# que ya venía atrasada horas no cambia nada.
+SEGUNDOS_ENTRE_ARRANQUES = 20
+
+# Retraso aleatorio que APScheduler suma a CADA disparo. Medido: 18-20 jobs
+# vencían en el mismo segundo en cada múltiplo de hora desde el arranque,
+# porque todas las frecuencias son divisores de 60 min. Un minuto de jitter los
+# desparrama sin correr ninguna cadencia.
+JITTER_SEGUNDOS = 60
+
+
+def proximo_disparo(
+    ultima: datetime | None,
+    minutos: int,
+    ahora: datetime,
+    orden: int = 0,
+) -> datetime:
+    """Cuándo tiene que correr esta fuente por primera vez tras un arranque.
+
+    Tres casos, y los tres importan:
+
+      * **sin corridas previas** (fuente nueva, base recién creada): YA, apenas
+        escalonada por `orden`. Esperar un ciclo entero para la primera corrida
+        de una fuente que nunca corrió no protege de nada.
+      * **corrida reciente**: en `ultima + frecuencia`, que es exactamente donde
+        iba antes del reinicio. Esto es todo el arreglo de A-1.
+      * **corrida vencida** (pasó más de una frecuencia): YA, escalonada. No
+        dentro de N minutos: si `tiepre` lleva 3 h sin correr, la hora que se
+        está por perder es ésta.
+
+    `orden` es la posición de la fuente en la tanda que arranca ya, y se
+    traduce en `orden * SEGUNDOS_ENTRE_ARRANQUES` de separación. La devuelve el
+    llamador (`Programador.sincronizar`), que es quien ve a todas juntas.
+
+    Función pura y separada del scheduler a propósito: es la única lógica
+    interesante de la reprogramación y se prueba sin base ni APScheduler
+    (`tests/test_scheduler_reanclado.py`).
+    """
+    if ultima is None:
+        return ahora + timedelta(seconds=orden * SEGUNDOS_ENTRE_ARRANQUES)
+    debido = ultima + timedelta(minutes=int(minutos))
+    if debido <= ahora:
+        return ahora + timedelta(seconds=orden * SEGUNDOS_ENTRE_ARRANQUES)
+    return debido
 
 
 def le_toca_correr(clave: str) -> bool:
@@ -377,23 +458,47 @@ class Programador:
                 del self.actuales[clave]
                 log.info("job removido: %s", clave)
 
-        for clave, fila in fuentes.items():
-            if clave in self.actuales:
-                continue
+        ahora = datetime.now(TZ)
+        nuevas = [(c, f) for c, f in fuentes.items() if c not in self.actuales]
+        # Las que ya están vencidas arrancan YA y se escalonan entre sí; el
+        # turno se reparte por cuánto hace que no corren, así que la más
+        # atrasada es la primera de la fila. Las que todavía no vencieron se
+        # programan donde iban y no consumen turno.
+        _NUNCA = datetime.min.replace(tzinfo=timezone.utc)
+        nuevas.sort(key=lambda par: par[1]["ultima_corrida"] or _NUNCA)
+
+        turno = 0
+        for clave, fila in nuevas:
             minutos = int(fila["frecuencia_minutos"] or 60)
             gracia = gracia_misfire(minutos)
+            arranque = proximo_disparo(fila["ultima_corrida"], minutos, ahora)
+            if arranque <= ahora:
+                arranque = proximo_disparo(fila["ultima_corrida"], minutos, ahora, turno)
+                turno += 1
             self.scheduler.add_job(
                 job_fuente,
-                trigger=IntervalTrigger(minutes=minutos, timezone=TZ),
+                trigger=IntervalTrigger(
+                    minutes=minutos,
+                    timezone=TZ,
+                    jitter=JITTER_SEGUNDOS,
+                ),
                 id=f"fuente:{clave}",
                 args=[clave, list(fila["corredores"] or [])],
                 max_instances=1,
                 coalesce=True,
                 misfire_grace_time=gracia,
+                # Acá está el arreglo de A-1: el primer disparo sale de la
+                # última corrida real, no de `ahora + frecuencia`.
+                next_run_time=arranque,
             )
             self.actuales[clave] = minutos
             log.info(
-                "job programado: %s cada %d min (gracia %d s)", clave, minutos, gracia
+                "job programado: %s cada %d min (gracia %d s, primer disparo %s, "
+                "última corrida %s)",
+                clave, minutos, gracia,
+                arranque.astimezone(TZ).strftime("%d/%m %H:%M:%S"),
+                fila["ultima_corrida"].astimezone(TZ).strftime("%d/%m %H:%M:%S")
+                if fila["ultima_corrida"] else "nunca",
             )
 
         if not self.actuales:

@@ -17,6 +17,10 @@
     * `ThrottleInterval` → espera entre relanzamientos, para que un proceso que
       revienta al arrancar no entre en loop cerrado quemando CPU.
 
+  Lo que launchd NO hace es impedir que la máquina se duerma, y un scheduler
+  dormido no corre nada: por eso el proceso va envuelto en `caffeinate -s`
+  (ver `ProgramArguments`).
+
   Esto NO es opcional. Hoy el scheduler corre en primer plano: si se cierra la
   terminal, muere y nadie se entera. Y viene `tiepre` (SMN), cuyo archivo se
   borra al día siguiente y no tiene backfill posible: cada día que el scheduler
@@ -54,8 +58,20 @@
     <key>Label</key>
     <string>observatorio.scheduler</string>
 
+    <!-- `caffeinate -s` envuelve al scheduler: mientras el proceso viva, la
+         Mac no entra en sueño de sistema (sí apaga la pantalla, y sí duerme si
+         se corta la corriente: `-s` sólo aplica con el equipo enchufado).
+         Sin esto launchd mantiene el proceso VIVO pero dormido, que para una
+         fuente sin backfill es lo mismo que no correr: `tiepre` publica un
+         archivo que se borra al día siguiente.
+
+         `caffeinate` sólo mantiene la aserción mientras el hijo vive, así que
+         el que aparece en `KeepAlive` es él: si el scheduler revienta, sale
+         `caffeinate` y launchd relanza el par. -->
     <key>ProgramArguments</key>
     <array>
+        <string>/usr/bin/caffeinate</string>
+        <string>-s</string>
         <string>/opt/homebrew/bin/uv</string>
         <string>run</string>
         <string>scheduler.py</string>
