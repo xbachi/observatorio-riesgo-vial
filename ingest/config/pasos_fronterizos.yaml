@@ -15,6 +15,17 @@
 # Medido contra los datos reales del 2026-08-15, solo con el algoritmo ya
 # matchean 97/97 pasos de GNA y 57/57 del detalle argentino. De los 31 de Chile
 # matchean 18; los 8 que faltan y tienen contraparte argentina van en `alias`.
+#
+# EXCEPCION AL PASO 1 — la MODALIDAD del cruce no es una aclaracion
+# (`comun.clave_paso`): si el parentesis dice "fluvial", "lacustre",
+# "terrestre", "balsa", "peatonal" o "ferroviario", el toponimo nombra DOS
+# cruces con estado operativo propio y la clave lleva el sufijo
+# ("hua_hum_fluvial"). GNA lista `Hua Hum` (oid 30) y `Hua Hum (Fluvial)`
+# (oid 31) y el 2026-08-19 uno estaba Abierto y el otro Cerrado: con una sola
+# clave, el cerrado tapaba al abierto. Es la misma distincion que ya sostiene
+# `paso_continuidad_vial` (migracion 077): a un cruce por agua no hay ruta a la
+# que llegar. Todo lo demas entre parentesis se sigue borrando: "Río Bella
+# Vista (Ex Radman)" es el mismo paso que "Río Bella Vista".
 
 # Palabras que no distinguen un paso de otro.
 ignorar:

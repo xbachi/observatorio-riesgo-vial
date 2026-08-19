@@ -83,6 +83,71 @@ def normalizar_nombre_paso(nombre: str | None, config: dict | None = None) -> st
     return cfg["alias"].get(clave, clave)
 
 
+# Palabras que, entre parentesis, NO son una aclaracion sino la MODALIDAD del
+# cruce: el mismo topónimo con dos modalidades son dos pasos distintos, con
+# estado operativo propio. Vocabulario alineado con `cruce_pfi` de la capa
+# `ign:pasos_de_fronteras_internacionales` (TERRESTRE / FLUVIAL / LACUSTRE), que
+# es la unica fuente conocida que publica la modalidad (ver
+# `docs/pasos_ign_diff.md`).
+MODALIDADES_CRUCE = ("fluvial", "lacustre", "terrestre", "balsa", "peatonal", "ferroviario")
+
+
+def modalidad_de_cruce(nombre: str | None) -> str | None:
+    """'Hua Hum (Fluvial)' -> 'fluvial'. None si el parentesis es otra cosa.
+
+    "Río Bella Vista (Ex Radman)" devuelve None: "Ex Radman" es un nombre
+    anterior, no una modalidad, y no parte el paso en dos.
+    """
+    if not nombre:
+        return None
+    for aclaracion in re.findall(r"\((.*?)\)", nombre):
+        palabras = set(re.split(r"[^a-z0-9]+", sin_acentos(aclaracion)))
+        for modalidad in MODALIDADES_CRUCE:
+            if modalidad in palabras:
+                return modalidad
+    return None
+
+
+def clave_paso(nombre: str | None, config: dict | None = None) -> str | None:
+    """Id canonico del paso **incluyendo la modalidad del cruce** si la declara.
+
+    Es `normalizar_nombre_paso` + un sufijo cuando el nombre publicado dice
+    entre parentesis que ese cruce es por agua (o a pie, o en tren). Existe por
+    un caso medido y por lo que costo:
+
+    Gendarmeria lista `Hua Hum` (oid 30) y `Hua Hum (Fluvial)` (oid 31) como dos
+    registros con **estado operativo independiente** — el 2026-08-19 el terrestre
+    estaba Abierto y el fluvial Cerrado. `normalizar_nombre_paso` borra los
+    parentesis (y hace bien: "Sistema Cristo Redentor" y "Cristo Redentor" son el
+    mismo paso), asi que los dos daban `hua_hum`, caian en el mismo evento y el
+    dashboard mostraba cerrado un paso que el portal daba abierto.
+
+    Un cruce terrestre y una balsa **no son el mismo hecho vial**, que es
+    exactamente la distincion que ya sostiene `paso_continuidad_vial` (migracion
+    077): al fluvial no hay ruta a la que llegar. La clave se separa aca, en la
+    identidad, para que no haya que deshacerlo despues.
+
+    La modalidad viaja pegada a la clave (`hua_hum_fluvial`) y por lo tanto al
+    nombre para mostrar (`nombre_canonico` -> "Hua Hum Fluvial") y a
+    `observations.localidad`, que es la llave con la que el dedup cruza las tres
+    fuentes. Sin parentesis en el nombre para mostrar, a proposito:
+    `paso_localidad_clave()` (la version SQL de esta normalizacion, migracion
+    077) tambien los borra, y "Hua Hum (Fluvial)" habria vuelto a colapsar
+    contra el terrestre del lado de la base.
+    """
+    base = normalizar_nombre_paso(nombre, config)
+    if not base:
+        return None
+    modalidad = modalidad_de_cruce(nombre)
+    if not modalidad or base.endswith(f"_{modalidad}"):
+        return base
+    cfg = config or cargar_config()
+    con_modalidad = f"{base}_{modalidad}"
+    # El alias manda: si el YAML declara que esa combinacion es en realidad otro
+    # paso ya conocido, gana la tabla.
+    return cfg["alias"].get(con_modalidad, con_modalidad)
+
+
 def nombre_canonico(clave: str | None, config: dict | None = None) -> str | None:
     """Id canonico -> nombre para mostrar. 'agua_negra' -> 'Agua Negra'.
 

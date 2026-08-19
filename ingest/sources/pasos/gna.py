@@ -21,6 +21,23 @@ Lo que si se emite lleva la fecha del parte en `publicado_en` (no en
 `vigencia_desde`, que ademas esta deprecado): asi la antiguedad del dato viaja
 con el dato hasta el dashboard, que la muestra como "parte del X (hace N d)",
 en vez de quedar escondida en el texto del resumen.
+
+**`id_externo` es el NOMBRE CANONICO del paso, no el `objectid`.** El objectid
+de una capa ArcGIS es un numero de fila, no un identificador de negocio, y esta
+capa lo demostro: el 2026-08-15 tenia 99 registros y "San Francisco" era el 89;
+desde el 2026-08-18 tiene 98 y **se renumero entera** (San Francisco pasó a 88 y
+el 89 quedo para San Sebastian, a 2.900 km). Como `id_externo` era el objectid,
+`dedup._evento_por_id_externo` re-vinculo pasos distintos al mismo evento: **14
+eventos `frontera_cerrada` terminaron con un MULTIPOINT que abarca dos pasos a
+130-2.933 km** (San Francisco + San Sebastian, Cristo Redentor + Socompa, Pircas
+Negras + Portezuelo Divisoria, Vuriloche + Yacyreta...), 6 de ellos activos, y
+de ahi salieron **4 tramos forzados a CRITICAL sobre pasos que GNA daba
+abiertos** (RN3 en Tierra del Fuego, RN7 en Mendoza). El nombre normalizado es
+la unica identidad que la fuente publica y que sobrevive a un reordenamiento;
+ademas es la MISMA llave con la que el dedup cruza las tres fuentes de pasos
+(`observations.localidad`), asi que la identidad de la fuente y la del hecho
+dejan de poder discrepar. La reparacion de los eventos ya fusionados es
+`cli.py pasos reparar-fusionados`.
 """
 
 from __future__ import annotations
@@ -46,6 +63,7 @@ from ..siname.cliente import ClienteSiname, consultar_geojson
 from .comun import (
     CONFIANZA,
     cierre_es_estado_normal,
+    clave_paso,
     fecha_epoch_ms,
     nombre_canonico,
     normalizar_nombre_paso,
@@ -155,9 +173,11 @@ class FuentePasosGna(FuenteBase):
         datos = json.loads(doc.contenido_texto)
         self._descartados = Counter()
         self._emitidos = Counter()
+        rasgos = datos.get("features") or []
+        self._avisar_identidades_repetidas(rasgos)
         observaciones = [
             obs
-            for paso in (datos.get("features") or [])
+            for paso in rasgos
             if (obs := self._observacion(paso)) is not None
         ]
         log.info(
@@ -166,13 +186,45 @@ class FuentePasosGna(FuenteBase):
         )
         return observaciones
 
+    @staticmethod
+    def _avisar_identidades_repetidas(rasgos: list) -> None:
+        """Dos filas del padron que dan la MISMA identidad son un choque de
+        identidad, no un duplicado: sus estados se pisarian entre si.
+
+        Hoy no pasa (`Hua Hum` / `Hua Hum (Fluvial)` se separan por modalidad,
+        ver `comun.clave_paso`), y por eso mismo conviene enterarse el dia que
+        GNA agregue otro par asi en vez de que aparezca como un evento raro tres
+        semanas despues. No rompe la corrida: perder los 97 pasos que si vinieron
+        bien seria peor que emitir dos con la misma llave.
+        """
+        vistos: dict[str, str] = {}
+        for paso in rasgos:
+            props = paso.get("properties") or {}
+            nombre = props.get("nombre")
+            clave = clave_paso(nombre)
+            if not clave:
+                continue
+            if clave in vistos and vistos[clave] != str(nombre):
+                log.warning(
+                    "pasos_gna: %r y %r dan la misma identidad %r; sus estados se "
+                    "pisan. Hay que separarlos en config/pasos_fronterizos.yaml.",
+                    vistos[clave], nombre, clave,
+                )
+            vistos.setdefault(clave, str(nombre))
+
     def _observacion(self, paso: dict) -> Observacion | None:
         props = paso.get("properties") or {}
         if (props.get("estado_actual") or "").strip().lower() != "cerrado":
             # Abierto no genera evento. La capa no publica demoras.
             return None
 
-        clave = normalizar_nombre_paso(props.get("nombre"))
+        # Dos claves y no una: `clave` es la IDENTIDAD del cruce (con modalidad,
+        # ver `comun.clave_paso`) y es lo que va a `id_externo` y a `localidad`;
+        # `clave_regimen` es el toponimo pelado, que es como esta indexada la
+        # tabla `regimen` del YAML (sacada del padron del Ministerio, que no
+        # desdobla por modalidad). Mezclarlas dejaria al fluvial sin regimen.
+        clave = clave_paso(props.get("nombre"))
+        clave_regimen = normalizar_nombre_paso(props.get("nombre"))
         if not clave:
             log.warning("pasos_gna: paso sin nombre usable %r, lo salteo", props.get("objectid"))
             self._descartados["sin nombre usable"] += 1
@@ -184,7 +236,7 @@ class FuentePasosGna(FuenteBase):
 
         # 1. El cierre es el estado normal del paso: no es una novedad. Mismo
         #    criterio que el cierre nocturno y que el estacional de Agua Negra.
-        normal = cierre_es_estado_normal(clave)
+        normal = cierre_es_estado_normal(clave_regimen)
         if normal is not None:
             self._descartados[normal] += 1
             return None
@@ -199,7 +251,7 @@ class FuentePasosGna(FuenteBase):
             self._descartados[f"dato viejo (>{DIAS_DATO_VIGENTE} d)"] += 1
             return None
 
-        self._emitidos[regimen_paso(clave)] += 1
+        self._emitidos[regimen_paso(clave_regimen)] += 1
 
         # Los tres campos de motivo vienen NULL en los 99 registros (relevado
         # 2026-08-15); se leen igual por si algun dia se cargan.
@@ -247,7 +299,10 @@ class FuentePasosGna(FuenteBase):
             severidad=Severidad.MEDIA,
             extraido_por=ExtraidoPor.REGLA,
             confianza_extraccion=CONFIANZA,
-            id_externo=str(props.get("objectid")) if props.get("objectid") is not None else None,
+            # NO el `objectid`: es un numero de fila y la capa se renumero
+            # entera el 2026-08-18 (99 -> 98 registros), fusionando 14 eventos
+            # de pasos distintos. Ver el docstring del modulo.
+            id_externo=clave,
             lat=_lat(paso.get("geometry")),
             lon=_lon(paso.get("geometry")),
         )

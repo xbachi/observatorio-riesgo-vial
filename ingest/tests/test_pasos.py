@@ -20,6 +20,7 @@ from sources.pasos.ar import FuentePasosAr
 from sources.pasos.cl import FuentePasosCl
 from sources.pasos.comun import (
     cierre_es_estado_normal,
+    clave_paso,
     minutos_de_demora,
     nombre_canonico,
     normalizar_nombre_paso,
@@ -71,9 +72,40 @@ def test_saca_acentos_y_no_le_importan_mayusculas_ni_espacios():
 
 
 def test_lo_que_va_entre_parentesis_es_aclaracion_no_nombre():
-    # "Hua Hum" y "Hua Hum (Fluvial)" son el mismo paso.
+    # Para el TOPONIMO, el parentesis sobra: "Sistema Cristo Redentor" y
+    # "Cristo Redentor" son el mismo lugar. La IDENTIDAD del cruce es otra cosa
+    # y la resuelve `clave_paso` (abajo).
     assert normalizar_nombre_paso("Hua Hum (Fluvial)") == "hua_hum"
     assert normalizar_nombre_paso("Paso Fronterizo Huahum") == "hua_hum"
+
+
+# --- identidad del cruce: la modalidad parte el paso en dos -----------------
+
+
+def test_la_modalidad_entre_parentesis_da_una_clave_distinta():
+    """GNA lista `Hua Hum` (oid 30) y `Hua Hum (Fluvial)` (oid 31) con estado
+    operativo INDEPENDIENTE: el 2026-08-19 el terrestre estaba Abierto y el
+    fluvial Cerrado. Con una sola clave, el cerrado tapaba al abierto."""
+    assert clave_paso("Hua Hum") == "hua_hum"
+    assert clave_paso("Hua Hum (Fluvial)") == "hua_hum_fluvial"
+    assert clave_paso("Hua Hum") != clave_paso("Hua Hum (Fluvial)")
+
+
+def test_un_parentesis_que_no_es_modalidad_no_parte_nada():
+    """"Río Bella Vista (Ex Radman)" es un nombre anterior, no un cruce
+    distinto: sigue siendo el mismo paso que "Río Bella Vista"."""
+    assert clave_paso("Río Bella Vista (Ex Radman)") == clave_paso("Río Bella Vista")
+    assert clave_paso("Sistema Cristo Redentor") == "cristo_redentor"
+
+
+def test_el_nombre_para_mostrar_del_fluvial_no_lleva_parentesis():
+    """A proposito: `paso_localidad_clave()` (la version SQL de esta
+    normalizacion, migracion 077) tambien borra los parentesis, asi que un
+    "Hua Hum (Fluvial)" en `localidad` habria vuelto a colapsar contra el
+    terrestre del lado de la base."""
+    nombre = nombre_canonico(clave_paso("Hua Hum (Fluvial)"))
+    assert nombre == "Hua Hum Fluvial"
+    assert "(" not in nombre
 
 
 def test_pasos_distintos_no_colapsan():
@@ -301,7 +333,8 @@ def test_pasos_gna_solo_los_cerrados_y_con_la_fecha_del_parte():
     paso = obs[0]
     assert paso.localidad == "Pino Hachado"
     assert paso.tipo is TipoEvento.FRONTERA_CERRADA
-    assert paso.id_externo == "37"
+    # El nombre canonico, NO el `objectid`: ver `test_pasos_gna_id_externo_*`.
+    assert paso.id_externo == "pino_hachado"
     assert paso.lat == -38.66 and paso.lon == -70.89
     # La marca de la capa es la fecha del PARTE, no el inicio del cierre: va a
     # `publicado_en` (que el dashboard muestra con su antiguedad) y NO a
@@ -310,6 +343,46 @@ def test_pasos_gna_solo_los_cerrados_y_con_la_fecha_del_parte():
     assert paso.ocurrido_desde is None
     assert paso.publicado_en is not None
     assert paso.naturaleza_ventana is NaturalezaVentana.OBSERVADA
+
+
+def test_pasos_gna_id_externo_no_depende_del_objectid():
+    """El objectid de una capa ArcGIS es un numero de FILA, no un id de negocio,
+    y esta capa lo demostro: el 2026-08-18 paso de 99 a 98 registros y se
+    renumero entera (San Francisco 89 -> 88; el 89 quedo para San Sebastian, a
+    2.900 km). Con `id_externo = objectid`, `dedup._evento_por_id_externo`
+    re-vinculo pasos distintos al mismo evento: 14 eventos con un MULTIPOINT de
+    dos pasos y 4 tramos forzados a CRITICAL sobre pasos abiertos."""
+    antes = FuentePasosGna().extraer(_gna(_gna_paso("San Francisco", objectid=89)))
+    despues = FuentePasosGna().extraer(_gna(_gna_paso("San Francisco", objectid=88)))
+    assert antes[0].id_externo == despues[0].id_externo == "san_francisco"
+
+    # Y el que se quedo con el 89 es otro paso: otra identidad.
+    vecino = FuentePasosGna().extraer(_gna(_gna_paso("San Sebastián", objectid=89)))
+    assert vecino[0].id_externo == "san_sebastian"
+    assert vecino[0].id_externo != antes[0].id_externo
+
+
+def test_pasos_gna_el_cruce_fluvial_es_otro_paso():
+    """`Hua Hum` y `Hua Hum (Fluvial)` son dos registros con estado propio. Si
+    comparten identidad, el cerrado tapa al abierto (que es lo que pasaba: el
+    portal daba Hua Hum abierto y nosotros lo mostrabamos cerrado)."""
+    obs = FuentePasosGna().extraer(
+        _gna(
+            _gna_paso("Hua Hum", estado="Abierto", objectid=30),
+            _gna_paso("Hua Hum (Fluvial)", objectid=31),
+        )
+    )
+    assert len(obs) == 1  # solo el fluvial esta cerrado
+    assert obs[0].id_externo == "hua_hum_fluvial"
+    assert obs[0].localidad == "Hua Hum Fluvial"
+
+
+def test_pasos_gna_el_regimen_del_fluvial_sale_del_toponimo():
+    """La tabla `regimen` del YAML esta indexada por toponimo pelado (sale del
+    padron del Ministerio, que no desdobla por modalidad): el cruce fluvial de
+    un paso `no_habilitado` sigue siendo no habilitado y no se emite."""
+    obs = FuentePasosGna().extraer(_gna(_gna_paso("Vergara (Fluvial)")))
+    assert obs == []
 
 
 # --------------------------------------------------------------------------

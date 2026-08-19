@@ -152,7 +152,31 @@ loguea un `WARNING` con los campos que faltan y sigue con lo que haya, en vez de
 corrida entera y perder también los pasos que sí vinieron bien. Si `detalle_consolidado` se cae,
 la corrida sigue sólo con el listado.
 
-`pasos_gna` y `pasos_cl` son ArcGIS REST estándar: estables.
+`pasos_gna` y `pasos_cl` son ArcGIS REST estándar: el **protocolo** es estable. **Los
+`objectid` no.** Decía acá que sí y era falso, medido: la capa de GNA tenía 99 registros el
+2026-08-15 y 98 desde el 2026-08-18, y al perder uno **se renumeró entera** (San Francisco
+89 → 88; el 89 pasó a ser San Sebastián, a 2.900 km). Un objectid de ArcGIS es un número de
+fila del feature service, no un identificador de negocio, y nada obliga al servidor a
+conservarlo entre publicaciones.
+
+Costó 14 eventos `frontera_cerrada` con un MULTIPOINT que abarca dos pasos a 130–2.933 km
+(6 activos) y 4 tramos forzados a `CRITICAL` sobre pasos que GNA daba abiertos (RN3 en
+Tierra del Fuego, RN7 en Mendoza). Desde entonces **`pasos_gna.id_externo` es el nombre
+canónico del paso** (`comun.clave_paso`), que es la única identidad que la fuente publica y
+que sobrevive a un reordenamiento — y además la misma llave con la que el dedup cruza las
+tres fuentes, así que la identidad de la fuente y la del hecho ya no pueden discrepar. Los
+eventos ya fusionados se separan con `cli.py pasos reparar-fusionados`.
+
+`pasos_ar` (`origen:id`) y `pasos_cl` (`ID_IDE`) sí publican un identificador propio y no
+dependen del orden de las filas.
+
+### Cadencia: 30 min, no 180
+
+Decía que "la capa viene con días de atraso, consultarla seguido no aporta". Es cierto para
+los registros dormidos del padrón y falso para los operativos: el 2026-08-19 las aperturas
+matutinas se cargaron entre las 07:06 y las 11:21 ART, varias por hora. Con 180 min (y una
+corrida perdida) **mostramos 35 pasos cerrados durante 6 h que el portal daba abiertos**. La
+frecuencia pasó a 30 min en la migración 108.
 
 ## Legal
 
