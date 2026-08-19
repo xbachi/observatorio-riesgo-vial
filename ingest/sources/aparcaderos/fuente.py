@@ -21,6 +21,7 @@ import re
 from typing import Iterable
 
 from core.geo import geom_por_ruta_km, normalizar_ruta
+from core.geoservicios import serializar_estable
 from core.runner import DocumentoCrudo, FuenteBase
 from core.texto import kms_en_texto
 
@@ -111,9 +112,13 @@ class FuenteAparcaderos(FuenteBase):
                 continue
             cantidad = len(coleccion["features"])
             log.info("aparcaderos/%s: %d aparcaderos", definicion["capa"], cantidad)
+            # Orden estable por `fid`: ver `serializar_estable`.
+            texto = serializar_estable(
+                coleccion, clave=lambda f: (f.get("properties") or {}).get("fid")
+            )
             yield DocumentoCrudo(
                 url=f"{definicion['url']}/query?where=1=1",
-                contenido_texto=json.dumps(coleccion, ensure_ascii=False),
+                contenido_texto=texto,
                 content_type="application/json",
                 metadatos={**definicion, "cantidad": cantidad},
             )

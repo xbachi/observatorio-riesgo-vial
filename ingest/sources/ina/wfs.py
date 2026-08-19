@@ -959,6 +959,38 @@ def sincronizar(
     return res
 
 
+# --------------------------------------------------------- crudo estable
+
+
+def contenido_snapshot(geojson: dict) -> str:
+    """El documento crudo: sólo `type` + `features`, sin lo volátil de GeoServer.
+
+    Mismo patrón que `sources/ina/pluviometros.py::contenido_snapshot` (no se
+    reutiliza esa porque `pluviometros` importa de este módulo — reutilizarla
+    cerraría un ciclo de imports — y porque la clave natural es otra: acá es
+    `(unid, series_id)`, el par estación+serie de la capa de alturas). La
+    cabecera (`timeStamp`, `numberMatched`, `totalFeatures`, `crs`) y el `id`
+    de cada feature cambian en CADA pedido aunque el dato sea el mismo: si
+    entraran al hash, cada corrida guardaría un crudo nuevo sin que nada
+    hubiera cambiado de verdad.
+    """
+    def clave(f: dict) -> tuple:
+        p = f.get("properties") or {}
+        return (str(p.get("unid") or ""), str(p.get("series_id") or ""))
+
+    features = sorted(
+        (
+            {"type": "Feature", "geometry": f.get("geometry"), "properties": f.get("properties") or {}}
+            for f in (geojson.get("features") or [])
+        ),
+        key=clave,
+    )
+    return json.dumps(
+        {"type": "FeatureCollection", "features": features},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+
+
 # -------------------------------------------------------------------- fuente
 
 
@@ -984,7 +1016,7 @@ class FuenteInaWfs(FuenteBase):
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
         campos = None if self.con_series else CAMPOS_LIVIANOS
         geojson = pedir_capa(CAPA_ALTURAS, campos)
-        texto = json.dumps(geojson, ensure_ascii=False, separators=(",", ":"))
+        texto = contenido_snapshot(geojson)
         yield DocumentoCrudo(
             url=url_capa(CAPA_ALTURAS, campos),
             contenido_texto=texto,

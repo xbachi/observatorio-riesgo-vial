@@ -3264,7 +3264,17 @@ def reconstruir_match(cur, cfg: dict) -> int:
     """Reconstruye el match completo con el radio, el tope y el radio de frontera.
 
     Escribe: sirve desde el motor y desde `red-vial cargar`, no desde una
-    lectura. Cuesta ~15 s sobre 471 eventos con geometria.
+    lectura. Medido el 2026-08-19 sobre 878 eventos y 9.388 observaciones con
+    geometria (contra 20.345 tramos): **~2 min 43 s**, muy por encima de los
+    ~15 s de la ultima vez que se midio (471 eventos) porque crece con las TRES
+    tablas, no solo con eventos.
+
+    El mismo dia, `ALTER DATABASE ... SET statement_timeout` quedo en 30 s de
+    default (ver CLAUDE.md, incidente del cartesiano contra `red_vial`): esta
+    es la UNICA operacion legitima que no entra ahi, asi que sube su propio
+    limite con `SET LOCAL` antes de llamar a la funcion. Es `SET LOCAL` y no un
+    tope permanente a proposito: dura lo que dura ESTA transaccion (la del
+    motor o la de `red-vial cargar`), nunca una conexion entera.
     """
     m = cfg.get("matching", {})
     radio = int(m.get("radio_geom_m", 2000))
@@ -3280,6 +3290,7 @@ def reconstruir_match(cur, cfg: dict) -> int:
             f"matching.radio_geom_m ({radio} m): es un radio de RECUPERO, sólo "
             "amplía. Igualalos para desactivar el recupero."
         )
+    cur.execute("SET LOCAL statement_timeout = '10min'")
     cur.execute(
         "SELECT match_geo_reconstruir(%s, %s, %s) AS n",
         (radio, int(TOPE_DISTANCIA_DIAGNOSTICO_M), frontera),

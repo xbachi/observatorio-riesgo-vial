@@ -731,12 +731,37 @@ def cmd_sources_list(_args) -> int:
         with con.cursor() as cur:
             cur.execute(
                 """
-                SELECT clave, nombre, tipo::text AS tipo,
-                       categoria_confianza::text AS categoria,
-                       frecuencia_minutos, activa, corredores,
-                       licencia, requiere_atribucion,
-                       pausada_hasta, pausada_motivo
-                  FROM sources ORDER BY clave
+                SELECT s.clave, s.nombre, s.tipo::text AS tipo,
+                       s.categoria_confianza::text AS categoria,
+                       s.frecuencia_minutos, s.activa, s.corredores,
+                       s.licencia, s.requiere_atribucion,
+                       s.pausada_hasta, s.pausada_motivo,
+                       c.ultimo_crudo_en,
+                       -- "Estancada": corre, no falla, y hace más de
+                       -- max(3 ciclos, 12 h) que no trae ningún crudo nuevo.
+                       -- No es un error: es la señal que escondió el bug de
+                       -- hash de `rutas_ra` 68 h (2026-08-18). El piso de
+                       -- 12 h es porque con 3 ciclos a secas marcaba 7 de 36
+                       -- fuentes (`inpres` cada 15 min no tiene un sismo cada
+                       -- 45 min). La MISMA regla vive en `web/lib/consultas.ts`
+                       -- (`listarFuentes`): si se cambia acá, se cambia allá.
+                       (s.activa
+                        AND s.frecuencia_minutos < 1440
+                        AND c.runs_ok_24h > 0
+                        AND (c.ultimo_crudo_en IS NULL
+                             OR c.ultimo_crudo_en < now() - make_interval(
+                                    mins => GREATEST(3 * s.frecuencia_minutos, 720))))
+                       AS estancada
+                  FROM sources s
+                  LEFT JOIN LATERAL (
+                      SELECT (SELECT max(capturado_en) FROM raw_documents
+                               WHERE source_id = s.id) AS ultimo_crudo_en,
+                             (SELECT count(*) FROM ingestion_runs r
+                               WHERE r.source_id = s.id AND r.estado = 'ok'
+                                 AND r.iniciada_en > now() - interval '24 hours')
+                             AS runs_ok_24h
+                  ) c ON true
+                 ORDER BY s.clave
                 """
             )
             filas = cur.fetchall()
@@ -754,9 +779,10 @@ def cmd_sources_list(_args) -> int:
 
     print(
         f"{'clave':<24}{'tipo':<10}{'categoria':<12}{'min':>5}  {'activa':<7}{'impl':<6}"
-        f"{f'llamadas {periodo}':<18}{'licencia':<19}{'corredores':<16}pausada hasta / motivo"
+        f"{f'llamadas {periodo}':<18}{'licencia':<19}{'corredores':<16}"
+        f"{'último crudo':<14}pausada hasta / motivo"
     )
-    print("-" * 155)
+    print("-" * 170)
     for f in filas:
         cont = contadores.get(f["clave"])
         uso = f"{cont['llamadas']}/{cont['tope'] or tope_mensual()}" if cont else "-"
@@ -774,13 +800,24 @@ def cmd_sources_list(_args) -> int:
             pausada = f"{f['pausada_hasta'].astimezone(tz_art):%d/%m %H:%M} · {f['pausada_motivo'] or '-'}"
         else:
             pausada = "-"
+        # Hace cuánto trajo el último crudo NUEVO (no la última corrida: una
+        # corrida "ok" que devuelve siempre `repetido` no es novedad).
+        if f["ultimo_crudo_en"] is None:
+            crudo = "nunca"
+        else:
+            horas = (datetime.now(timezone.utc) - f["ultimo_crudo_en"]).total_seconds() / 3600
+            crudo = f"{horas:.0f} h" if horas >= 1 else f"{horas * 60:.0f} min"
+        if f["estancada"]:
+            crudo = f"⚠ {crudo}"
         print(
             f"{f['clave']:<24}{f['tipo']:<10}{f['categoria']:<12}"
             f"{f['frecuencia_minutos']:>5}  {'sí' if f['activa'] else 'no':<7}"
             f"{'sí' if f['clave'] in implementadas else 'no':<6}{uso:<18}{lic:<19}"
-            f"{','.join(f['corredores']):<16}{pausada}"
+            f"{','.join(f['corredores']):<16}{crudo:<14}{pausada}"
         )
     print("\nlicencia: '-' = no relevada (no significa libre) · '*' = exige atribución")
+    print("último crudo: hace cuánto la fuente trajo un documento NUEVO · '⚠' = estancada "
+          "(corre ok pero hace más de max(3 ciclos, 12 h) que no trae nada nuevo)")
     return 0
 
 
@@ -1174,7 +1211,9 @@ def cmd_puentes_cargar(args) -> int:
 
 def cmd_volcanes_cargar(args) -> int:
     """Carga el inventario de volcanes de SEGEMAR (catálogo estático) y
-    recalcula `tramo_volcan` contra `red_vial`."""
+    recalcula `tramo_volcan` contra `red_vial`. Con `--gvp`, además suma los
+    volcanes chilenos/binacionales del GVP (Smithsonian) a ≤100 km de
+    `red_vial`, sin duplicar lo que ya cargó SEGEMAR."""
     from sources.segemar.carga import cargar_volcanes
 
     resultado = cargar_volcanes(forzar=args.forzar)
@@ -1186,13 +1225,57 @@ def cmd_volcanes_cargar(args) -> int:
             f"({resultado['volcanes_con_tramo']} volcanes a menos de "
             f"{resultado['radio_m'] / 1000:.0f} km de algún tramo)."
         )
-        return 0
-    print(
-        f"volcanes: descargados={resultado['descargados']} total={resultado['total']} "
-        f"tramo_volcan={resultado['tramos_asociados']} pares "
-        f"({resultado['volcanes_con_tramo']} volcanes a menos de "
-        f"{resultado['radio_m'] / 1000:.0f} km de algún tramo)"
-    )
+    else:
+        print(
+            f"volcanes: descargados={resultado['descargados']} total={resultado['total']} "
+            f"tramo_volcan={resultado['tramos_asociados']} pares "
+            f"({resultado['volcanes_con_tramo']} volcanes a menos de "
+            f"{resultado['radio_m'] / 1000:.0f} km de algún tramo)"
+        )
+
+    if args.gvp:
+        from sources.gvp.carga import cargar_volcanes_gvp
+
+        gvp = cargar_volcanes_gvp()
+        print(
+            f"gvp: vistos={gvp['vistos']} relevantes(<={gvp['radio_relevancia_m'] / 1000:.0f}km)="
+            f"{gvp['relevantes']} ya_existian={gvp['ya_existian']} insertados={gvp['insertados']} "
+            f"tramo_volcan={gvp['tramos_asociados']} pares"
+        )
+    return 0
+
+
+# --------------------------------------------------------------------------
+# peligros (peligros_geologicos)
+# --------------------------------------------------------------------------
+
+
+def cmd_peligros_cargar(args) -> int:
+    """Carga el inventario histórico de peligros geológicos de SEGEMAR
+    (movimientos de ladera, inundaciones, sismos, erosión hídrica; catálogo
+    estático, no una amenaza vigente) y recalcula `tramo_peligro` contra
+    `red_vial`."""
+    from sources.segemar.peligros import cargar_peligros
+
+    resultado = cargar_peligros(forzar=args.forzar)
+    if resultado["estado"] == "ya_cargada":
+        print(
+            f"peligros_geologicos ya tiene {resultado['existentes']} filas: no descargo "
+            "de nuevo. Usá --forzar para volver a bajar las 4 capas (es idempotente, no "
+            f"duplica). tramo_peligro igual se recalculó: {resultado['tramos_asociados']} "
+            f"pares ({resultado['peligros_con_tramo']} peligros y "
+            f"{resultado['tramos_con_peligro']} tramos a menos de "
+            f"{resultado['radio_m'] / 1000:.0f} km entre sí)."
+        )
+    else:
+        print(
+            f"peligros_geologicos: descargados={resultado['descargados']} "
+            f"{resultado['descargados_por_capa']} total={resultado['total']} "
+            f"tramo_peligro={resultado['tramos_asociados']} pares "
+            f"({resultado['peligros_con_tramo']} peligros y "
+            f"{resultado['tramos_con_peligro']} tramos a menos de "
+            f"{resultado['radio_m'] / 1000:.0f} km entre sí)"
+        )
     return 0
 
 
@@ -2882,7 +2965,28 @@ def construir_parser() -> argparse.ArgumentParser:
         help="volver a descargar aunque la tabla ya tenga datos (no duplica; "
              "tramo_volcan se recalcula siempre)",
     )
+    p_vol_car.add_argument(
+        "--gvp", action="store_true",
+        help="además, sumar volcanes chilenos/binacionales del GVP (Smithsonian) "
+             "a <=100 km de red_vial, sin duplicar lo que ya cargó SEGEMAR",
+    )
     p_vol_car.set_defaults(func=cmd_volcanes_cargar)
+
+    p_pel = sub.add_parser(
+        "peligros", help="inventario histórico de peligros geológicos de SEGEMAR (catálogo estático)"
+    )
+    sub_pel = p_pel.add_subparsers(dest="sub", required=True)
+    p_pel_car = sub_pel.add_parser(
+        "cargar",
+        help="descargar las 4 capas WFS de SEGEMAR (movimientos de ladera, "
+             "inundaciones, sismos, erosión hídrica) y recalcular tramo_peligro",
+    )
+    p_pel_car.add_argument(
+        "--forzar", action="store_true",
+        help="volver a descargar aunque la tabla ya tenga datos (no duplica; "
+             "tramo_peligro se recalcula siempre)",
+    )
+    p_pel_car.set_defaults(func=cmd_peligros_cargar)
 
     p_pig = sub.add_parser(
         "pasos-ign", help="diff de pasos fronterizos del IGN contra el catálogo propio"

@@ -552,8 +552,21 @@ def test_el_snapshot_vacio_cierra_todo_lo_de_la_fuente(cursor):
 def test_el_aviso_que_reaparece_reabre_el_mismo_evento(cursor):
     """El cierre por ausencia es reversible por construcción: como la clave se
     deriva del contenido del aviso, caer justo en el medio de una reescritura
-    del ETL cuesta una revisión, no un evento duplicado."""
+    del ETL cuesta una revisión, no un evento duplicado.
+
+    El `dc_date` de la muestra se pisa por uno reciente. La reapertura pasa
+    ahora por `evidencia_sostiene_el_evento` (`core.dedup._evento_por_clave_estable`
+    ya no distingue reproceso de ingesta normal), que exige que la propia
+    ventana del aviso (emisión + `HORAS_VALIDEZ_MAXIMA`) todavía no haya
+    vencido. Con la fecha fija de la muestra (2026-08-16) el aviso queda
+    vencido por sí mismo apenas se aleja esa fecha, y reabrirlo igual sería
+    la misma resurrección de evidencia vieja que el bug de `snmf` — no lo que
+    este test prueba (que el evento sobrevive a un hueco de un ciclo de
+    polling, con el aviso todavía dentro de su ventana real)."""
     datos = _cargar(SINTETICA)
+    datos["geojson"]["features"][0]["properties"]["dc_date"] = (
+        datetime.now(TZ_ART) - timedelta(minutes=5)
+    ).isoformat()
     obs = _observaciones(datos)[0]
     original = _consolidar(cursor, obs)
 

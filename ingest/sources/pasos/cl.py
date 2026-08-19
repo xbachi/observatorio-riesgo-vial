@@ -19,6 +19,7 @@ from typing import Iterable
 
 import httpx
 
+from core.geoservicios import serializar_estable
 from core.modelos import (
     ExtraidoPor,
     NaturalezaVentana,
@@ -98,9 +99,16 @@ class FuentePasosCl(FuenteBase):
         features = datos.get("features") or []
         revisar_forma([f.get("attributes") for f in features], CAMPOS, "pasos_cl")
         log.info("pasos_cl: %d pasos publicados por Vialidad (MOP Chile)", len(features))
+        # Orden estable por `ID_IDE` (el id real de la capa; este `f=json` de
+        # ArcGIS trae `attributes`, no `properties` como el GeoJSON — ver
+        # `serializar_estable`): sin esto, dos descargas del mismo contenido
+        # pueden dar hashes distintos y perder el dedup de `DocumentoCrudo`.
+        texto = serializar_estable(
+            datos, clave=lambda f: (f.get("attributes") or {}).get("ID_IDE")
+        )
         yield DocumentoCrudo(
             url=f"{URL_CAPA}/query?where=1=1",
-            contenido_texto=json.dumps(datos, ensure_ascii=False),
+            contenido_texto=texto,
             content_type="application/json",
             metadatos={"capa": URL_CAPA, "cantidad_pasos": len(features)},
         )

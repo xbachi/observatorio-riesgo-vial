@@ -14,6 +14,7 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 # importar db carga el .env de la raíz (ANTHROPIC_API_KEY)
+from core import cuotas
 from core import db as _db  # noqa: F401
 
 log = logging.getLogger(__name__)
@@ -27,6 +28,45 @@ _RE_BLOQUE_JSON = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 # Tope de gasto de un `--dry-run`, en USD por corrida. Ver `ClienteLLM`.
 TOPE_DRY_RUN_USD_DEFECTO = 0.05
 VAR_TOPE_DRY_RUN = "DRY_RUN_TOPE_LLM_USD"
+
+# Tope MENSUAL de gasto de LLM, en dólares, compartido por TODAS las fuentes
+# (migración 100). Clave `llm` en `api_call_counters`: el saldo es del
+# proveedor, no de la fuente -- mismo criterio que `open_meteo`, que
+# comparte clave entre `clima` e `inundacion` (ver `core/cuotas.py`). Es el
+# tope que faltaba: hasta acá sólo existía el de por-corrida
+# (`VN_PRESUPUESTO_LLM_USD`, US$0.50 en `sources/vialidad_nacional/fuente.py`)
+# y nada frenaba un mes entero -- fue justo lo que agotó el saldo real de la
+# cuenta sin aviso (medido 2026-08-18: US$55-115/mes, "credit balance is too
+# low" en el log). Default US$15/mes, decisión del usuario; ajustable con
+# `TOPE_USD_MENSUAL_LLM`.
+CLAVE_GASTO_LLM = "llm"
+TOPE_USD_MENSUAL_LLM_DEFECTO = 15.0
+
+
+def tope_usd_mensual_llm() -> float | None:
+    """Tope de gasto MENSUAL de LLM, en USD (`TOPE_USD_MENSUAL_LLM`, default
+    US$15). `None` sólo puede pasar si alguien pone la env en blanco Y pisa el
+    default explícito -- en la práctica siempre hay un tope, a diferencia de
+    `cuotas.tope_mensual`, donde "sin tope" es el caso común."""
+    return cuotas.tope_usd_mensual(CLAVE_GASTO_LLM, por_defecto=TOPE_USD_MENSUAL_LLM_DEFECTO)
+
+
+def _tope_mensual_agotado_default() -> bool:
+    """Implementación real (contra Postgres) de "¿ya gastamos el tope de este
+    mes?". Abre su propia conexión (patrón `reservar_llamada_persistida`):
+    `ClienteLLM` no tiene un cursor ambiente, se construye antes de que el
+    runner abra la transacción del documento."""
+    tope = tope_usd_mensual_llm()
+    if tope is None:
+        return False
+    return cuotas.gasto_del_periodo_persistido(CLAVE_GASTO_LLM) >= tope
+
+
+def _registrar_gasto_mensual_default(usd: float) -> None:
+    """Implementación real de "sumá esto al gasto del mes de LLM"."""
+    if usd <= 0:
+        return
+    cuotas.registrar_gasto_persistido(CLAVE_GASTO_LLM, usd, tope=tope_usd_mensual_llm())
 
 
 def tope_dry_run_usd() -> float:
@@ -64,14 +104,40 @@ def cargar_prompt(nombre: str) -> str:
     return archivo.read_text(encoding="utf-8")
 
 
-def costo_usd(modelo: str, tokens_entrada: int, tokens_salida: int) -> float:
-    precios = cargar_precios().get("modelos", {}).get(modelo)
-    if not precios:
+def costo_usd(
+    modelo: str,
+    tokens_entrada: int,
+    tokens_salida: int,
+    tokens_cache_escritura: int = 0,
+    tokens_cache_lectura: int = 0,
+) -> float:
+    """Costo en USD de una llamada, con los multiplicadores del prompt caching
+    (`precios_llm.yaml: cache.*`, mismo multiplicador para todos los modelos).
+
+    Sin `cache_control` (o si el prefijo no llegó al mínimo cacheable) los dos
+    últimos argumentos son `0` y el cálculo es el de siempre. Con caché
+    activo, `respuesta.usage` separa `cache_creation_input_tokens` (lo que se
+    pagó para ESCRIBIR el caché, más caro que `input_tokens`) y
+    `cache_read_input_tokens` (lo que se pagó para LEERLO, más barato):
+    ninguno de los dos es `input_tokens`, así que si no se suman acá el costo
+    real queda subestimado justo cuando el caché empieza a pegar — el
+    presupuesto por corrida y el tope mensual (core/cuotas.py) leen
+    `costo_acumulado_usd`, y ese número tiene que ser el gasto real.
+    """
+    precios_modelo = cargar_precios().get("modelos", {}).get(modelo)
+    if not precios_modelo:
         log.warning("Sin precio configurado para el modelo %s", modelo)
         return 0.0
-    entrada = tokens_entrada / 1_000_000 * float(precios["input_por_millon"])
-    salida = tokens_salida / 1_000_000 * float(precios["output_por_millon"])
-    return round(entrada + salida, 6)
+    precio_entrada = float(precios_modelo["input_por_millon"])
+    cache = cargar_precios().get("cache", {})
+    mult_escritura = float(cache.get("escritura_multiplicador", 1.25))
+    mult_lectura = float(cache.get("lectura_multiplicador", 0.10))
+
+    entrada = tokens_entrada / 1_000_000 * precio_entrada
+    salida = tokens_salida / 1_000_000 * float(precios_modelo["output_por_millon"])
+    cache_escritura = tokens_cache_escritura / 1_000_000 * precio_entrada * mult_escritura
+    cache_lectura = tokens_cache_lectura / 1_000_000 * precio_entrada * mult_lectura
+    return round(entrada + salida + cache_escritura + cache_lectura, 6)
 
 
 def extraer_json(texto: str) -> Any:
@@ -111,6 +177,18 @@ class ClienteLLM:
     Lo que **no** puede pasar es gastar en silencio: el costo de un dry-run que
     llamó al LLM queda registrado en `ingestion_runs` (ver
     `core.runner.ejecutar_fuente`), con `dry_run = true`.
+
+    Aparte del tope por corrida (arriba) hay un tope MENSUAL de gasto,
+    compartido por todas las fuentes (`tope_usd_mensual_llm`, ver el docstring
+    del módulo). Se chequea justo antes de cada llamada REAL (la única línea
+    del código que de verdad gasta plata, dry-run o no: Haiku sí se llama en
+    dry-run). Agotado, devuelve `None` igual que el resto de los topes y
+    prende `tope_mensual_agotado` UNA vez (no vuelve a loguear en cada
+    llamada de la misma corrida). `verificar_tope_mensual` /
+    `registrar_gasto_mensual` son inyectables a propósito: la implementación
+    real abre su propia conexión a Postgres (mismo patrón que
+    `reservar_llamada_persistida`), y los tests que no quieren tocar la base
+    pasan un doble, igual que ya hacen con `self._cliente`.
     """
 
     MODELO_BARATO = "claude-haiku-4-5"
@@ -120,6 +198,8 @@ class ClienteLLM:
         dry_run: bool = False,
         api_key: str | None = None,
         tope_dry_run: float | None = None,
+        verificar_tope_mensual=None,
+        registrar_gasto_mensual=None,
     ):
         self.dry_run = dry_run
         self._api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
@@ -127,6 +207,9 @@ class ClienteLLM:
         self.costo_acumulado_usd = 0.0
         self.tope_dry_run = tope_dry_run_usd() if tope_dry_run is None else max(0.0, tope_dry_run)
         self.presupuesto_dry_run_agotado = False
+        self._verificar_tope_mensual = verificar_tope_mensual or _tope_mensual_agotado_default
+        self._registrar_gasto_mensual = registrar_gasto_mensual or _registrar_gasto_mensual_default
+        self.tope_mensual_agotado = False
 
     @property
     def cliente(self):
@@ -168,6 +251,21 @@ class ClienteLLM:
                     )
                 return None, {"input_tokens": 0, "output_tokens": 0}, 0.0
 
+        # Tope MENSUAL (US$, todas las fuentes juntas). Va acá y no arriba
+        # del `if self.dry_run`: de acá para abajo es la única sección que
+        # hace una llamada REAL, dry-run o no (Haiku sí se llama en dry-run).
+        if self._verificar_tope_mensual():
+            if not self.tope_mensual_agotado:
+                self.tope_mensual_agotado = True
+                log.warning(
+                    "tope MENSUAL de gasto LLM alcanzado (compartido entre fuentes, clave "
+                    "'%s'; default US$%.2f, ajustable con TOPE_USD_MENSUAL_LLM): no llamo "
+                    "mas al LLM hasta que se resetee el mes. Las fuentes siguen con lo que "
+                    "puedan resolver sin LLM (reglas / sin enriquecer).",
+                    CLAVE_GASTO_LLM, TOPE_USD_MENSUAL_LLM_DEFECTO,
+                )
+            return None, {"input_tokens": 0, "output_tokens": 0}, 0.0
+
         mensajes: list[dict] = [{"role": "user", "content": texto}]
         ultimo_texto = ""
         ultimo_error = ""
@@ -176,15 +274,45 @@ class ClienteLLM:
             respuesta = self.cliente.messages.create(
                 model=modelo,
                 max_tokens=max_tokens,
+                # Automatic caching: parámetro TOP-LEVEL (no un `cache_control`
+                # anotado a mano en un bloque de `system`/`tools`). El SDK
+                # cachea el ÚLTIMO bloque cacheable del request, que acá es
+                # `system` (no se usan `tools`). Sólo tiene efecto real si ese
+                # prefijo supera ~1024 tokens: `extraer_evento` (~1.256)
+                # califica, `clasificar_nota` (~473) no — y no hace falta
+                # condicionarlo por prompt, el parámetro es inocuo cuando el
+                # prefijo es corto (no crea el breakpoint, no rompe nada). Si
+                # leés este código pensando que `clasificar_nota` también
+                # cachea: no, no aporta nada ahí.
+                cache_control={"type": "ephemeral"},
                 system=prompt_sistema,
                 messages=mensajes,
             )
+            # `input_tokens` NO incluye lo que se escribió o se leyó del
+            # caché: son contadores aparte, con precio aparte (ver
+            # `costo_usd`). Van siempre en el `uso` que se devuelve y se
+            # loguean en DEBUG por llamada: es la única forma de auditar que
+            # el caché efectivamente está pegando (no hay forma de verlo
+            # contra la API real hoy, sin saldo en la cuenta).
+            cache_escritura = respuesta.usage.cache_creation_input_tokens or 0
+            cache_lectura = respuesta.usage.cache_read_input_tokens or 0
             uso = {
                 "input_tokens": respuesta.usage.input_tokens,
                 "output_tokens": respuesta.usage.output_tokens,
+                "cache_creation_input_tokens": cache_escritura,
+                "cache_read_input_tokens": cache_lectura,
             }
-            costo = costo_usd(modelo, uso["input_tokens"], uso["output_tokens"])
+            log.debug(
+                "cache LLM %s: creacion=%d lectura=%d (input=%d output=%d)",
+                modelo, cache_escritura, cache_lectura,
+                uso["input_tokens"], uso["output_tokens"],
+            )
+            costo = costo_usd(
+                modelo, uso["input_tokens"], uso["output_tokens"],
+                cache_escritura, cache_lectura,
+            )
             self.costo_acumulado_usd += costo
+            self._registrar_gasto_mensual(costo)
 
             ultimo_texto = "".join(
                 bloque.text for bloque in respuesta.content if bloque.type == "text"

@@ -27,6 +27,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Iterable
 
+from core.geoservicios import serializar_estable
 from core.modelos import Observacion
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 from sources.orsep.carga import URL_CAPA, descargar_capa
@@ -97,9 +98,20 @@ class FuenteOrsep(FuenteBase):
         self._filas = len(features)
         log.info("orsep: %d presas", len(features))
 
+        # Orden estable por `(nombre, fecha)`, la misma clave natural que usa
+        # `filas()`: ver `serializar_estable`. `solo_features=True` porque
+        # `filas()` espera una lista de features, no la FeatureCollection.
+        texto = serializar_estable(
+            datos,
+            clave=lambda f: (
+                (f.get("properties") or {}).get("nombre"),
+                (f.get("properties") or {}).get("fecha"),
+            ),
+            solo_features=True,
+        )
         yield DocumentoCrudo(
             url=f"{URL_CAPA}/query",
-            contenido_texto=json.dumps(features, ensure_ascii=False, sort_keys=True),
+            contenido_texto=texto,
             content_type="application/json",
             metadatos={"filas": len(features)},
         )

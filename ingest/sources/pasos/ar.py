@@ -137,10 +137,22 @@ class FuentePasosAr(FuenteBase):
 
         log.info("pasos_ar: %d pasos en el listado, %d con detalle operativo",
                  len(listado), len(detalle))
+        # Orden estable por `(origen, id)`: este endpoint no es una
+        # FeatureCollection (no aplica `serializar_estable`), pero el
+        # problema es el mismo — el servidor no garantiza el orden entre dos
+        # pedidos y `contenido_hash` cambiaria sin que el dato cambie.
+        def clave_paso(p: dict) -> tuple[str, str]:
+            return (str(p.get("origen")), str(p.get("id")))
+
         yield DocumentoCrudo(
             url=URL_LISTADO,
             contenido_texto=json.dumps(
-                {"listado": listado, "detalle": detalle}, ensure_ascii=False
+                {
+                    "listado": sorted(listado, key=clave_paso),
+                    "detalle": sorted(detalle, key=clave_paso),
+                },
+                ensure_ascii=False,
+                sort_keys=True,
             ),
             content_type="application/json",
             metadatos={

@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Iterable
 
 from core.geo import normalizar_ruta
+from core.geoservicios import serializar_estable
 from core.modelos import (
     ExtraidoPor,
     NaturalezaVentana,
@@ -131,9 +132,14 @@ class FuenteRutasRA(FuenteBase):
         coleccion = consultar_geojson(cliente, URL_CAPA, where=WHERE)
         cantidad = len(coleccion["features"])
         log.info("rutas_ra: %d tramos con estado cargado", cantidad)
+        # Orden estable por `fid` (el OID real y unico de la capa, no
+        # `objectid` — ver la nota en `extraer`): ver `serializar_estable`.
+        texto = serializar_estable(
+            coleccion, clave=lambda f: (f.get("properties") or {}).get("fid")
+        )
         yield DocumentoCrudo(
             url=f"{URL_CAPA}/query?where={WHERE}",
-            contenido_texto=json.dumps(coleccion, ensure_ascii=False),
+            contenido_texto=texto,
             content_type="application/json",
             metadatos={"capa": URL_CAPA, "where": WHERE, "cantidad_tramos": cantidad},
         )

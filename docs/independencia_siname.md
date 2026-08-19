@@ -3,6 +3,13 @@
 Estado al **2026-08-17**. Todo lo de acá está medido contra la base y contra los
 endpoints en vivo ese día; lo que es supuesto está marcado como tal.
 
+**Estado de la migración: alcanzó su límite técnico, que no es lo mismo que estar
+completa.** Todo lo que tenía un canal público identificable ya se migró y está
+verificado; las 8 fuentes que siguen usando la credencial fueron probadas una por
+una contra su candidato público, y lo que las destraba no es más ingeniería sino
+una autorización de reuso (Res. 225/2023 Art. 8). Decir "completa" sería tapar esa
+diferencia.
+
 La pregunta que contesta este documento es una sola: **si mañana se corta la
 credencial `SINAME_USUARIO`/`SINAME_PASSWORD`, qué se pierde y qué de eso es
 irrecuperable.** No es lo mismo "deja de actualizarse" que "no se puede volver a
@@ -346,3 +353,82 @@ no la sostenía.
 
 Es la misma clase de error que aparece tres veces en este documento: **medir
 contra el conjunto equivocado y leer el cero como una respuesta.**
+
+## 9. Auditoría del 2026-08-18 vs SINAME en vivo: la paridad de hechos es buena, los errores eran nuestros
+
+Comparé cada sector que publica SINAME contra lo que producimos desde los mismos
+datos, en vivo, el mismo día. Lo que SINAME muestra en 30 días son **102 hechos**
+en tres categorías: 77 incendios, 15 hidrometeorológicos, 10 inundaciones. Cero
+sismos, cero remoción en masa, cero antrópicos, cero ecológicos.
+
+| Sector | Qué se comparó | Resultado |
+|---|---|---|
+| Cortes viales | `Rutas_RA` (27 tramos con estado) vs `events` | ✅ tras el arreglo de abajo: 25 eventos reabiertos, 144 tramos CRITICAL forzados por cierre, 11 alertas |
+| Incendios | 37 del formulario en 15 días vs `snmf` | ✅ cubiertos — con el flapping de abajo |
+| Nevadas / viento / zonda | las 168 zonas de `Alertas_SMN` | ✅ 17 zonas en amarillo, 0 naranja/rojo, coincide zona por zona |
+| Crecida (Misiones) | punto del formulario vs `niveles_rio` | ✅ medimos el mismo pico (INA Pepirí Miní, 2,7 km, 678→573 cm). Sin amenaza porque el INA no publica `nivel_alerta_cm` para esa estación: abstención correcta, no hueco |
+| Focos de calor | `Focos_VIIRS/2` del portal vs `focos_calor` | ✅ la capa del portal está **congelada en 2024-07-19** (526 filas); nosotros 657 focos vivos en 36 h desde FIRMS |
+| Avisos a corto plazo | `SMN_aviso_corto_plazo` vs `smn_cap` | ✅ 0 vigentes en el portal, 0 nuestros |
+| Remoción en masa | `Peligro_RemocionenMasa` | ✅ es un inventario histórico 1999-2006 (467 filas, 164 sin fecha): no existe "activo" en ningún lado |
+| Sismo · Antrópico · Ecológico | formulario, 30 días | ✅ 0 hechos en SINAME; nada que perder hoy. Sismo sigue siendo medición sin fenómeno en el motor (deuda conocida) |
+| **Volcán** | `VolcanesArgSegemar2025` (121, incluye Chile) | ⚠️ **Nevados de Chillán en Amarillo** (Chile, a 27 km de un tramo de RP45, Neuquén). No estaba en `volcanes`: el WFS de SEGEMAR trae 65 volcanes de Argentina y ninguna alerta viva |
+
+### Los tres errores que la comparación destapó no eran de datos: eran de mecanismo
+
+**E1 — El hash de la descarga dependía del orden de claves que ArcGIS decidiera devolver.**
+`rutas_ra` llevaba 68 h "sin novedad" con 25 cortes reales activos en el portal.
+El crudo del 15/08 y una bajada en vivo tenían las mismas 27 filas, mismo orden,
+mismas propiedades, misma geometría, y **distinto** `contenido_hash`: la única
+diferencia posible es el orden de las claves de cada objeto JSON, que el servidor
+no garantiza. `json.dumps` sin `sort_keys` hasheaba esa permutación. Ocho fuentes
+tenían el patrón (`rutas_ra`, `smn_alertas`, `pasos_gna`, `aparcaderos`, `pasos_cl`,
+`pasos_ar`, `orsep`, `ina_wfs`); `snmf` y `siname_eventos` ya lo hacían bien. La
+consecuencia no era cosmética: 48 h sin "novedad" ⇒ regla 3 de `marcar_vencidos` ⇒
+**los 25 cortes figuraron cerrados en nuestro dashboard mientras el portal los
+mostraba activos.** Es la divergencia exacta que la comparación buscaba.
+Ahora hay un solo `core.geoservicios.serializar_estable` y un test de regresión.
+
+**E2 — Flapping: ~1.150 revisiones "cambio" de estado que nunca pasaron, en 48 h.**
+`snmf` 42 eventos / 382 cambios (los 42 oscilan ≥4 veces), `vialidad_nacional`
+34/146, `ruta0` 85/209, `pasos_gna` 12 → **12 alertas CRITICAL falsas** a las
+12:55. Dos malentendidos, los dos ya reconocidos en docstrings del propio código:
+(a) `_evento_por_clave_estable` reabría un `vencido` sin condición en ingesta
+normal —"la llegada del documento SÍ es la novedad"—, falso para fuentes de
+ventana rodante: `snmf` republica cada 6 h quince días de incendios ya extinguidos
+con `fhfin` pasado, y `marcar_vencidos` los volvía a cerrar minutos después;
+(b) el runner no tocaba `ultima_actualizacion` en un documento repetido, así que
+la regla 2 (sin fin declarado + 6 h) cerraba cortes que la fuente seguía
+publicando idénticos, y cuando cambiaba cualquier celda, todo se reabría —los 12
+pasos de GNA cerrados figuraron abiertos ~19 h. Arreglo: (a) la guarda
+`evidencia_sostiene_el_evento` vale también en ingesta normal; (b) un documento
+repetido **reafirma** los eventos que sostiene (`ultima_actualizacion = now()`,
+que el trigger de revisiones excluye a propósito), salvo en `medios`, donde que el
+RSS siga listando una nota vieja no reafirma nada.
+**El histórico no se reescribe** (es lo que el sistema creyó en ese momento):
+un backtest sobre 16-18/08 está contaminado por esto y hay que saberlo.
+
+**E3 — Nada avisaba de "corre ok pero no trae nada nuevo".** Fue lo que escondió
+E1 durante 68 h. Ahora `cli.py sources list` y `/fuentes` marcan `estancada`
+cuando una fuente activa con frecuencia < 24 h corrió bien y lleva más de 3 ciclos
+sin un crudo nuevo.
+
+### Volcán: fuente pública encontrada, la credencial no hacía falta
+
+SERNAGEOMIN (Chile) publica la alerta viva en una página WordPress con endpoint
+JSON público (`wp-json/wp/v2/pages/2645`, `modified` con fecha): lista **sólo los
+volcanes que no están en verde**, con el color en el nombre de la imagen. Hoy
+lista uno, Nevados de Chillán en amarilla, que es exactamente lo que muestra
+SINAME (120 verdes, 1 amarillo). Y el Smithsonian GVP publica un WFS público con
+los 97 volcanes holocenos de los Andes del sur con coordenadas: de ahí entran al
+catálogo los chilenos a ≤100 km de `red_vial` (Chillán incluido) sin duplicar los
+de SEGEMAR. Lo que no sirvió: el OAVV (SEGEMAR) publica la alerta como imagen PNG
+sin texto; `rnvv.sernageomin.cl` no negocia TLS con nuestro stack; la plataforma
+de datos chilena pide sesión.
+
+### La lección de hoy, en una línea
+
+Ayer fue "medir contra el conjunto equivocado y leer el cero como respuesta". Hoy
+fue **leer un "repetido" como "nada cambió"**: en tres lugares distintos el sistema
+trataba la ausencia de novedad como información positiva —el hash igual, el
+documento repetido, el estado vencido— y en los tres la ausencia era un artefacto
+nuestro.

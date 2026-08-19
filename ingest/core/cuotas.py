@@ -75,6 +75,113 @@ def llamadas_del_mes(cur, clave: str, periodo: str | None = None) -> int:
     return int(fila["llamadas"]) if fila else 0
 
 
+# ---------------------------------------------------------------------------
+# Gasto en DÓLARES (migración 100) — hermanas de las de arriba, pero en OTRA
+# unidad. `llamadas`/`tope` cuentan llamadas; `gasto_usd`/`tope_usd` cuentan
+# dólares. No se mezclan: meter centavos en `llamadas` sería exactamente la
+# clase de confusión de unidades que el proyecto evita en todos lados
+# (`confianza_extraccion` vs `probabilidad_ocurrencia`, lead time vs distancia
+# a la ingesta). Hoy el único consumidor es `core/llm.py` (clave compartida
+# `llm`, ver ahí), pero las funciones son genéricas por si otra API con costo
+# en dólares las necesita.
+#
+# A propósito NO llaman a `al_agotar`: agotar el gasto en dólares no pausa ni
+# desactiva ninguna fuente (`sources.activa`/`pausada_hasta` siguen intactos).
+# El tope en dólares sólo apaga el LLM -- las reglas de cada fuente (y
+# cualquier otra API que no sea LLM) siguen andando igual. Quien decide "dejo
+# de llamar" es `core/llm.py`, no este módulo.
+# ---------------------------------------------------------------------------
+
+
+def tope_usd_mensual(clave: str, *, por_defecto: float | None = None) -> float | None:
+    """Tope de GASTO del mes para `clave`, en dólares (env
+    `TOPE_USD_MENSUAL_<CLAVE_MAYUS>`). Hermana de `tope_mensual`, en la otra
+    unidad. `None` (el default de `por_defecto`) es "sin tope configurado":
+    mismo criterio que `tope_mensual` -- "no cuotifica" es un no-op, no un
+    tope infinito con aviso.
+    """
+    nombre_env = f"TOPE_USD_MENSUAL_{clave.upper()}"
+    crudo = (os.getenv(nombre_env) or "").strip()
+    if not crudo:
+        return por_defecto
+    try:
+        return float(crudo)
+    except ValueError:
+        log.warning("%s='%s' no es un numero; ignorado", nombre_env, crudo)
+        return por_defecto
+
+
+def gasto_del_periodo(cur, clave: str, periodo: str | None = None) -> float:
+    """Gasto acumulado del mes, en dólares, para `clave`. Hermana de
+    `llamadas_del_mes`."""
+    cur.execute(
+        "SELECT gasto_usd FROM api_call_counters WHERE source_clave = %s AND periodo = %s",
+        (clave, periodo or periodo_actual()),
+    )
+    fila = cur.fetchone()
+    return float(fila["gasto_usd"]) if fila else 0.0
+
+
+def registrar_gasto(
+    cur, clave: str, usd: float, *, tope: float | None = None, periodo: str | None = None
+) -> float:
+    """Suma `usd` al gasto del mes de `clave`. Devuelve el gasto acumulado
+    tras sumar. Atómico (`INSERT ... ON CONFLICT DO UPDATE`, mismo patrón que
+    `reservar_llamada`): dos procesos concurrentes no se pisan el acumulado.
+
+    No aplica ningún tope por sí sola -- a diferencia de `reservar_llamada`,
+    que bloquea al llegar al tope, acá quien llama ya decidió gastar (el
+    costo de una llamada a un LLM se sabe DESPUÉS de hacerla, no antes: no
+    hay nada que "reservar"). `tope` es sólo para dejarlo escrito en
+    `api_call_counters.tope_usd` (auditoría de con qué tope se gastó cada
+    peso); si se omite, no se toca la columna.
+    """
+    mes = periodo or periodo_actual()
+    cur.execute(
+        """
+        INSERT INTO api_call_counters (source_clave, periodo, gasto_usd, tope_usd)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (source_clave, periodo) DO UPDATE
+           SET gasto_usd = api_call_counters.gasto_usd + EXCLUDED.gasto_usd,
+               tope_usd = COALESCE(EXCLUDED.tope_usd, api_call_counters.tope_usd),
+               actualizado_en = now()
+        RETURNING gasto_usd
+        """,
+        (clave, mes, usd, tope),
+    )
+    return float(cur.fetchone()["gasto_usd"])
+
+
+def gasto_del_periodo_persistido(clave: str, periodo: str | None = None) -> float:
+    """`gasto_del_periodo` con conexión propia, sin commit (sólo lee)."""
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            return gasto_del_periodo(cur, clave, periodo)
+    finally:
+        con.close()
+
+
+def registrar_gasto_persistido(
+    clave: str, usd: float, *, tope: float | None = None, periodo: str | None = None
+) -> float:
+    """`registrar_gasto` con conexión propia y commit (patrón
+    `reservar_llamada_persistida`): para llamadores sin cursor ambiente,
+    como `core/llm.py`, que se construye antes de que el runner abra la
+    transacción del documento."""
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            total = registrar_gasto(cur, clave, usd, tope=tope, periodo=periodo)
+        con.commit()
+        return total
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
 def al_agotar(cur, clave: str, *, llamadas: int | None = None, tope: int | None = None) -> None:
     """Qué pasa cuando `reservar_llamada` devuelve `False` para `clave`.
 

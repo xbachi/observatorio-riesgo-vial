@@ -895,6 +895,62 @@ export async function geojsonAmenazas(
   );
 }
 
+export type FilaMedicionAhora = {
+  fenomeno: string;
+  senal: string;
+  rol: string | null;
+  tramos: number;
+  magnitud_max: number | null;
+  peor_nivel: string | null;
+  umbral: string | null;
+  calculado: Date | null;
+};
+
+/**
+ * Qué están MIDIENDO las fuentes ahora mismo, por fenómeno y señal.
+ *
+ * **El hueco que llena.** El dashboard mostraba `events` y `amenazas` y nada
+ * más: ninguna de las 13 capas de medición aparecía en ninguna pantalla. Y la
+ * medición es un cuarto de lo que sostiene cada número del motor —258.058 filas
+ * de `amenaza_evidencia` contra 285.032 de hechos reportados—, así que quien
+ * miraba un 0,42 no tenía forma de ver de qué estaba hecho.
+ *
+ * El dato ya existía en `amenaza_evidencia.detalle`: `magnitud` (cuánto midió),
+ * `umbral_aplicado` (contra qué se compara) y `nivel_intensidad` (en qué escala
+ * del SMN cayó). Faltaba la pantalla, no el dato.
+ *
+ * **Qué NO es esto.** No es "lo que está pasando en la ruta": es lo que las
+ * fuentes midieron y con qué lo comparó el motor. Una medición sobre umbral no
+ * es un corte — es la razón por la que el motor sospecha que puede haberlo. La
+ * UI tiene que decirlo con esas palabras.
+ *
+ * Se filtra por `aporte > 0` a propósito: una señal que se leyó y no aportó
+ * nada (magnitud por debajo del umbral) no es lo que hay que mirar ahora.
+ * `evento_*` queda afuera porque eso ya lo muestra el feed.
+ */
+export async function medicionAhora(
+  ventanaHoras = 24,
+): Promise<FilaMedicionAhora[]> {
+  return sql<FilaMedicionAhora[]>`
+    SELECT ae.fenomeno,
+           ae.senal,
+           ae.rol,
+           count(DISTINCT av.tramo_id)::int                        AS tramos,
+           round(max((ae.detalle->>'magnitud')::numeric), 1)::float8 AS magnitud_max,
+           max(ae.detalle->>'nivel_intensidad')                    AS peor_nivel,
+           max(ae.detalle->>'umbral_aplicado')                     AS umbral,
+           max(av.calculado_en)                                    AS calculado
+      FROM amenazas_vigentes av
+      JOIN amenaza_evidencia ae ON ae.amenaza_id = av.id
+     WHERE av.ventana_horas = ${ventanaHoras}
+       AND ae.aporte > 0
+       AND ae.senal NOT LIKE 'evento_%'
+       AND ae.fenomeno IS NOT NULL
+     GROUP BY 1, 2, 3
+     ORDER BY 4 DESC
+  `;
+}
+
 // -------------------------------------------------------- Salud fuentes
 
 export type FilaFuente = {
@@ -925,6 +981,17 @@ export type FilaFuente = {
    * `"desconocido"` es el DEFAULT y NO significa "permitido": significa "no
    * relevado" — ver `docs/licencias_fuentes.md`. */
   reuso_comercial: "permitido" | "prohibido" | "requiere_autorizacion" | "desconocido";
+  /** `max(raw_documents.capturado_en)` de esta fuente; `null` si nunca trajo nada. */
+  ultimo_crudo_en: Date | null;
+  /** Corridas con `estado = 'ok'` en las últimas 24 h. */
+  runs_ok_24h: number;
+  /** Corre, no falla, y hace más de `max(3 ciclos, 12 h)` que no trae nada
+   * nuevo — no es error, es la señal que escondió el bug de hash de `rutas_ra`
+   * (68 h). El piso de 12 h existe porque con 3 ciclos a secas la regla marcaba
+   * 7 de 36 fuentes (medido 2026-08-18): `inpres` cada 15 min no tiene un sismo
+   * cada 45 min, ni `smn_cap` un aviso nuevo. Una marca que grita seguido se
+   * deja de mirar. La MISMA regla vive en `cli.py sources list`. */
+  estancada: boolean;
 };
 
 /** Una fila por fuente + su última corrida (LATERAL). */
@@ -951,7 +1018,18 @@ export async function listarFuentes(): Promise<FilaFuente[]> {
       (s.pausada_hasta IS NOT NULL AND s.pausada_hasta > now()) AS pausada,
       s.pausada_hasta,
       s.pausada_motivo,
-      s.reuso_comercial
+      s.reuso_comercial,
+      c.ultimo_crudo_en,
+      c.runs_ok_24h,
+      (
+        s.activa
+        AND s.frecuencia_minutos < 1440
+        AND c.runs_ok_24h > 0
+        AND (
+          c.ultimo_crudo_en IS NULL
+          OR c.ultimo_crudo_en < now() - make_interval(mins => GREATEST(3 * s.frecuencia_minutos, 720))
+        )
+      ) AS estancada
     FROM sources s
     LEFT JOIN LATERAL (
       SELECT r.iniciada_en, r.terminada_en, r.estado, r.items_encontrados,
@@ -961,6 +1039,16 @@ export async function listarFuentes(): Promise<FilaFuente[]> {
       ORDER BY r.iniciada_en DESC
       LIMIT 1
     ) u ON true
+    LEFT JOIN LATERAL (
+      SELECT
+        (SELECT max(capturado_en) FROM raw_documents WHERE source_id = s.id) AS ultimo_crudo_en,
+        (
+          SELECT count(*)::int FROM ingestion_runs r
+          WHERE r.source_id = s.id
+            AND r.estado = 'ok'
+            AND r.iniciada_en > now() - interval '24 hours'
+        ) AS runs_ok_24h
+    ) c ON true
     ORDER BY s.activa DESC, s.nombre
   `;
 }

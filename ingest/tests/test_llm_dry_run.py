@@ -37,6 +37,11 @@ class _Bloque:
 class _Uso:
     input_tokens = TOKENS
     output_tokens = TOKENS
+    # Sin caché de por medio (estos tests no lo ejercitan): igual que
+    # devolvería la API real cuando `cache_control` no encontró nada
+    # cacheable (ver `test_llm_cache.py`).
+    cache_creation_input_tokens = 0
+    cache_read_input_tokens = 0
 
 
 class _RespuestaFalsa:
@@ -56,8 +61,24 @@ class _ClienteFalso:
         return _RespuestaFalsa()
 
 
+# Estos tests miden el tope de DRY-RUN (por corrida, en memoria): el tope
+# MENSUAL (core/cuotas.py, Postgres) es otra pieza y tiene su propio test
+# file (test_llm_tope_mensual.py). Acá se lo neutraliza con dobles que nunca
+# tocan la base, para no acoplar "¿corta el tope por corrida?" a si hay
+# Postgres a mano o a cuánto se gastó en corridas anteriores.
+def _nunca_agotado() -> bool:
+    return False
+
+
+def _no_registra(_usd: float) -> None:
+    return None
+
+
 def _cliente(tope: float) -> tuple[ClienteLLM, _ClienteFalso]:
-    llm = ClienteLLM(dry_run=True, api_key="test", tope_dry_run=tope)
+    llm = ClienteLLM(
+        dry_run=True, api_key="test", tope_dry_run=tope,
+        verificar_tope_mensual=_nunca_agotado, registrar_gasto_mensual=_no_registra,
+    )
     falso = _ClienteFalso()
     llm._cliente = falso
     return llm, falso
@@ -124,7 +145,10 @@ def test_tope_cero_apaga_el_llm_en_dry_run():
 def test_fuera_de_dry_run_no_hay_tope():
     """El tope es del dry-run, no del pipeline: una corrida real no se corta
     (su presupuesto lo maneja cada fuente)."""
-    llm = ClienteLLM(dry_run=False, api_key="test", tope_dry_run=0.0)
+    llm = ClienteLLM(
+        dry_run=False, api_key="test", tope_dry_run=0.0,
+        verificar_tope_mensual=_nunca_agotado, registrar_gasto_mensual=_no_registra,
+    )
     falso = _ClienteFalso()
     llm._cliente = falso
     for _ in range(4):

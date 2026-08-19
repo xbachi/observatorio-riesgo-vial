@@ -116,7 +116,59 @@ URL_WEB="${URL_WEB:-http://localhost:3000}"
 # escuchando" con la app perfectamente viva. Una guarda que se equivoca al
 # revés —saltear el smoke creyendo que no hay app— es peor que no tenerla,
 # porque el paso queda en gris y nadie lo mira.
-if curl -fsS -o /dev/null --max-time 45 "$URL_WEB/fuentes" 2>/dev/null; then
+#
+# AUTENTICACIÓN. El dashboard está detrás de un middleware que redirige a
+# `/login` (307) todo lo que no traiga la cookie de sesión. `curl -f` NO falla
+# ante un 3xx: devuelve 0 y el gate daba las seis pantallas en verde **sin
+# haber renderizado ninguna** — medido el 2026-08-18: las seis contestaban 307
+# y el paso decía "ok". Un smoke que pasa cuando la app no sirve nada es peor
+# que no tenerlo.
+#
+# Dos arreglos, y hacen falta los dos:
+#   1. El gate se autentica solo. La cookie es determinista
+#      (`sha256("observatorio-vial:$DASHBOARD_PASSWORD")`, ver `web/lib/auth.ts`),
+#      así que se calcula acá sin simular el formulario ni guardar nada.
+#   2. Se exige el código 200 explícito. Sin eso, cualquier redirección futura
+#      volvería a pasar por verde.
+# La password se lee del `.env` de la raíz, que es de donde la lee la app; si
+# no está (o si se corre con `OBSERVATORIO_SIN_AUTH=1`), la cookie va vacía y
+# el smoke igual funciona contra un dashboard sin auth.
+PASSWORD_WEB="$(sed -n 's/^DASHBOARD_PASSWORD=//p' "$RAIZ/.env" 2>/dev/null | head -1 | tr -d "\"'" | tr -d "\r")"
+if [[ -n "$PASSWORD_WEB" ]]; then
+  COOKIE_WEB="obs_auth=$(printf '%s' "observatorio-vial:$PASSWORD_WEB" | shasum -a 256 | cut -d' ' -f1)"
+else
+  COOKIE_WEB=""
+fi
+
+# `smoke_ruta <ruta>`: 200 o falla. Imprime el tiempo para que una pantalla que
+# se degrada se vea aunque siga respondiendo.
+#
+# Se exporta (`export -f` abajo) porque `paso` ejecuta con `caffeinate`, que
+# hace `exec` de un BINARIO y no ve las funciones del shell: sin exportarla,
+# los seis pasos morían con "smoke_ruta: No such file or directory" y el gate
+# los reportaba en rojo. Lo agarró la primera corrida del arreglo.
+smoke_ruta() {
+  local ruta="$1" codigo tiempo salida
+  salida="$(curl -sS -o /dev/null --max-time 60 \
+    ${COOKIE_WEB:+--cookie "$COOKIE_WEB"} \
+    -w '%{http_code} %{time_total}' "$URL_WEB$ruta" 2>/dev/null)" || return 1
+  codigo="${salida%% *}"; tiempo="${salida##* }"
+  printf '    (%ss)\n' "$tiempo"
+  if [[ "$codigo" != "200" ]]; then
+    if [[ "$codigo" == "307" || "$codigo" == "302" ]]; then
+      rojo "    HTTP $codigo: redirige (¿login?). Falta DASHBOARD_PASSWORD en $RAIZ/.env"
+    else
+      rojo "    HTTP $codigo (se esperaba 200)"
+    fi
+    return 1
+  fi
+}
+
+export -f smoke_ruta rojo
+export COOKIE_WEB URL_WEB
+
+if [[ "$(curl -sS -o /dev/null --max-time 45 ${COOKIE_WEB:+--cookie "$COOKIE_WEB"} \
+        -w '%{http_code}' "$URL_WEB/fuentes" 2>/dev/null)" == "200" ]]; then
   # El tope es 60 s y no 20 porque el smoke pregunta "¿responde?", no "¿es
   # rápida?". Con 20 s, `/cobertura` daba FALLA en rojo estando en 200: medido
   # el 2026-08-17, tarda 21-23 s por `coberturaFenomenoRol`, que expande
@@ -126,12 +178,11 @@ if curl -fsS -o /dev/null --max-time 45 "$URL_WEB/fuentes" 2>/dev/null; then
   # Pero la lentitud no se esconde: se imprime el tiempo de cada página, así que
   # una que se degrada se ve aunque siga dando 200.
   for ruta in / /amenazas /fuentes /cobertura /metricas /mapa; do
-    paso "web: GET $ruta == 200" bash -c \
-      "curl -fsS -o /dev/null --max-time 60 -w '    (%{time_total}s)\n' '$URL_WEB$ruta'"
+    paso "web: GET $ruta == 200" bash -c "smoke_ruta '$ruta'"
   done
 else
-  SALTEADOS+=("smoke de pantallas (no hay nada escuchando en $URL_WEB)")
-  gris "(salteado: no hay nada escuchando en $URL_WEB; \`cd web && pnpm dev\`)"
+  SALTEADOS+=("smoke de pantallas (no responde 200 en $URL_WEB)")
+  gris "(salteado: $URL_WEB/fuentes no dio 200; \`cd web && pnpm dev\`)"
 fi
 
 # ---------------------------------------------------------------------------
