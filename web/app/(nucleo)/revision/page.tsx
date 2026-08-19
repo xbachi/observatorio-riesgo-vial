@@ -1,4 +1,4 @@
-import { EstadoVacio } from "@/components/estado-vacio";
+import { EstadoVacio } from "@/components/nucleo/comunes";
 import { TarjetaRevision } from "@/components/tarjeta-revision";
 import { TarjetaImpacto } from "@/app/(nucleo)/revision/tarjeta-impacto";
 import {
@@ -54,7 +54,7 @@ export default async function PaginaRevision() {
             ¿Qué pasó en la ruta? — {casos.length} caso
             {casos.length === 1 ? "" : "s"}
           </h1>
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-muted-foreground">
             {alertados} llegaron a alerta · {casos.length - alertados} de muestra
             aleatoria
             {totalImpactos > casos.length
@@ -62,7 +62,7 @@ export default async function PaginaRevision() {
               : ""}
           </p>
         </div>
-        <p className="max-w-4xl text-xs text-neutral-600">
+        <p className="max-w-4xl text-xs text-muted-foreground">
           Cada firma acá es una fila del catálogo histórico que vincula la
           magnitud del fenómeno con la consecuencia real sobre la calzada. Es lo
           único del sistema que no se puede reconstruir después: la cola está
@@ -73,10 +73,7 @@ export default async function PaginaRevision() {
         </p>
 
         {casos.length === 0 ? (
-          <EstadoVacio
-            titulo="Nada que firmar"
-            detalle="No hay hechos cerrados esperando verificación. Corré `uv run cli.py impactos registrar` después de la ingesta."
-          />
+          <EstadoVacio variante="sin-datos" />
         ) : (
           <div className="grid gap-3 xl:grid-cols-2">
             {casos.map((c) => (
@@ -94,7 +91,7 @@ export default async function PaginaRevision() {
               ? `${pendientes.length} de ${colaPendientes.total} pendientes`
               : `${pendientes.length} pendiente${pendientes.length === 1 ? "" : "s"}`}
           </h2>
-          <p className="text-xs text-neutral-500">
+          <p className="text-xs text-muted-foreground">
             Confianza entre 0,30 y 0,70 o estado dudoso, sin revisar
             {colaPendientes.total > pendientes.length
               ? ` · tope de ${TOPE_PENDIENTES_REVISION} por página`
@@ -106,10 +103,7 @@ export default async function PaginaRevision() {
         </div>
 
         {pendientes.length === 0 ? (
-          <EstadoVacio
-            titulo="Sin datos todavía"
-            detalle="No hay eventos esperando revisión humana."
-          />
+          <EstadoVacio variante="sin-datos" />
         ) : (
           <div className="grid gap-3 xl:grid-cols-2">
             {pendientes.map((e) => (

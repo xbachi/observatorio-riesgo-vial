@@ -69,23 +69,24 @@ export function LeyendaAlertas({
   const porcentaje = tramos > 0 ? (sinMirada / tramos) * 100 : null;
 
   return (
-    <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-      {LEYENDA_ALERTAS}{" "}
-      <span className="font-normal">
-        Los umbrales no están calibrados y{" "}
+    <div
+      className="card-app space-y-2 border-l-4 p-4"
+      style={{ borderColor: `var(--sev-media)` }}
+    >
+      <p className="text-xs font-semibold text-foreground">
+        {LEYENDA_ALERTAS}
+      </p>
+      <p className="text-[11px] leading-relaxed text-muted-foreground">
         {porcentaje === null ? (
-          <>no hay red cargada sobre la que medir la cobertura</>
+          <>Sin red cargada para medir cobertura</>
         ) : (
           <>
-            el {formatearNumero(porcentaje, 1)} % de la red (
-            {formatearNumero(sinMirada, 0)} de {formatearNumero(tramos, 0)}{" "}
-            tramos) no tiene ninguna fuente que la mire en esta ventana
+            El <strong>{formatearNumero(porcentaje, 1)}%</strong> de la red ({formatearNumero(sinMirada, 0)} de {formatearNumero(tramos, 0)} tramos) no tiene ninguna fuente que la mire.
           </>
-        )}
-        : que no haya un aviso sobre un tramo no es evidencia de que ese tramo
-        esté bien, es evidencia de que nadie lo está mirando.
-      </span>
-    </p>
+        )}{" "}
+        Que no haya un aviso no es evidencia de que esté bien: es evidencia de que nadie lo está mirando.
+      </p>
+    </div>
   );
 }
 
@@ -101,21 +102,19 @@ export function MarcadorAlertas({ r }: { r: RendimientoAlertas }) {
     r.emitidas > 0 ? Math.round((r.respondidas / r.emitidas) * 100) : null;
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <Contador titulo="Alertas emitidas" valor={r.emitidas} />
+      <Contador titulo="Emitidas" valor={r.emitidas} />
       <Contador
         titulo="Respondidas"
         valor={r.respondidas}
-        pie={tasa === null ? "—" : `${tasa}% de las emitidas`}
+        pie={tasa === null ? "—" : `${tasa}%`}
       />
       <Contador
-        titulo="Dicen qué pasó"
+        titulo="Con verdad de campo"
         valor={r.con_verdad_de_campo}
-        pie="verdad de campo"
       />
       <Contador
-        titulo="Filas de catálogo firmadas"
+        titulo="Impactos firmados"
         valor={r.impactos_manuales}
-        pie="impactos con origen manual"
         destacado
       />
     </div>
@@ -135,17 +134,17 @@ function Contador({
 }) {
   return (
     <div
-      className={`rounded-md border p-2.5 ${
-        destacado
-          ? "border-emerald-300 bg-emerald-50"
-          : "border-neutral-200 bg-white"
-      }`}
+      className="card-app space-y-1 p-2.5"
+      style={{
+        backgroundColor: destacado ? `var(--sev-baja-suave)` : undefined,
+        borderLeft: destacado ? `3px solid var(--sev-baja)` : undefined,
+      }}
     >
-      <p className="text-[11px] text-neutral-600">{titulo}</p>
-      <p className="text-lg font-semibold tabular-nums text-neutral-900">
+      <p className="text-[11px] text-muted-foreground">{titulo}</p>
+      <p className="dato-mono text-lg font-semibold text-foreground">
         {formatearNumero(valor)}
       </p>
-      {pie ? <p className="text-[10px] text-neutral-500">{pie}</p> : null}
+      {pie ? <p className="text-[10px] text-muted-foreground">{pie}</p> : null}
     </div>
   );
 }

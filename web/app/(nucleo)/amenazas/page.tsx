@@ -16,8 +16,7 @@ import {
   MarcadorAlertas,
   TarjetaAlerta,
 } from "@/components/alertas-ui";
-import { EstadoVacio } from "@/components/estado-vacio";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { EstadoVacio } from '@/components/estado-vacio';
 import {
   agruparAmenazas,
   contarAmenazas,
@@ -132,13 +131,11 @@ export default async function PaginaAmenazas({
   );
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-lg font-semibold tracking-tight">Amenazas</h1>
-        <p className="text-xs text-neutral-500">
-          Inferencia propia por tramo de 10 km · ventana de{" "}
-          {formatearVentana(ventana)} · calculado{" "}
-          {formatearHace(meta.ultima)}
+    <div className="space-y-2">
+      <div className="mb-4 flex flex-col gap-1">
+        <h1 className="text-sm font-semibold text-foreground">Amenazas</h1>
+        <p className="text-[11px] text-muted-foreground">
+          Inferencia propia por tramo de 10 km · ventana de {formatearVentana(ventana)} · calculado {formatearHace(meta.ultima)}
         </p>
       </div>
 
@@ -152,103 +149,61 @@ export default async function PaginaAmenazas({
           Va PRIMERO, antes de cualquier lista, y no es una preferencia de
           diseño: es lo único de esta pantalla que le pide algo a una persona.
           El resto se mira; esto se contesta, y de esas respuestas sale la única
-          verdad de campo que el sistema va a tener.
-
-          Y por eso se muestran sólo las VIGENTES: una lista que sólo crece se
-          deja de mirar, y una lista que nadie mira no produce ninguna respuesta.
-          El histórico está a un clic —nunca se borra— y una alerta vencida se
-          puede seguir respondiendo. */}
-      <Card className="gap-3 border-violet-400 py-4">
-        <CardHeader className="px-4">
-          <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
-            <span>
-              Alertas{" "}
-              <span className="font-normal text-neutral-500">
-                {historicoAlertas ? "· histórico completo" : "· vigentes"}
-              </span>
+          verdad de campo que el sistema va a tener. */}
+      <div className="card-app space-y-3 p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-foreground">
+            Alertas{" "}
+            <span className="font-normal text-muted-foreground">
+              {historicoAlertas ? "· histórico" : "· vigentes"}
             </span>
-            {sinResponder > 0 ? (
-              <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-normal text-violet-900">
-                {sinResponder} sin responder
-              </span>
-            ) : null}
-            <Link
-              href={
-                historicoAlertas
-                  ? `/amenazas?ventana=${ventana}`
-                  : `/amenazas?ventana=${ventana}&alertas=historico`
-              }
-              className="ml-auto text-[11px] font-normal text-neutral-600 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-900"
-            >
-              {historicoAlertas ? "ver sólo las vigentes" : "ver el histórico"}
-            </Link>
-          </CardTitle>
-          <p className="text-[11px] leading-relaxed text-neutral-600">
-            Una alerta es un <strong>cambio de estado</strong>, no un estado: se
-            emite cuando un tramo <em>cruza</em> hacia arriba, y un tramo que se
-            queda quieto no vuelve a avisar. Responderla acá mismo escribe la
-            fila de verdad de campo en el catálogo de impactos —el número que
-            hasta ahora estaba en cero y que bloquea toda la calibración—.{" "}
-            {historicoAlertas ? (
-              <>
-                Estás viendo <strong>todas</strong>, incluidas las vencidas: una
-                alerta vence cuando termina la ventana de la amenaza más el
-                margen de gracia, y vencida <em>no</em> es cerrada —se puede
-                responder igual—.
-              </>
-            ) : (
-              <>
-                Se listan las <strong>vigentes</strong>: las que ya vencieron
-                salen de acá para que la cola no crezca sola, pero no se borran
-                ni dejan de poder responderse.
-              </>
-            )}
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-3 px-4">
-          <MarcadorAlertas r={marcador} />
+          </h2>
+          <Link
+            href={
+              historicoAlertas
+                ? `/amenazas?ventana=${ventana}`
+                : `/amenazas?ventana=${ventana}&alertas=historico`
+            }
+            className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          >
+            {historicoAlertas ? "vigentes" : "histórico"}
+          </Link>
+        </div>
+        {sinResponder > 0 && (
+          <div
+            className="rounded border-l-4 p-3 text-[11px] leading-relaxed"
+            style={{
+              borderColor: `var(--sev-critica)`,
+              backgroundColor: `var(--sev-critica-suave)`,
+              color: `var(--foreground)`,
+            }}
+          >
+            <strong>{sinResponder}</strong> {sinResponder === 1 ? "alerta sin responder" : "alertas sin responder"} · responderlas escribe la verdad de campo que hoy está en cero
+          </div>
+        )}
+        <MarcadorAlertas r={marcador} />
+        <div className="space-y-2">
           {alertas.length === 0 ? (
-            <p className="text-xs text-neutral-500">
+            <p className="text-xs text-muted-foreground">
               {historicoAlertas
-                ? "No hay alertas emitidas, ni vigentes ni vencidas."
-                : "No hay alertas vigentes. Con el umbral de hoy sólo se avisa cuando un tramo cruza a Atención con el fenómeno corroborado por más de un rol, o cuando una autoridad confirma un cierre."}{" "}
-              Que no haya avisos no significa que las rutas estén bien.
+                ? "No hay alertas emitidas."
+                : "No hay alertas vigentes. Una ausencia de alerta no autoriza el despacho: significa que con los datos hoy ningún tramo cruza el umbral de Atención, no que las rutas estén bien."}
             </p>
           ) : (
             alertas.map((a) => <TarjetaAlerta key={a.id} a={a} />)
           )}
-          {hayMasAlertas ? (
-            <p className="text-[11px] text-neutral-500">
-              Mostrando las {alertas.length} más recientes de{" "}
-              {conteoAlertas.total}
-              {historicoAlertas ? " emitidas" : " vigentes"}
-              {sinResponder > 0 ? `, ${sinResponder} sin responder` : ""}.
-            </p>
-          ) : null}
-          {/* El costo de filtrar por vigencia, dicho y no escondido: cada una
-              de éstas es verdad de campo que se perdió. Si el número crece, el
-              problema no es el vencimiento, es que la cola no se contesta. */}
-          {vencidasSinResponder > 0 ? (
-            <p className="text-[11px] text-amber-800">
-              {vencidasSinResponder}{" "}
-              {vencidasSinResponder === 1
-                ? "alerta venció sin que nadie la respondiera"
-                : "alertas vencieron sin que nadie las respondiera"}{" "}
-              — verdad de campo que se perdió.{" "}
-              {historicoAlertas ? (
-                "Están en esta lista y todavía se pueden responder."
-              ) : (
-                <Link
-                  href={`/amenazas?ventana=${ventana}&alertas=historico`}
-                  className="underline decoration-amber-400 underline-offset-2"
-                >
-                  Verlas en el histórico
-                </Link>
-              )}
-            </p>
-          ) : null}
-        </CardContent>
-      </Card>
+        </div>
+        {hayMasAlertas && (
+          <p className="text-[11px] text-muted-foreground">
+            Mostrando {alertas.length} de {conteoAlertas.total}
+          </p>
+        )}
+        {vencidasSinResponder > 0 && (
+          <p className="text-[11px] text-muted-foreground">
+            {vencidasSinResponder} {vencidasSinResponder === 1 ? "alerta venció" : "alertas vencieron"} sin respuesta — verdad de campo que se perdió
+          </p>
+        )}
+      </div>
 
       <SelectorVentana ventana={ventana} />
 
@@ -268,106 +223,85 @@ export default async function PaginaAmenazas({
           />
 
           {/* ------------------------------------------- Cierres confirmados */}
-          <Card className="gap-3 border-red-300 py-4">
-            <CardHeader className="px-4">
-              <CardTitle className="text-sm text-red-900">
-                Cierres confirmados por autoridad vial (
-                {cierres.priorizados.length + cierres.sin_exposicion.length}{" "}
-                {cierres.priorizados.length + cierres.sin_exposicion.length === 1
-                  ? "tramo"
-                  : "tramos"}{" "}
-                contiguos, {formatearNumero(conteo.forzadas)} de 10 km)
-              </CardTitle>
-              <p className="text-[11px] leading-relaxed text-red-900">
-                Esto <strong>no es una estimación</strong>. Una fuente con
-                potestad sobre la calzada reportó la ruta cerrada, y el motor
-                fuerza el estado crítico sin pasar por el cálculo. Se muestran
-                acá para que no se confundan con lo que el modelo infiere, y por
-                eso no llevan porcentaje.
+          <div className="card-app space-y-3 border-l-4 p-4" style={{ borderColor: `var(--sev-critica)` }}>
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">Cierres confirmados por autoridad vial</h2>
+              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                <strong>No es una estimación.</strong> Una fuente con potestad sobre la calzada reportó cierre. Se muestran aparte porque son hechos, no inferencias, y por eso no llevan porcentaje.
               </p>
-            </CardHeader>
-            <CardContent className="px-4">
-              <SeccionPriorizada
-                lista={cierres}
-                ventana={ventana}
-                vacio="Ninguna autoridad reportó tramos cerrados que solapen con esta ventana."
-              />
-            </CardContent>
-          </Card>
+            </div>
+            <SeccionPriorizada
+              lista={cierres}
+              ventana={ventana}
+              vacio="Ninguna autoridad reportó tramos cerrados."
+            />
+          </div>
 
           {/* --------------------------------------- Inferencias del modelo */}
-          <Card className="gap-3 border-violet-300 py-4">
-            <CardHeader className="px-4">
-              <CardTitle className="text-sm text-violet-950">
-                Inferencias del modelo por encima de Informativo (
-                {inferencias.priorizados.length +
-                  inferencias.sin_exposicion.length}
-                )
-              </CardTitle>
-              <p className="text-[11px] leading-relaxed text-violet-900">
-                Tramos donde el cálculo superó el umbral de Atención sin que
-                nadie haya confirmado un cierre. Es la anticipación que
-                intentamos vender:{" "}
-                <strong>nadie reportó esto todavía</strong>.
+          <div className="card-app space-y-3 border-l-4 p-4" style={{ borderColor: `var(--capa-prediccion)` }}>
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">Inferencias del modelo</h2>
+              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                Tramos donde el cálculo superó Atención sin confirmación de autoridad. <strong>Nadie reportó esto.</strong>
               </p>
-            </CardHeader>
-            <CardContent className="px-4">
-              <SeccionPriorizada
-                lista={inferencias}
-                ventana={ventana}
-                vacio={`Ningún tramo calculado llega al umbral de Atención (${formatearProbabilidadAmenaza(
-                  0.4,
-                )}) en esta ventana. Con la evidencia de hoy el modelo no anticipa nada por su cuenta: lo único crítico son los cierres ya reportados de arriba.`}
-              />
-            </CardContent>
-          </Card>
+            </div>
+            <SeccionPriorizada
+              lista={inferencias}
+              ventana={ventana}
+              vacio={`Ningún tramo llega a Atención (${formatearProbabilidadAmenaza(
+                0.4,
+              )}) en esta ventana.`}
+            />
+          </div>
 
           {hayHidrologia ? <AvisoHidrico /> : null}
 
           {/* ------------------------------------------- Ruido de fondo INFO */}
-          <details className="rounded-md border border-neutral-200 bg-white">
-            <summary className="cursor-pointer px-4 py-2.5 text-sm text-neutral-600">
-              Informativo: {formatearNumero(conteo.info)} tramos en{" "}
-              {informativas.length} rutas{" "}
-              <span className="text-[11px] text-neutral-500">
-                — casi todo ruido de fondo (alertas del SMN sobre áreas grandes).
-                Plegado a propósito.
-              </span>
-            </summary>
-            <div className="border-t border-neutral-200 px-4 py-3">
-              <p className="mb-2 text-[11px] leading-relaxed text-neutral-500">
-                Agrupado por ruta y no por tramo: son {formatearNumero(conteo.info)}{" "}
-                filas de 10 km y ninguna llega al umbral de Atención. El enlace
-                lleva al tramo de mayor probabilidad de cada ruta.
-              </p>
-              <TablaInformativas filas={informativas} />
+          {conteo.info > 0 && (
+            <div className="card-app p-4">
+              <details className="space-y-3">
+                <summary className="cursor-pointer text-sm font-semibold text-muted-foreground hover:text-foreground">
+                  Informativo ({formatearNumero(conteo.info)} tramos)
+                </summary>
+                <div className="space-y-3 pt-2">
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    Agrupado por ruta. Ninguno llega a Atención. Plegado porque es ruido de fondo (alertas del SMN sobre áreas grandes).
+                  </p>
+                  <TablaInformativas filas={informativas} />
+                </div>
+              </details>
             </div>
-          </details>
+          )}
 
           {/* ------------------------------------------------ De qué está hecho */}
-          <div className="rounded-md border border-neutral-200 bg-white p-3">
-            <p className="text-xs font-medium text-neutral-800">
-              De qué está hecha esta ventana
-            </p>
-            <p className="mt-0.5 text-[11px] text-neutral-500">
-              Tramos donde aparece cada fenómeno (un tramo puede tener varios).
-              Se cuenta por fenómeno y no por señal: el alerta del SMN y nuestra
-              clasificación del pronóstico son la misma nevada, y contarlas dos
-              veces era decir que hay el doble de evidencia de la que hay.
-            </p>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {porSenal.map(([senal, n]) => (
-                <span
-                  key={senal}
-                  className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[11px] text-neutral-700"
-                >
-                  {etiquetaGrupo(senal)}{" "}
-                  <span className="tabular-nums text-neutral-500">
-                    {formatearNumero(n)}
-                  </span>
-                </span>
-              ))}
-            </div>
+          <div className="card-app p-4">
+            <details className="space-y-3">
+              <summary className="cursor-pointer text-sm font-semibold text-muted-foreground hover:text-foreground">
+                Composición de esta ventana
+              </summary>
+              <div className="space-y-2 pt-2">
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  Tramos donde aparece cada fenómeno (un tramo puede tener varios). Se cuenta por fenómeno, no por señal.
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {porSenal.map(([senal, n]) => (
+                    <span
+                      key={senal}
+                      className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                      style={{
+                        borderColor: `var(--border)`,
+                        color: `var(--foreground)`,
+                      }}
+                    >
+                      {etiquetaGrupo(senal)}{" "}
+                      <span className="dato-mono text-muted-foreground">
+                        {formatearNumero(n)}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </details>
           </div>
 
           <NotaMetodologica meta={meta} ventana={ventana} conteo={conteo} />

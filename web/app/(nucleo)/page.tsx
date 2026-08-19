@@ -143,10 +143,15 @@ export default async function PaginaFeed({
   const soloVigentes = estadoElegido === ESTADO_POR_DEFECTO;
 
   return (
-    <div className="space-y-3">
-      <h1 className="text-lg font-semibold tracking-tight">
-        Estado de las rutas del país
-      </h1>
+    <div className="animar-escalonado flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+      <div className="flex flex-col gap-1">
+        <h1 className="text-[22px] font-semibold text-foreground">
+          Estado de las rutas del país
+        </h1>
+        <p className="text-[12px] text-muted-foreground">
+          Resumen nacional · {eventos.length} evento(s) {soloVigentes ? "vigente(s)" : "con filtros aplicados"} · ordenado por última actualización
+        </p>
+      </div>
 
       <ResumenAhora
         corredores={corredores}
@@ -168,35 +173,31 @@ export default async function PaginaFeed({
         sinRuta={naturaleza.sin_ruta}
       />
 
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 className="text-sm font-semibold tracking-tight">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-[15px] font-semibold text-foreground">
           Feed de eventos
         </h2>
-        <p className="text-xs text-neutral-700">
+        <p className="text-[11px] text-muted-foreground">
           {eventos.length}{" "}
           {soloVigentes
-            ? "eventos vigentes"
+            ? "vigentes"
             : estadoElegido === ESTADO_TODOS
-              ? "eventos (todos los estados)"
-              : `eventos con estado ${estadoElegido}`}
-          {eventos.length === 200 ? " · tope de 200 filas alcanzado" : ""} ·
-          ordenado por última actualización
+              ? "(todos los estados)"
+              : `estado ${estadoElegido}`}
+          {eventos.length === 200 ? " · tope 200" : ""}
         </p>
       </div>
       {soloVigentes ? (
-        <p className="text-[11px] text-neutral-500">
-          No se muestran los vencidos: cambiá el filtro Estado a &laquo;Todos
-          (incluye vencidos)&raquo; para verlos.
+        <p className="text-[11px] text-muted-foreground">
+          Vencidos ocultos. Cambiar Estado a «Todos» para verlos.
         </p>
       ) : null}
 
       {fechasDescartadas.length > 0 ? (
-        <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        <div className="rounded-(--radio-card) border border-(--sev-media) bg-(--sev-media-suave) px-3 py-2 text-[11px] text-foreground">
           {fechasDescartadas.join(" y ")}{" "}
-          {fechasDescartadas.length === 1 ? "no es" : "no son"} una fecha válida
-          (formato AAAA-MM-DD): el filtro se ignoró y el feed muestra el rango
-          completo.
-        </p>
+          {fechasDescartadas.length === 1 ? "no es" : "no son"} fecha válida (AAAA-MM-DD): ignorado.
+        </div>
       ) : null}
 
       <FiltrosFeed valores={valores} corredores={corredores} />
@@ -206,8 +207,8 @@ export default async function PaginaFeed({
           titulo="No hay eventos con estos filtros"
           detalle={
             soloVigentes
-              ? "Ninguna fuente reporta eventos vigentes ahora mismo. Probá con Estado «Todos (incluye vencidos)» para ver el histórico, o revisá en Fuentes si la ingesta corrió."
-              : "Ningún evento coincide con los filtros elegidos. Limpiá los filtros para volver al estado vigente."
+              ? "Ninguna fuente reporta eventos vigentes. Probá Estado «Todos» para histórico, o revisá Fuentes."
+              : "Ningún evento con estos filtros. Limpiá los filtros."
           }
         />
       ) : (

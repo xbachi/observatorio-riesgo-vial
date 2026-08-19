@@ -57,34 +57,28 @@ import { cn } from "@/lib/utils";
  */
 export function AvisoAmenazas({ meta }: { meta: MetaAmenazas }) {
   return (
-    <div className="rounded-md border border-violet-300 bg-violet-50 p-3">
-      <p className="text-xs font-semibold text-violet-950">
+    <div
+      className="card-app space-y-2 border-l-4 p-4"
+      style={{ borderColor: `var(--capa-prediccion)` }}
+    >
+      <p className="text-xs font-semibold text-foreground">
         Esto no son hechos reportados: son inferencias nuestras
       </p>
-      <p className="mt-1 text-[11px] leading-relaxed text-violet-950">
-        Cada fila de esta pantalla es una <strong>conclusión del modelo</strong>{" "}
-        sobre un tramo de 10 km, derivada de eventos, alertas meteorológicas e
-        hidrología. <strong>Ninguna autoridad afirmó nada de esto</strong>. Los
-        hechos reportados —&laquo;RN9 cortada, Vialidad Nacional, hace 4
-        minutos&raquo;— viven en el{" "}
-        <Link href="/" className="underline">
+      <p className="text-[11px] leading-relaxed text-muted-foreground">
+        Cada fila es una <strong>conclusión del modelo</strong> sobre un tramo de 10 km, derivada de eventos, alertas meteorológicas e hidrología. <strong>Ninguna autoridad afirmó nada de esto.</strong> Los hechos reportados —«RN9 cortada, Vialidad Nacional, hace 4 minutos»— viven en el{" "}
+        <Link href="/" className="underline underline-offset-2">
           feed de eventos
-        </Link>{" "}
-        y no se mezclan acá. La única excepción está marcada como tal: los{" "}
-        <strong>cierres confirmados por una autoridad vial</strong>, que son
-        hechos y se muestran aparte, sin probabilidad.
+        </Link>
+        . La única excepción: los <strong>cierres confirmados por autoridad vial</strong>, que son hechos y van aparte.
       </p>
-      <p className="mt-1.5 text-[11px] leading-relaxed text-violet-900">
-        <strong>Los umbrales no están calibrados.</strong> Los pesos del motor se
-        eligieron por criterio operativo y nunca se ajustaron contra datos: no
-        hay verdad de campo (nadie salió a verificar si el tramo estaba
-        realmente cortado) y la historia acumulada es de{" "}
-        {formatearNumero(meta.dias_historia, 2)} días en{" "}
-        {formatearNumero(meta.corridas)}{" "}
-        {meta.corridas === 1 ? "corrida" : "corridas"}. Por eso las
-        probabilidades se muestran redondeadas a múltiplos de 5 puntos: escribir
-        &laquo;68,4 %&raquo; fingiría una precisión que el número no tiene.
-      </p>
+      <div className="rounded border-l-2 p-3" style={{ borderColor: `var(--sev-media)`, backgroundColor: `var(--sev-media-suave)` }}>
+        <p className="text-[11px] font-medium text-foreground">
+          <strong>Los umbrales no están calibrados.</strong>
+        </p>
+        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+          Los pesos nunca se ajustaron contra datos: no hay verdad de campo y la historia es de {formatearNumero(meta.dias_historia, 2)} días. Por eso las probabilidades se redondean a múltiplos de 5 puntos.
+        </p>
+      </div>
     </div>
   );
 }
@@ -92,11 +86,14 @@ export function AvisoAmenazas({ meta }: { meta: MetaAmenazas }) {
 /** Advertencia específica de las señales hidrológicas. Se muestra solo si aplican. */
 export function AvisoHidrico() {
   return (
-    <div className="rounded-md border border-sky-300 bg-sky-50 p-2.5">
-      <p className="text-[11px] font-medium text-sky-950">
+    <div
+      className="card-app space-y-1 border-l-4 p-4"
+      style={{ borderColor: `var(--cat-hidrologia)` }}
+    >
+      <p className="text-xs font-semibold text-foreground">
         Sobre la señal de caudal
       </p>
-      <p className="mt-0.5 text-[11px] leading-relaxed text-sky-900">
+      <p className="text-[11px] leading-relaxed text-muted-foreground">
         {ADVERTENCIA_HIDRICA}
       </p>
     </div>
@@ -115,24 +112,24 @@ export function AvisoHidrico() {
  */
 export function SelectorVentana({ ventana }: { ventana: number }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-xs text-neutral-500">Ventana:</span>
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-xs text-muted-foreground">Ventana:</span>
       {VENTANAS_AMENAZA.map((v) => (
         <Link
           key={v}
           href={`/amenazas?ventana=${v}`}
           className={cn(
-            "rounded border px-2 py-0.5 text-xs transition-colors",
+            "transicion-rapida rounded-full border px-2.5 py-0.5 text-xs",
             v === ventana
-              ? "border-neutral-900 bg-neutral-900 text-white"
-              : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100",
+              ? "border-transparent bg-card text-foreground shadow-md"
+              : "border-border text-muted-foreground hover:text-foreground hover:border-foreground",
           )}
         >
           {formatearVentana(v)}
         </Link>
       ))}
-      <span className="ml-1 text-[11px] text-neutral-500">
-        · a 7 días es donde entra la hidrología (la crecida tarda días en llegar)
+      <span className="text-[11px] text-muted-foreground">
+        · a 7 días entra la hidrología
       </span>
     </div>
   );

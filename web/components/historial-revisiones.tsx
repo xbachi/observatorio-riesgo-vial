@@ -42,11 +42,11 @@ const GLOSA_MOTIVO: Record<string, string> = {
 };
 
 const CLASES_MOTIVO: Record<string, string> = {
-  alta: "border-blue-300 bg-blue-50 text-blue-900",
-  cambio: "border-neutral-300 bg-white text-neutral-800",
-  reproceso: "border-amber-300 bg-amber-50 text-amber-900",
-  latido: "border-neutral-200 bg-neutral-50 text-neutral-500",
-  backfill: "border-violet-300 bg-violet-50 text-violet-900",
+  alta: "border-(--ring) bg-(--accent) text-foreground",
+  cambio: "border-border bg-card text-foreground",
+  reproceso: "border-(--sev-media) bg-(--sev-media-suave) text-foreground",
+  latido: "border-border bg-muted text-muted-foreground",
+  backfill: "border-(--conflicto) bg-(--accent) text-foreground",
 };
 
 const ETIQUETA_CAMPO: Record<string, string> = {
@@ -100,8 +100,8 @@ export function HistorialRevisiones({
 }) {
   if (revisiones.length === 0) {
     return (
-      <p className="text-neutral-500">
-        Este evento no tiene revisiones registradas.
+      <p className="text-muted-foreground text-[11px]">
+        Sin revisiones.
       </p>
     );
   }
@@ -115,15 +115,11 @@ export function HistorialRevisiones({
 
   return (
     <div className="space-y-2">
-      <p className="text-[11px] leading-relaxed text-neutral-500">
-        Qué afirmaba el sistema sobre este evento en cada momento. Se registra
-        una revisión sólo cuando cambia algo que importa (tipo, severidad,
-        estado, confianza más allá de 0,05, los ejes temporales, la posición o
-        la cantidad de fuentes), más un latido cada 24 h: es un registro de
-        cambios, no un muestreo.{" "}
+      <p className="text-[11px] leading-relaxed text-muted-foreground">
+        Qué decía el sistema en cada momento. Se registra cuando cambia (tipo, severidad, estado, confianza ≥0,05, ejes temporales, posición, fuentes) + latido cada 24 h.{" "}
         {reales <= 1
-          ? "Todavía no hubo cambios reales del hecho: hay una sola revisión con contenido."
-          : `${reales} de ${revisiones.length} corresponden a cambios reales del hecho.`}
+          ? "Sin cambios reales: una revisión con contenido."
+          : `${reales} de ${revisiones.length} son cambios reales.`}
       </p>
 
       <ol className="space-y-2">
@@ -134,34 +130,34 @@ export function HistorialRevisiones({
             <li
               key={r.id}
               className={cn(
-                "rounded border p-2",
-                CLASES_MOTIVO[r.motivo] ?? "border-neutral-200 bg-white",
+                "rounded-(--radio-control) border p-2",
+                CLASES_MOTIVO[r.motivo] ?? "border-border bg-card",
               )}
             >
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="font-medium tabular-nums">
+                <span className="font-medium tabular-nums text-[11px]">
                   {formatearFechaHora(r.conocido_desde)}
                 </span>
-                <span className="text-neutral-500">→</span>
-                <span className="tabular-nums text-neutral-700">
+                <span className="text-muted-foreground">→</span>
+                <span className="tabular-nums text-[11px] text-foreground">
                   {r.conocido_hasta
                     ? formatearFechaHora(r.conocido_hasta)
-                    : "vigente ahora"}
+                    : "vigente"}
                 </span>
                 <Badge variant="outline" className="text-[10px]">
                   {r.motivo}
                 </Badge>
                 {r.ingestion_run_id !== null ? (
-                  <span className="text-[11px] text-neutral-500">
+                  <span className="text-[10px] text-muted-foreground">
                     corrida #{r.ingestion_run_id}
                   </span>
                 ) : null}
-                <span className="text-[11px] text-neutral-500">
+                <span className="text-[10px] text-muted-foreground">
                   ({formatearHace(r.conocido_desde)})
                 </span>
               </div>
 
-              <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-600">
+              <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
                 {GLOSA_MOTIVO[r.motivo] ?? ""}
               </p>
 
@@ -172,10 +168,9 @@ export function HistorialRevisiones({
                 <Badge variant="outline" className={clasesEstadoEvento(r.estado)}>
                   {etiqueta(r.estado)}
                 </Badge>
-                <span className="text-[11px] text-neutral-600">
-                  {etiqueta(r.tipo)} · confianza {formatearConfianza(r.confianza)}{" "}
-                  · {r.cantidad_fuentes} fuente
-                  {r.cantidad_fuentes === 1 ? "" : "s"}
+                <span className="text-[11px] text-foreground">
+                  {etiqueta(r.tipo)} · {formatearConfianza(r.confianza)}{" "}
+                  · {r.cantidad_fuentes} fuente{r.cantidad_fuentes === 1 ? "" : "s"}
                   {r.contradicho ? " · contradicho" : ""}
                 </span>
               </div>
@@ -184,14 +179,14 @@ export function HistorialRevisiones({
                 <ul className="mt-1.5 space-y-0.5">
                   {cambios.map((campo) => (
                     <li key={campo} className="text-[11px]">
-                      <span className="text-neutral-500">
+                      <span className="text-muted-foreground">
                         {ETIQUETA_CAMPO[campo] ?? campo}:{" "}
                       </span>
-                      <span className="text-neutral-500 line-through">
+                      <span className="text-muted-foreground line-through">
                         {anterior ? valorDe(anterior, campo) : "?"}
                       </span>
-                      <span className="text-neutral-500"> → </span>
-                      <span className="font-medium text-neutral-900">
+                      <span className="text-muted-foreground"> → </span>
+                      <span className="font-medium text-foreground">
                         {valorDe(r, campo)}
                       </span>
                     </li>

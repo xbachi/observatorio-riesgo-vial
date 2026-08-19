@@ -55,22 +55,20 @@ export function ResumenAhora({
   const nombresCorredores = activos.map((c) => c.id.toUpperCase()).join(", ");
 
   return (
-    <section className="space-y-2">
+    <section className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold tracking-tight">
+        <h2 className="text-[15px] font-semibold text-foreground">
           Qué está pasando ahora
         </h2>
-        <p className="text-[11px] text-neutral-500">
-          Solo eventos vigentes (estado activo) · dato más reciente{" "}
-          {formatearHace(naturaleza.mas_reciente)} · pantalla armada{" "}
-          {formatearFechaHora(new Date())}
+        <p className="text-[11px] text-muted-foreground">
+          Vigentes · más reciente {formatearHace(naturaleza.mas_reciente)}
         </p>
       </div>
 
       <div
         className="grid gap-2"
         style={{
-          gridTemplateColumns: "repeat(auto-fit, minmax(15rem, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(16rem, 1fr))",
         }}
       >
         <TarjetaNaturaleza naturaleza={naturaleza} />
@@ -115,27 +113,26 @@ function TarjetaNaturaleza({ naturaleza }: { naturaleza: ResumenNaturaleza }) {
   const total = filas.reduce((a, f) => a + f.n, 0);
 
   return (
-    <div className="rounded-md border border-neutral-200 bg-white p-3">
-      <p className="text-xs font-medium text-neutral-900">Hecho o anuncio</p>
-      <p className="text-[11px] text-neutral-500">
-        Qué clase de afirmación es cada evento vigente
+    <div className="card-app card-app-interactiva flex flex-col gap-1.5 p-4">
+      <div>
+        <p className="text-[13px] font-semibold text-foreground">Hecho o anuncio</p>
+        <p className="text-[11px] text-muted-foreground">
+          Clasificación de los eventos vigentes
+        </p>
+      </div>
+      <p className="text-[20px] font-semibold tabular-nums text-foreground">
+        {total}
       </p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums">
-        {total}{" "}
-        <span className="text-xs font-normal text-neutral-500">
-          evento(s) vigente(s)
-        </span>
-      </p>
-      <ul className="mt-1.5 space-y-1">
+      <ul className="space-y-0.5">
         {filas.map(({ clave, n }) => (
           <li key={clave}>
             <Link
               href={`/?naturaleza=${clave}&estado=activo`}
-              className="flex items-center gap-1.5 text-[11px] text-neutral-700 hover:underline"
+              className="transicion-rapida flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted"
               title={glosaNaturaleza(clave)}
             >
               <span
-                className={`rounded border px-1 text-[10px] ${clasesNaturaleza(clave)}`}
+                className={`rounded-[4px] border px-1.5 text-[10px] font-medium ${clasesNaturaleza(clave)}`}
               >
                 {etiqueta(clave)}
               </span>
@@ -144,9 +141,8 @@ function TarjetaNaturaleza({ naturaleza }: { naturaleza: ResumenNaturaleza }) {
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-[11px] text-neutral-500">
-        {naturaleza.frescos_6h} con dato de las últimas 6 h ·{" "}
-        {naturaleza.viejos_24h} sin refrescar hace más de 24 h
+      <p className="text-[10px] text-muted-foreground">
+        {naturaleza.frescos_6h} últimas 6 h · {naturaleza.viejos_24h} sin refrescar 24 h
       </p>
     </div>
   );
@@ -156,32 +152,30 @@ function TarjetaNaturaleza({ naturaleza }: { naturaleza: ResumenNaturaleza }) {
 function TarjetaFronteras({ fronteras }: { fronteras: ResumenFronteras }) {
   const total = fronteras.cerrados + fronteras.con_demora;
   return (
-    <div className="rounded-md border border-neutral-200 bg-white p-3">
-      <p className="text-xs font-medium text-neutral-900">Pasos fronterizos</p>
-      <p className="text-[11px] text-neutral-500">
-        Se ubican por el nombre del paso, no por ruta
-      </p>
+    <div className="card-app card-app-interactiva flex flex-col gap-1.5 p-4">
+      <div>
+        <p className="text-[13px] font-semibold text-foreground">Pasos fronterizos</p>
+        <p className="text-[11px] text-muted-foreground">
+          Identificados por nombre del paso, no por ruta
+        </p>
+      </div>
       {total === 0 ? (
-        <p className="mt-1.5 text-[11px] text-neutral-600">
-          Ninguna fuente reporta pasos con novedad.
+        <p className="text-[11px] text-muted-foreground">
+          Ningún paso con novedad.
         </p>
       ) : (
         <>
-          <p className="mt-1 text-2xl font-semibold tabular-nums">
-            {fronteras.cerrados}{" "}
-            <span className="text-xs font-normal text-neutral-500">
-              paso(s) cerrado(s)
-            </span>
+          <p className="text-[20px] font-semibold tabular-nums text-foreground">
+            {fronteras.cerrados}
           </p>
-          <p className="mt-1 text-[11px] text-neutral-700">
-            {fronteras.con_demora} con demora · {fronteras.provincias}{" "}
-            provincia(s)
+          <p className="text-[11px] text-foreground">
+            {fronteras.con_demora} con demora · {fronteras.provincias} provincia(s)
           </p>
           <Link
             href="/?tipo=frontera_cerrada&estado=activo"
-            className="mt-1 inline-block text-[11px] text-blue-700 underline"
+            className="text-[11px] text-ring hover:underline"
           >
-            Ver los pasos cerrados
+            Ver pasos cerrados
           </Link>
         </>
       )}
@@ -205,63 +199,54 @@ function TarjetaCorredor({
   return (
     <Link
       href={`/?corredor=${id}&estado=activo`}
-      className={`block rounded-md border p-3 transition-colors ${
-        destacar
-          ? "border-orange-400 bg-orange-50 hover:bg-orange-100"
-          : "border-neutral-200 bg-white hover:bg-neutral-50"
-      }`}
+      className="card-app card-app-interactiva flex flex-col gap-1.5 p-4"
+      style={destacar ? { backgroundColor: 'var(--sev-alta-suave)' } : undefined}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-medium text-neutral-900">
+        <span className="text-[13px] font-semibold text-foreground">
           {id.toUpperCase()} · {nombre}
         </span>
       </div>
-      <p className="mt-1 text-2xl font-semibold tabular-nums">
-        {vigentes}{" "}
-        <span className="text-xs font-normal text-neutral-500">
-          evento(s) vigente(s)
-        </span>
+      <p className="text-[20px] font-semibold tabular-nums text-foreground">
+        {vigentes}
       </p>
 
       {vigentes === 0 ? (
-        <p className="mt-1.5 text-[11px] text-neutral-500">
-          Ningún evento vigente en este corredor.
+        <p className="text-[11px] text-muted-foreground">
+          Sin eventos vigentes.
         </p>
       ) : (
-        <ul className="mt-1.5 space-y-0.5">
+        <ul className="space-y-0.5 text-[11px]">
           {SEVERIDADES_TARJETA.map(({ clave, campo }) => {
             const n = fila?.[campo] ?? 0;
             if (n === 0) return null;
             return (
-              <li
-                key={clave}
-                className="flex items-center gap-1.5 text-[11px] text-neutral-700"
-              >
+              <li key={clave} className="flex items-center gap-1.5 text-foreground">
                 <span
-                  className="inline-block size-2 rounded-full"
+                  className="inline-block size-1.5 rounded-full shrink-0"
                   style={{ backgroundColor: colorSeveridad(clave) }}
                 />
                 <span className="tabular-nums">{n}</span>
-                <span>severidad {etiqueta(clave).toLowerCase()}</span>
+                <span className="text-muted-foreground">{etiqueta(clave).toLowerCase()}</span>
               </li>
             );
           })}
           {fila && fila.sin_severidad > 0 ? (
-            <li className="flex items-center gap-1.5 text-[11px] text-neutral-700">
+            <li className="flex items-center gap-1.5 text-foreground">
               <span
-                className="inline-block size-2 rounded-full"
+                className="inline-block size-1.5 rounded-full shrink-0"
                 style={{ backgroundColor: colorSeveridad(null) }}
               />
               <span className="tabular-nums">{fila.sin_severidad}</span>
-              <span>sin severidad asignada</span>
+              <span className="text-muted-foreground">sin asignar</span>
             </li>
           ) : null}
         </ul>
       )}
 
       {destacar ? (
-        <p className="mt-2 text-[11px] font-medium text-orange-900">
-          {graves} de severidad alta o crítica
+        <p className="text-[11px] font-medium text-foreground">
+          {graves} alta/crítica
         </p>
       ) : null}
     </Link>
@@ -284,32 +269,31 @@ function ubicacion(e: EventoGrave) {
 
 function TarjetaGraves({ graves }: { graves: EventoGrave[] }) {
   return (
-    <div className="rounded-md border border-neutral-200 bg-white p-3">
-      <p className="text-xs font-medium text-neutral-900">Lo más grave ahora</p>
+    <div className="card-app card-app-interactiva flex flex-col gap-1.5 p-4">
+      <p className="text-[13px] font-semibold text-foreground">Lo más grave ahora</p>
       {graves.length === 0 ? (
-        <p className="mt-1.5 text-[11px] text-neutral-500">
-          No hay eventos vigentes. O no pasa nada en los corredores, o la
-          ingesta todavía no corrió hoy: mirá Fuentes.
+        <p className="text-[11px] text-muted-foreground">
+          Sin eventos vigentes. Revisá Fuentes.
         </p>
       ) : (
-        <ul className="mt-1.5 space-y-1.5">
+        <ul className="space-y-1.5">
           {graves.map((e) => (
             <li key={e.id}>
               <Link
                 href={`/?evento=${e.id}`}
-                className="block rounded px-1 py-0.5 -mx-1 hover:bg-neutral-50"
+                className="transicion-rapida flex flex-col gap-0.5 rounded px-1.5 py-0.5 hover:bg-muted"
               >
-                <span className="flex items-center gap-1.5">
+                <span className="flex items-center gap-1 flex-wrap">
                   <span
-                    className={`rounded border px-1 text-[10px] ${clasesSeveridad(e.severidad)}`}
+                    className={`rounded-[4px] border px-1.5 text-[10px] font-medium ${clasesSeveridad(e.severidad)}`}
                   >
                     {etiqueta(e.severidad)}
                   </span>
-                  <span className="text-[11px] font-medium text-neutral-900">
+                  <span className="text-[11px] font-medium text-foreground">
                     {etiqueta(e.tipo)}
                   </span>
                   <span
-                    className={`rounded border px-1 text-[10px] ${clasesNaturaleza(
+                    className={`rounded-[4px] border px-1.5 text-[10px] ${clasesNaturaleza(
                       e.naturaleza_ventana,
                     )}`}
                     title={glosaNaturaleza(e.naturaleza_ventana)}
@@ -317,8 +301,8 @@ function TarjetaGraves({ graves }: { graves: EventoGrave[] }) {
                     {etiqueta(e.naturaleza_ventana)}
                   </span>
                 </span>
-                <span className="block text-[11px] text-neutral-600">
-                  {ubicacion(e)} · dato {formatearHace(e.ultima_actualizacion)}
+                <span className="text-[11px] text-muted-foreground">
+                  {ubicacion(e)} · {formatearHace(e.ultima_actualizacion)}
                 </span>
               </Link>
             </li>
@@ -331,31 +315,29 @@ function TarjetaGraves({ graves }: { graves: EventoGrave[] }) {
 
 function TarjetaProximos({ proximos }: { proximos: ResumenProximos }) {
   return (
-    <div className="rounded-md border border-neutral-200 bg-white p-3">
-      <p className="text-xs font-medium text-neutral-900">Próximos</p>
-      <p className="text-[11px] text-neutral-500">
-        Todavía no pasaron: la ventana declarada empieza en el futuro
-      </p>
+    <div className="card-app card-app-interactiva flex flex-col gap-1.5 p-4">
+      <div>
+        <p className="text-[13px] font-semibold text-foreground">Próximos</p>
+        <p className="text-[11px] text-muted-foreground">
+          Todavía no pasaron
+        </p>
+      </div>
 
       {proximos.cantidad === 0 ? (
-        <p className="mt-1.5 text-[11px] text-neutral-600">
-          Ningún evento con ventana futura declarada.
+        <p className="text-[11px] text-muted-foreground">
+          Sin eventos con ventana futura.
         </p>
       ) : (
         <>
-          <p className="mt-1 text-2xl font-semibold tabular-nums">
-            {proximos.cantidad}{" "}
-            <span className="text-xs font-normal text-neutral-500">
-              evento(s)
-            </span>
+          <p className="text-[20px] font-semibold tabular-nums text-foreground">
+            {proximos.cantidad}
           </p>
-          <p className="mt-1 text-[11px] text-neutral-700">
-            {proximos.anunciados} anuncio(s) · {proximos.pronosticados}{" "}
-            pronóstico(s)
+          <p className="text-[11px] text-foreground">
+            {proximos.anunciados} anuncio(s) · {proximos.pronosticados} pronóstico(s)
           </p>
-          <p className="mt-1 text-[11px] text-neutral-700">
+          <p className="text-[11px] text-foreground">
             <span
-              className={`rounded border px-1 text-[10px] ${clasesNaturaleza(
+              className={`rounded-[4px] border px-1.5 text-[10px] inline-block ${clasesNaturaleza(
                 proximos.proximo_naturaleza,
               )}`}
             >
@@ -368,12 +350,11 @@ function TarjetaProximos({ proximos }: { proximos: ResumenProximos }) {
                   ? `paso ${proximos.proximo_localidad}`
                   : proximos.proximo_localidad
                 : "ubicación sin dato")}{" "}
-            · {formatearFechaHora(proximos.proximo_desde)} (
-            {formatearEn(proximos.proximo_desde)})
+            · {formatearEn(proximos.proximo_desde)}
           </p>
           <Link
             href="/?futuros=1&estado=todos"
-            className="mt-1 inline-block text-[11px] text-blue-700 underline"
+            className="text-[11px] text-ring hover:underline"
           >
             Ver lo que todavía no pasó
           </Link>
@@ -381,10 +362,8 @@ function TarjetaProximos({ proximos }: { proximos: ResumenProximos }) {
       )}
 
       {proximos.vencidos_con_inicio_futuro > 0 ? (
-        <p className="mt-2 text-[11px] text-neutral-500">
-          {proximos.vencidos_con_inicio_futuro} evento(s) con inicio futuro
-          figuran como vencidos porque ninguna fuente los volvió a reportar; no
-          se cuentan acá.
+        <p className="text-[10px] text-muted-foreground">
+          {proximos.vencidos_con_inicio_futuro} con inicio futuro figuran vencidos (sin reporte).
         </p>
       ) : null}
     </div>

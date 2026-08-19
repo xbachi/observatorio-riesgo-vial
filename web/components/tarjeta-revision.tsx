@@ -1,23 +1,14 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import Link from "next/link";
-import { Badge } from "@/components/ui/badge";
-import { BotonMultiEstado } from "@/components/ui/boton-multiestado";
-import { useAvisos } from "@/components/ui/avisos";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Textarea } from "@/components/ui/textarea";
-import { BarraConfianza } from "@/components/barra-confianza";
-import { guardarVeredicto, type Veredicto } from "@/app/(nucleo)/revision/acciones";
-import type { FilaEvento, ObservacionConEvento } from "@/lib/consultas";
-import {
-  clasesEstadoEvento,
-  clasesSeveridad,
-  etiqueta,
-  formatearFechaHora,
-  formatearKm,
-  formatearVigencia,
-} from "@/lib/formato";
+import { useState } from 'react';
+import Link from 'next/link';
+import { BotonMultiEstado } from '@/components/ui/boton-multiestado';
+import { useAvisos } from '@/components/ui/avisos';
+import { Textarea } from '@/components/ui/textarea';
+import { InsigniaSeveridad, MarcaTiempo } from '@/components/nucleo/comunes';
+import { guardarVeredicto, type Veredicto } from '@/app/(nucleo)/revision/acciones';
+import type { FilaEvento, ObservacionConEvento } from '@/lib/consultas';
+import { etiqueta, formatearKm } from '@/lib/formato';
 
 export function TarjetaRevision({
   evento,
@@ -26,31 +17,25 @@ export function TarjetaRevision({
   evento: FilaEvento;
   observaciones: ObservacionConEvento[];
 }) {
-  const [notas, setNotas] = useState("");
+  const [notas, setNotas] = useState('');
   const [error, setError] = useState<string | null>(null);
   const { avisar } = useAvisos();
 
-  /**
-   * El botón muestra el resultado; el aviso deja constancia. Si falla se
-   * RELANZA a propósito: `BotonMultiEstado` distingue `hecho` de `error`
-   * mirando si la promesa reventó, y tragarse la excepción acá pintaría de
-   * verde un veredicto que no se guardó.
-   */
   async function decidir(veredicto: Veredicto) {
     setError(null);
     try {
       await guardarVeredicto(evento.id, veredicto, notas);
       avisar({
-        estado: "INFO",
+        estado: 'INFO',
         clave: `veredicto-${evento.id}`,
         titulo: `Evento #${evento.id} marcado ${etiqueta(veredicto)}`,
-        detalle: "Queda como verdad de campo para la calibración.",
+        detalle: 'Queda como verdad de campo para la calibración.',
       });
     } catch (e) {
-      const mensaje = e instanceof Error ? e.message : "No se pudo guardar";
+      const mensaje = e instanceof Error ? e.message : 'No se pudo guardar';
       setError(mensaje);
       avisar({
-        estado: "WARNING",
+        estado: 'WARNING',
         clave: `veredicto-error-${evento.id}`,
         titulo: `No se guardó el veredicto de #${evento.id}`,
         detalle: mensaje,
@@ -59,123 +44,111 @@ export function TarjetaRevision({
     }
   }
 
+  const severidadDelEvento = (['baja', 'media', 'alta', 'critica'] as const).find(
+    (s) => s === evento.severidad,
+  ) ?? null;
+
   return (
-    <Card className="gap-3 py-4">
-      <CardHeader className="px-4">
-        <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
-          <Badge variant="outline" className={clasesSeveridad(evento.severidad)}>
-            {etiqueta(evento.severidad)}
-          </Badge>
-          <span>{etiqueta(evento.tipo)}</span>
-          <span className="text-neutral-500">
-            {evento.ruta ?? "sin ruta"} {formatearKm(evento.km_desde, evento.km_hasta)}
-          </span>
-          <Badge variant="outline" className={clasesEstadoEvento(evento.estado)}>
-            {etiqueta(evento.estado)}
-          </Badge>
-          <span className="ml-auto text-[11px] font-normal text-neutral-500">
-            #{evento.id}
-          </span>
-        </CardTitle>
-        <p className="text-xs text-neutral-700">{evento.resumen ?? "Sin resumen"}</p>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-neutral-500">
-          <span className="flex items-center gap-1">
-            Confianza <BarraConfianza valor={evento.confianza} />
-          </span>
-          <span>Fuentes: {evento.cantidad_fuentes}</span>
-          <span>
-            Vigencia: {formatearVigencia(evento.vigencia_desde, evento.vigencia_hasta)}
-          </span>
-          <span>Primera vez: {formatearFechaHora(evento.primera_vez_visto)}</span>
-          <span>Actualizado: {formatearFechaHora(evento.ultima_actualizacion)}</span>
-          <span>
-            {evento.provincia ?? "sin provincia"}
-            {evento.localidad ? ` · ${evento.localidad}` : ""}
-          </span>
-        </div>
-      </CardHeader>
-
-      <CardContent className="space-y-3 px-4 text-xs">
-        <div>
-          <p className="mb-1 text-[11px] font-medium text-neutral-500">
-            Observaciones ({observaciones.length})
+    <div className="card-app flex flex-col gap-3 p-3">
+      {/* Encabezado compacto */}
+      <div className="flex flex-wrap items-start gap-2">
+        {/* `lib/consultas` devuelve `severidad` como `string`; la insignia del
+            núcleo espera el enum. Se estrecha acá y lo que no encaje va sin
+            insignia, que es más honesto que pintarlo con una severidad
+            inventada. */}
+        <InsigniaSeveridad severidad={severidadDelEvento} />
+        <div className="flex-1 text-sm">
+          <p className="font-medium text-foreground">
+            {etiqueta(evento.tipo)} · <span className="text-muted-foreground">{evento.ruta ?? 'sin ruta'}</span> {formatearKm(evento.km_desde, evento.km_hasta)}
           </p>
-          {observaciones.length === 0 ? (
-            <p className="text-neutral-400">Sin observaciones asociadas.</p>
-          ) : (
-            <ul className="space-y-1.5">
-              {observaciones.map((o) => (
-                <li
-                  key={o.id}
-                  className="rounded border border-neutral-200 bg-neutral-50 p-2"
-                >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium">
-                      {o.fuente_nombre ?? "Fuente desconocida"}
-                    </span>
-                    <span className="text-[11px] text-neutral-500">
-                      {etiqueta(o.extraido_por)}
-                      {o.modelo_llm ? ` · ${o.modelo_llm}` : ""} ·{" "}
-                      {formatearFechaHora(o.creado_en)}
-                    </span>
-                    {o.raw_document_id ? (
-                      <Link
-                        href={`/raw/${o.raw_document_id}`}
-                        className="text-[11px] text-blue-700 underline"
-                      >
-                        crudo #{o.raw_document_id}
-                      </Link>
-                    ) : null}
-                  </div>
-                  <p className="mt-1 whitespace-pre-wrap text-neutral-800">
-                    {o.descripcion_original}
+          <p className="text-[11px] text-muted-foreground">#{evento.id}</p>
+        </div>
+      </div>
+
+      {/* Resumen */}
+      {evento.resumen && <p className="text-xs leading-snug text-foreground">{evento.resumen}</p>}
+
+      {/* Datos clave */}
+      <dl className="dato-mono text-[11px] grid grid-cols-2 gap-x-2 gap-y-1">
+        <dt className="text-muted-foreground">Confianza</dt>
+        <dd className="text-foreground">{Math.round(Math.max(0, Math.min(1, evento.confianza)) * 100)}%</dd>
+        <dt className="text-muted-foreground">Fuentes</dt>
+        <dd className="text-foreground">{evento.cantidad_fuentes}</dd>
+        <dt className="text-muted-foreground">Provincia</dt>
+        <dd className="text-foreground">{evento.provincia ?? '—'}</dd>
+        <dt className="text-muted-foreground">Primera vez</dt>
+        <dd className="text-foreground">
+          <MarcaTiempo valor={evento.primera_vez_visto.toISOString()} modo="relativo" />
+        </dd>
+      </dl>
+
+      {/* Observaciones */}
+      {observaciones.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-[11px] font-medium text-muted-foreground">Observaciones ({observaciones.length})</p>
+          <ul className="flex flex-col gap-1">
+            {observaciones.map((o) => (
+              <li key={o.id} className="flex items-start gap-2 rounded border border-border bg-muted p-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-foreground">{o.fuente_nombre ?? 'Fuente desconocida'}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {etiqueta(o.extraido_por)}{o.modelo_llm ? ` · ${o.modelo_llm}` : ''} · <MarcaTiempo valor={o.creado_en.toISOString()} modo="relativo" />
                   </p>
-                </li>
-              ))}
-            </ul>
-          )}
+                  <p className="mt-1 text-xs text-foreground">{o.descripcion_original}</p>
+                </div>
+                {o.raw_document_id ? (
+                  <Link href={`/documentos/${o.raw_document_id}`} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground hover:underline">
+                    ver
+                  </Link>
+                ) : null}
+              </li>
+            ))}
+          </ul>
         </div>
+      )}
 
-        <Textarea
-          value={notas}
-          onChange={(e) => setNotas(e.target.value)}
-          placeholder="Notas de revisión (opcional)"
-          rows={2}
-          className="text-xs"
+      {/* Notas */}
+      <Textarea
+        value={notas}
+        onChange={(e) => setNotas(e.target.value)}
+        placeholder="Notas de revisión (opcional)"
+        rows={2}
+        className="text-xs"
+      />
+
+      {/* Error */}
+      {error && <p className="text-xs text-(--sev-critica)">{error}</p>}
+
+      {/* Botonera: confirmar vs descartar */}
+      <div className="flex flex-wrap gap-1.5">
+        <BotonMultiEstado
+          tamano="sm"
+          etiqueta="Correcto"
+          etiquetaCargando="Guardando…"
+          etiquetaHecho="Guardado"
+          etiquetaError="No se guardó"
+          clasesListo="bg-(--sev-baja) text-(--sev-baja-texto) hover:bg-(--sev-baja) hover:opacity-90"
+          onAccion={() => decidir('correcto')}
         />
-
-        {error ? <p className="text-red-600">{error}</p> : null}
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <BotonMultiEstado
-            tamano="sm"
-            etiqueta="Correcto"
-            etiquetaCargando="Guardando…"
-            etiquetaHecho="Guardado"
-            etiquetaError="No se guardó"
-            clasesListo="bg-emerald-600 text-white hover:bg-emerald-700"
-            onAccion={() => decidir("correcto")}
-          />
-          <BotonMultiEstado
-            tamano="sm"
-            etiqueta="Incorrecto"
-            etiquetaCargando="Guardando…"
-            etiquetaHecho="Guardado"
-            etiquetaError="No se guardó"
-            clasesListo="border border-orange-300 bg-white text-orange-800 hover:bg-orange-50"
-            onAccion={() => decidir("incorrecto")}
-          />
-          <BotonMultiEstado
-            tamano="sm"
-            etiqueta="No es un evento vial"
-            etiquetaCargando="Guardando…"
-            etiquetaHecho="Guardado"
-            etiquetaError="No se guardó"
-            clasesListo="border border-red-300 bg-white text-red-800 hover:bg-red-50"
-            onAccion={() => decidir("no_es_vial")}
-          />
-        </div>
-      </CardContent>
-    </Card>
+        <BotonMultiEstado
+          tamano="sm"
+          etiqueta="Incorrecto"
+          etiquetaCargando="Guardando…"
+          etiquetaHecho="Guardado"
+          etiquetaError="No se guardó"
+          clasesListo="bg-(--sev-alta) text-(--sev-alta-texto) hover:bg-(--sev-alta) hover:opacity-90"
+          onAccion={() => decidir('incorrecto')}
+        />
+        <BotonMultiEstado
+          tamano="sm"
+          etiqueta="No es vial"
+          etiquetaCargando="Guardando…"
+          etiquetaHecho="Guardado"
+          etiquetaError="No se guardó"
+          clasesListo="bg-(--sev-critica) text-(--sev-critica-texto) hover:bg-(--sev-critica) hover:opacity-90"
+          onAccion={() => decidir('no_es_vial')}
+        />
+      </div>
+    </div>
   );
 }

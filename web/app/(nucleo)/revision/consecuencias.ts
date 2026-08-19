@@ -44,11 +44,11 @@ export const AYUDA_CONSECUENCIA: Record<Consecuencia, string> = {
 };
 
 export const CLASES_CONSECUENCIA: Record<Consecuencia, string> = {
-  sin_impacto: "border-emerald-300 text-emerald-800 hover:bg-emerald-50",
-  precaucion: "border-yellow-300 text-yellow-800 hover:bg-yellow-50",
-  restriccion: "border-amber-400 text-amber-900 hover:bg-amber-50",
-  corte_parcial: "border-orange-400 text-orange-900 hover:bg-orange-50",
-  corte_total: "border-red-400 text-red-900 hover:bg-red-50",
+  sin_impacto: "bg-(--sev-baja) text-(--sev-baja-texto) hover:opacity-90",
+  precaucion: "bg-(--sev-media) text-(--sev-media-texto) hover:opacity-90",
+  restriccion: "bg-(--sev-alta) text-(--sev-alta-texto) hover:opacity-90",
+  corte_parcial: "bg-(--sev-critica) text-(--sev-critica-texto) hover:opacity-90",
+  corte_total: "bg-(--sev-critica) text-(--sev-critica-texto) hover:opacity-90",
 };
 
 export function etiquetaConsecuencia(valor: string | null | undefined) {

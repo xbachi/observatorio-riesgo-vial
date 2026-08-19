@@ -93,8 +93,8 @@ function ServiciosCerca({
   const topeKm = Math.round(TOPE_SERVICIOS_CERCA_M / 1000);
   if (!tieneGeometria) {
     return (
-      <p className="text-neutral-500">
-        El evento no tiene geometría, así que no se puede decir qué hay cerca.
+      <p className="text-muted-foreground text-[11px]">
+        Sin geometría: no se puede saber qué hay cerca.
       </p>
     );
   }
@@ -106,38 +106,37 @@ function ServiciosCerca({
     <div className="space-y-2">
       {porCategoria.map(({ cat, filas }) => (
         <div key={cat}>
-          <div className="text-[11px] font-medium text-neutral-600">
+          <div className="text-[11px] font-medium text-foreground">
             {ETIQUETA_CATEGORIA[cat]}
           </div>
           {filas.length === 0 ? (
-            <p className="text-neutral-500">
-              Ninguno a menos de {topeKm} km.
+            <p className="text-muted-foreground text-[11px]">
+              Ninguno a {topeKm} km.
             </p>
           ) : (
             <ul className="mt-1 space-y-1">
               {filas.map((s) => (
                 <li
                   key={s.id}
-                  className="rounded border border-neutral-200 bg-neutral-50 p-2"
+                  className="rounded-(--radio-control) border border-border bg-muted/30 p-2"
                 >
                   <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="font-medium">{s.nombre}</span>
-                    <span className="tabular-nums text-neutral-600">
+                    <span className="font-medium text-foreground">{s.nombre}</span>
+                    <span className="tabular-nums text-muted-foreground text-[10px]">
                       a {formatearDistancia(s.distancia_m)}
                     </span>
                     {s.atencion_24h ? (
-                      <Badge variant="outline">24 h</Badge>
+                      <Badge variant="outline" className="text-[10px]">24 h</Badge>
                     ) : null}
                   </div>
-                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-neutral-500">
-                    <span>{s.telefono ?? "sin teléfono en el catálogo"}</span>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+                    <span>{s.telefono ?? "sin teléfono"}</span>
                     {s.localidad ? <span>{s.localidad}</span> : null}
                     {s.camas != null ? <span>{s.camas} camas</span> : null}
                     <span>
-                      Dato del catálogo,{" "}
                       {s.actualizado_en
                         ? `actualizado ${formatearFecha(s.actualizado_en)}`
-                        : "sin fecha de actualización"}
+                        : "sin fecha"}
                     </span>
                   </div>
                 </li>
@@ -146,9 +145,8 @@ function ServiciosCerca({
           )}
         </div>
       ))}
-      <p className="text-[11px] text-neutral-500">
-        Distancia en línea recta al punto del servicio, no por ruta. Es contexto
-        operativo: no entra al motor de riesgo ni cambia la amenaza del tramo.
+      <p className="text-[10px] text-muted-foreground">
+        Línea recta, no por ruta. Es contexto operativo: no cambia la amenaza.
       </p>
     </div>
   );
@@ -193,11 +191,11 @@ export function TablaEventos({
 
   return (
     <>
-      <div className="overflow-x-auto rounded-md border border-neutral-200 bg-white">
-        <Table className="text-xs">
+      <div className="card-app overflow-x-auto">
+        <Table className="text-[11px]">
           <TableHeader>
-            <TableRow className="bg-neutral-100">
-              <TableHead className="h-8">Sev.</TableHead>
+            <TableRow className="bg-muted">
+              <TableHead className="h-9 text-foreground">Sev.</TableHead>
               <TableHead className="h-8">Tipo</TableHead>
               <TableHead
                 className="h-8"
@@ -253,9 +251,9 @@ export function TablaEventos({
               <TableRow
                 key={e.id}
                 onClick={() => setSeleccionado(e.id)}
-                className="cursor-pointer hover:bg-neutral-50"
+                className="transicion-rapida cursor-pointer hover:bg-muted"
               >
-                <TableCell className="py-1.5">
+                <TableCell className="py-1.5 text-foreground">
                   <Badge
                     variant="outline"
                     className={clasesSeveridad(e.severidad)}
@@ -263,13 +261,13 @@ export function TablaEventos({
                     {etiqueta(e.severidad)}
                   </Badge>
                 </TableCell>
-                <TableCell className="py-1.5 whitespace-nowrap">
+                <TableCell className="py-1.5 whitespace-nowrap text-foreground">
                   {etiqueta(e.tipo)}
                 </TableCell>
-                <TableCell className="py-1.5 whitespace-nowrap">
+                <TableCell className="py-1.5 whitespace-nowrap text-foreground">
                   <CeldaUbicacion evento={e} />
                 </TableCell>
-                <TableCell className="py-1.5">{e.provincia ?? "—"}</TableCell>
+                <TableCell className="py-1.5 text-foreground">{e.provincia ?? "—"}</TableCell>
                 <TableCell className="py-1.5">
                   <Badge
                     variant="outline"
@@ -279,13 +277,13 @@ export function TablaEventos({
                     {etiqueta(e.naturaleza_ventana)}
                   </Badge>
                 </TableCell>
-                <TableCell className="py-1.5 text-neutral-700">
+                <TableCell className="py-1.5 text-foreground">
                   <span className="block max-w-[28rem] truncate">
                     {truncar(e.resumen, 110)}
                   </span>
                 </TableCell>
                 <TableCell
-                  className="py-1.5 whitespace-nowrap text-neutral-600"
+                  className="py-1.5 whitespace-nowrap text-muted-foreground"
                   suppressHydrationWarning
                 >
                   <CeldaCuando evento={e} />
@@ -294,7 +292,7 @@ export function TablaEventos({
                   <BarraConfianza valor={e.confianza} />
                 </TableCell>
                 <TableCell
-                  className="py-1.5 text-right tabular-nums"
+                  className="py-1.5 text-right tabular-nums text-foreground"
                   title={`${formatearFuentes(e.cantidad_fuentes)} publicaron este hecho`}
                 >
                   {e.cantidad_fuentes}
@@ -308,7 +306,7 @@ export function TablaEventos({
                   </Badge>
                 </TableCell>
                 <TableCell
-                  className="py-1.5 whitespace-nowrap text-neutral-600"
+                  className="py-1.5 whitespace-nowrap text-muted-foreground"
                   title={`Última actualización: ${formatearFechaHora(
                     e.ultima_actualizacion,
                   )}`}
@@ -344,10 +342,10 @@ export function TablaEventos({
             </SheetDescription>
           </SheetHeader>
           <Separator />
-          <div className="space-y-4 px-4 pb-6 text-xs">
-            {cargando ? <p className="text-neutral-500">Cargando…</p> : null}
+          <div className="space-y-4 px-4 pb-6 text-[11px]">
+            {cargando ? <p className="text-muted-foreground">Cargando…</p> : null}
             {error ? (
-              <p className="text-red-600">No se pudo cargar: {error}</p>
+              <p className="text-foreground">No se pudo cargar: {error}</p>
             ) : null}
 
             {detalle ? (
@@ -457,29 +455,29 @@ export function TablaEventos({
                     Observaciones ({detalle.observaciones.length})
                   </h3>
                   {detalle.observaciones.length === 0 ? (
-                    <p className="text-neutral-500">
-                      Este evento no tiene observaciones asociadas.
+                    <p className="text-muted-foreground text-[11px]">
+                      Sin observaciones.
                     </p>
                   ) : (
                     <ul className="space-y-2">
                       {detalle.observaciones.map((o) => (
                         <li
                           key={o.id}
-                          className="rounded border border-neutral-200 bg-neutral-50 p-2"
+                          className="rounded-(--radio-control) border border-border bg-muted/30 p-2"
                         >
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium">
-                              {o.fuente_nombre ?? "Fuente desconocida"}
+                            <span className="font-medium text-foreground">
+                              {o.fuente_nombre ?? "Desconocida"}
                             </span>
-                            <Badge variant="outline">{etiqueta(o.tipo)}</Badge>
+                            <Badge variant="outline" className="text-[10px]">{etiqueta(o.tipo)}</Badge>
                             <Badge
                               variant="outline"
-                              className={clasesNaturaleza(o.naturaleza_ventana)}
+                              className={`text-[10px] ${clasesNaturaleza(o.naturaleza_ventana)}`}
                               title={glosaNaturaleza(o.naturaleza_ventana)}
                             >
                               {etiqueta(o.naturaleza_ventana)}
                             </Badge>
-                            <span className="text-neutral-500">
+                            <span className="text-muted-foreground text-[10px]">
                               {esFrontera(o.tipo)
                                 ? `Paso ${o.localidad ?? "sin nombre"}`
                                 : `${o.ruta ?? "sin ruta"} ${formatearKm(
@@ -488,21 +486,19 @@ export function TablaEventos({
                                   )}`}
                             </span>
                           </div>
-                          <p className="mt-1.5 whitespace-pre-wrap text-neutral-800">
+                          <p className="mt-1.5 whitespace-pre-wrap text-foreground text-[11px]">
                             {o.descripcion_original}
                           </p>
-                          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-neutral-500">
-                            <span>Extraído por: {etiqueta(o.extraido_por)}</span>
+                          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
+                            <span>Extraído: {etiqueta(o.extraido_por)}</span>
                             {o.modelo_llm ? (
                               <span>Modelo: {o.modelo_llm}</span>
                             ) : null}
                             <span>
-                              Confianza extracción:{" "}
-                              {o.confianza_extraccion ?? "—"}
+                              Confianza: {o.confianza_extraccion ?? "—"}
                             </span>
                             <span>
-                              Ingestado {formatearFechaHora(o.creado_en)} (
-                              {formatearHace(o.creado_en)})
+                              {formatearFechaHora(o.creado_en)}
                             </span>
                             {o.publicado_en ? (
                               <span>
@@ -512,12 +508,12 @@ export function TablaEventos({
                             {o.raw_document_id ? (
                               <Link
                                 href={`/raw/${o.raw_document_id}`}
-                                className="text-blue-700 underline"
+                                className="text-ring hover:underline"
                               >
-                                Ver documento crudo #{o.raw_document_id}
+                                Documento #{o.raw_document_id}
                               </Link>
                             ) : (
-                              <span>Sin documento crudo</span>
+                              <span>Sin documento</span>
                             )}
                           </div>
                         </li>
@@ -543,12 +539,12 @@ function CeldaUbicacion({ evento }: { evento: FilaEvento }) {
   const { principal, secundario } = ubicacionEvento(evento);
   return (
     <>
-      <span className="font-medium">{principal}</span>
+      <span className="font-medium text-foreground">{principal}</span>
       {secundario ? (
-        <span className="text-neutral-500"> {secundario}</span>
+        <span className="text-muted-foreground"> {secundario}</span>
       ) : null}
       {esFrontera(evento.tipo) ? (
-        <span className="ml-1 text-[10px] text-neutral-400">(sin ruta)</span>
+        <span className="ml-1 text-[10px] text-muted-foreground">(sin ruta)</span>
       ) : null}
     </>
   );
@@ -565,16 +561,16 @@ function CeldaCuando({ evento }: { evento: FilaEvento }) {
 
   if (!desde && !hasta) {
     return (
-      <span className="text-neutral-500">
+      <span className="text-muted-foreground">
         {evento.publicado_en ? (
           <>
             parte del {formatearFechaHora(evento.publicado_en)}
-            <span className="block text-[10px] text-neutral-400">
-              sin ventana declarada
+            <span className="block text-[10px]">
+              sin ventana
             </span>
           </>
         ) : (
-          "sin ventana declarada"
+          "sin ventana"
         )}
       </span>
     );
@@ -584,8 +580,8 @@ function CeldaCuando({ evento }: { evento: FilaEvento }) {
     <>
       {formatearVigencia(desde, hasta)}
       {evento.es_futuro ? (
-        <Badge className="ml-1.5 bg-indigo-600 text-white">
-          empieza {formatearEn(desde)}
+        <Badge className="ml-1.5 bg-ring text-card">
+          en {formatearEn(desde)}
         </Badge>
       ) : null}
     </>
@@ -601,8 +597,8 @@ function Dato({
 }) {
   return (
     <div>
-      <dt className="text-[11px] text-neutral-500">{titulo}</dt>
-      <dd className="text-neutral-900">{children}</dd>
+      <dt className="text-[10px] text-muted-foreground">{titulo}</dt>
+      <dd className="text-foreground">{children}</dd>
     </div>
   );
 }

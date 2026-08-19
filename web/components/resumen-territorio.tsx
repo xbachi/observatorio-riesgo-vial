@@ -67,18 +67,18 @@ function Tabla({
   const maximo = Math.max(1, ...filas.map((f) => f.vigentes));
 
   return (
-    <div className="rounded-md border border-neutral-200 bg-white p-3">
+    <div className="card-app flex flex-col gap-1.5 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-xs font-medium text-neutral-900">{titulo}</h3>
-        <p className="text-[11px] text-neutral-500">{detalle}</p>
+        <h3 className="text-[13px] font-semibold text-foreground">{titulo}</h3>
+        <p className="text-[11px] text-muted-foreground">{detalle}</p>
       </div>
 
       {filas.length === 0 ? (
-        <p className="mt-2 text-[11px] text-neutral-500">Sin datos todavía.</p>
+        <p className="text-[11px] text-muted-foreground">Sin datos.</p>
       ) : (
-        <table className="mt-2 w-full text-[11px]">
+        <table className="w-full text-[11px]">
           <thead>
-            <tr className="text-neutral-500">
+            <tr className="text-muted-foreground">
               <th className="pb-1 text-left font-normal">{encabezado}</th>
               <th className="pb-1 text-right font-normal">Vigentes</th>
               <th className="pb-1 text-right font-normal" title="Alta o crítica">
@@ -88,11 +88,11 @@ function Tabla({
                 className="pb-1 text-right font-normal"
                 title="Todavía no empezaron"
               >
-                No empezó
+                Futuro
               </th>
               <th
                 className="pb-1 text-right font-normal"
-                title="Antigüedad del dato más fresco del grupo"
+                title="Antigüedad del dato más fresco"
               >
                 Dato
               </th>
@@ -102,39 +102,39 @@ function Tabla({
             {filas.map((f) => {
               const clave = f.clave ?? "";
               return (
-                <tr key={clave || "(sin dato)"} className="hover:bg-neutral-50">
-                  <td className="py-0.5">
+                <tr key={clave || "(sin dato)"} className="transicion-rapida hover:bg-muted">
+                  <td className="py-1 text-foreground">
                     {clave ? (
                       <Link
                         href={`/?${parametro}=${encodeURIComponent(clave)}&estado=activo`}
-                        className="text-neutral-900 hover:underline"
+                        className="hover:underline"
                       >
                         {clave}
                       </Link>
                     ) : (
-                      <span className="text-neutral-500">sin dato</span>
+                      <span className="text-muted-foreground">sin dato</span>
                     )}
                     <span
-                      className="ml-1.5 inline-block h-1 rounded-full bg-neutral-300 align-middle"
+                      className="ml-1.5 inline-block h-0.5 rounded-full bg-muted-foreground/30 align-middle"
                       style={{
                         width: `${Math.round((f.vigentes / maximo) * 40)}px`,
                       }}
                     />
                   </td>
-                  <td className="py-0.5 text-right tabular-nums">
+                  <td className="py-1 text-right tabular-nums text-foreground">
                     {formatearNumero(f.vigentes)}
                   </td>
                   <td
-                    className={`py-0.5 text-right tabular-nums ${
-                      f.graves > 0 ? "font-medium text-orange-800" : "text-neutral-400"
+                    className={`py-1 text-right tabular-nums ${
+                      f.graves > 0 ? "font-medium text-foreground" : "text-muted-foreground"
                     }`}
                   >
                     {f.graves}
                   </td>
-                  <td className="py-0.5 text-right tabular-nums text-indigo-800">
+                  <td className="py-1 text-right tabular-nums text-foreground">
                     {f.futuros}
                   </td>
-                  <td className="py-0.5 text-right whitespace-nowrap text-neutral-500">
+                  <td className="py-1 text-right whitespace-nowrap text-muted-foreground">
                     {formatearHace(f.ultima_actualizacion)}
                   </td>
                 </tr>
@@ -145,8 +145,8 @@ function Tabla({
       )}
 
       {sinDato > 0 ? (
-        <p className="mt-1.5 text-[11px] text-neutral-500">
-          {sinDato} evento(s) vigente(s) {leyendaSinDato}.
+        <p className="text-[11px] text-muted-foreground">
+          {sinDato} vigente(s) {leyendaSinDato}.
         </p>
       ) : null}
     </div>

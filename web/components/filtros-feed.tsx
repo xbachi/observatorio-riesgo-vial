@@ -12,7 +12,7 @@ import {
 } from "@/lib/formato";
 
 const CLASES_SELECT =
-  "h-8 w-full rounded-md border border-neutral-300 bg-white px-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-neutral-400";
+  "h-8 w-full rounded-(--radio-control) border border-border bg-card text-foreground px-2 text-[12px] focus:outline-none focus:ring-2 focus:ring-ring";
 
 /** Formulario de filtros: GET puro, sin estado en el cliente. */
 export function FiltrosFeed({
@@ -26,9 +26,9 @@ export function FiltrosFeed({
     <form
       method="get"
       action="/"
-      className="grid grid-cols-2 gap-2 rounded-md border border-neutral-200 bg-white p-3 md:grid-cols-4 lg:grid-cols-8"
+      className="card-app grid grid-cols-2 gap-2 p-3 md:grid-cols-4 lg:grid-cols-8"
     >
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
         Corredor
         <select
           name="corredor"
@@ -165,13 +165,13 @@ export function FiltrosFeed({
       </label>
 
       <div className="flex flex-col justify-end gap-2">
-        <label className="flex items-center gap-1.5 text-xs text-neutral-700">
+        <label className="flex items-center gap-1.5 text-[11px] text-foreground">
           <input
             type="checkbox"
             name="futuros"
             value="1"
             defaultChecked={valores.futuros === "1"}
-            className="size-3.5 accent-neutral-900"
+            className="size-3.5 accent-ring"
           />
           Solo lo que todavía no pasó
         </label>
