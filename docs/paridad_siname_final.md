@@ -18,7 +18,7 @@ Regla que se respetó en todo el documento: un número sin hora y sin cómo se m
 | **7. El vencimiento a 6 h cerraba lo que SINAME mantiene abierto** (ev. 174336 "Guardia de Cenizas") | **cerrado** | Vencimiento relativo a la cadencia de la fuente, contando sólo los minutos en que le tocaba correr. El 174336 está **activo** (última actualización 14:59). `snmf` pasó de 0 activos / 45 vencidos a **34 activos** |
 | **8. Ventana del formulario de incendios 15 d vs "30 días" del portal** (32 de 78 incendios no estaban por ventana) | **cerrado** | `config/focos_calor.yaml: ventana_dias: 30` |
 | **Operativo: 5 fuentes sin correr** (`conae` 69 h, `fwi`/`dvba`/`fadeeac`/`inundacion` 33 h; FWI un día atrás del portal) | **cerrado** | El `IntervalTrigger` arrancaba cada job en `ahora + cadencia`, así que cada reinicio del scheduler corría el reloj de cero. Ahora arranca contra el último `ingestion_runs`. A las 15:20: **cero fuentes activas con más de 3 h de atraso**; 34 corridas en 20 min con 2 errores, los dos de la otra punta (`fadeeac` handshake TLS, `ina` 504) |
-| **3. Alertas SMN levantadas que no se cierran** (17 eventos fantasma alimentando el motor) | **código listo, sin corrida limpia todavía** | `persistir_extra` de `smn_alertas` cierra lo que desapareció del snapshot, con guarda de servidor caído. Medido sobre el crudo 27717 fuera de la corrida: cierra **exactamente 17**, en 0,29 s. La corrida de las 15:03 murió por `statement_timeout` **por contención con las mediciones de rendimiento que corrían en ese momento**, no por el cierre. Falta ver una corrida verde: la próxima es 15:33 |
+| **3. Alertas SMN levantadas que no se cierran** (17 eventos fantasma alimentando el motor) | **cerrado** | `persistir_extra` de `smn_alertas` cierra lo que desapareció del snapshot, con guarda de servidor caído. Corrida verde de las 15:31: **17 alertas levantadas cerradas**, con la clave de cada una en el log. Los eventos activos de esa fuente pasaron de 52 a **35 — exactamente las 35 zona-día que publica el portal— y quedan 0 activos sin respaldo en el snapshot**. (La corrida anterior, 15:03, había muerto por `statement_timeout` por contención con las mediciones de rendimiento que corrían en ese momento, no por el cierre.) |
 
 Aparte de la paridad, y porque salió de la misma pasada: `/cobertura` bajó de 23 s a 11,7 s
 (migración 111), `job_impactos` volvió a completar (venía fallando **todas** las corridas desde
@@ -90,7 +90,7 @@ Ordenado por lo que cambia lo que el producto **afirma**, no por esfuerzo.
 | Formulario (30 d) | 104 | incendios con ventana de 30 d; hidromet e inundación ya entran | **paridad de alcance**; el histórico anterior al 01/08 no se recupera (la fuente arrancó el 16/08) |
 | Cortes viales (`Rutas_RA`) | 27 features, capa sin tocarse desde el 10/08 | 27/27, y además 8 bloqueos activos que el portal no tiene | **los superamos** |
 | Pasos fronterizos | 98 pasos, 17 cierres operativos | 17/17, cadencia 30 min, identidad estable | **paridad** |
-| Alertas SMN | 35 zona-día hoy | 35/35 por `smn_alertas` y 35/35 por `smn_cap` (público) | **paridad de dato**; falta la vista y la corrida verde del cierre |
+| Alertas SMN | 35 zona-día hoy | 35/35 por `smn_alertas` y 35/35 por `smn_cap` (público); 35 activos, 0 fantasmas | **paridad**; falta sólo la vista zona × día |
 | Aviso a corto plazo | 0 vigentes | 0 | paridad |
 | Focos de calor | capa congelada en 2024 | VIIRS vivo, 738 focos/36 h | **los superamos** |
 | Volcanes | 120 Verde + 1 Amarillo | mismo cuadro, + 60 volcanes del GVP | paridad de dato, **sin uso** |
