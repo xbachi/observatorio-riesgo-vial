@@ -35,9 +35,12 @@ from sources.snmf.focos import (
 )
 from sources.snmf.incendios import (
     CONFIANZA,
+    STATUS_TERMINALES,
     FuenteSnmf,
     descripcion_de,
+    es_status_terminal,
     hay_dano_vial,
+    ocurrido_hasta_de,
     severidad_de,
 )
 
@@ -309,6 +312,49 @@ def test_ejes_temporales_y_naturaleza_observada():
     # Espejo deprecado (migración 022), se mantiene por el dashboard.
     assert obs.vigencia_desde == obs.ocurrido_desde
     assert obs.vigencia_hasta == obs.ocurrido_hasta
+
+
+def test_la_ventana_del_portal_es_de_30_dias():
+    """El portal muestra "últimos 30 días" y nosotros pedíamos 15: medido el
+    2026-08-19, **32 de los 78 incendios de 30 días quedaban afuera**."""
+    datos = cargar_config()
+    assert datos["incendios"]["ventana_dias"] == 30
+    where = FuenteSnmf(cliente=object(), config=datos).where()
+    assert "INTERVAL '30' DAY" in where
+    # Sigue siendo sólo incendios: el resto del formulario es `siname_eventos`.
+    assert "nivel1 = 'Incendio'" in where
+
+
+# --------------------------------------------------------------------------
+# status: cierre EXPLICITO, nunca por silencio (evento 174336)
+# --------------------------------------------------------------------------
+
+
+def test_guardia_de_cenizas_no_es_un_incendio_cerrado():
+    """El evento 174336 (incendio urbano de Tolosa, La Plata) se venció a las
+    6 h por silencio mientras SINAME lo mantenía en "Guardia de Cenizas".
+
+    Los estados que NO cierran tienen que quedar sin `ocurrido_hasta`, incluso
+    si la fila trajera un `fhfin`: un fin cargado en un hecho que la fuente da
+    por abierto es un fin anunciado, no un hecho cerrado.
+    """
+    assert set(STATUS_TERMINALES) == {"Extinguido", "Terminado"}
+    for status in ("Activo", "Controlado", "Guardia de Cenizas", "Contenido", None, ""):
+        assert not es_status_terminal(status)
+        assert _obs(status=status).ocurrido_hasta is None
+        assert _obs(status=status, fhfin=None).ocurrido_hasta is None
+
+
+def test_status_terminal_sin_fhfin_cierra_con_capturado_en():
+    """Un `Extinguido` sin `fhfin` cierra EXPLÍCITAMENTE con la hora del
+    documento (no `now()`: un reproceso tiene que dar el mismo valor)."""
+    capturado = datetime(2026, 8, 19, 12, 0, tzinfo=UTC)
+    props = _props(status="Extinguido", fhfin=None)
+    assert ocurrido_hasta_de(props, capturado) == capturado
+    fuente = FuenteSnmf(cliente=object(), config=_config_focos())
+    obs = fuente._observacion(_rasgo(props), capturado)
+    assert obs.ocurrido_hasta == capturado
+    assert obs.vigencia_hasta == capturado
 
 
 def test_publicado_en_es_created_date_y_no_la_hora_de_la_corrida():

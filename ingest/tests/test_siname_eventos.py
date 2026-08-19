@@ -30,9 +30,12 @@ from core.registro import FUENTES
 from core.runner import DocumentoCrudo
 from sources.siname_eventos.fuente import (
     CAMPOS,
+    NIVEL1_EXCLUIDOS,
     STATUS_TERMINALES,
     FuenteSinameEventos,
     descripcion_de,
+    es_status_terminal,
+    ocurrido_hasta_de,
     punto_de,
     ruta_en_texto,
     severidad_de,
@@ -108,14 +111,39 @@ def _doc(features: list[dict], **metadatos) -> DocumentoCrudo:
 # --------------------------------------------------------------------------
 
 
-def test_where_filtra_transporte_o_danio_y_status_no_terminado():
+def test_where_trae_todo_el_formulario_menos_incendios():
+    """El filtro es una lista NEGRA de `nivel1`, no una blanca.
+
+    Con la lista blanca vieja (`Transporte` + `danio_transporte IS NOT NULL`)
+    quedaban afuera 25 de los 104 hechos de 30 días del portal —los 15
+    hidrometeorológicos y los 10 de inundación—, y 5 de los 6 que SINAME tenía
+    abiertos el 2026-08-19 eran de esos dos `nivel1`. La capa tiene 12 valores
+    de `nivel1` y sólo relevamos algunos: una lista blanca vuelve a perder en
+    silencio el que aparezca mañana.
+    """
     clausula = where()
-    assert "nivel1 = 'Transporte'" in clausula
-    assert "danio_transporte IS NOT NULL" in clausula
+    assert "nivel1 NOT IN ('Incendio')" in clausula
+    # `nivel1` vacío entra: una fila sin clasificar no es un incendio conocido.
+    assert "nivel1 IS NULL OR" in clausula
+    # Ya no se filtra por Transporte ni por `danio_transporte`.
+    assert "nivel1 = 'Transporte'" not in clausula
+    assert "danio_transporte" not in clausula
     assert "INTERVAL '30' DAY" in clausula
     for terminal in STATUS_TERMINALES:
         assert terminal in clausula
     assert "status IS NULL OR status NOT IN" in clausula
+
+
+def test_where_no_pisa_a_snmf():
+    """`snmf` lee `nivel1='Incendio'` de la MISMA capa con el MISMO `globalid`.
+
+    Si los dos `where` se solaparan, cada incendio con daño vial entraría dos
+    veces al mismo formulario con dos `clave_estable` distintas.
+    """
+    from sources.snmf.incendios import FuenteSnmf
+
+    assert "nivel1 = 'Incendio'" in FuenteSnmf().where()
+    assert "Incendio" in NIVEL1_EXCLUIDOS
 
 
 def test_status_terminales_es_exactamente_lo_medido():
@@ -205,15 +233,71 @@ def test_punto_sin_geometria_ni_columnas_da_none():
 # --------------------------------------------------------------------------
 
 
-def test_tipo_de_mapea_solo_los_dos_subtipos_inequivocos():
+def test_tipo_de_mapea_solo_los_subtipos_que_nombran_el_efecto_vial():
     assert tipo_de("Colapso Sistema Vial") is TipoEvento.CORTE_TOTAL
     assert tipo_de("Corte de Ruta") is TipoEvento.CORTE_TOTAL
     assert tipo_de("Accidente Vial") is TipoEvento.ACCIDENTE
+    # "Nevadas Intensas" nombra el efecto sobre la calzada, igual que el
+    # fenomeno 42 del SMN que `sources/smn` mapea fijo a `nieve_hielo`.
+    assert tipo_de("Nevadas Intensas") is TipoEvento.NIEVE_HIELO
     # Todo lo demas es `otro`: nunca se inventan valores nuevos del enum.
-    assert tipo_de("Tormenta Severa") is TipoEvento.OTRO
-    assert tipo_de("Avalancha") is TipoEvento.OTRO
     assert tipo_de("Accidente Ferroviario") is TipoEvento.OTRO
+    assert tipo_de("Sismo") is TipoEvento.OTRO
+    assert tipo_de("Erupción Volcánica") is TipoEvento.OTRO
+    assert tipo_de("Remoción en Masa") is TipoEvento.OTRO
     assert tipo_de(None) is TipoEvento.OTRO
+
+
+def test_crecida_y_zonda_solo_son_tipo_vial_si_la_fuente_declara_dano_vial():
+    """Una crecida del Paraná y un zonda en Jáchal son hechos reales que
+    pueden no tocar ninguna ruta. Sin `danio_transporte` van a `otro` con
+    `causa=nivel2`; el texto libre NO se lee (misma razón que `severidad_de`).
+    """
+    vial = {"danio_transporte": "daño_interrupcióndelsistemavial"}
+    ferro = {"danio_transporte": "daño_interrupcióndesistemaferroviario"}
+
+    assert tipo_de("Crecida Fluvial") is TipoEvento.OTRO
+    assert tipo_de("Crecida Fluvial", {}) is TipoEvento.OTRO
+    assert tipo_de("Crecida Fluvial", ferro) is TipoEvento.OTRO
+    assert tipo_de("Crecida Fluvial", vial) is TipoEvento.AGUA_SOBRE_CALZADA
+    assert tipo_de("Inundación", vial) is TipoEvento.AGUA_SOBRE_CALZADA
+
+    assert tipo_de("Viento Zonda") is TipoEvento.OTRO
+    assert tipo_de("Tormenta Severa") is TipoEvento.OTRO
+    assert tipo_de("Avalancha") is TipoEvento.OTRO  # sigue sin tipo propio
+    assert tipo_de("Viento Zonda", vial) is TipoEvento.VIENTO_FUERTE
+    assert tipo_de("Tormenta Severa", vial) is TipoEvento.VIENTO_FUERTE
+
+
+# --------------------------------------------------------------------------
+# status: cierre EXPLICITO, nunca por silencio (GAP 7, evento 174336)
+# --------------------------------------------------------------------------
+
+
+def test_status_no_terminal_no_cierra_aunque_venga_fhfin():
+    """"Guardia de Cenizas"/"Controlado"/"Activo" siguen abiertos para SINAME.
+
+    Un `fhfin` cargado en un hecho que la fuente da por abierto es un fin
+    ANUNCIADO, no un hecho cerrado: si entrara a `ocurrido_hasta`,
+    `marcar_vencidos` cerraría el evento cuando esa hora pase mientras el
+    portal lo sigue publicando (es lo que le pasó al evento 174336).
+    """
+    for status in ("Activo", "Controlado", "Guardia de Cenizas", "Contenido", None, ""):
+        assert not es_status_terminal(status)
+        assert ocurrido_hasta_de({"status": status, "fhfin": 1780326000000}) is None
+
+
+def test_status_terminal_sin_fhfin_cierra_con_capturado_en_y_no_con_now():
+    capturado = datetime(2026, 8, 19, 12, 0, tzinfo=UTC)
+    assert ocurrido_hasta_de({"status": "Extinguido", "fhfin": None}, capturado) == capturado
+    # Con `fhfin` manda `fhfin`, no el reloj.
+    assert ocurrido_hasta_de(
+        {"status": "Terminado", "fhfin": 1780326000000}, capturado
+    ) == datetime.fromtimestamp(1780326000000 / 1000, tz=UTC)
+    # Sin `fhfin` y sin `capturado_en` (documento de una corrida en vivo) el
+    # runner ya pone `now()` al insertar: acá queda `None`, nunca un reloj
+    # leído dentro del extractor (`extraer` tiene que ser función pura).
+    assert ocurrido_hasta_de({"status": "Extinguido", "fhfin": None}) is None
 
 
 def test_severidad_alta_solo_si_declara_dano_vial_no_ferroviario():
@@ -334,7 +418,7 @@ def test_parsea_la_muestra_real_completa():
 
     fuente = FuenteSinameEventos(cliente=object())
     observaciones = fuente.extraer(_doc(rasgos))
-    # Las 20 filas de la muestra tienen globalid: ninguna se descarta.
+    # Todas las filas de la muestra tienen globalid: ninguna se descarta.
     assert len(observaciones) == len(rasgos)
     for obs in observaciones:
         assert obs.id_externo
@@ -345,6 +429,33 @@ def test_parsea_la_muestra_real_completa():
         # verifica el valor puntual acá, sólo que no reviente el pipeline).
         if obs.km_desde is not None:
             assert obs.km_hasta is not None
+
+
+def test_la_muestra_trae_los_dos_hechos_que_el_where_viejo_perdia():
+    """Los dos casos REALES del 2026-08-19 que motivaron ampliar el `where`.
+
+    El Bolsón (`Fenómeno Hidrometeorológico`/`Nevadas Intensas`, activo desde
+    el 13/08, cargado por Vialidad Nacional) no existía para nosotros: lo más
+    cercano era un corte de la RN40 por nieve a 69 km. San Pedro
+    (`Inundación`/`Crecida Fluvial`, activo) tampoco.
+    """
+    if not MUESTRA.is_file():
+        pytest.skip(f"muestra ausente: {MUESTRA}")
+    datos = json.loads(MUESTRA.read_text(encoding="utf-8"))
+    fuente = FuenteSinameEventos(cliente=object())
+    por_id = {o.id_externo: o for o in fuente.extraer(_doc(datos["features"]))}
+
+    nevada = por_id["{1F126212-C950-4D0B-8B31-74A19B777EFB}"]
+    assert nevada.tipo is TipoEvento.NIEVE_HIELO
+    assert nevada.provincia == "Río Negro"
+    # Activo y sin `fhfin`: no se le inventa un fin.
+    assert nevada.ocurrido_hasta is None
+
+    crecida = por_id["{7253CB1D-3FD9-4C59-8054-9816541A50E3}"]
+    # Sin `danio_transporte` la crecida NO afirma agua sobre la calzada.
+    assert crecida.tipo is TipoEvento.OTRO
+    assert crecida.causa == "Crecida Fluvial"
+    assert crecida.ocurrido_hasta is None
 
 
 # --------------------------------------------------------------------------

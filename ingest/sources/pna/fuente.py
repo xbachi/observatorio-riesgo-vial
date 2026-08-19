@@ -193,7 +193,17 @@ class FuentePna(FuenteBase):
         for a in crudas:
             cod_puerto = a.get("cod_puerto")
             puerto = a.get("puerto")
-            medido_en = _epoch_ms_a_utc(a.get("fecha_utc"))
+            # `fecha`, NO `fecha_utc`. Los dos campos vienen en epoch ms UTC y
+            # `fecha_utc` es `fecha + 3 h`: el productor ya convirtio una vez y
+            # el nombre del campo hizo que convirtieramos de nuevo. Verificado
+            # contra la pagina oficial de Prefectura el 2026-08-19: TIGRE
+            # `fecha = 14:00Z` y la pagina publica 11:00 (= 14:00Z en ART),
+            # mientras `fecha_utc = 17:00Z` (= 14:00 ART) sale una hora que
+            # todavia no ocurrio; CORRIENTES `fecha = 03:00Z` y la pagina dice
+            # 00:00. Con `fecha_utc` toda la serie quedaba 3 h adelantada y
+            # habia filas con `medido_en > now()` y con `emitido_en <
+            # medido_en` (una lectura emitida antes de medirse).
+            medido_en = _epoch_ms_a_utc(a.get("fecha"))
             if cod_puerto is None or not puerto or medido_en is None:
                 log.warning("pna: fila incompleta, se saltea: %r", a)
                 continue

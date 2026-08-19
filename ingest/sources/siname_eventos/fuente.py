@@ -1,44 +1,51 @@
-"""Fuente `siname_eventos`: eventos de Transporte del Formulario de Eventos
-SINAME v2 (portal ArcGIS del Ministerio de Seguridad).
+"""Fuente `siname_eventos`: el Formulario de Eventos SINAME v2 completo, menos
+los incendios (portal ArcGIS del Ministerio de Seguridad).
 
 Misma capa que `snmf` (`service_acc7554b29a44efb81ebb5425155bd8f/FeatureServer/0`,
-ver `sources/snmf/incendios.py`), mismas credenciales (`ClienteSiname`), pero
-`snmf` sólo lee `nivel1='Incendio'` y ésta lee `nivel1='Transporte' OR
-danio_transporte IS NOT NULL`: el complemento vial del mismo formulario.
+ver `sources/snmf/incendios.py`) y mismas credenciales (`ClienteSiname`). El
+reparto entre las dos fuentes es por `nivel1` y **no se solapa**: `snmf` lee
+`nivel1='Incendio'` y ésta lee **todo el resto** (ver `where`).
 
 ---------------------------------------------------------------------------
-Medido en vivo (spike 2026-08-17): esta fuente va a estar casi siempre vacía,
-y eso es correcto
+Por qué dejó de ser sólo "Transporte" (auditoría de paridad, 2026-08-19)
 ---------------------------------------------------------------------------
-`docs/siname.md` (apéndice 2) ya lo advertía sobre una muestra de 1.000 filas:
-"el dato decisivo: en todo el sistema hay 6 eventos no terminados. No es un
-feed de estado de rutas en tiempo real". Se volvió a medir acá, con la query
-real:
+Hasta acá el filtro era `nivel1='Transporte' OR danio_transporte IS NOT NULL`.
+Medido contra el portal en vivo sobre los últimos 30 días (104 hechos):
 
-* Eventos de Transporte (`nivel1='Transporte' OR danio_transporte IS NOT
-  NULL`) en los últimos 12 meses: **34**. En los últimos 30 días: **0**.
-* De esos 34, el desglose de `status`: 32 `Terminado`, 2 `Extinguido`. **Cero**
-  con `status` no terminal.
-* `status` observado en TODO el histórico (24 meses, cualquier `nivel1`):
-  `Extinguido` (1611), `Terminado` (754), `Activo` (4), `Controlado` (1),
-  `Contenido` (1). O sea que en todo el sistema hay hoy 6 eventos no
-  cerrados, y ninguno cayó en la ventana de Transporte medida.
+| `nivel1` | hechos | entraban antes |
+|---|---:|---|
+| Incendio | 78 | no (los trae `snmf`) |
+| Fenómeno Hidrometeorológico (Nevadas Intensas, Viento Zonda, Tormenta Severa) | 15 | **no** |
+| Inundación (Crecida Fluvial) | 10 | **no** |
+| Transporte (Accidente Vial) | 1 | sí |
 
-Con el filtro `status no terminado` que pide este scraper (ver `WHERE` más
-abajo), la consulta de descarga devuelve **0 filas la enorme mayoría de las
-veces**. Es la decisión correcta y no una fuente rota: el valor de esto no es
-el caudal (`docs/catalogo_siname.md`: "no priorizarlo... el valor está en los
-eventos graves y raros"), es agarrar el puñado de veces que alguien carga un
-corte de ruta vial EN CURSO (`status='Activo'`) antes de que se cierre. Si se
-sacara el filtro de `status`, la fuente traería accidentes ya resueltos hace
-semanas, que no aportan nada a la métrica de anticipación y sí ensuciarían
-`events` con "cortes" que para cuando entran ya terminaron.
+O sea: **25 hechos de 30 días quedaban afuera**, y 5 de los 6 no terminales
+que el portal tenía abiertos ese día eran de esos dos `nivel1`. El caso que lo
+disparó: "Nevadas Intensas" en El Bolsón, cargado por VIALIDAD NACIONAL,
+activo desde el 13/08, del que no teníamos absolutamente nada (lo más cercano,
+un corte de la RN40 por nieve a 69 km).
 
-`nivel2` observado sobre los 34 casos de Transporte de 12 meses: `Accidente
-Vial` (10), `Tormenta Severa` (15, entran por `danio_transporte`, no por
-`nivel1`), `Accidente Ferroviario` (2), `Accidente Fluvial` (1), `Avalancha`
-(1, ídem), `Colapso Sistema Vial` (1), `Incendio Industrial`/`Incendio
-Urbano` (1 cada uno, ídem), `Vientos Intensos` (1), `Viento Zonda` (1).
+El `where` nuevo **excluye `Incendio` y nada más**. No se enumeran los `nivel1`
+que sí entran a propósito: la capa tiene 12 valores y sólo relevamos algunos,
+así que una lista blanca perdería en silencio el `nivel1` que aparezca mañana.
+Un `nivel2` que no conocemos entra igual, como `otro` con `causa=nivel2`
+(mismo criterio que `rutas_ra.mapear_estado`).
+
+También desaparece el `OR danio_transporte IS NOT NULL`: sólo servía para
+recuperar incendios y tormentas con daño vial, y los incendios ahora son de
+`snmf` (que ya mira `danio_transporte` para su severidad) y las tormentas
+entran por `nivel1`. Dejarlo duplicaría cada incendio con daño vial en dos
+fuentes distintas del MISMO formulario, con dos `clave_estable` distintas
+sobre el mismo `globalid`.
+
+`status` observado en TODO el histórico (24 meses, cualquier `nivel1`):
+`Extinguido` (1611), `Terminado` (754), `Activo` (4), `Controlado` (1),
+`Contenido` (1); la foto de 30 días agrega `Guardia de Cenizas`. El filtro de
+`status` no terminado se mantiene (ver `WHERE`): sin él la fuente traería
+accidentes resueltos hace semanas, que no aportan nada a la métrica de
+anticipación y ensuciarían `events` con "cortes" que para cuando entran ya
+terminaron.
+
 `id_evento` está SIEMPRE vacío (0 de >21.500 filas en todo el histórico);
 `codigo_evento` sólo en ~474 de 21.518. La identidad estable es `globalid`
 (GUID de ArcGIS, nunca vacío, mismo criterio que `snmf`).
@@ -68,11 +75,14 @@ columnas, YA COMPENSANDO el intercambio, si falta.
 ---------------------------------------------------------------------------
 Qué se llena y qué NO
 ---------------------------------------------------------------------------
-* `tipo`: mapeo conservador de `nivel2` (`MAPEO_NIVEL2_TIPO`). Sólo dos
-  subtipos tienen un `tipo_evento` propio (`Colapso Sistema Vial`/`Corte de
-  Ruta` -> `corte_total`, `Accidente Vial` -> `accidente`); todo lo demás
-  entra como `otro` con `causa=nivel2`, igual que `snmf`. Nunca se inventan
-  valores nuevos del enum (`sismo`, `volcan`, `remocion_masa`...).
+* `tipo`: mapeo conservador de `nivel2`, en DOS tablas que no significan lo
+  mismo (`MAPEO_NIVEL2_TIPO` y `MAPEO_NIVEL2_TIPO_CON_DANIO_VIAL`, ver
+  `tipo_de`). Todo lo que no esté en ninguna entra como `otro` con
+  `causa=nivel2`, igual que `snmf`. Nunca se inventan valores nuevos del enum
+  (`sismo`, `volcan`, `remocion_masa`...).
+* `ocurrido_hasta`: **sólo si el `status` es terminal** (ver
+  `ocurrido_hasta_de`). Un hecho que la fuente sigue declarando abierto no
+  tiene fin, aunque traiga `fhfin`.
 * `ruta`/`km_desde`/`km_hasta`/`sentido`: SÓLO si el texto libre
   (`observestado`/`description`/`notaafectacion`) los dice explícitamente.
   `normalizar_ruta` no se llama nunca sobre el párrafo entero (su fallback
@@ -108,7 +118,12 @@ from core.modelos import (
 from core.runner import DocumentoCrudo, FuenteBase
 from core.texto import kms_en_texto, sentido_en_texto, sin_html
 from sources.siname.cliente import ClienteSiname, consultar_geojson
-from sources.snmf.incendios import hay_dano_vial
+from sources.snmf.incendios import (
+    STATUS_TERMINALES,
+    es_status_terminal,
+    hay_dano_vial,
+    ocurrido_hasta_de,
+)
 
 log = logging.getLogger(__name__)
 
@@ -126,31 +141,57 @@ CAMPOS = (
     "fuente,created_date,last_edited_date"
 )
 
-# Ventana de descarga: 30 días de `fhinicio`. Sumado al filtro de `status` no
-# terminado, la intersección da (casi siempre) cero filas -- ver el docstring
-# del módulo. Es la decisión correcta y no un bug de la fuente.
+# Ventana de descarga: 30 días de `fhinicio`, la misma que el portal usa para
+# su vista "últimos 30 días".
 VENTANA_DIAS = 30
 
-# Valores REALES observados en `status` sobre 24 meses de histórico completo
-# (cualquier `nivel1`): Extinguido (1611), Terminado (754), Activo (4),
-# Controlado (1), Contenido (1). Sólo los dos primeros son inequívocamente
-# terminales; todo lo demás (incluido `status` ausente o un valor futuro no
-# visto) se trata como "no terminado" -- mismo criterio que `rutas_ra.
-# mapear_estado`: un valor nuevo se ingiere igual, nunca se descarta en
-# silencio por un `status` que no se reconoce.
-STATUS_TERMINALES = ("Extinguido", "Terminado")
+# El único `nivel1` que esta fuente NO trae, porque lo trae `snmf` (misma capa,
+# mismo `globalid`). Es una lista NEGRA a propósito: ver el docstring.
+NIVEL1_EXCLUIDOS = ("Incendio",)
+
+# `STATUS_TERMINALES`, `es_status_terminal` y `ocurrido_hasta_de` se importan
+# de `sources.snmf.incendios` y se reexportan acá: es la MISMA columna de la
+# MISMA capa que lee `snmf`, y las dos fuentes tienen que estar de acuerdo en
+# qué significa "cerrado" (mismo motivo que `hay_dano_vial`). Ver el bloque de
+# `status` de ese módulo para los valores medidos y el caso 174336.
 
 CONFIANZA = 0.9
 
-# `nivel2` -> `tipo_evento`. Sólo estos dos tienen un efecto vial inequívoco;
-# el resto (Accidente Ferroviario/Fluvial, Tormenta Severa, Avalancha,
-# Vientos Intensos, Incendio Urbano/Industrial con daño vial...) entra como
-# `otro` con `causa=nivel2`. Regla dura del handoff: nada de tipos nuevos
-# (`sismo`, `volcan`, `remocion_masa`).
+# `nivel2` -> `tipo_evento` INCONDICIONAL. Sólo entra acá el subtipo cuyo
+# nombre YA nombra el efecto sobre la calzada: un "Colapso Sistema Vial" es un
+# corte, un "Accidente Vial" es un accidente y una "Nevada Intensa" es nieve
+# sobre la ruta -- el mismo mapeo que `sources/smn` hace con el fenómeno 42 del
+# SMN (`TIPOS_FIJOS`), así que no es una lectura nueva del proyecto.
+#
+# Regla dura del handoff: nada de tipos nuevos (`sismo`, `volcan`,
+# `remocion_masa` no existen en el enum y no se inventan).
 MAPEO_NIVEL2_TIPO: dict[str, TipoEvento] = {
     "colapso sistema vial": TipoEvento.CORTE_TOTAL,
     "corte de ruta": TipoEvento.CORTE_TOTAL,
     "accidente vial": TipoEvento.ACCIDENTE,
+    "nevadas intensas": TipoEvento.NIEVE_HIELO,
+    "nevadas": TipoEvento.NIEVE_HIELO,
+}
+
+# `nivel2` -> `tipo_evento` CONDICIONADO a que la propia fuente declare daño al
+# sistema vial (`danio_transporte`). La diferencia con la tabla de arriba no es
+# de grado: una crecida del Paraná y un zonda en Jáchal son hechos reales que
+# pueden no tocar ninguna ruta, así que afirmar `agua_sobre_calzada` o
+# `viento_fuerte` por el solo nombre del subtipo sería inventar el efecto vial
+# que es justamente lo que falta. Sin `danio_transporte` entran como `otro` con
+# `causa=nivel2`, que es lo que el FUENTE.md ya prometía para Tormenta Severa,
+# Avalancha, Vientos Intensos y Viento Zonda.
+#
+# La condición es el campo ESTRUCTURADO y NO el texto libre, por la misma razón
+# por la que `severidad_de` no lo lee: "obstrucción total" en una prosa es
+# lectura de prosa, no un dato declarado (ver la nota de `severidad_de`).
+MAPEO_NIVEL2_TIPO_CON_DANIO_VIAL: dict[str, TipoEvento] = {
+    "crecida fluvial": TipoEvento.AGUA_SOBRE_CALZADA,
+    "inundacion": TipoEvento.AGUA_SOBRE_CALZADA,
+    "anegamiento": TipoEvento.AGUA_SOBRE_CALZADA,
+    "viento zonda": TipoEvento.VIENTO_FUERTE,
+    "vientos intensos": TipoEvento.VIENTO_FUERTE,
+    "tormenta severa": TipoEvento.VIENTO_FUERTE,
 }
 
 # Mención de ruta dentro de texto libre. Réplica reducida de
@@ -199,16 +240,38 @@ def ruta_en_texto(texto: str | None) -> str | None:
 
 
 def where() -> str:
+    """Todo el formulario de los últimos `VENTANA_DIAS` días MENOS los
+    incendios (que trae `snmf`), y sólo lo que la fuente no dio por terminado.
+
+    `nivel1 IS NULL` entra: una fila sin clasificar no es un incendio conocido,
+    y descartarla sería perder un hecho por un campo vacío.
+    """
+    excluidos = ", ".join(f"'{n}'" for n in NIVEL1_EXCLUIDOS)
     terminales = ", ".join(f"'{s}'" for s in STATUS_TERMINALES)
     return (
-        "(nivel1 = 'Transporte' OR danio_transporte IS NOT NULL) "
+        f"(nivel1 IS NULL OR nivel1 NOT IN ({excluidos})) "
         f"AND fhinicio >= CURRENT_TIMESTAMP - INTERVAL '{VENTANA_DIAS}' DAY "
         f"AND (status IS NULL OR status NOT IN ({terminales}))"
     )
 
 
-def tipo_de(nivel2: str | None) -> TipoEvento:
-    return MAPEO_NIVEL2_TIPO.get(_plano(nivel2), TipoEvento.OTRO)
+def tipo_de(nivel2: str | None, props: dict | None = None) -> TipoEvento:
+    """`nivel2` -> `tipo_evento`, en dos pasos (ver las dos tablas de mapeo).
+
+    `props` es opcional para que el mapeo incondicional se pueda consultar (y
+    probar) sin una fila entera; sin él la tabla condicionada nunca aplica, que
+    es el lado seguro.
+    """
+    clave = _plano(nivel2)
+    fijo = MAPEO_NIVEL2_TIPO.get(clave)
+    if fijo is not None:
+        return fijo
+    condicionado = MAPEO_NIVEL2_TIPO_CON_DANIO_VIAL.get(clave)
+    if condicionado is not None and props is not None and hay_dano_vial(
+        props.get("danio_transporte")
+    ):
+        return condicionado
+    return TipoEvento.OTRO
 
 
 def severidad_de(props: dict) -> Severidad:
@@ -339,7 +402,10 @@ class FuenteSinameEventos(FuenteBase):
         # Orden estable: dos corridas que ven el mismo conjunto tienen que dar
         # el mismo `contenido_hash`.
         rasgos.sort(key=lambda f: str((f.get("properties") or {}).get("globalid") or ""))
-        log.info("siname_eventos: %d eventos de Transporte activos", len(rasgos))
+        log.info(
+            "siname_eventos: %d hechos no terminados en %d dias (todo `nivel1` menos %s)",
+            len(rasgos), VENTANA_DIAS, ", ".join(NIVEL1_EXCLUIDOS),
+        )
         yield DocumentoCrudo(
             # `where` va en metadatos, no en la URL: si entrara ahí el hash
             # cambiaría cada vez que se toca `VENTANA_DIAS`.
@@ -363,12 +429,24 @@ class FuenteSinameEventos(FuenteBase):
         observaciones = [
             obs
             for rasgo in (datos.get("features") or [])
-            if (obs := self._observacion(rasgo)) is not None
+            if (obs := self._observacion(rasgo, doc.capturado_en)) is not None
         ]
-        log.info("siname_eventos: %d observaciones", len(observaciones))
+        if observaciones:
+            reparto: dict[str, int] = {}
+            for obs in observaciones:
+                reparto[obs.tipo.value] = reparto.get(obs.tipo.value, 0) + 1
+            log.info(
+                "siname_eventos: %d observaciones (%s)",
+                len(observaciones),
+                ", ".join(f"{t}={n}" for t, n in sorted(reparto.items())),
+            )
+        else:
+            log.info("siname_eventos: 0 observaciones")
         return observaciones
 
-    def _observacion(self, rasgo: dict) -> Observacion | None:
+    def _observacion(
+        self, rasgo: dict, capturado_en: datetime | None = None
+    ) -> Observacion | None:
         props = rasgo.get("properties") or {}
         global_id = (props.get("globalid") or "").strip() or None
         if global_id is None:
@@ -380,13 +458,13 @@ class FuenteSinameEventos(FuenteBase):
 
         lon, lat = punto_de(rasgo, props)
         inicio = _epoch_ms_a_utc(props.get("fhinicio"))
-        fin = _epoch_ms_a_utc(props.get("fhfin"))
+        fin = ocurrido_hasta_de(props, capturado_en)
         publicado = _epoch_ms_a_utc(props.get("created_date"))
         texto = texto_libre(props)
         km_desde, km_hasta = kms_en_texto(texto)
 
         return Observacion(
-            tipo=tipo_de(props.get("nivel2")),
+            tipo=tipo_de(props.get("nivel2"), props),
             descripcion_original=descripcion_de(props),
             ruta=ruta_en_texto(texto),
             jurisdiccion=None,
@@ -419,11 +497,15 @@ __all__ = [
     "CAMPOS",
     "CONFIANZA",
     "MAPEO_NIVEL2_TIPO",
+    "MAPEO_NIVEL2_TIPO_CON_DANIO_VIAL",
+    "NIVEL1_EXCLUIDOS",
     "STATUS_TERMINALES",
     "URL_CAPA",
     "VENTANA_DIAS",
     "FuenteSinameEventos",
     "descripcion_de",
+    "es_status_terminal",
+    "ocurrido_hasta_de",
     "punto_de",
     "ruta_en_texto",
     "severidad_de",

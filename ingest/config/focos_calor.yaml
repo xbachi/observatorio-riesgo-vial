@@ -40,9 +40,19 @@ focos:
 
 incendios:
   # Ventana de incendios que se pide al portal, en dias sobre `fhinicio`.
-  # 15 dias: la duracion mediana de un incendio del SNMF es de 72 h (medido
-  # sobre los 149 de los ultimos 90 dias) y la latencia de publicacion mediana
-  # de 19 h, asi que 15 dias cubre de sobra lo que puede seguir prendido, sin
-  # arrastrar el archivo historico (la capa tiene 9.169 incendios, la mayoria
-  # de una carga retrospectiva 1974-2022).
-  ventana_dias: 15
+  #
+  # 30 dias, no 15. El razonamiento viejo ("la duracion mediana de un incendio
+  # del SNMF es de 72 h, con 15 dias sobra") contestaba la pregunta equivocada:
+  # la ventana no decide que incendios siguen prendidos, decide que incendios
+  # EXISTEN para nosotros. Medido contra el portal el 2026-08-19: de los 78
+  # incendios que SINAME muestra en su vista "ultimos 30 dias", **32 quedaban
+  # afuera** por esta ventana, y son 32 hechos que despues no estan en ninguna
+  # tasa base por tramo ni en ninguna auditoria de paridad.
+  #
+  # No arrastra el archivo historico (la capa tiene 9.169 incendios, la mayoria
+  # de una carga retrospectiva 1974-2022): el filtro sigue siendo `fhinicio`
+  # relativo a hoy. Y no reabre lo ya extinguido: `dedup.evidencia_sostiene_
+  # el_evento` exige que la evidencia entrante todavia sostenga el evento antes
+  # de reabrir un `vencido`, que es la guarda que se escribio justamente porque
+  # `snmf` republica cada 6 h quince dias de incendios con fin pasado.
+  ventana_dias: 30

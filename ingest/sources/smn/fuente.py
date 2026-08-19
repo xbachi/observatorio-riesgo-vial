@@ -6,6 +6,25 @@ Seguridad (SINAME), autenticada, 168 poligonos de zona. Ver FUENTE.md.
 La alerta es por **zona meteorologica**, no por ruta: `ruta` siempre queda en
 None y la posicion es el poligono completo. Sirve para contexto y anticipacion,
 no para localizar un corte.
+
+---------------------------------------------------------------------------
+Una alerta LEVANTADA se cierra; no se espera a su fin declarado
+---------------------------------------------------------------------------
+La capa es un SNAPSHOT: 168 zonas x 4 dias con el nivel de cada fenomeno. Que
+una zona-dia deje de tener nivel >= amarillo no es silencio de la fuente, es la
+fuente diciendo que **ya no hay alerta ahi**. Hasta la auditoria del 2026-08-19
+eso no se leia: el evento seguia `activo` hasta su `ocurrido_hasta` declarado
+(las 00:00 del dia siguiente al de la ventana) y hasta entonces seguia
+aportando `alerta_smn`, que es la señal mas grande del motor.
+
+Medido ese dia: **17 eventos zona-dia activos que el portal ya habia levantado**
+(9 de nevadas amarillo en el NOA, 2 de viento, 6 de lluvia), todos con
+`ocurrido_hasta` el 20 o el 21/08 y su ultima observacion entre las 01:28 y las
+05:51. El motor los estaba usando para calcular probabilidad a las 12:06.
+
+El cierre va por `persistir_extra`, con el mismo patron que `dnv_obras`, `shn` y
+`smn_acp`; y por eso mismo `persistir_extra_en_reproceso = False` (ver la
+declaracion en la clase).
 """
 
 from __future__ import annotations
@@ -16,6 +35,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Iterable
 from zoneinfo import ZoneInfo
 
+from core.dedup import clave_estable_de_observacion
 from core.geoservicios import serializar_estable
 from core.modelos import (
     ExtraidoPor,
@@ -78,6 +98,38 @@ TEMPERATURAS = {
 }
 
 SIN_DATOS = "sin datos"
+
+# Prefijo de `events.clave_estable` de esta fuente (ver
+# `dedup.clave_estable_de_observacion`, formato 1: `<fuente>:<id_externo>`).
+PREFIJO_CLAVE = "smn_alertas:"
+
+# El aviso desaparecio del snapshot: el SMN lo levanto. `vencido` y no un estado
+# nuevo, igual que `dnv_obras`/`shn`/`smn_acp`.
+#
+# Sobre los ejes temporales, y esto es lo delicado:
+#
+# * `ocurrido_desde` NO SE TOCA. Es cuando la alerta decia que empezaba el
+#   fenomeno, y eso es lo que la fuente afirmo; cambiarlo destruiria la unica
+#   base sobre la que se mide anticipacion.
+# * `ocurrido_hasta` se ACORTA hasta ahora, nunca se extiende (`LEAST`), y
+#   nunca queda antes de `ocurrido_desde` (`GREATEST`). El caso que obliga al
+#   `GREATEST`: un aviso para MAÑANA que hoy se levanta tiene su
+#   `ocurrido_desde` en el futuro, y poner `now()` a secas dejaria una ventana
+#   invertida. Con la guarda queda una ventana de largo cero, que es
+#   exactamente lo que corresponde a un pronostico retirado antes de empezar.
+# * `LEAST`/`GREATEST` ignoran los NULL en Postgres, asi que un evento sin fin
+#   declarado tambien queda cerrado en `now()`.
+SQL_CERRAR_LEVANTADAS = """
+UPDATE events
+   SET estado = 'vencido',
+       ocurrido_hasta = LEAST(ocurrido_hasta, GREATEST(now(), ocurrido_desde)),
+       vigencia_hasta = LEAST(vigencia_hasta, GREATEST(now(), ocurrido_desde)),
+       ultima_actualizacion = now()
+ WHERE clave_estable LIKE %s
+   AND estado = 'activo'
+   AND NOT (clave_estable = ANY(%s))
+RETURNING id, clave_estable
+"""
 
 # Un aviso de lluvia/tormenta solo es agua sobre calzada si el texto habla de
 # acumulados o anegamientos; si no, es contexto (`otro`) con la causa cargada.
@@ -172,9 +224,22 @@ class FuenteSmnAlertas(FuenteBase):
     clave = "smn_alertas"
     itera_corredores = False  # la capa es nacional, se baja entera una sola vez
 
+    # `persistir_extra` CIERRA EVENTOS segun lo que falta en el snapshot, y un
+    # crudo viejo no puede decidir que alerta esta levantada HOY (misma razon
+    # que `dnv_obras`, `shn` y `smn_acp`; ver `runner._reprocesar_crudo`).
+    #
+    # El costo, escrito para que nadie lo descubra por sorpresa: el hook tambien
+    # persiste los 168 poligonos de `zonas_smn`, asi que reprocesar un crudo de
+    # esta fuente ya no los reescribe. No se pierde nada — la geometria de las
+    # zonas es un catalogo casi estatico que la corrida en vivo refresca cada
+    # 30 min, y hay una copia congelada en `config/zonas_smn_geom.geojson`—,
+    # pero cerrar en falso lo de hoy con la foto de ayer si costaria.
+    persistir_extra_en_reproceso = False
+
     def __init__(self, cliente: ClienteSiname | None = None):
         self._cliente = cliente
         self._propio = cliente is None
+        self._cerradas: list[str] = []
 
     # ---------------------------------------------------------------- descarga
 
@@ -200,6 +265,90 @@ class FuenteSmnAlertas(FuenteBase):
 
     # ----------------------------------------------------------- persistencia
 
+    def claves_vigentes(self, datos: dict) -> set[str]:
+        """`clave_estable` de cada zona-dia que el snapshot publica con nivel
+        >= amarillo.
+
+        Es EXACTAMENTE el mismo recorrido que `extraer` (misma funcion,
+        `_observaciones_de_zona`), asi que no hay forma de que el conjunto que
+        se conserva y el que se escribe se separen: cualquier alerta que genere
+        observacion queda en el conjunto por construccion.
+        """
+        claves: set[str] = set()
+        for zona in datos.get("features") or []:
+            for obs in self._observaciones_de_zona(zona):
+                clave = clave_estable_de_observacion(obs, fuente=self.clave)
+                if clave:
+                    claves.add(clave)
+        return claves
+
+    def cerrar_levantadas(self, cur, doc: DocumentoCrudo) -> list[str]:
+        """Cierra los eventos de esta fuente que ya no estan en el snapshot.
+
+        Guarda de servidor caido: si el documento no trae NINGUNA zona no se
+        cierra nada (mismo criterio que `dnv_obras`). Ojo con la asimetria, que
+        es deliberada: 168 zonas y CERO alertas si es un estado real del pais
+        —"no hay ningun aviso vigente"— y en ese caso hay que cerrar todo. Lo
+        que no puede pasar es que una respuesta vacia del portal borre el
+        tablero.
+        """
+        try:
+            datos = json.loads(doc.contenido_texto or "{}")
+        except ValueError:
+            log.warning("smn_alertas: documento ilegible, no se cierra ningun evento")
+            return []
+        zonas = len(datos.get("features") or [])
+        if zonas == 0:
+            log.warning("smn_alertas: el snapshot no trae zonas; no se cierra ningun evento")
+            return []
+
+        claves = sorted(self.claves_vigentes(datos))
+        if cur is None:
+            return self._dry_run_cierre(zonas, claves)
+
+        cur.execute(SQL_CERRAR_LEVANTADAS, (f"{PREFIJO_CLAVE}%", claves))
+        cerradas = [f["clave_estable"] for f in cur.fetchall()]
+        self._cerradas.extend(cerradas)
+        if cerradas:
+            log.info(
+                "smn_alertas: %d alerta(s) levantadas por el SMN, se cierran: %s",
+                len(cerradas), sorted(cerradas),
+            )
+        return cerradas
+
+    @staticmethod
+    def _dry_run_cierre(zonas: int, claves: list[str]) -> list[str]:
+        """Cuenta contra la base (SOLO SELECT) cuantas cerraria, y no escribe."""
+        from core.db import obtener_conexion
+
+        candidatas: list[str] = []
+        try:
+            con = obtener_conexion()
+        except Exception as exc:  # sin base: se informa igual lo que se sabe
+            log.warning("smn_alertas: sin base para contar el cierre en dry-run (%s)", exc)
+            con = None
+        if con is not None:
+            try:
+                with con.cursor() as c:
+                    c.execute(
+                        "SELECT clave_estable FROM events "
+                        " WHERE clave_estable LIKE %s AND estado = 'activo' "
+                        "   AND NOT (clave_estable = ANY(%s)) ORDER BY clave_estable",
+                        (f"{PREFIJO_CLAVE}%", claves),
+                    )
+                    candidatas = [f["clave_estable"] for f in c.fetchall()]
+            finally:
+                con.rollback()
+                con.close()
+        print(
+            f"\n[dry-run] smn_alertas: {zonas} zonas, {len(claves)} zona-dia con "
+            f"nivel >= amarillo; se cerrarian {len(candidatas)} evento(s) que el "
+            "SMN ya levanto. No se escribe nada."
+        )
+        for clave in candidatas:
+            print(f"  cerraria {clave}")
+        return candidatas
+
     def persistir_extra(self, cur, doc: DocumentoCrudo) -> None:
         """Guarda los 168 poligonos de zona como GEOGRAFIA, no como eventos.
 
@@ -217,6 +366,11 @@ class FuenteSmnAlertas(FuenteBase):
         """
         if not doc.contenido_texto:
             return None
+
+        # Primero el cierre y despues las zonas: si el snapshot esta roto, la
+        # guarda de `cerrar_levantadas` corta antes de tocar nada.
+        self.cerrar_levantadas(cur, doc)
+
         from .zonas import persistir_zonas
 
         resumen = persistir_zonas(cur, json.loads(doc.contenido_texto))
@@ -347,6 +501,11 @@ class FuenteSmnAlertas(FuenteBase):
             id_externo=id_externo,
             geom_wkt=geom_wkt,
         )
+
+    def nota(self) -> str | None:
+        if not self._cerradas:
+            return None
+        return f"alertas levantadas por el SMN y cerradas: {len(set(self._cerradas))}"
 
     @staticmethod
     def _geometria(geometry: dict | None) -> str | None:

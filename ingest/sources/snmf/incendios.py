@@ -104,6 +104,53 @@ CONFIANZA = 0.9
 # sistema vial quedo interrumpido. Se compara normalizado.
 DANIO_VIAL = "interrupciondelsistemavial"
 
+# --------------------------------------------------------------------------
+# `status`: vocabulario COMPARTIDO de la capa (lo lee tambien `siname_eventos`)
+# --------------------------------------------------------------------------
+# Vive aca por la misma razon que `hay_dano_vial`: es una columna de la MISMA
+# capa del MISMO formulario, y las dos fuentes que la leen tienen que estar de
+# acuerdo en que significa "cerrado". `siname_eventos` lo reexporta.
+#
+# Valores REALES observados sobre 24 meses de historico completo (cualquier
+# `nivel1`): Extinguido (1611), Terminado (754), Activo (4), Controlado (1),
+# Contenido (1); la foto de 30 dias del 2026-08-19 agrega `Guardia de Cenizas`.
+# Solo los dos primeros son inequivocamente terminales.
+#
+# "Controlado" y "Guardia de Cenizas" NO entran, y no es una sutileza: el
+# evento 174336 (incendio urbano de Tolosa, La Plata) se vencio a las 6 h por
+# silencio mientras SINAME lo mantenia en "Guardia de Cenizas". Un `status`
+# desconocido o vacio tampoco es terminal: la falla segura es dejarlo abierto.
+STATUS_TERMINALES: tuple[str, ...] = ("Extinguido", "Terminado")
+
+
+def es_status_terminal(status: str | None) -> bool:
+    """True si la propia fuente dio el hecho por cerrado (ver `STATUS_TERMINALES`)."""
+    return (status or "").strip() in STATUS_TERMINALES
+
+
+def ocurrido_hasta_de(props: dict, capturado_en: datetime | None = None) -> datetime | None:
+    """Fin del fenomeno: SOLO existe si el `status` es terminal.
+
+    Dos reglas, las dos de la auditoria de paridad del 2026-08-19:
+
+    * **Status no terminal => `None`**, aunque venga `fhfin`. Un "Activo" con
+      un fin cargado es un fin ANUNCIADO por quien completo el formulario, no
+      un hecho cerrado, y `marcar_vencidos` lo usaria para cerrar el evento
+      cuando esa hora pase mientras el portal lo sigue publicando abierto.
+    * **Status terminal sin `fhfin` => `capturado_en`**. El cierre queda
+      EXPLICITO en el eje temporal en vez de depender del silencio de la
+      fuente. Se usa `capturado_en` del documento y nunca `now()`: un reproceso
+      tiene que reconstruir el MISMO valor (regla (b) de CLAUDE.md sobre
+      `reprocess`, `runner.SQL_CAPTURADO_EN`).
+
+    Medido sobre los 104 hechos de 30 dias del portal: `status` terminal <=>
+    `fhfin` presente en 104/104. Hoy no cambia ninguna fila: es una invariante
+    escrita, no un parche a un dato roto.
+    """
+    if not es_status_terminal(props.get("status")):
+        return None
+    return _epoch_ms_a_utc(props.get("fhfin")) or capturado_en
+
 
 def _epoch_ms_a_utc(valor) -> datetime | None:
     if not isinstance(valor, (int, float)):
@@ -229,12 +276,14 @@ class FuenteSnmf(FuenteBase):
         observaciones = [
             obs
             for rasgo in (datos.get("features") or [])
-            if (obs := self._observacion(rasgo)) is not None
+            if (obs := self._observacion(rasgo, doc.capturado_en)) is not None
         ]
         log.info("snmf: %d observaciones", len(observaciones))
         return observaciones
 
-    def _observacion(self, rasgo: dict) -> Observacion | None:
+    def _observacion(
+        self, rasgo: dict, capturado_en: datetime | None = None
+    ) -> Observacion | None:
         props = rasgo.get("properties") or {}
         global_id = (props.get("globalid") or "").strip() or None
         if global_id is None:
@@ -246,7 +295,11 @@ class FuenteSnmf(FuenteBase):
 
         lon, lat = self._punto(rasgo, props)
         inicio = _epoch_ms_a_utc(props.get("fhinicio"))
-        fin = _epoch_ms_a_utc(props.get("fhfin"))
+        # NO es `fhfin` a secas: un incendio "Controlado"/"Guardia de Cenizas"
+        # sigue abierto para SINAME aunque traiga un fin cargado, y uno
+        # terminal sin `fhfin` tiene que cerrar EXPLICITAMENTE en vez de
+        # esperar a que lo venza el silencio. Ver `ocurrido_hasta_de`.
+        fin = ocurrido_hasta_de(props, capturado_en)
         publicado = _epoch_ms_a_utc(props.get("created_date"))
 
         localidad = (
@@ -303,9 +356,12 @@ class FuenteSnmf(FuenteBase):
 __all__ = [
     "CAMPOS",
     "CONFIANZA",
+    "STATUS_TERMINALES",
     "URL_CAPA",
     "FuenteSnmf",
     "descripcion_de",
+    "es_status_terminal",
     "hay_dano_vial",
+    "ocurrido_hasta_de",
     "severidad_de",
 ]
