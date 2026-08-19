@@ -64,6 +64,7 @@ Todo `timestamptz`; TZ de negocio `America/Argentina/Buenos_Aires`. `geom` es `g
 - **Un test afirma sobre código; una auditoría afirma sobre datos, y no van juntas.** Los goldens que verifican el contenido cargado (TMDA, que las vistas respondan, que las reglas reales aporten) viven en `tests/test_auditoria_datos.py` con marker `auditoria`, **excluido de `uv run pytest`** por `addopts` y corrible con `uv run pytest -m auditoria`. Motivo: una suite que falla porque el scheduler acaba de ingerir algo no está detectando una regresión, está perdiendo la señal. Conviene correr la auditoría después de cada `amenazas calcular` y de cada carga de TMDA. Al revés también: un test de código que se apoya en datos reales por comodidad se vuelve tautológico o entra en carrera con el scheduler — pasó con `refrescar_vigilancia`, que `job_impactos` reconstruye cada 30 min.
 - Config editable en `ingest/config/*.yaml`; secretos en `.env` (raíz).
 - Cada fuente nueva: `sources/<fuente>/FUENTE.md` antes del scraper.
+- Todo cruce geométrico contra `red_vial` va con `ST_DWithin` sobre `geography`, **sin cast** a `geometry` (el cast anula su índice GiST — un cartesiano de ~59 M comparaciones tildó la máquina 44 min el 2026-08-19). Las geometrías de entrada van en tabla temporal, nunca inline en un `VALUES`. Verificado por `tests/test_join_red_vial_sin_indice.py`; `ALTER DATABASE observatorio SET statement_timeout = '30s'` es el cinturón (la única excepción legítima, `core.probabilidad.reconstruir_match`, sube su propio límite con `SET LOCAL`).
 
 ## Comandos
 ```bash
