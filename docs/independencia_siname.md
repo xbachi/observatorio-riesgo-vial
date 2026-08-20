@@ -29,7 +29,7 @@ retiró `smn_acp` (migración 097). Ordenadas por lo que se pierde de verdad:
 | `pasos_gna` | 59 pasos distintos, sana (17 corridas ok, 0 errores al 2026-08-18 07:14) | **NO se puede retirar, y lo medí esperando lo contrario.** `pasos_ar` (público, `argentina.gob.ar/seguridad/pasosinternacionales/listado`) ve **35** pasos y `pasos_cl` 12; **49 pasos los ve sólo `pasos_gna`**. No es un duplicado del canal público: es el que más cubre |
 | `rutas_ra` (eventos) | 27 obs / 26 ev | Para rutas nacionales sí: `vialidad_nacional` (Google Sheet pública, 1 GET sin key). Para **provinciales no hay equivalente único** |
 | `snmf` · `siname_eventos` | 200 obs / 44 ev · 0 obs | **No, y ahora está medido.** El sustituto candidato era `focos_viirs` (NASA/Esri, público, 1.545 focos): **sólo 5 de los 44 incendios del SNMF (11,4 %) tienen un foco de VIIRS a ≤20 km**. Son cosas distintas — VIIRS detecta anomalías térmicas desde el satélite y necesita que el fuego esté ardiendo en la pasada; el SNMF reporta el incidente. Además los dos salen del formulario que SINAME recolecta (§5) |
-| `pna` | 91 filas `alturas_pna` | No identificado |
+| `pna` | 91 filas `alturas_pna` | **Sí, y ya está andando** (2026-08-20): `pna_web`, el sitio público de Prefectura (`contenidosweb.prefecturanaval.gob.ar/alturas/`), una página por puerto con el mismo `cod_puerto`. No sólo empata: **da un año de historia** (63.464 lecturas de los 90 puertos desde 2025-08-20) donde la capa SINAME da el último valor. Y la comparación destapó algo: de los 528 pares que comparten `(puerto, instante)`, **14 discrepan y los 14 son la capa SINAME diciendo `0.000` donde la web no publica nada** — una ausencia convertida en cero |
 | `orsep` | 21 filas, lote congelado desde 2025-06 | No: `argentina.gob.ar/orsep` no publica el dato |
 | `aparcaderos` | playas de Mendoza y Neuquén | No identificado |
 | ~~`smn_acp`~~ **RETIRADA** | 63 obs, todas `tipo='otro'` y `severidad NULL`. **No era inerte, y decirlo así estaba mal**: esas observaciones llegan al motor como `evento_otro` con `fenomeno = NULL`, y un grupo sin fenómeno SÍ se combina por noisy-OR (`probabilidad.py:599`). Son 4.250 filas de `amenaza_evidencia` con aporte de hasta **0,031** | **Ya reemplazada.** `smn_cap` baja el mismo producto del feed CAP público: verificado sobre los crudos, **10 de los 157 documentos de `smn_cap` vienen del feed de corto plazo**. Retirada con `activa = false` y motivo escrito; no se borró ninguna fila histórica |
@@ -159,6 +159,20 @@ Ese campo es lo que hace ejecutable la reconstrucción:
 | IDE-TDF (Tierra del Fuego) | 61 | 19 | 519 |
 | IDECABA | 23 | 6 | 87 |
 
+### Insumo disponible que todavía no se usó: la traza oficial de Vialidad Córdoba
+
+Anotado el 2026-08-20 para que no se vuelva a buscar. En el Google Earth del usuario
+hay dos capas —`red_vial_nacional.kml` y `red_vial_provincial.kml`— que **no son la
+red nacional**: son **sólo Córdoba** (bbox −65,8/−61,8 × −35/−29,4), con los códigos de
+Vialidad Provincial (`S336`), las 19 regionales, el estado pavimentada/no pavimentada y
+los consorcios camineros. Es la **primera traza provincial oficial** de las 20 que faltan,
+y hoy esos 1.988 tramos vienen de IDECOR vía `Rutas_RA`.
+
+**No se cargó, y es a propósito.** Tocar `red_vial` obliga a arreglar antes la identidad
+`(ruta, km_desde)` —11.235 de 20.345 tramos comparten clave con otro, ver CLAUDE.md— y
+eso no se hace de paso mientras se ingiere otra cosa. Queda como insumo listo para esa
+pasada.
+
 ### Medido: el IGN reproduce nuestra traza casi exactamente
 
 `uv run cli.py red-vial ign-sombra --cargar --comparar` (migración 094) baja las 12.928
@@ -258,6 +272,9 @@ se llega a cero:
 
 - **`snmf` y `siname_eventos`** salen del *Formulario de Eventos SINAME v2*: es dato que
   SINAME **recolecta**, no que redistribuye. No hay upstream porque el upstream son ellos.
+- ~~**`pna`**~~ **YA NO**: `pna_web` cubre lo mismo sin credencial y con más historia
+  (§1). Se retiró de esta lista el 2026-08-20; `pna` sigue activa y las dos series
+  conviven a propósito, porque cuál de las dos estaba mirando es dato (migración 117).
 - **`orsep`** y **`aparcaderos`**: sin canal público identificado.
 - **`pasos_gna`**: el estado operativo lo publica Gendarmería por el portal; `pasos_ar` y
   `pasos_cl` dan la geografía y el estado del otro lado, no el suyo.
