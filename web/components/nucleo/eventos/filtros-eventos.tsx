@@ -12,6 +12,18 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import type { CategoriaAmenaza, FiltrosEventos as FiltrosEventosValor, Severidad, Situacion } from '@/data';
 import { ETIQUETA_CATEGORIA, ETIQUETA_SEVERIDAD, ETIQUETA_SITUACION, SEVERIDADES, SITUACIONES } from '@/data';
 
+/**
+ * VENCIDO y REVOCADO no se ofrecen como filtro porque no pueden estar en la
+ * pantalla: la instantánea trae sólo lo que está pasando (ver
+ * `EVENTOS_VIGENTES` en `lib/nucleo/consultas-nucleo.ts`). Un chip que siempre
+ * devuelve cero no es un filtro, es una trampa — se prueba, no pasa nada, y a
+ * partir de ahí no se confía en los otros.
+ *
+ * Se derivan de `SITUACIONES` en vez de escribirse a mano para que una
+ * situación nueva aparezca sola.
+ */
+const SITUACIONES_EN_PANTALLA = SITUACIONES.filter((s) => s !== 'VENCIDO' && s !== 'REVOCADO');
+
 const CLASE_CHIP_TEXTO =
   'transicion-rapida h-7 gap-1 rounded-(--radio-pastilla) border border-transparent px-2.5 text-[11px] data-pressed:border-(--mapa-seleccion) data-pressed:bg-accent';
 
@@ -109,7 +121,7 @@ export function FiltrosEventos({ filtros, onCambiar, total, visibles, soloEnVist
               onValueChange={(v) => onCambiar({ ...filtros, situaciones: v.length > 0 ? (v as Situacion[]) : undefined })}
               className="flex flex-wrap gap-1"
             >
-              {SITUACIONES.map((s) => (
+              {SITUACIONES_EN_PANTALLA.map((s) => (
                 <ToggleGroupItem key={s} value={s} title={ETIQUETA_SITUACION[s]} aria-label={ETIQUETA_SITUACION[s]} className={CLASE_CHIP_TEXTO}>
                   <SimboloSituacion situacion={s} severidad="media" tamano={14} />
                   {ETIQUETA_SITUACION[s]}

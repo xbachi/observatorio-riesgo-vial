@@ -97,17 +97,31 @@ const ORDEN_EVENTOS = sql`
 `;
 
 /**
- * Qué eventos entran a la instantánea del tablero.
+ * Qué eventos entran a la instantánea del tablero: LO QUE ESTÁ PASANDO.
  *
- * Es la MISMA regla que `geojsonEventos` de `web/lib/consultas.ts`, y no la
- * del plan ("activos + pronosticados"), a propósito: el deslizador temporal
- * del mapa mira hasta 24 h atrás, así que un corte que terminó hace 3 h es
- * parte de lo que pasaba a −6 h. Con "sólo activos" la lista y el deslizador
- * mostrarían universos distintos.
+ * Nada vencido y nada revocado. Quedan las cuatro situaciones que son una
+ * afirmación sobre el presente o el futuro —ACTIVO, SIN_CONFIRMAR,
+ * EN_CONFLICTO y PRONOSTICADO— y se van las dos que hablan del pasado o de un
+ * error.
+ *
+ * Antes se conservaban los `vencido` de las últimas 24 h. Esa regla venía del
+ * mapa VIEJO, que tenía un deslizador temporal: ahí un corte que terminó hace
+ * 3 h sí era parte de lo que pasaba a −6 h, y esconderlo habría hecho mentir
+ * al deslizador. El mapa del núcleo no tiene deslizador, así que lo único que
+ * lograba era mezclar hechos terminados con hechos en curso en la misma lista
+ * y el mismo mapa.
+ *
+ * Un evento vencido NO se borra ni se vuelve inalcanzable: sigue en la base,
+ * en su ficha (`/eventos/<id>`) y en el feed. Lo que deja de hacer es ocupar
+ * lugar en la pantalla que contesta "qué está pasando ahora".
+ *
+ * `veredicto_humano` entra en la condición porque un humano puede haber
+ * marcado como incorrecto un evento que sigue `activo`: eso es REVOCADO y
+ * tampoco está pasando.
  */
 const EVENTOS_VIGENTES = sql`
-  estado <> 'desmentido'
-  AND (estado <> 'vencido' OR ultima_actualizacion >= now() - interval '24 hours')
+  estado NOT IN ('desmentido', 'vencido')
+  AND (veredicto_humano IS NULL OR veredicto_humano = 'correcto')
 `;
 
 // ---------------------------------------------------------------------------
