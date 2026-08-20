@@ -81,6 +81,16 @@ orsep:
 segemar:
   timeout_s: 45
 
+# API publica del OHMC (`/mapa?page_size=2000`, ver sources/ohmc/FUENTE.md): un
+# solo GET por corrida que devuelve las 471 estaciones con su ultima medicion
+# por variable, ~2,7 MB de JSON. Timeout alto porque la respuesta es grande y
+# el servicio es de un observatorio universitario, no de un CDN; ritmo suave
+# porque es publico, sin token y no nos debe nada. Reintentos y backoff se
+# heredan del default.
+ohmc:
+  timeout_s: 90
+  intervalo_min_s: 1.0
+
 # Parametros del cortacircuito (los usa core/salud_fuentes.py, tarea
 # siguiente): NO es una politica HTTP y `cargar_politicas` la ignora a
 # proposito.

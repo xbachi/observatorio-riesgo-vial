@@ -21,6 +21,7 @@ from sources.ina_pronostico.fuente import FuenteInaPronostico
 from sources.inpres.fuente import FuenteInpres
 from sources.inundacion.fuente import FuenteInundacion
 from sources.medios.fuente import FuenteMedios
+from sources.ohmc.fuente import FuenteOhmc
 from sources.orsep.fuente import FuenteOrsep
 from sources.pasos.ar import FuentePasosAr
 from sources.pasos.cl import FuentePasosCl
@@ -107,6 +108,13 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # ORSEP vuelva a tocar el lote. MEDICION pura: no genera observations ni
     # events. Ver sources/orsep/FUENTE.md.
     "orsep": FuenteOrsep,
+    # MEDICION meteorologica de la red del OHMC (Cordoba): escribe en
+    # `weather_samples` con fuente = 'ohmc' y no genera observations ni events.
+    # Se excluyen las estaciones con owner_nombre = 'SMN' para no duplicar
+    # `smn-tiepre` y regalar una corroboracion entre fuentes que no existe.
+    # Nivel/caudal/embalse/napa y FWI quedan fuera de alcance (ver
+    # sources/ohmc/FUENTE.md).
+    "ohmc": FuenteOhmc,
     "pasos_ar": FuentePasosAr,
     "pasos_cl": FuentePasosCl,
     "pasos_gna": FuentePasosGna,

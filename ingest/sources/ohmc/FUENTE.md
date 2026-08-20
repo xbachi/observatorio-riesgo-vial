@@ -4,9 +4,9 @@ Red de estaciones, radares y WRF del OHMC (UNC · FAMAF/FCEFyN, con Provincia de
 Apareció en la **2ª Mesa de Monitoreo Hidroclimático del 19/08/2026**; el contexto y por qué
 es la primera fuente que se abre está en `docs/mesa_hidroclimatica_nino_2026.md`.
 
-**Todavía no hay `fuente.py`, ni migración, ni fila en `sources`.** Este documento es el paso
-previo, como pide la convención del proyecto. Todo lo de acá se verificó con `curl` el
-**2026-08-19**.
+Implementada el **2026-08-20**: `fuente.py`, migración `113_fuente_ohmc.sql` y fila en
+`sources` (`clave = 'ohmc'`, cada 30 min). El relevamiento de abajo se verificó con `curl` el
+**2026-08-19** y se reconfirmó contra la API al escribir el scraper.
 
 ## Por qué existe
 
@@ -102,18 +102,56 @@ material de imagen, no serie por punto.
 
 ## Mapeo a tablas
 
-- Las **variables meteorológicas** van a `weather_samples` con `fuente = 'ohmc'`, clave
-  `(fuente, lat_r, lon_r, medido_en, emitido_en)`, `es_pronostico = false`, `estacion` con el
-  `station_id` (o el `uid`, que es estable), `medido_en = valida_en`, `emitido_en =
-  referencia_en`. El punto entra solo a `puntos_clima` por el trigger
-  `tr_weather_samples_punto`.
+**Alcance de la fase 1 (lo implementado): SÓLO variables meteorológicas.** Decidido con el
+usuario el 19/08/2026.
+
+Las **variables meteorológicas** van a `weather_samples` con `fuente = 'ohmc'`, clave
+`(fuente, lat_r, lon_r, medido_en, emitido_en)`, `es_pronostico = false`, `estacion` con el
+`uid` (estable; el `station_id` no lo es entre despliegues), `medido_en = valida_en`. Sólo
+entran las cuatro que la tabla ya modela:
+
+| `variable_nombre` | columna | estaciones |
+|---|---|---|
+| `Precipitacion` | `precipitacion_mm` | 289 |
+| `Temperatura @2m` | `temperatura_c` | 289 |
+| `Velocidad del Viento Media @2m` | `viento_kmh` | 290 |
+| `Velocidad del Viento Máxima (ráfagas) @2m` | `rafaga_kmh` | 262 |
+
+El mapeo es **por nombre y no por `variable_id`**: ese id es por estación (la temperatura de
+la estación 2 es la variable 1 y la de la estación 3 es la 2), no un id de tipo de variable.
+El punto entra solo a `puntos_clima` por el trigger `tr_weather_samples_punto`.
+
+`Precipitacion` es el **incremento del intervalo**, no un acumulador corrido: verificado
+contra `/mediciones` (estación 2, 01→06/08/2026), donde los únicos valores no nulos son tres
+tildes de 0,2 mm sueltos. Importa porque `core/probabilidad.py` hace `sum(precipitacion_mm)`
+sobre la ventana: un acumulador diario se sumaría 144 veces por día. La variable
+`Precipitación 0-23:59 ARG` (19 estaciones) **sí** es un acumulado, y por eso queda afuera.
+
+### `emitido_en = medido_en + 10 min`
+
+`referencia_en` viene **siempre igual a `valida_en`** (6.348 de 6.348 mediciones,
+`plazo_horas: 0`; medido el 20/08/2026), así que usarlo como `emitido_en` marcaría como
+PRONÓSTICO el 100 % de las filas: `weather_samples.es_pronostico` es una columna GENERADA,
+`medido_en >= emitido_en`. Es la misma trampa que documenta `sources/tiepre/fuente.py`, y se
+resuelve igual: la medición válida a la hora H se considera emitida a H + la cadencia de la
+red (10 min, la real de OHMC, no el +1 h heredado de tiepre). Así `es_pronostico` es `false`
+siempre y la clave queda determinada por el DATO, no por el momento en que se bajó.
+
+### Fase 2 (anotado, no implementado)
+
 - Las **estaciones de nivel, caudal y embalse** no van a `weather_samples`. La tabla que les
   corresponde es `niveles_rio` (que ya tiene `nivel_cm`, `caudal_m3s`, `lluvia_mm`,
-  `codigo_estacion`, `geom`), con catálogo en `estaciones_hidro` como el resto. **Queda por
+  `codigo_estacion`, `geom`), con catálogo en `estaciones_hidro` como el resto. **Queda sin
   decidir** si además llevan fila en `estaciones_hidro` con umbrales: el OHMC no publica
-  niveles de alerta/evacuación, así que sin umbral no hay categoría, y una fila sin umbral es
-  una estación muda. Se resuelve al escribir el `fuente.py`, no antes.
+  niveles de alerta/evacuación, así que sin umbral no hay categoría, y **una estación de nivel
+  sin umbral publicado es una estación muda**. Se decide cuando toque, no antes.
+- El **FWI y sus subíndices** (~200 estaciones) no entran: ya existe `sources/fwi` sobre
+  `indices_peligro_fuego`, y cruzarlos es una fase aparte.
 - La **napa freática** no tiene tabla y no la necesita todavía. Anotarla, no ingerirla.
+
+Toda variable publicada que el scraper no mapea queda contada y sale en la `nota()` de la
+corrida: es cómo nos enteramos de que el OHMC sumó una variable, en vez de descartarla en
+silencio para siempre.
 
 ## Cadencia propuesta
 
@@ -136,12 +174,27 @@ la regla del repo, **`desconocido` no es `permitido`**: no se anota nada en
    están a menos de 5 km de una posición de la que ya guardamos `smn-tiepre`** (medido contra
    `weather_samples`). Ingerirlas sin filtrar sería contar dos veces el mismo sensor y darle a
    un tramo una "corroboración entre fuentes independientes" que no existe — exactamente lo que
-   `core/confianza.py` premia con +0,15. **Deduplicar por `owner_nombre`/`network_nombre` y por
-   distancia**, y dejar por escrito cuál de las dos gana.
+   `core/confianza.py` premia con +0,15.
+
+   **Regla decidida (19/08/2026): se excluyen por `owner_nombre == "SMN"` y gana
+   `smn-tiepre`.** El criterio es el DUEÑO del sensor, no la distancia: una estación de otro
+   dueño a 200 m de una del SMN es un instrumento distinto, y dos instrumentos distintos que
+   coinciden **sí** son corroboración legítima. Tras el filtro quedan 22 posiciones OHMC a
+   menos de 5 km de una `smn-tiepre`, todas de la Municipalidad de Córdoba, APRHi, EPEC,
+   SINARAME, MAyG y UK: entran a propósito.
 2. **No tratar la red como nacional.** 403 de 471 están en Córdoba. Las 68 restantes son
    dispersas y no hacen cobertura de nada; si entran, entran como puntos sueltos.
 3. **No rellenar los huecos.** `presenta_huecos_actualizacion` es información, no ruido: una
-   estación con huecos que "no reportó" no es una estación que midió cero.
+   estación con huecos que "no reportó" no es una estación que midió cero. El scraper la
+   ingiere igual y no interpola nada; un `valor: null` no se escribe. Por la misma razón
+   tampoco se exige `operativa`: una estación marcada fuera de servicio que igual publicó una
+   medición con hora propia sigue siendo una medición. Lo que sí se respeta es lo que la
+   fuente declara público (`publica`/`visible`, el mismo filtro que anuncia su bloque
+   `filters`).
+
+   Consecuencia visible: `latest_measurements` trae la ÚLTIMA medición aunque sea de hace
+   años (la más vieja ingerida es de 2019-03-08). No es un error: cada fila va a la clave de
+   SU propia hora, el upsert es idempotente y el motor sólo lee ventanas recientes.
 4. **No usar `radares` ni `wrf` como señal** mientras sigan siendo imagen. Contexto de
    pantalla, si acaso.
 5. **No inventar umbrales** para las estaciones de nivel. Sin `nivel_alerta_cm` publicado no
