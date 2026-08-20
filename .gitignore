@@ -20,5 +20,12 @@ web/out/
 # ni otro se comparten.
 .claude/
 
+# Worktrees creados a mano en la raíz (los de `.claude/worktrees/` ya quedan
+# arriba). Mismo argumento y un riesgo extra: como están al lado del código y
+# no adentro de un directorio ignorado, un `git add -A` desde la raíz los toma
+# —"warning: adding embedded git repository"— y deja un gitlink apuntando a un
+# commit que sólo existe en esta máquina. El aviso es fácil de pasar por alto.
+cargamanual/
+
 # Investigación aportada por el usuario: no se sube al repo (ver README del bundle)
 Riesgo_Logistico_SINAME_Master_Bundle_v3.zip
