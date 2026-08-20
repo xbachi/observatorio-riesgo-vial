@@ -772,10 +772,11 @@ procedencia:
       clase: umbral_oficial_operativo
       referencia: "nivel_alerta / nivel_evacuacion del catalogo del INA, aplicado al pronostico del propio INA (datosProno)"
       nota: >-
-        Apagada por defecto (`rio_pronostico.habilitada`). El UMBRAL es
-        oficial (el mismo de `rio_umbral`); los dos pesos discretos
+        Encendida el 2026-08-20 (`docs/validacion_rio_pronostico.md`). El
+        UMBRAL es oficial (el mismo de `rio_umbral`); los dos pesos discretos
         (`alerta`/`evacuacion`) son nuestros y sin calibrar, igual que en
-        `rio_umbral`.
+        `rio_umbral`. La fuente sobreestima de forma sistematica: falla hacia
+        la falsa alarma.
     indice_fuego:
       organismo: snmf
       clase: umbral_oficial_operativo
@@ -1475,16 +1476,32 @@ rio_umbral:
 # geometrico) pero mirando lo que el INA dice que va a pasar, no lo que midio
 # hoy. Migracion 088, `sources/ina_pronostico/FUENTE.md`.
 #
-# ⚠️ APAGADA POR DEFECTO. El join estacion-tramo EXISTE y esta implementado
-# (`core/probabilidad._leer_pronostico_nivel_por_tramo`): se verifico en vivo
-# el 2026-08-17 que `estaciones_hidro.codigo` (no `.serie_id`, que es de OTRO
-# catalogo del INA) coincide con el `sitecode`/`estacion_id` del catalogo de
-# pronostico. Lo que falta no es el enganche: es tiempo de ver la fuente
-# corriendo contra clima real antes de dejar que una primera lectura sin
-# validar mueva una probabilidad. `rio_pronostico.habilitada: true` la prende
-# sin tocar codigo.
+# El join estacion-tramo se verifico en vivo el 2026-08-17:
+# `estaciones_hidro.codigo` (no `.serie_id`, que es de OTRO catalogo del INA)
+# coincide con el `sitecode`/`estacion_id` del catalogo de pronostico.
+#
+# ENCENDIDA EL 2026-08-20, contra la validacion de `docs/validacion_rio_pronostico.md`
+# (`uv run cli.py ina validar-pronostico`). Lo que se midio, sobre 52 corridas
+# en 6 dias, y las tres advertencias que van con el numero:
+#
+#   - LE GANA A LA PERSISTENCIA donde la señal sirve: a 24-48 h el error medio
+#     es 19,4 cm contra 37,0 de suponer que el rio se queda quieto (+47,6 %), y
+#     a 48-72 h es 9,5 contra 44,2 (+78,4 %). Esa era la condicion de encendido
+#     y es la unica razon por la que esta en `true`.
+#   - ⚠️ POR DEBAJO DE 24 h NO APORTA: ahi es un 16 % PEOR que la persistencia
+#     (21,2 contra 18,2 cm). Para las ventanas de 6, 12 y 24 h esta señal no
+#     agrega informacion sobre "sigue igual". Si algun dia se calibra por
+#     ventana, este es el primer lugar donde mirar.
+#   - ⚠️ SESGO POSITIVO SISTEMATICO en los cuatro bins (+9 a +20 cm): el
+#     pronostico sobreestima el nivel, nunca al reves. Para una señal que se
+#     consume como "cruza el umbral si/no", eso es un sesgo hacia la FALSA
+#     ALARMA, no hacia la sorpresa. Es la direccion en la que va a fallar.
+#   - ⚠️ N = 12 corridas clasificables y 3 cruces observados (3 aciertos, 1
+#     falsa alarma, 0 sorpresas). ESTO NO ES UNA CALIBRACION: es evidencia
+#     minima para encender una señal ya escrita. Los pesos de abajo NO se
+#     tocaron. Se vuelve a correr la validacion con un mes de corridas.
 rio_pronostico:
-  habilitada: false
+  habilitada: true
   # Igual que `rio_umbral`: hoy solo el INA publica pronostico en la misma
   # unidad que su propio umbral.
   operador: ina
@@ -1514,6 +1531,28 @@ rio_pronostico:
   # que es exactamente el caso que la v3 quiere premiar.
   alerta: 0.35
   evacuacion: 0.50
+  # ⭐ TOPE: no se reclama `evacuacion` cuando la banda alerta->evacuacion de
+  # esa estacion CABE DENTRO DEL ERROR CONOCIDO DE LA FUENTE.
+  #
+  # El numero no es una preferencia: sale del sesgo medido en
+  # `docs/validacion_rio_pronostico.md`. El pronostico del INA sobreestima el
+  # nivel de forma SISTEMATICA en los cuatro bins de horizonte (+19,9 cm a
+  # 0-24 h, +18,1 a 24-48 h), nunca al reves. Y hay estaciones cuya banda
+  # entre los dos umbrales es de 20 cm justos: Zarate (200/220) y Reconquista
+  # (510/530), 2 de las 16 con pronostico; otras 5 estan entre 25 y 40 cm.
+  #
+  # O sea que en esas estaciones el sesgo ALCANZA POR SI SOLO para mover un
+  # pronostico de "alerta" a "evacuacion", y el peso saltaria de 0,35 a 0,50
+  # por el error de la fuente y no por el rio. Medido el 2026-08-20: el primer
+  # caso vivo de la señal recien encendida era exactamente ese (Zarate, pico
+  # pronosticado 233 cm sobre alerta 200 y evacuacion 220).
+  #
+  # Cuando la banda es mayor que el sesgo, el cruce de evacuacion se sostiene
+  # solo y el peso 0,50 se aplica normalmente. Esto NO apaga nada ni descarta
+  # la lectura: la señal sigue emitiendo con el peso de `alerta`. Si la
+  # validacion se vuelve a correr con mas corridas y el sesgo cambia, ESTE
+  # NUMERO SE MUEVE CON EL: son la misma medicion.
+  banda_evacuacion_min_cm: 20
 
 # ---------------------------------------------------------------------------
 # PRONOSTICO DE CAUDAL (pronostico_caudal, GloFAS v4 via Open-Meteo)
@@ -1678,10 +1717,24 @@ moduladores:
   # extrapola). Centrada en 1,00 en la mediana. Sin dato o dato viejo, NEUTRO:
   # nunca se supone saturacion por ausencia de informacion.
   #
-  # ESTADO AL ESCRIBIR ESTO: la tabla `condicion_antecedente` esta VACIA (la
-  # fuente `conae` la esta terminando otro agente). El modulador queda cableado
-  # contra la vista y se activa solo cuando haya filas con `dias_atraso <=
-  # dias_atraso_max`. Hasta entonces sale como `sin_dato` y factor 1,00.
+  # ESTADO AL 2026-08-20: el modulador ESTA ACTUANDO. `condicion_antecedente`
+  # tiene datos y la vista `condicion_antecedente_por_tramo` cubre 20.282 de
+  # los 20.345 tramos con `dias_atraso = 1`, dentro del `dias_atraso_max: 3`.
+  # O sea el 99,7 % de la red.
+  #
+  # (Hasta esta fecha este comentario decia que la tabla estaba VACIA y que el
+  # modulador salia neutro. Se corrige porque un comentario que declara inerte
+  # algo que esta multiplicando probabilidades en casi toda la red es peor que
+  # no tener comentario: alguien podria depurar un factor creyendo que este
+  # bloque no hace nada.)
+  #
+  # ⚠️ LO QUE SI SIGUE SIENDO UN HUECO es la humedad de suelo, que es OTRA
+  # variable de la misma fuente: las capas `DSS_*` de la CONAE cubren solo el
+  # nucleo pampeano-litoral (lon -68,3..-56,3 / lat -40,6..-28,0), o sea que
+  # 8.858 de 20.282 tramos (43,7 %) quedan afuera, entre ellos toda la
+  # Patagonia y todo Cuyo. Este modulador NO usa esa variable -- usa
+  # `api_percentil`, que si tiene cobertura nacional -- pero conviene saberlo
+  # antes de agregar aca cualquier regla que mire humedad.
   precipitacion_antecedente:
     fenomenos: [lluvia, crecida]
     variable: api_percentil

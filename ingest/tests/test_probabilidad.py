@@ -649,12 +649,57 @@ def _cfg_con_rio_pronostico_habilitado(cfg: dict) -> dict:
     return cfg | {"rio_pronostico": dict(cfg["rio_pronostico"]) | {"habilitada": True}}
 
 
-def test_rio_pronostico_esta_apagada_por_defecto(cfg):
-    """La señal existe y el join esta implementado, pero `habilitada: false`
-    en `reglas_probabilidad.yaml` la mantiene sin efecto hasta que se valide
-    contra corridas reales (ver sources/ina_pronostico/FUENTE.md)."""
-    assert cfg["rio_pronostico"]["habilitada"] is False
-    assert aporte_rio_pronostico(pronostico_ina(), cfg) is None
+def test_rio_pronostico_esta_encendida(cfg):
+    """Encendida el 2026-08-20 contra `docs/validacion_rio_pronostico.md`.
+
+    Estuvo apagada hasta tener corridas reales que mostraran que le gana a la
+    persistencia; el test guardaba ese estado y se actualiza con el cambio.
+    Sigue siendo un interruptor de config: no hace falta tocar codigo para
+    volver a apagarla."""
+    assert cfg["rio_pronostico"]["habilitada"] is True
+    assert aporte_rio_pronostico(pronostico_ina(), cfg) is not None
+
+
+def test_rio_pronostico_apagada_no_aporta(cfg):
+    """El interruptor sigue siendo un interruptor."""
+    cfg_off = cfg | {"rio_pronostico": dict(cfg["rio_pronostico"]) | {"habilitada": False}}
+    assert aporte_rio_pronostico(pronostico_ina(), cfg_off) is None
+
+
+def test_rio_pronostico_no_reclama_evacuacion_con_banda_menor_al_sesgo(cfg):
+    """Zarate: alerta 200, evacuacion 220. Veinte centimetros de banda.
+
+    El pronostico del INA sobreestima entre 18 y 20 cm de forma sistematica
+    (`docs/validacion_rio_pronostico.md`), asi que en esa estacion el sesgo
+    ALCANZA SOLO para mover la lectura de "alerta" a "evacuacion". El peso se
+    topa en el de alerta y el porque queda escrito en la evidencia: la señal
+    no se descarta, se abstiene de reclamar el escalon de arriba."""
+    cfg_on = _cfg_con_rio_pronostico_habilitado(cfg)
+    zarate = pronostico_ina(
+        estacion="Paraná Las Palmas - Zárate",
+        nivel_alerta_cm=200.0,
+        nivel_evacuacion_cm=220.0,
+        valor_cm=233.3,
+        sobre_alerta_cm=33.3,
+        cruza_evacuacion=True,
+    )
+    ap = aporte_rio_pronostico(zarate, cfg_on)
+    assert ap.valor == pytest.approx(cfg_on["rio_pronostico"]["alerta"])
+    assert ap.detalle["evacuacion_topada"] is True
+    assert ap.detalle["banda_cm"] == 20.0
+    assert "sesgo" in ap.detalle["motivo_tope"]
+
+
+def test_rio_pronostico_con_banda_holgada_si_reclama_evacuacion(cfg):
+    """San Nicolas: alerta 420, evacuacion 500. Ochenta centimetros de banda.
+
+    Cuatro veces el sesgo medido: ahi el cruce se sostiene solo y el peso de
+    evacuacion se aplica sin tope. El tope acota un caso nombrado, no apaga la
+    mitad de la señal."""
+    cfg_on = _cfg_con_rio_pronostico_habilitado(cfg)
+    ap = aporte_rio_pronostico(pronostico_ina(cruza_evacuacion=True), cfg_on)
+    assert ap.valor == pytest.approx(cfg_on["rio_pronostico"]["evacuacion"])
+    assert "evacuacion_topada" not in ap.detalle
 
 
 def test_rio_pronostico_sin_lectura_no_aporta(cfg):

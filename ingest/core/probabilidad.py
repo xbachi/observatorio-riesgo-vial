@@ -2518,13 +2518,18 @@ def aporte_rio_pronostico(pronostico: dict | None, cfg: dict) -> Aporte | None:
     del mismo fenomeno `crecida` -- exactamente el caso que la v3 dice que
     quiere premiar.
 
-    SEÑAL DESHABILITADA POR DEFECTO (`rio_pronostico.habilitada` en el YAML,
-    `false`). El join estacion-tramo EXISTE y esta implementado (verificado en
-    vivo el 2026-08-17 contra `estaciones_hidro.codigo`, no `.serie_id` como
-    se habia asumido al principio: ver `sources/ina_pronostico/FUENTE.md`).
-    Queda apagada porque es una fuente nueva sin corridas reales todavia: se
-    prefiere reportarla lista y apagada a dejar que una primera lectura sin
-    validar mueva una probabilidad.
+    ENCENDIDA EL 2026-08-20 contra `docs/validacion_rio_pronostico.md`: sobre
+    52 corridas en 6 dias le gana a la persistencia a 24-48 h (+47,6 %) y a
+    48-72 h (+78,4 %), con 3 aciertos, 1 falsa alarma y 0 sorpresas en 12
+    corridas clasificables. El join estacion-tramo se habia verificado en vivo
+    el 2026-08-17 contra `estaciones_hidro.codigo`, no `.serie_id` (ver
+    `sources/ina_pronostico/FUENTE.md`).
+
+    DOS ADVERTENCIAS QUE VIAJAN CON LA SEÑAL, las dos medidas: por debajo de
+    24 h es PEOR que la persistencia (-16,3 %), y sobreestima de forma
+    sistematica (+9 a +20 cm en los cuatro bins), o sea que falla hacia la
+    falsa alarma y no hacia la sorpresa. De la segunda sale el tope de abajo.
+    N = 12 corridas: es evidencia para encender, no una calibracion.
 
     DOS PESOS DISCRETOS, no una rampa como `rio_umbral`: el ensamble que trae
     `datosProno` no viene con percentiles con nombre (ver FUENTE.md, "El
@@ -2539,14 +2544,43 @@ def aporte_rio_pronostico(pronostico: dict | None, cfg: dict) -> Aporte | None:
     r = cfg.get("rio_pronostico", {})
     if not r.get("habilitada", False):
         return None
-    peso = float(r.get("evacuacion", 0.50)) if pronostico.get("cruza_evacuacion") \
-        else float(r.get("alerta", 0.35))
+
+    # TOPE POR BANDA ESTRECHA. No se reclama `evacuacion` cuando la distancia
+    # entre los dos umbrales de esa estacion cabe dentro del error conocido de
+    # la fuente: el pronostico del INA sobreestima de forma sistematica (+18 a
+    # +20 cm segun `docs/validacion_rio_pronostico.md`) y hay estaciones con
+    # banda de 20 cm justos (Zarate 200/220, Reconquista 510/530). Ahi el
+    # salto de 0,35 a 0,50 lo produciria el sesgo, no el rio.
+    #
+    # No se descarta la lectura ni se apaga la señal: se emite con el peso de
+    # `alerta`, y queda escrito en la evidencia POR QUE, para que un backtest
+    # no lea un `cruza_evacuacion: true` sin explicacion.
+    detalle = dict(pronostico)
+    cruza_evac = bool(pronostico.get("cruza_evacuacion"))
+    banda_min = float(r.get("banda_evacuacion_min_cm", 0) or 0)
+    alerta_cm = pronostico.get("nivel_alerta_cm")
+    evac_cm = pronostico.get("nivel_evacuacion_cm")
+    banda_cm = (
+        float(evac_cm) - float(alerta_cm)
+        if evac_cm is not None and alerta_cm is not None
+        else None
+    )
+    if cruza_evac and banda_cm is not None and banda_cm <= banda_min:
+        cruza_evac = False
+        detalle["evacuacion_topada"] = True
+        detalle["banda_cm"] = round(banda_cm, 1)
+        detalle["motivo_tope"] = (
+            f"la banda alerta->evacuacion ({banda_cm:.0f} cm) no supera el sesgo "
+            f"medido de la fuente ({banda_min:.0f} cm)"
+        )
+
+    peso = float(r.get("evacuacion", 0.50)) if cruza_evac else float(r.get("alerta", 0.35))
     if peso <= 0:
         return None
     return Aporte(
         "rio_pronostico",
         peso,
-        dict(pronostico),
+        detalle,
         fenomeno=fenomeno_de_senal("rio_pronostico", cfg),
         rol=rol_de_senal("rio_pronostico", cfg, "pronostico"),
     )
