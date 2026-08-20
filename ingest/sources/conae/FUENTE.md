@@ -237,6 +237,18 @@ en 31 y `255` en 1. O sea que **la capa que da nombre al producto —«humedad d
 suelo», la que uno iría a buscar primero— cubre en la práctica ~28 % de la red
 en un día dado.**
 
+Reconfirmado el **2026-08-20** contra el `GetCapabilities` en vivo: las 28 capas `DSS_*`
+siguen declarando `lon −68,3…−56,3 / lat −40,6…−28,0`, mientras las de API y percentil declaran
+`lon −79…−34 / lat −56…−9`. Traducido a la unidad que le importa al motor: **8.858 de los
+20.282 tramos de `red_vial` con geometría (43,7 %) caen fuera del bbox de humedad**, entre
+ellos toda la Patagonia y todo Cuyo.
+
+Y desde esa misma fecha **la ausencia dejó de ser silenciosa**: `persistir_extra` cuenta las
+celdas que volvieron sin humedad ni percentil y lo publica en las métricas de la corrida y en
+la `nota()` de la fuente. No es un fallo y no pausa nada —es cobertura declarada del producto—
+pero antes no quedaba ningún rastro de que la celda se había pedido y había vuelto vacía, que
+es justo lo que hace falta para no confundir "no hay dato" con "el suelo está seco".
+
 **Y la causa no es la que uno supondría.** No son las pasadas del satélite: el
 manual dice que el producto sólo se *genera* para la Región Pampeana, que es el
 dominio donde la CONAE corre el modelo de suelos y cultivos (DSSAT) en el que

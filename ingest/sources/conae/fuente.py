@@ -271,6 +271,8 @@ class FuenteConae(FuenteBase):
 
     def __init__(self) -> None:
         self._consultas = 0
+        self._sin_humedad = 0
+        self._celdas_vistas = 0
 
     # ---------------------------------------------------------------- celdas
 
@@ -563,9 +565,27 @@ class FuenteConae(FuenteBase):
         if not filas:
             return {"encontrados": 0, "nuevos": 0}
 
+        # La humedad de suelo NO cubre el pais y su ausencia era SILENCIOSA.
+        # Medido el 2026-08-20 contra el GetCapabilities: las capas `DSS_*`
+        # declaran un bbox de lon -68,3..-56,3 y lat -40,6..-28,0, o sea el
+        # nucleo pampeano-litoral. Quedan afuera TODA la Patagonia, TODO Cuyo y
+        # el norte de -28: 8.858 de 20.282 tramos de `red_vial` (43,7 %). Como
+        # GeoServer omite en silencio la capa cuyo bbox no cubre el punto (ver
+        # el modulo `capas` y el comentario de `_leer`), sin este contador no
+        # queda registro de que la celda se pidio y volvio sin humedad.
+        # NO es un error de la corrida: es cobertura de la fuente, y por eso se
+        # cuenta y se reporta en vez de fallar.
+        sin_humedad = sum(1 for f in filas if f[11] is None and f[12] is None)
+        self._sin_humedad += sin_humedad
+        self._celdas_vistas += len(filas)
+
         if cur is None:  # dry-run
             self._imprimir_dry_run(doc, filas)
-            return {"encontrados": len(filas), "nuevos": 0}
+            return {
+                "encontrados": len(filas),
+                "nuevos": 0,
+                "celdas_sin_humedad": sin_humedad,
+            }
 
         insertadas = 0
         for fila in filas:
@@ -576,16 +596,29 @@ class FuenteConae(FuenteBase):
             "conae lote %s -> %d celdas (%d nuevas)",
             (doc.metadatos or {}).get("lote"), len(filas), insertadas,
         )
-        return {"encontrados": len(filas), "nuevos": insertadas}
+        return {
+            "encontrados": len(filas),
+            "nuevos": insertadas,
+            "celdas_sin_humedad": sin_humedad,
+        }
 
     def finalizar(self) -> None:
         if self._consultas:
             log.info("conae: %d consultas GetFeatureInfo en la corrida", self._consultas)
 
     def nota(self) -> str | None:
-        if not self._consultas:
-            return None
-        return f"{self._consultas} consultas GetFeatureInfo a los geoservicios CONAE"
+        partes = []
+        if self._consultas:
+            partes.append(
+                f"{self._consultas} consultas GetFeatureInfo a los geoservicios CONAE"
+            )
+        if self._celdas_vistas and self._sin_humedad:
+            pct = 100.0 * self._sin_humedad / self._celdas_vistas
+            partes.append(
+                f"{self._sin_humedad} de {self._celdas_vistas} celdas sin humedad de suelo "
+                f"({pct:.0f}%): fuera del bbox de las capas DSS_*, no es un fallo"
+            )
+        return "; ".join(partes) or None
 
     @staticmethod
     def _imprimir_dry_run(doc: DocumentoCrudo, filas: list[tuple]) -> None:
