@@ -1384,13 +1384,23 @@ export async function contarPendientesRevision(): Promise<PendientesRevision> {
  * ventanas, sólo ≥ WATCH" nace del mapa viejo (`geojsonAmenazas`, retirado):
  * arranca por el índice
  * parcial de no-INFO en vez de por `red_vial`.
+ *
+ * Las columnas se enumeran en vez de `a.*` porque los dos consumidores
+ * (`listarAmenazas`, `medicionAhora`) no miran ni `senales` ni
+ * `riesgo_detalle` ni `composicion` ni `procedencia`, y ésas son casi todo el
+ * peso de la fila: 1,5 kB de jsonb promedio contra ~180 bytes de lo que sí se
+ * usa, por 15.024 filas. El detalle sigue estando, y lo abre `/amenazas/[id]`,
+ * que trae UNA fila.
  */
 function vigentesDeVentana(ventana: number) {
   return sql`
     SELECT u.*
     FROM red_vial t
     CROSS JOIN LATERAL (
-      SELECT a.*
+      SELECT a.id, a.tramo_id, a.ventana_horas, a.calculado_en, a.desde, a.hasta,
+             a.probabilidad, a.estado, a.forzada_por_cierre, a.cobertura_degradada,
+             a.senales_nombres, a.version_reglas,
+             a.exposicion, a.vulnerabilidad, a.riesgo
       FROM amenazas a
       WHERE a.tramo_id = t.id
         AND a.ventana_horas = ${ventana}
@@ -1501,13 +1511,16 @@ const ESTADO_DESDE_SI_SE_MUESTRA = sql`
        ELSE v.calculado_en END
 `;
 
-/** Nombres de las señales que aportaron, sin traerse el jsonb entero. */
-const NOMBRES_SENALES = sql`
-  COALESCE(
-    (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(v.senales) AS k),
-    '{}'::text[]
-  )
-`;
+/**
+ * Nombres de las señales que aportaron, sin traerse el jsonb entero.
+ *
+ * Es una COLUMNA (`amenazas.senales_nombres`, generada, migración 116) y no
+ * `jsonb_object_keys(v.senales)`: expandir las claves al leer costaba 2 de los
+ * 3,2 s de `listarAmenazas` —un SubPlan por fila, 15.024 veces, cada una
+ * rematerializando un jsonb de 1,5 kB para sacarle una clave—. Ver la nota
+ * larga de la migración.
+ */
+const NOMBRES_SENALES = sql`v.senales_nombres`;
 
 /**
  * Las tres columnas de la doctrina OMM, siempre juntas y siempre después de la
