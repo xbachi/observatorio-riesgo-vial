@@ -10,6 +10,7 @@ from sources.ana.fuente import FuenteAna
 from sources.aparcaderos.fuente import FuenteAparcaderos
 from sources.clima.fuente import FuenteClima
 from sources.conae.fuente import FuenteConae
+from sources.dmh_py.fuente import FuenteDmhPy
 from sources.dnv_obras.fuente import FuenteDnvObras
 from sources.dvba.fuente import FuenteDvba
 from sources.fadeeac.fuente import FuenteFadeeac
@@ -60,6 +61,11 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # geoservicios WMS de la CONAE tienen WCS deshabilitado y WFS sin
     # featureTypes, asi que no hay via de datos masiva. Ver sources/conae/FUENTE.md.
     "conae": FuenteConae,
+    # Nivel del Paraguay y del Parana publicado por DMH Paraguay: MEDICION
+    # aguas arriba, mismo rol que `ana`. Escribe en `niveles_rio` con pais =
+    # 'PY' y no genera observations ni events. Ladario queda afuera (misma
+    # regla que `ana:66825000` a 1 km, ver sources/dmh_py/FUENTE.md).
+    "dmh_py": FuenteDmhPy,
     # Obras en ejecucion de la DNV (WFS publico del SIG Vial): el primer
     # `bloqueo` que se conoce de antemano y no cuando ya corta. La capa NO trae
     # fechas (van en NULL) y afirma que la obra esta en curso: `observada`.
