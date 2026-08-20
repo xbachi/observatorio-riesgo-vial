@@ -28,6 +28,15 @@ export async function middleware(peticion: NextRequest) {
 }
 
 export const config = {
-  // Se excluyen /login, los assets de Next y el favicon.
-  matcher: ["/((?!login|_next/static|_next/image|favicon.ico).*)"],
+  // Se excluyen /login, los assets de Next, el favicon y los assets de Cesium.
+  //
+  // `/cesium/` es la distribución de Cesium que `scripts/copiar-cesium-assets.mjs`
+  // deja en /public: Workers, Assets y ThirdParty, todo vendor, sin un solo
+  // dato nuestro. Tiene que quedar afuera del gate porque Cesium los carga con
+  // `import()` DESDE ADENTRO de un worker, y ahí el navegador no manda la
+  // cookie de sesión: el middleware redirige a /login, el worker recibe HTML
+  // donde esperaba un módulo y el visor muere con "Failed to fetch dynamically
+  // imported module: /cesium/Workers/createPolylineGeometry.js". No alcanza con
+  // estar logueado — la cookie no viaja en esa petición.
+  matcher: ["/((?!login|_next/static|_next/image|favicon.ico|cesium/).*)"],
 };
