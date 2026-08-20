@@ -1,0 +1,24 @@
+{
+ "_catalogo": "puntos_operativos",
+ "_origen": "Curaduría manual del usuario en Google Earth: `retenes neuquen .kmz` (8) y `camiones  paradas PI Cristo Redentor.kml` (5). No hay organismo que publique esto.",
+ "_que_es": "Retenes de nieve, paradas de camiones y aduanas del corredor Cristo Redentor. CONTEXTO OPERATIVO: no entra al motor, no produce eventos, no enciende ninguna señal. Contesta qué hay sobre un tramo, no la probabilidad de que ese tramo se corte.",
+ "_origen_del_dato": "`origen: curado` en las 13 filas, y es el punto: lo puso una persona mirando un mapa, no un relevamiento. Un punto curado y uno oficial no son la misma afirmación, igual que `red_vial.provincia_origen`. Este archivo se edita A MANO — no lo genera ningún script, porque derivar el tipo de un nombre como `EG3` sería hacer pasar una interpretación por dato.",
+ "_ruta": "La ruta sale del nombre que le puso el usuario al punto, no de un cruce geométrico. Es una etiqueta para leer la fila; el vínculo con la red lo hace `tramo_punto_operativo` por distancia.",
+ "_congelado_en": "2026-08-20",
+ "_leeme": "Ver ingest/sources/catalogos.py y la migración 118.",
+ "filas": [
+  {"clave": "nqn_reten_rn237_picun_leufu", "tipo": "reten_nieve", "nombre": "Retén RN237 Picún Leufú", "ruta": "RN237", "origen": "curado", "notas": null, "lat": -39.518873, "lon": -69.294683},
+  {"clave": "nqn_reten_rn237_villa_el_chocon", "tipo": "reten_nieve", "nombre": "Retén RN237 Villa El Chocón", "ruta": "RN237", "origen": "curado", "notas": null, "lat": -39.248901, "lon": -68.801847},
+  {"clave": "nqn_reten_rn237_piedra_del_aguila", "tipo": "reten_nieve", "nombre": "Retén RN237 Piedra del Águila", "ruta": "RN237", "origen": "curado", "notas": null, "lat": -40.052610, "lon": -70.080906},
+  {"clave": "nqn_reten_rn22_arroyito", "tipo": "reten_nieve", "nombre": "Retén RN22 Arroyito", "ruta": "RN22", "origen": "curado", "notas": null, "lat": -39.066305, "lon": -68.560662},
+  {"clave": "nqn_reten_rn242_pino_hachado", "tipo": "reten_nieve", "nombre": "Retén RN242 para paso Pino Hachado", "ruta": "RN242", "origen": "curado", "notas": "Donde se detiene el tránsito hacia el paso Pino Hachado. El paso en sí se ingiere por `pasos_gna` y `pasos_cl`; esto es dónde queda el camión esperando.", "lat": -38.667210, "lon": -70.839014},
+  {"clave": "nqn_reten_rn40_las_lajas", "tipo": "reten_nieve", "nombre": "Retén RN40 Las Lajas", "ruta": "RN40", "origen": "curado", "notas": null, "lat": -38.538721, "lon": -70.367112},
+  {"clave": "nqn_reten_rn22_zapala", "tipo": "reten_nieve", "nombre": "Retén RN22 Zapala", "ruta": "RN22", "origen": "curado", "notas": null, "lat": -38.889675, "lon": -70.037737},
+  {"clave": "nqn_reten_rn22_cutral_co", "tipo": "reten_nieve", "nombre": "Retén RN22 Cutral Có - Plaza Huincul", "ruta": "RN22", "origen": "curado", "notas": null, "lat": -38.932156, "lon": -69.218746},
+  {"clave": "rn7_aci_uspallata_aduana", "tipo": "aduana", "nombre": "ACI Uspallata - AFIP Aduana", "ruta": "RN7", "origen": "curado", "notas": "Área de Control Integrado del corredor Cristo Redentor.", "lat": -32.595415, "lon": -69.373871},
+  {"clave": "rn7_aci", "tipo": "aduana", "nombre": "ACI Uspallata (acceso)", "ruta": "RN7", "origen": "curado", "notas": "A 15 m del punto anterior: el usuario marcó dos veces el mismo predio. Se conservan las dos marcas en vez de fusionarlas, porque decidir cuál sobra es una decisión de quien conoce el lugar.", "lat": -32.595278, "lon": -69.373897},
+  {"clave": "rn7_parada_eg3", "tipo": "parada_camiones", "nombre": "Parada EG3", "ruta": "RN7", "origen": "curado", "notas": null, "lat": -32.620358, "lon": -69.348309},
+  {"clave": "rn7_parada_ypf", "tipo": "parada_camiones", "nombre": "Parada YPF", "ruta": "RN7", "origen": "curado", "notas": null, "lat": -32.591477, "lon": -69.348601},
+  {"clave": "rn7_parada_lujan_de_cuyo", "tipo": "parada_camiones", "nombre": "Zona destilería Luján de Cuyo", "ruta": "RN7", "origen": "curado", "notas": null, "lat": -33.085080, "lon": -69.016379}
+ ]
+}

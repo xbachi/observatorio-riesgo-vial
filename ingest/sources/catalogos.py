@@ -130,6 +130,79 @@ CATALOGOS: dict[str, dict] = {
                 actualizado_en = now()
         """,
     },
+    # ---------------------------------------------------------------- contexto
+    #
+    # Los tres de abajo son CONTEXTO OPERATIVO (migración 118), con el mismo
+    # estatuto que `servicios_emergencia`: no entran al motor. Contestan qué hay
+    # sobre un tramo, no la probabilidad de que ese tramo se corte.
+    #
+    # `tramos` le dice a `cargar()` qué tabla de vínculo reconstruir y con qué
+    # radio. Se recalcula a demanda y no por trigger, igual que `tramo_servicio`
+    # y `tramo_volcan`: catálogo fijo contra red fija. Los radios son distintos
+    # a propósito, cada uno según qué significa "cerca" para esa cosa.
+    "cruces_agua": {
+        "archivo": "cruces_agua.json",
+        "tabla": "cruces_agua",
+        "clave": "union_id",
+        "sql": """
+            INSERT INTO cruces_agua (union_id, tipo, material, obstaculo, estado,
+                                     provincia_declarada, pais, hoja, observaciones,
+                                     geom, propiedades)
+            VALUES (%(union_id)s, %(tipo)s, %(material)s, %(obstaculo)s, %(estado)s,
+                    %(provincia_declarada)s, %(pais)s, %(hoja)s, %(observaciones)s,
+                    ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography,
+                    %(propiedades)s)
+            ON CONFLICT (union_id) DO UPDATE SET
+                tipo = EXCLUDED.tipo, material = EXCLUDED.material,
+                obstaculo = EXCLUDED.obstaculo, estado = EXCLUDED.estado,
+                provincia_declarada = EXCLUDED.provincia_declarada,
+                pais = EXCLUDED.pais, hoja = EXCLUDED.hoja,
+                observaciones = EXCLUDED.observaciones, geom = EXCLUDED.geom,
+                propiedades = EXCLUDED.propiedades, cargado_en = now()
+        """,
+        "jsonb": ("propiedades",),
+        # La provincia se resuelve contra el polígono de `provincias`
+        # (migración 095) y sólo se cae al texto de la capa si el punto no cae
+        # en ninguno: una provincia deducida de un campo de texto y una
+        # calculada contra el polígono no son la misma afirmación.
+        "provincia": True,
+        "tramos": {"tabla": "tramo_cruce_agua", "fk": "cruce_id", "radio_m": 500},
+    },
+    "puertos_ign": {
+        "archivo": "puertos_ign.json",
+        "tabla": "puertos_ign",
+        "clave": "gid",
+        "sql": """
+            INSERT INTO puertos_ign (gid, nombre, tipo, nam, objeto, fdc, sag,
+                                     geom, propiedades)
+            VALUES (%(gid)s, %(nombre)s, %(tipo)s, %(nam)s, %(objeto)s, %(fdc)s,
+                    %(sag)s,
+                    ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography,
+                    %(propiedades)s)
+            ON CONFLICT (gid) DO UPDATE SET
+                nombre = EXCLUDED.nombre, tipo = EXCLUDED.tipo,
+                nam = EXCLUDED.nam, objeto = EXCLUDED.objeto,
+                fdc = EXCLUDED.fdc, sag = EXCLUDED.sag, geom = EXCLUDED.geom,
+                propiedades = EXCLUDED.propiedades, cargado_en = now()
+        """,
+        "jsonb": ("propiedades",),
+        "tramos": {"tabla": "tramo_puerto_ign", "fk": "puerto_id", "radio_m": 5_000},
+    },
+    "puntos_operativos": {
+        "archivo": "puntos_operativos.json",
+        "tabla": "puntos_operativos",
+        "clave": "clave",
+        "sql": """
+            INSERT INTO puntos_operativos (clave, tipo, nombre, ruta, origen, notas, geom)
+            VALUES (%(clave)s, %(tipo)s, %(nombre)s, %(ruta)s, %(origen)s, %(notas)s,
+                    ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography)
+            ON CONFLICT (clave) DO UPDATE SET
+                tipo = EXCLUDED.tipo, nombre = EXCLUDED.nombre,
+                ruta = EXCLUDED.ruta, origen = EXCLUDED.origen,
+                notas = EXCLUDED.notas, geom = EXCLUDED.geom, cargado_en = now()
+        """,
+        "tramos": {"tabla": "tramo_punto_operativo", "fk": "punto_id", "radio_m": 2_000},
+    },
     # ⚠️ `aparcaderos` NO está acá, y el archivo congelado existe igual.
     #
     # Su tabla tiene clave única `(capa, id_externo, actualizado)`: **no es un
@@ -169,22 +242,105 @@ def cargar_archivo(nombre: str) -> dict:
         return json.load(fh)
 
 
+def _reconstruir_tramos(cur, cfg: dict) -> int:
+    """Rehace la tabla de vínculo `tramo_*` del catálogo, si tiene una.
+
+    `ST_DWithin` sobre `geography` SIN cast: el cast a `geometry` anula el
+    índice GiST y convierte el join en un cartesiano contra los 20.345 tramos.
+    Se borra y se rehace entero porque el catálogo es chico y fijo: no hay
+    estado incremental que mantener, y así un punto que desapareció del
+    congelado no deja su vínculo colgado.
+    """
+    tramos = cfg.get("tramos")
+    if not tramos:
+        return 0
+    tabla, fk, radio_m = tramos["tabla"], tramos["fk"], tramos["radio_m"]
+    cur.execute(f"DELETE FROM {tabla}")
+    cur.execute(
+        f"""
+        INSERT INTO {tabla} ({fk}, tramo_id, distancia_m)
+        SELECT c.id, r.id, ST_Distance(c.geom, r.geom)
+          FROM {cfg["tabla"]} c
+          JOIN red_vial r ON r.geom IS NOT NULL
+                         AND ST_DWithin(r.geom, c.geom, %(radio_m)s)
+        ON CONFLICT ({fk}, tramo_id) DO UPDATE SET distancia_m = EXCLUDED.distancia_m
+        """,
+        {"radio_m": radio_m},
+    )
+    cur.execute(f"SELECT count(*) AS n FROM {tabla}")
+    return cur.fetchone()["n"]
+
+
+#: La provincia se resuelve por GEOMETRÍA contra `provincias_partes` (el
+#: `ST_Subdivide` de `sources/red_vial/provincias.py`) y no contra `provincias`:
+#: el polígono de Tierra del Fuego incluye el reclamo antártico y su bbox es
+#: medio país, así que el índice no descarta nada. Mismo motivo y mismo derivado
+#: que en `sources/cipet/carga.py`.
+SQL_PROVINCIA_POR_GEOM = """
+UPDATE {tabla} c
+   SET provincia = p.nombre, provincia_origen = 'geom'
+  FROM provincias_partes pp
+  JOIN provincias p ON p.in1 = pp.in1
+ WHERE ST_Intersects(c.geom::geometry, pp.geom)
+"""
+
+SQL_PROVINCIA_DECLARADA = """
+UPDATE {tabla}
+   SET provincia = provincia_declarada, provincia_origen = 'declarada'
+ WHERE provincia_origen <> 'geom' AND provincia IS NULL
+   AND provincia_declarada IS NOT NULL
+"""
+
+SQL_PROVINCIA_SIN_RESOLVER = """
+UPDATE {tabla}
+   SET provincia_origen = 'sin_resolver'
+ WHERE provincia_origen <> 'geom' AND provincia IS NULL
+"""
+
+
+def _resolver_provincia(cur, cfg: dict) -> None:
+    if not cfg.get("provincia"):
+        return
+    for sql in (
+        SQL_PROVINCIA_POR_GEOM,
+        SQL_PROVINCIA_DECLARADA,
+        SQL_PROVINCIA_SIN_RESOLVER,
+    ):
+        cur.execute(sql.format(tabla=cfg["tabla"]))
+
+
 def cargar(cur, nombre: str) -> dict:
     """Escribe el catálogo congelado en su tabla. Idempotente, sin credencial."""
     cfg = CATALOGOS[nombre]
     doc = cargar_archivo(nombre)
     filas = doc.get("filas") or []
+    campos_jsonb = cfg.get("jsonb") or ()
     escritas = 0
     for fila in filas:
+        if campos_jsonb:
+            # `psycopg` no adapta un dict de Python a `jsonb` solo: se serializa
+            # acá y no en el archivo, para que el congelado siga siendo legible.
+            fila = {
+                **fila,
+                **{
+                    campo: json.dumps(fila.get(campo) or {}, ensure_ascii=False)
+                    for campo in campos_jsonb
+                },
+            }
         cur.execute(cfg["sql"], fila)
         escritas += cur.rowcount or 0
+    _resolver_provincia(cur, cfg)
+    en_tramos = _reconstruir_tramos(cur, cfg)
     cur.execute(f"SELECT count(*) AS n FROM {cfg['tabla']}")
     total = cur.fetchone()["n"]
     log.info("catálogo %s: %d filas del repo, %d en la tabla", nombre, len(filas), total)
-    return {
+    resultado = {
         "catalogo": nombre,
         "en_el_repo": len(filas),
         "escritas": escritas,
         "en_la_tabla": total,
         "congelado_en": doc.get("_congelado_en"),
     }
+    if cfg.get("tramos"):
+        resultado["vinculos_con_tramos"] = en_tramos
+    return resultado
