@@ -172,6 +172,9 @@ class Amenaza:
     # ------------------------------------------------------------------
     # RIESGO = probabilidad x exposicion x vulnerabilidad (doctrina OMM).
     # ------------------------------------------------------------------
+    # Referencia: WMO-No. 1150, "WMO Guidelines on Multi-hazard Impact-based
+    # Forecast and Warning Services" (2015; segunda parte, 2021).
+    # ------------------------------------------------------------------
     # Los tres son CAMPOS APARTE y ninguno participa del calculo de
     # `probabilidad` ni de `estado`. `probabilidad` significa P(tramo no
     # transitable) y es lo unico verificable contra la realidad; si se le
