@@ -81,8 +81,25 @@ export default async function PaginaMetricas({
       ? (anticipacion.anticipados / anticipacion.evaluados) * 100
       : null;
 
+  /**
+   * Mínimo de veredictos para publicar un PORCENTAJE.
+   *
+   * Con un solo veredicto la tarjeta decía "100,0 %", que es cierto y no
+   * significa nada: una muestra de 1 no mide una tasa. En un proyecto que
+   * redondea las probabilidades del motor a múltiplos de 5 para no fingir
+   * precisión, un porcentaje con un decimal sobre n=1 es la misma mentira al
+   * revés. Debajo del mínimo se muestra la fracción cruda, que dice lo mismo
+   * sin pretender ser una medición.
+   *
+   * 10 no es un umbral estadístico, es un piso de sentido común: elegido, no
+   * calculado.
+   */
+  const MINIMO_PARA_TASA = 10;
+
   const porcentajeAcierto =
-    acierto.revisados > 0 ? (acierto.correctos / acierto.revisados) * 100 : null;
+    acierto.revisados >= MINIMO_PARA_TASA
+      ? (acierto.correctos / acierto.revisados) * 100
+      : null;
 
   const tomtom = contadores.find((c) => c.source_clave === "tomtom");
 
@@ -265,13 +282,24 @@ export default async function PaginaMetricas({
             <CardHeader className="px-4">
               <CardTitle className="text-sm">Tasa de acierto</CardTitle>
               <p className="text-[11px] text-muted-foreground">
-                Veredictos humanos registrados en el rango
+                Veredictos humanos registrados en el rango.{" "}
+                {acierto.revisados === 0
+                  ? "Todavía no hay ninguno: sin revisión humana no hay con qué calibrar."
+                  : acierto.revisados < MINIMO_PARA_TASA
+                    ? `Con ${acierto.revisados} veredicto${acierto.revisados === 1 ? "" : "s"} no se publica una tasa: se muestra la fracción.`
+                    : null}
               </p>
             </CardHeader>
             <CardContent className="grid grid-cols-4 gap-3 px-4">
               <Metrica
                 titulo="Acierto"
-                valor={formatearPorcentaje(porcentajeAcierto, 1)}
+                valor={
+                  porcentajeAcierto !== null
+                    ? formatearPorcentaje(porcentajeAcierto, 1)
+                    : acierto.revisados > 0
+                      ? `${acierto.correctos}/${acierto.revisados}`
+                      : "—"
+                }
                 grande
               />
               <Metrica titulo="Revisados" valor={String(acierto.revisados)} />
