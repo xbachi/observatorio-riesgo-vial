@@ -444,6 +444,145 @@ _EXPLICACION_CAUSA = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Paridad: eventos activos que la fuente ya no reporta
+# ---------------------------------------------------------------------------
+
+SQL_PARIDAD = """
+WITH ultima_ok AS (
+    -- La última corrida que TERMINÓ BIEN, por su INICIO y no por su fin: las
+    -- observaciones se escriben DURANTE la corrida, así que comparar contra
+    -- `terminada_en` marcaba como "no reportado" todo lo que la corrida acababa
+    -- de reportar (medido: `pasos_gna` daba 15 de 15 con un segundo de
+    -- diferencia). Una corrida `parcial` o en `error` no entra: no prueba que
+    -- la fuente dejó de publicar algo, prueba que no pudimos mirar.
+    SELECT source_id, max(iniciada_en) AS en
+      FROM ingestion_runs
+     WHERE estado = 'ok' AND NOT dry_run AND terminada_en IS NOT NULL
+     GROUP BY source_id
+),
+activos AS (
+    -- `ultima_actualizacion` entra en el máximo porque un documento REPETIDO no
+    -- crea observaciones: reafirma (`dedup.reafirmar_eventos_del_crudo`), y esa
+    -- reafirmación es tan reporte como una observación nueva. Sin esto, toda
+    -- fuente estable —la que publica lo mismo una y otra vez, que es
+    -- justamente la sana— aparecería como residuo.
+    SELECT o.source_id, e.id AS event_id,
+           GREATEST(max(o.creado_en), max(e.ultima_actualizacion)) AS ultimo_reporte
+      FROM events e
+      JOIN observations o ON o.event_id = e.id
+     WHERE e.estado = 'activo'
+       -- Un hecho con FIN DECLARADO todavía por venir no necesita que nadie lo
+       -- vuelva a mencionar para seguir vigente: la fuente ya dijo hasta
+       -- cuándo. Es la regla 1 de `dedup.evidencia_sostiene_el_evento`, y sin
+       -- ella este chequeo grita sobre las fuentes que MEJOR se portan: medido
+       -- el 2026-08-20, `smn_cap` aparecía con 46 de 46 «sin reporte» y los 46
+       -- eran avisos CAP con validez declarada hasta el día siguiente. Una
+       -- marca que grita seguido se deja de mirar.
+       AND (e.ocurrido_hasta IS NULL OR e.ocurrido_hasta <= now())
+       AND (e.vigencia_hasta IS NULL OR e.vigencia_hasta <= now())
+       -- Tampoco lo que todavía no empezó: un anuncio o un pronóstico no está
+       -- "sin reportar", está esperando. Misma salvaguarda que `marcar_vencidos`.
+       AND (e.ocurrido_desde IS NULL OR e.ocurrido_desde <= now())
+     GROUP BY o.source_id, e.id
+)
+SELECT s.clave,
+       s.frecuencia_minutos,
+       u.en                                                     AS ultima_corrida_ok,
+       count(*)::int                                            AS activos,
+       count(*) FILTER (WHERE a.ultimo_reporte < u.en)::int      AS sin_reporte,
+       min(a.ultimo_reporte) FILTER (WHERE a.ultimo_reporte < u.en) AS mas_viejo
+  FROM activos a
+  JOIN sources s ON s.id = a.source_id
+  LEFT JOIN ultima_ok u ON u.source_id = a.source_id
+ WHERE u.en IS NOT NULL
+ GROUP BY s.clave, s.frecuencia_minutos, u.en
+ ORDER BY 5 DESC, 4 DESC
+"""
+
+
+def cmd_paridad(args) -> int:
+    """¿Seguimos afirmando algo que la fuente ya dejó de publicar?
+
+    QUÉ MIDE, Y POR QUÉ ESTO NO NECESITA HABLAR CON NINGÚN PORTAL
+    -------------------------------------------------------------
+    Un evento `activo` cuya observación más nueva es ANTERIOR a la última
+    corrida OK de su fuente significa una sola cosa: la fuente corrió bien y no
+    lo volvió a mencionar. Para una fuente de SNAPSHOT —que publica el estado
+    completo del mundo que cubre— eso es la definición de un hecho que terminó
+    y nosotros seguimos afirmando. La columna tiene que ser 0.
+
+    Es un chequeo local: no consulta upstreams, no gasta cuota y no necesita
+    credenciales, así que puede correr después de cada ciclo del scheduler.
+
+    POR QUÉ EXISTE
+    --------------
+    El 2026-08-20, comparando contra el portal de SINAME a mano, aparecieron
+    **29 pasos fronterizos que Gendarmería daba `abierto` publicados como
+    `frontera_cerrada` activos**, el más viejo con 4 h 12 min de atraso. La
+    causa era genérica —`pasos_gna` sólo emite por paso CERRADO, así que
+    reabrir no produce nada y el evento sobrevivía hasta la regla de horas de
+    `marcar_vencidos`— y el arreglo también lo es (`FuenteBase.es_snapshot`).
+    Lo que faltaba era esto: una forma de que la PRÓXIMA fuente con el mismo
+    agujero se note sola, en vez de depender de que alguien se siente a
+    comparar contra un portal.
+
+    CÓMO SE LEE
+    -----------
+    - Fuente con `es_snapshot`: `sin reporte` **debe ser 0**. Si no lo es, o el
+      cierre por ausencia falló, o la fuente no es realmente un snapshot.
+    - Fuente sin `es_snapshot`: un número alto es la señal de que **debería**
+      declararlo. No se prende solo: hay que verificar antes que la fuente
+      publique el estado completo y **sin ventana temporal** (ver la nota de
+      `dedup.cerrar_ausentes_del_snapshot`), y que una corrida cubra todo el
+      dominio y no un pedazo (`tomtom` va por bbox: una corrida es parcial).
+    """
+    from core.registro import FUENTES
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(SQL_PARIDAD)
+            filas = cur.fetchall()
+    finally:
+        con.close()
+
+    if not filas:
+        print("No hay eventos activos con fuente que haya corrido bien alguna vez.")
+        return 0
+
+    print(f"{'fuente':<20} {'snap':<5} {'activos':>8} {'sin reporte':>12}  más viejo sin reportar")
+    print("-" * 88)
+    problemas = 0
+    for f in filas:
+        clase = FUENTES.get(f["clave"])
+        snap = getattr(clase, "es_snapshot", False) if clase else False
+        reafirma = getattr(clase, "repetido_reafirma", True) if clase else True
+        marca = "sí" if snap else "-"
+        alerta = ""
+        if snap and f["sin_reporte"] > 0:
+            alerta = "  <-- SNAPSHOT CON RESIDUO: el cierre por ausencia no lo alcanzó"
+            problemas += 1
+        elif not snap and f["sin_reporte"] > 0 and not reafirma:
+            # `repetido_reafirma = False` (hoy sólo `medios`) significa que
+            # repetir NO es reafirmar: un RSS que relista una nota vieja no dice
+            # que el hecho siga. Ahí el residuo es el comportamiento pedido.
+            alerta = "  (repetir no reafirma: esperable)"
+        elif not snap and f["sin_reporte"] > 0:
+            alerta = "  <-- ¿es un snapshot sin declarar?"
+        viejo = f["mas_viejo"].strftime("%Y-%m-%d %H:%M") if f["mas_viejo"] else "-"
+        print(
+            f"{f['clave']:<20} {marca:<5} {f['activos']:>8} {f['sin_reporte']:>12}  {viejo}{alerta}"
+        )
+
+    print()
+    print(
+        "«sin reporte» = eventos activos que la fuente NO volvió a mencionar en su\n"
+        "última corrida OK. En una fuente de snapshot tiene que ser 0."
+    )
+    return 1 if problemas else 0
+
+
 def cmd_cobertura(args) -> int:
     """Qué parte de la red y de las fuentes está efectivamente cubierta.
 
@@ -707,6 +846,47 @@ def cmd_cobertura(args) -> int:
                 if (c := (tabla.get(fen) or {}).get(rol))
             ]
             _tabla("quien alimenta cada celda", fuentes)
+
+            # El hueco DECLARADO: estaciones de las que sabemos dónde están y
+            # dónde publican, y de las que no leemos nada (vista
+            # `estaciones_sin_ingesta`, migración 119). Va acá y no en un
+            # informe aparte porque un hueco que no se muestra se lee como
+            # cobertura completa.
+            #
+            # `activa = false` NO es hueco: es una abstención declarada, con el
+            # motivo en `notas`. Se cuenta aparte por el mismo criterio que
+            # `sin_continuidad_vial` en el bloque de eventos — sumar una
+            # decisión bien tomada al saldo de faltantes empeora el semáforo por
+            # haber decidido bien.
+            cur.execute(
+                """
+                SELECT operador,
+                       count(*) FILTER (WHERE activa)     AS sin_ingesta,
+                       count(*) FILTER (WHERE NOT activa) AS abstenidas,
+                       min(url_publicacion)               AS donde_publica
+                  FROM estaciones_sin_ingesta
+                 GROUP BY 1
+                 ORDER BY 2 DESC, 1
+                """
+            )
+            por_operador = cur.fetchall()
+            if por_operador:
+                huecos = sum(f["sin_ingesta"] for f in por_operador)
+                abstenidas = sum(f["abstenidas"] for f in por_operador)
+                print(
+                    f"\n== estaciones conocidas sin ingesta: {huecos} =="
+                )
+                print(
+                    "Sabemos dónde están y dónde publican; no leemos nada. Cada una se "
+                    "vuelve fuente el día que alguien le verifique el endpoint, como se "
+                    "hizo con `pna_web` y `dmh_py`."
+                )
+                if abstenidas:
+                    print(
+                        f"(y {abstenidas} más con `activa = false`, que NO son hueco "
+                        "sino abstención declarada: el motivo está en `notas`)"
+                    )
+                _tabla("por operador (a quién hay que ir a verificarle el endpoint)", por_operador)
     finally:
         con.close()
     return 0
@@ -3362,6 +3542,12 @@ def construir_parser() -> argparse.ArgumentParser:
         help="cuántas filas listar en los detalles (rutas, eventos sin ubicación; default 15)",
     )
     p_cob.set_defaults(func=cmd_cobertura)
+
+    p_par = sub.add_parser(
+        "paridad",
+        help="eventos activos que su fuente ya dejó de publicar (chequeo local)",
+    )
+    p_par.set_defaults(func=cmd_paridad)
 
     p_src = sub.add_parser("sources", help="fuentes")
     sub_src = p_src.add_subparsers(dest="sub", required=True)

@@ -5,6 +5,7 @@ import {
   coberturaEventosSinUbicacion,
   coberturaEventosSinTramo,
   eventosRecuperadosPorFrontera,
+  estacionesSinIngesta,
 } from '@/lib/consultas';
 import { formatearNumero } from '@/lib/formato';
 
@@ -16,19 +17,28 @@ import { BloqueFenomenoRol } from '@/components/cobertura/bloque-fenomeno-rol';
 import { TablaRutasPeor } from '@/components/cobertura/tabla-rutas-peor';
 import { TablaProvincias } from '@/components/cobertura/tabla-provincias';
 import { BloqueFuentesAtraso } from '@/components/cobertura/bloque-fuentes-atraso';
+import { BloqueEstacionesSinIngesta } from '@/components/cobertura/bloque-estaciones-sin-ingesta';
 
 export const dynamic = 'force-dynamic';
 
 export default async function PaginaCobertura() {
-  const [red, fuentes, fenomenoRol, sinUbicacion, sinTramo, recuperadosFrontera] =
-    await Promise.all([
-      coberturaDeLaRed(12),
-      coberturaFuentes(),
-      coberturaFenomenoRol(24),
-      coberturaEventosSinUbicacion(40),
-      coberturaEventosSinTramo(40),
-      eventosRecuperadosPorFrontera(),
-    ]);
+  const [
+    red,
+    fuentes,
+    fenomenoRol,
+    sinUbicacion,
+    sinTramo,
+    recuperadosFrontera,
+    estacionesSinLeer,
+  ] = await Promise.all([
+    coberturaDeLaRed(12),
+    coberturaFuentes(),
+    coberturaFenomenoRol(24),
+    coberturaEventosSinUbicacion(40),
+    coberturaEventosSinTramo(40),
+    eventosRecuperadosPorFrontera(),
+    estacionesSinIngesta(),
+  ]);
 
   const { resumen, peoresRutas, porProvincia } = red;
 
@@ -62,6 +72,7 @@ export default async function PaginaCobertura() {
         </div>
 
         <BloqueFuentesAtraso fuentes={fuentes} />
+        <BloqueEstacionesSinIngesta filas={estacionesSinLeer} />
       </div>
     </div>
   );

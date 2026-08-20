@@ -1125,23 +1125,100 @@ export type EventosPorEje = {
   criticos: number;
 };
 
-/** Eventos del rango por provincia (eje territorial a escala nacional). */
+export type EventosPorProvincia = {
+  /** El ranking. `clave` nunca es `null`: lo desconocido no compite acá. */
+  filas: (EventosPorEje & { clave: string })[];
+  /** Eventos del rango que no se pudieron ubicar en ninguna provincia. */
+  sin_provincia: number;
+  /** Eventos que suman en MÁS DE UNA provincia (por eso el ranking no totaliza). */
+  en_varias: number;
+  /** Eventos del rango, para poder leer los dos números de arriba contra algo. */
+  total: number;
+};
+
+/**
+ * Eventos del rango por provincia (eje territorial a escala nacional).
+ *
+ * TRES DECISIONES, y las tres cambian el número que sale:
+ *
+ * 1. **La provincia sale de la GEOMETRÍA, no del texto de la fuente.** Se
+ *    resuelve por `evento_tramo` → `red_vial.provincia`, que la migración 095
+ *    calculó contra los polígonos del IGN (20.282 de 20.345 tramos). El
+ *    `events.provincia` que escribe cada fuente queda de reserva, sólo para los
+ *    eventos sin tramo matcheado. Motivo medido el 2026-08-20: leyendo el texto
+ *    a secas, **615 de 1.171 eventos de 30 días quedaban en `NULL`** —y los 615
+ *    TENÍAN geometría—, así que "sin dato" no era un hueco de datos sino un
+ *    join que nadie hacía. Con la geometría bajan a **39**. Además el texto
+ *    trae 30 vocabularios distintos para 24 provincias (`Neuquen`/`Neuquén`,
+ *    `Rio Negro`, `CABA`, tres grafías de Tierra del Fuego), y normalizarlos a
+ *    mano es una lista que se desactualiza; el polígono no.
+ *
+ * 2. **Un evento suma en CADA provincia que toca.** Los avisos del SMN son
+ *    polígonos sobre las 168 zonas del organismo y esas zonas cruzan límites
+ *    provinciales a propósito (el SMN distingue cordillera de llanura DENTRO de
+ *    una provincia). Clavarles una sola sería inventar un recorte que la fuente
+ *    no hizo. Consecuencia que hay que decir en pantalla: **la suma del ranking
+ *    es mayor que el total de eventos** — 346 de 1.172 tocan más de una, hasta 4.
+ *
+ * 3. **Lo desconocido no entra al ranking**, viaja aparte en `sin_provincia`.
+ *    Un `NULL` graficado como una barra más competía en un Top 6 contra
+ *    provincias reales y ganaba: 615 contra un máximo de 65, o sea el gráfico
+ *    no decía nada del territorio. Un desconocido es una nota al pie sobre la
+ *    cobertura, no una categoría.
+ */
 export async function eventosPorProvincia(
   dias: number,
   limite = 12,
-): Promise<EventosPorEje[]> {
-  return sql<EventosPorEje[]>`
+): Promise<EventosPorProvincia> {
+  const [fila] = await sql<
+    {
+      filas: (EventosPorEje & { clave: string })[];
+      sin_provincia: number;
+      en_varias: number;
+      total: number;
+    }[]
+  >`
+    WITH ev AS (
+      SELECT id, provincia, estado, severidad
+        FROM events
+       WHERE primera_vez_visto >= now() - (${dias}::int * interval '1 day')
+    ),
+    -- Una fila por (evento, provincia) distinta que tocan sus tramos.
+    geo AS (
+      SELECT et.event_id, r.provincia
+        FROM evento_tramo et
+        JOIN red_vial r ON r.id = et.tramo_id
+       WHERE et.event_id IN (SELECT id FROM ev)
+         AND r.provincia IS NOT NULL
+       GROUP BY 1, 2
+    ),
+    res AS (
+      SELECT ev.id, ev.estado, ev.severidad,
+             COALESCE(g.provincia, ev.provincia) AS provincia
+        FROM ev
+        LEFT JOIN geo g ON g.event_id = ev.id
+    ),
+    por_evento AS (
+      SELECT id, count(*) FILTER (WHERE provincia IS NOT NULL) AS provincias
+        FROM res GROUP BY id
+    )
     SELECT
-      e.provincia AS clave,
-      COUNT(*)::int AS cantidad,
-      COUNT(*) FILTER (WHERE e.estado = 'activo')::int AS activos,
-      COUNT(*) FILTER (WHERE e.severidad IN ('alta', 'critica'))::int AS criticos
-    FROM events e
-    WHERE e.primera_vez_visto >= now() - (${dias}::int * interval '1 day')
-    GROUP BY e.provincia
-    ORDER BY COUNT(*) DESC, e.provincia NULLS LAST
-    LIMIT ${limite}
+      (SELECT COALESCE(jsonb_agg(to_jsonb(t)), '[]'::jsonb) FROM (
+         SELECT provincia                                                AS clave,
+                COUNT(DISTINCT id)::int                                  AS cantidad,
+                COUNT(DISTINCT id) FILTER (WHERE estado = 'activo')::int AS activos,
+                COUNT(DISTINCT id) FILTER (WHERE severidad IN ('alta', 'critica'))::int AS criticos
+           FROM res
+          WHERE provincia IS NOT NULL
+          GROUP BY provincia
+          ORDER BY COUNT(DISTINCT id) DESC, provincia
+          LIMIT ${limite}
+       ) t)                                                              AS filas,
+      (SELECT count(*)::int FROM por_evento WHERE provincias = 0)        AS sin_provincia,
+      (SELECT count(*)::int FROM por_evento WHERE provincias > 1)        AS en_varias,
+      (SELECT count(*)::int FROM ev)                                     AS total
   `;
+  return fila ?? { filas: [], sin_provincia: 0, en_varias: 0, total: 0 };
 }
 
 /** Eventos del rango por ruta. */
@@ -2204,6 +2281,48 @@ export async function coberturaFuentes(): Promise<CoberturaFuente[]> {
       observaciones_en_tramo::int AS observaciones_en_tramo
     FROM cobertura_fuentes
     ORDER BY activa DESC, atraso_ciclos_ok DESC NULLS FIRST, nombre
+  `;
+}
+
+// ------------------------- Estaciones conocidas de las que no leemos nada
+
+export type EstacionSinIngesta = {
+  operador: string;
+  /** Estaciones que sabemos leer y no leemos: el hueco. */
+  sin_ingesta: number;
+  /** Estaciones que decidimos NO leer, con motivo. No son hueco. */
+  abstenidas: number;
+  donde_publica: string | null;
+  /** Un ejemplo, para que el operador no sea sólo una sigla. */
+  ejemplo: string | null;
+};
+
+/**
+ * El hueco DECLARADO del catálogo de estaciones (vista `estaciones_sin_ingesta`,
+ * migración 119).
+ *
+ * Son estaciones de las que sabemos **dónde están** y **dónde publican**, y de
+ * las que no leemos nada. Se publica porque un hueco que no se muestra se lee
+ * como cobertura completa: la pantalla mostraría 100 % de lo que ingerimos sin
+ * decir que hay 78 reglas más midiendo el mismo río.
+ *
+ * `abstenidas` va SEPARADO y no sumado: una estación con `activa = false` es una
+ * decisión con motivo escrito (hoy Ladário, que es la misma regla física que
+ * `ana:66825000` y contarla dos veces le regalaría al motor una corroboración
+ * entre fuentes que no existe). Sumar una decisión bien tomada al saldo de
+ * faltantes empeora el semáforo por haber decidido bien — el mismo criterio con
+ * el que `sin_continuidad_vial` viaja aparte del hueco de red.
+ */
+export async function estacionesSinIngesta(): Promise<EstacionSinIngesta[]> {
+  return sql<EstacionSinIngesta[]>`
+    SELECT operador,
+           count(*) FILTER (WHERE activa)::int     AS sin_ingesta,
+           count(*) FILTER (WHERE NOT activa)::int AS abstenidas,
+           min(url_publicacion)                    AS donde_publica,
+           min(nombre)                             AS ejemplo
+      FROM estaciones_sin_ingesta
+     GROUP BY 1
+     ORDER BY 2 DESC, 1
   `;
 }
 
