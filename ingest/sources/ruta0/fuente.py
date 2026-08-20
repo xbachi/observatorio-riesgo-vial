@@ -116,6 +116,14 @@ class FuenteRuta0(FuenteBase):
     clave = "ruta0"
     itera_corredores = False  # la pagina es nacional: iterar corredores solo repetiria
 
+    # Un GET a la pagina nacional trae TODAS las capas con su color, y `extraer`
+    # emite una observacion por cada capa cuyo color mapea a un tipo. No hay
+    # ventana temporal ni paginado: el dominio entero entra en una pasada, asi
+    # que una capa que deja de tener novedad terminó. Y si la pagina cambia de
+    # forma o de leyenda, `verificar_capas`/`verificar_leyenda` tiran y la
+    # corrida no queda en `ok`, con lo que no se cierra nada.
+    es_snapshot = True
+
     def __init__(self, cliente: httpx.Client | None = None):
         self._cliente = cliente
         self._propio = cliente is None

@@ -377,6 +377,18 @@ class FuenteVialidadNacional(FuenteBase):
 
     clave = "vialidad_nacional"
 
+    # Un solo GET al CSV trae la Sheet ENTERA y `extraer` recorre todas las
+    # filas: un tramo que vuelve a "sin novedad" desaparece del snapshot y eso
+    # es el fin del hecho. El `id_externo` es `provincia|ruta|tramo`, estable
+    # entre corridas.
+    #
+    # El riesgo propio de esta fuente lo cubre la guarda 4 del runner: parte de
+    # sus observaciones las produce el LLM, y un JSON invalido deja
+    # `extraction_failures` sin degradar la corrida a `parcial`. Sin esa guarda,
+    # un mal dia del modelo cerraria tramos que la Sheet sigue publicando y la
+    # corrida siguiente los recrearia — flapping puro.
+    es_snapshot = True
+
     def __init__(self, dry_run: bool = False):
         # El runner reescribe `llm.dry_run` con el flag real de la corrida y
         # lee `llm.costo_acumulado_usd` para `ingestion_runs.costo_llm_usd`.

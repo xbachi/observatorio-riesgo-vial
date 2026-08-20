@@ -25,6 +25,7 @@ import {
   resumenGeneral,
   tasaDeAcierto,
   type EventosPorEje,
+  type EventosPorProvincia,
 } from "@/lib/consultas";
 import {
   clasesNaturaleza,
@@ -249,7 +250,8 @@ export default async function PaginaMetricas({
               <TablaEje
                 titulo="Por provincia"
                 encabezado="Provincia"
-                filas={porProvincia}
+                filas={porProvincia.filas}
+                nota={notaProvincias(porProvincia)}
               />
               <TablaEje titulo="Por ruta" encabezado="Ruta" filas={porRuta} />
             </div>
@@ -350,14 +352,38 @@ export default async function PaginaMetricas({
   );
 }
 
+/**
+ * Por qué la tabla de provincias lleva una nota y la de rutas no.
+ *
+ * La provincia se resuelve por geometría (`evento_tramo` → `red_vial`), así que
+ * un evento que toca varias suma en cada una y la columna «Eventos» no
+ * totaliza el rango. Decirlo es obligatorio: sin la nota, alguien suma la
+ * columna, no le da el total de la tarjeta de arriba, y concluye que falta
+ * algo. Ver `eventosPorProvincia` en `lib/consultas.ts`.
+ */
+function notaProvincias(p: EventosPorProvincia): string | null {
+  const partes: string[] = [];
+  if (p.en_varias > 0) {
+    partes.push(
+      `${formatearNumero(p.en_varias)} de ${formatearNumero(p.total)} eventos tocan más de una provincia y suman en cada una`,
+    );
+  }
+  if (p.sin_provincia > 0) {
+    partes.push(`${formatearNumero(p.sin_provincia)} no se ubican en ninguna y quedan afuera`);
+  }
+  return partes.length > 0 ? `${partes.join("; ")}.` : null;
+}
+
 function TablaEje({
   titulo,
   encabezado,
   filas,
+  nota = null,
 }: {
   titulo: string;
   encabezado: string;
   filas: EventosPorEje[];
+  nota?: string | null;
 }) {
   return (
     <div>
@@ -398,6 +424,7 @@ function TablaEje({
           </TableBody>
         </Table>
       )}
+      {nota && <p className="mt-1 text-[11px] text-muted-foreground">{nota}</p>}
     </div>
   );
 }

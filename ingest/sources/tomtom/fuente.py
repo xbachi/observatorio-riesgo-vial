@@ -76,10 +76,39 @@ class FuenteTomTom(FuenteBase):
     clave = "tomtom"
     itera_corredores = True  # consulta los tomtom_bboxes de cada corredor
 
+    # La API devuelve TODOS los incidentes vivos de cada bbox: es un snapshot, y
+    # un incidente que desaparece terminó. Pero el alcance de UNA corrida no
+    # siempre es el dominio entero — ver `snapshot_completo`, que es la mitad
+    # que hace que prender esto no borre incidentes vivos.
+    es_snapshot = True
+
     def __init__(self, respetar_ventana: bool = False):
         # El scheduler pasa True (respeta 05-21 ART); el CLI pasa False para
         # poder probar la fuente a mano a cualquier hora.
         self.respetar_ventana = respetar_ventana
+        # Se prende si la descarga se corta por el tope mensual. No se resetea
+        # en `descargar` a propósito: el runner construye una fuente por
+        # corrida, y un flag que se limpia solo es un flag que un día no se
+        # limpia cuando importa.
+        self._truncada_por_cuota = False
+
+    def snapshot_completo(self, corredor: str | None = None) -> bool:
+        """Dos formas de NO cubrir el dominio, y las dos pasan de verdad.
+
+        1. **Una corrida por corredor ve un pedazo del país.** Los 12 bboxes
+           están repartidos en 3 corredores, y los eventos no respetan esa
+           división: medido el 2026-08-20, 94 de los 280 eventos vivos de esta
+           fuente están etiquetados `{c1,c2}`. Cerrar por ausencia mirando sólo
+           c1 mataría lo que sigue vivo en c2.
+        2. **El tope mensual corta la descarga a la mitad** (`reservar_llamada_
+           persistida` devuelve False y `descargar` hace `return`) y la corrida
+           termina `ok` igual. Ahí la ausencia no dice que el incidente
+           terminó: dice que dejamos de mirar para no pasarnos de cuota.
+
+        Fuera de la ventana 05-21 no hace falta guarda: no se descarga nada, así
+        que `ids_vistos` queda vacío y lo frena la guarda del snapshot vacío.
+        """
+        return corredor is None and not self._truncada_por_cuota
 
     # ---------------------------------------------------------------- descarga
 
@@ -113,6 +142,9 @@ class FuenteTomTom(FuenteBase):
                     log.warning(
                         "tope mensual de TomTom alcanzado: corto la descarga en %s", c.id
                     )
+                    # El snapshot queda a medias: lo que no se descargó no está
+                    # ausente, está sin mirar. Ver `snapshot_completo`.
+                    self._truncada_por_cuota = True
                     return
                 crudo, url = pedir_incidentes(bbox, api_key)
                 try:

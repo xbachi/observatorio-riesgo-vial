@@ -118,6 +118,15 @@ class FuenteRutasRA(FuenteBase):
     """Un `DocumentoCrudo` por corrida; una `Observacion` por tramo con estado."""
 
     clave = "rutas_ra"
+
+    # La capa publica TODOS los tramos con estado cargado, sin ventana temporal.
+    # No hay divergencia hoy (medido 2026-08-20: 27 de 27 coinciden con el
+    # portal), pero el cierre por ausencia igual hace falta: la fuente sólo
+    # emite por tramo con `estado IS NOT NULL`, así que un tramo al que le
+    # borran el estado desaparece del snapshot sin generar nada, y hasta ahora
+    # el único que lo cerraba era `marcar_vencidos` con su regla de horas. Es
+    # el mismo agujero que en `pasos_gna`, sin haberse manifestado todavía.
+    es_snapshot = True
     itera_corredores = False  # la capa es nacional, se baja entera una sola vez
 
     def __init__(self, cliente: ClienteSiname | None = None):

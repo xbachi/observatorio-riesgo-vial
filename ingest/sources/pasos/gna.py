@@ -101,6 +101,17 @@ class FuentePasosGna(FuenteBase):
     clave = "pasos_gna"
     itera_corredores = False
 
+    # La capa publica los 98 pasos con su estado actual, sin ventana temporal:
+    # es un snapshot. Hace falta declararlo porque esta fuente **sólo emite
+    # observación por paso CERRADO** — un paso que reabre no produce nada, así
+    # que sin el cierre por ausencia el evento sobrevive hasta que la regla de
+    # horas de `marcar_vencidos` lo alcance. Medido contra el portal el
+    # 2026-08-20 a las 11:51: 29 pasos que GNA daba `abierto` figuraban como
+    # `frontera_cerrada` activos —Pino Hachado, Cardenal Samoré, Hua Hum,
+    # Mamuil Malal, Integración Austral entre ellos—, el más viejo con 4 h
+    # 12 min de atraso, y ninguno se iba a cerrar antes de las 13:39.
+    es_snapshot = True
+
     def __init__(self, cliente: ClienteSiname | None = None):
         self._cliente = cliente
         self._propio = cliente is None

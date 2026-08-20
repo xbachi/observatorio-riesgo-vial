@@ -18,7 +18,7 @@ import {
   resumenFronteras,
   resumenGeneral,
 } from "@/lib/consultas";
-import { etiqueta, formatearDiaMes, glosaNaturaleza } from "@/lib/formato";
+import { etiqueta, formatearDiaMes, formatearNumero, glosaNaturaleza } from "@/lib/formato";
 
 export const dynamic = "force-dynamic";
 
@@ -78,8 +78,8 @@ export default async function ResumenPage() {
 
   const serie = serieDiaria(porDia);
 
-  const barras: Barra[] = porProvincia.map((p) => ({
-    etiqueta: p.clave ?? "sin dato",
+  const barras: Barra[] = porProvincia.filas.map((p) => ({
+    etiqueta: p.clave,
     valor: p.cantidad,
   }));
 
@@ -170,6 +170,28 @@ export default async function ResumenPage() {
                 Qué falta
               </Link>
             </CardDescription>
+            {/* Las dos advertencias van juntas y arriba del gráfico, no al pie:
+                sin ellas las barras se leen como una partición de los eventos
+                del rango, y no lo son ni por arriba (un aviso del SMN suma en
+                cada provincia que toca) ni por abajo (hay eventos que no se
+                ubican en ninguna). */}
+            <p className="text-[11px] text-muted-foreground">
+              {porProvincia.en_varias > 0 && (
+                <>
+                  {formatearNumero(porProvincia.en_varias)} de{" "}
+                  {formatearNumero(porProvincia.total)} eventos tocan más de una
+                  provincia y suman en cada una, así que las barras no totalizan
+                  el rango.
+                </>
+              )}
+              {porProvincia.sin_provincia > 0 && (
+                <>
+                  {" "}
+                  {formatearNumero(porProvincia.sin_provincia)} no se ubican en
+                  ninguna y quedan fuera del ranking.
+                </>
+              )}
+            </p>
           </CardHeader>
           <div className="px-(--card-spacing)">
             <BarrasAnimadas datos={barras} />

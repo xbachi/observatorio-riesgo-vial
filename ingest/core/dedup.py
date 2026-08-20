@@ -1780,11 +1780,172 @@ def reafirmar_eventos_del_crudo(cur, raw_document_id: int) -> int:
     los eventos que sostiene siguen vigentes. Adelanta `ultima_actualizacion`
     (que el trigger de `event_revisiones` excluye a propósito, migración 053) y
     nada más: `observations.creado_en` no se toca, así que la confianza no gana
-    frescura. Sólo eventos vivos. Devuelve cuántos tocó."""
+    frescura. Devuelve cuántos tocó.
+
+    **También revive un `vencido`, y esa parte se agregó midiendo una pérdida
+    permanente.** Hasta el 2026-08-20 el `WHERE` era `estado IN ('activo',
+    'dudoso')` y nada más, lo que abría un agujero sin salida para cualquier
+    fuente de snapshot: si el scheduler se saltea corridas y el evento vence
+    mientras tanto, el documento que vuelve idéntico ya no lo alcanza —y como
+    el snapshot no cambia, ese documento **nunca va a volver a ser nuevo**, así
+    que el evento queda muerto para siempre. Medido: `siname_eventos` corrió ok
+    a las 20:04 del 19/8, falló a las 21:05, y no volvió a correr hasta las
+    07:11; los eventos vencieron a las 06:56 y a las 07:11 llegó el mismo
+    documento y los salteó. Cuatro hechos que el portal daba ACTIVOS —dos
+    nevadas intensas (Neuquén y Río Negro), una crecida (Misiones) y un
+    accidente vial (Buenos Aires)— quedaron en `vencido` sin forma de volver.
+
+    **Por qué revivir no reabre lo que `_evento_por_clave_estable` protege.**
+    El caso `snmf` —382 cambios de estado falsos en 42 eventos en 48 h por
+    republicar una ventana rodante de incendios ya extinguidos— lo frena la
+    MISMA función que allá: `evidencia_sostiene_el_evento`. La diferencia es
+    UNA y está escrita abajo: se evalúa con `creado_en = ahora`, porque la
+    llegada del documento repetido ES el reporte nuevo. Así la regla 1 (la
+    fuente declaró un fin y ya pasó) sigue bloqueando —que es exactamente lo
+    que mata al foco extinguido— y las reglas 2 y 3, que miden cuánto hace que
+    no sabemos nada, dejan de aplicar: acabamos de saber.
+    """
     cur.execute("""
         UPDATE events e SET ultima_actualizacion = now()
           FROM observations o
          WHERE o.raw_document_id = %s AND o.event_id = e.id
            AND e.estado IN ('activo', 'dudoso')
     """, (raw_document_id,))
-    return cur.rowcount or 0
+    tocados = cur.rowcount or 0
+
+    ahora = datetime.now(timezone.utc)
+    cur.execute("""
+        SELECT o.id, o.event_id, o.source_id, o.vigencia_hasta, o.ocurrido_desde
+          FROM observations o
+          JOIN events e ON e.id = o.event_id
+         WHERE o.raw_document_id = %s AND e.estado = 'vencido'
+    """, (raw_document_id,))
+    candidatos = cur.fetchall()
+    revividos: list[int] = []
+    for obs in candidatos:
+        # `creado_en = ahora` a propósito: ver el docstring. El documento acaba
+        # de llegar; lo que se pregunta es si la fuente, republicando esto hoy,
+        # dejaría el evento activo.
+        evidencia = {
+            "creado_en": ahora,
+            "source_id": obs["source_id"],
+            "vigencia_hasta": obs["vigencia_hasta"],
+            "ocurrido_desde": obs["ocurrido_desde"],
+        }
+        if evidencia_sostiene_el_evento(evidencia, ahora, cur=cur):
+            revividos.append(obs["event_id"])
+
+    if revividos:
+        cur.execute("""
+            UPDATE events SET estado = 'activo', ultima_actualizacion = now()
+             WHERE id = ANY(%s) AND estado = 'vencido'
+        """, (sorted(set(revividos)),))
+        log.info(
+            "crudo %d repetido: %d evento(s) vencidos reabiertos porque la fuente "
+            "los sigue publicando: %s",
+            raw_document_id, cur.rowcount or 0, sorted(set(revividos)),
+        )
+        tocados += cur.rowcount or 0
+
+    return tocados
+
+
+# --------------------------------------------------------------------------
+# Cierre por ausencia en el snapshot
+# --------------------------------------------------------------------------
+
+SQL_CERRAR_AUSENTES = """
+WITH sostenidos AS (
+    -- Qué eventos sostiene ESTA fuente, y con qué ids externos.
+    SELECT o.event_id, array_agg(DISTINCT o.id_externo) AS ids
+      FROM observations o
+     WHERE o.source_id = %(source_id)s
+       AND o.id_externo IS NOT NULL
+     GROUP BY o.event_id
+),
+ausentes AS (
+    -- Ninguno de sus ids sigue en el snapshot de esta corrida.
+    SELECT event_id FROM sostenidos
+     WHERE NOT (ids && %(vistos)s::text[])
+),
+solos AS (
+    -- Y nadie más lo sostiene: si otra fuente todavía lo afirma, no es nuestro
+    -- silencio el que decide. Ese caso lo resuelve la contradicción o el
+    -- vencimiento por cadencia, no este cierre.
+    SELECT a.event_id
+      FROM ausentes a
+     WHERE NOT EXISTS (
+        SELECT 1 FROM observations o2
+         WHERE o2.event_id = a.event_id AND o2.source_id <> %(source_id)s
+     )
+)
+UPDATE events e
+   SET estado = 'vencido',
+       ocurrido_hasta = LEAST(e.ocurrido_hasta, GREATEST(now(), e.ocurrido_desde)),
+       vigencia_hasta = LEAST(e.vigencia_hasta, GREATEST(now(), e.ocurrido_desde)),
+       ultima_actualizacion = now()
+ WHERE e.id IN (SELECT event_id FROM solos)
+   AND e.estado IN ('activo', 'dudoso')
+   -- Salvaguarda innegociable, la misma de `marcar_vencidos`: no se cierra lo
+   -- que todavía no ocurrió, o se borrarían los anuncios y pronósticos que
+   -- sostienen toda la métrica de anticipación.
+   AND (e.ocurrido_desde IS NULL OR e.ocurrido_desde <= now())
+RETURNING e.id, e.clave_estable
+"""
+
+
+def cerrar_ausentes_del_snapshot(cur, *, source_id: int, ids_vistos: set[str]) -> list[int]:
+    """Cierra los eventos de una fuente de snapshot que dejaron de estar en él.
+
+    QUÉ ES UN SNAPSHOT Y POR QUÉ ESTO VIVE ACÁ Y NO EN CADA FUENTE
+    --------------------------------------------------------------
+    Una fuente de snapshot publica, en cada corrida, el ESTADO COMPLETO del
+    mundo que cubre: los 98 pasos de Gendarmería, los tramos con estado de
+    `Rutas_RA`, las 168 zonas del SMN. En una fuente así, **un hecho que estaba
+    y ya no está terminó**, y la ausencia es tan informativa como la presencia.
+
+    Hasta el 2026-08-20 eso lo implementaba a mano cada fuente que se acordó
+    (`smn_alertas.cerrar_levantadas`, `shn`, `dnv_obras`), y las que no se
+    acordaron goteaban en silencio. Medido contra el portal en vivo ese día:
+    **29 pasos fronterizos que Gendarmería daba `abierto` figuraban como
+    `frontera_cerrada` activos**, con hasta 4 h 12 min de atraso, y el único
+    que los cerraba era `marcar_vencidos` con su regla de 6 h. No era un caso
+    puntual: pasaba **cada vez que un paso reabría**. Por eso la regla subió al
+    runner y ahora se DECLARA (`FuenteBase.es_snapshot`) en vez de escribirse.
+
+    LAS TRES GUARDAS, Y POR QUÉ NINGUNA ES OPCIONAL
+    -----------------------------------------------
+    1. **Sólo con la corrida en `ok`.** Un `parcial` o un `error` no prueban
+       ausencia: prueban que no pudimos mirar. Lo decide el runner.
+    2. **`ids_vistos` vacío no cierra nada.** Es la generalización de la
+       "guarda de servidor caído" de `smn_alertas`: un snapshot que vuelve
+       vacío es indistinguible de un mundo sin novedades, y confundirlos borra
+       el tablero entero de un saque. Se paga con que un mundo genuinamente sin
+       novedades cae al vencimiento por cadencia, que es la falla segura.
+    3. **No se cierra lo que otra fuente todavía sostiene.** Si GNA calla pero
+       Vialidad de Chile sigue diciendo que el paso está cerrado, el hecho no
+       terminó: terminó lo que nosotros vemos por un canal.
+
+    LO QUE **NO** PUEDE DECLARARSE COMO SNAPSHOT
+    --------------------------------------------
+    Una fuente con VENTANA TEMPORAL. `siname_eventos` y `snmf` bajan los
+    últimos 30 días del formulario: un hecho que sale de esa ventana está
+    ausente sin haber terminado, y cerrarlo sería leer el borde de la consulta
+    como un final. Para esas fuentes el arreglo es el otro
+    (`reafirmar_eventos_del_crudo`), no éste.
+
+    Devuelve los ids cerrados.
+    """
+    if not ids_vistos:
+        return []
+    cur.execute(SQL_CERRAR_AUSENTES, {
+        "source_id": source_id,
+        "vistos": sorted(ids_vistos),
+    })
+    filas = cur.fetchall()
+    if filas:
+        log.info(
+            "snapshot: %d evento(s) cerrados porque la fuente dejó de publicarlos: %s",
+            len(filas), sorted(f["clave_estable"] or str(f["id"]) for f in filas),
+        )
+    return [f["id"] for f in filas]

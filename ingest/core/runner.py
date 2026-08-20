@@ -12,7 +12,11 @@ from pathlib import Path
 from typing import Iterable
 
 from core.db import DIR_INGEST, obtener_conexion
-from core.dedup import consolidar_observacion, reafirmar_eventos_del_crudo
+from core.dedup import (
+    cerrar_ausentes_del_snapshot,
+    consolidar_observacion,
+    reafirmar_eventos_del_crudo,
+)
 from core.dlq import (
     alcanzo_tope_reintentos,
     fingerprint_forma_payload,
@@ -117,6 +121,26 @@ class FuenteBase:
     # días no dice que el hecho siga vigente.
     repetido_reafirma: bool = True
 
+    # ¿Cada corrida publica el ESTADO COMPLETO del mundo que esta fuente cubre?
+    #
+    # `True` sólo si la respuesta es "sí, y sin ventana temporal": los 98 pasos
+    # de Gendarmería, los tramos con estado de Rutas_RA. En una fuente así un
+    # hecho que estaba y ya no está TERMINÓ, y el runner lo cierra en la misma
+    # corrida (`dedup.cerrar_ausentes_del_snapshot`). Sin esto el único que los
+    # cierra es `marcar_vencidos` con su regla de horas, y ahí vive la ventana
+    # en la que el tablero afirma lo contrario de lo que la fuente publica:
+    # medido el 2026-08-20, 29 pasos que GNA daba `abierto` figuraban cerrados,
+    # el más viejo con 4 h 12 min de atraso.
+    #
+    # **Una fuente con ventana temporal NO es un snapshot**, aunque lo parezca.
+    # `siname_eventos` y `snmf` bajan los últimos 30 días del formulario: un
+    # hecho que sale de la ventana está ausente sin haber terminado, y cerrarlo
+    # sería leer el borde de la consulta como un final del mundo. Para ésas el
+    # que las sostiene es `repetido_reafirma`, no esto. Ver la nota larga de
+    # `dedup.cerrar_ausentes_del_snapshot` antes de prender esto en una fuente
+    # nueva.
+    es_snapshot: bool = False
+
     # Versión del PARSER de esta fuente (no del código en general). Se sube a
     # mano cuando alguien arregla `extraer()` tras un cambio de forma en el
     # HTML/JSON de la fuente. Sirve como parte de la clave única de
@@ -126,6 +150,23 @@ class FuenteBase:
     # forma. No tiene relación con `raw_documents` (que no tiene esta
     # columna): vive en el código porque el parser es código.
     version_parser: str = "1"
+
+    def snapshot_completo(self, corredor: str | None = None) -> bool:
+        """¿Esta corrida cubrió TODO el dominio de la fuente?
+
+        Sólo se pregunta si `es_snapshot`. Existe porque "publica el estado
+        completo" es una propiedad de la FUENTE y "cubrí el estado completo" es
+        una propiedad de la CORRIDA, y confundirlas cierra hechos vivos:
+
+        - `tomtom` recorre 12 bboxes repartidas en 3 corredores. Una corrida con
+          `--corredor c1` ve un pedazo del país, y **si se agota el tope mensual
+          corta la descarga a la mitad y termina `ok` igual**: ahí la ausencia
+          no dice que el incidente terminó, dice que dejamos de mirar.
+
+        El default es `True` porque la mayoría de las fuentes bajan su dominio
+        entero en una pasada. Quien tenga alcance parcial lo declara acá.
+        """
+        return True
 
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
         raise NotImplementedError
@@ -617,6 +658,12 @@ def _procesar_documento(
     return _extraer_y_persistir(cur, fuente, source, run_id, doc, raw_id, dry_run)
 
 
+class _SnapshotIncompleto(Exception):
+    """Centinela interno: aborta el cierre por ausencia sin ensuciar el log de
+    errores. No es una falla de la corrida — es la decisión de no afirmar una
+    ausencia sobre un snapshot que no se leyó entero."""
+
+
 def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bool = False) -> dict:
     """Corre una fuente completa. Devuelve el resumen de la corrida."""
     inicio = time.monotonic()
@@ -634,6 +681,18 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
     clase_fallo: str | None = None
     resumen_dry: list[tuple] = []
     run_id: int | None = None
+    # Los `id_externo` que esta corrida vio publicados. Sólo lo usa el cierre
+    # por ausencia (`es_snapshot`), y por eso se junta siempre y no sólo cuando
+    # la fuente lo declara: cuesta un set y evita que prender el flag en una
+    # fuente nueva obligue a tocar el runner otra vez.
+    ids_vistos: set[str] = set()
+    # Los crudos que esta corrida tocó. Sólo sirve para la guarda 4 del cierre
+    # por ausencia: si alguno dejó un `extraction_failures`, hubo algo en el
+    # snapshot que no pudimos leer, y un snapshot que no se leyó entero no
+    # puede afirmar que algo desapareció de él.
+    raws_procesados: set[int] = set()
+    inicio_utc = datetime.now(timezone.utc)
+    cerrados_por_ausencia: list[int] = []
 
     # Las fuentes con LLM se construyen antes de saber el flag real de la
     # corrida (el CLI las instancia sin argumentos): se lo pasamos aca.
@@ -663,6 +722,19 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
 
                     if resultado["resultado"] == "repetido":
                         contadores["repetidos"] += 1
+                        # Un documento repetido SIGUE SIENDO el snapshot: dice
+                        # lo mismo otra vez, no dice nada menos. Sus ids son
+                        # los de las observaciones que ya cuelgan de ese crudo;
+                        # sin esto, una corrida sin novedad cerraría todo lo
+                        # que la fuente sigue publicando igual.
+                        if resultado.get("raw_document_id") is not None:
+                            raws_procesados.add(resultado["raw_document_id"])
+                            cur.execute(
+                                "SELECT DISTINCT id_externo FROM observations "
+                                " WHERE raw_document_id = %s AND id_externo IS NOT NULL",
+                                (resultado["raw_document_id"],),
+                            )
+                            ids_vistos.update(f["id_externo"] for f in cur.fetchall())
                         con.commit()
                         continue
 
@@ -694,6 +766,12 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                         continue
 
                     # resultado == "nuevo"
+                    if resultado.get("raw_document_id") is not None:
+                        raws_procesados.add(resultado["raw_document_id"])
+                    ids_vistos.update(
+                        obs.id_externo for obs in resultado["observaciones"]
+                        if getattr(obs, "id_externo", None)
+                    )
                     extra = resultado["extra"]
                     if extra:
                         for nombre, valor in extra.items():
@@ -717,6 +795,63 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                 error_mensaje = f"{type(exc).__name__}: {exc}"
                 log.exception("Fallo procesando documento de %s", fuente.clave)
 
+        # ------------------------------------------------ cierre por ausencia
+        # Va DESPUÉS del bucle y no dentro: la ausencia se afirma sobre el
+        # snapshot COMPLETO, y a mitad del bucle todavía faltan documentos.
+        #
+        # `estado == "ok"` es la guarda 1 de `cerrar_ausentes_del_snapshot`: un
+        # `parcial` o un `error` no prueban que un hecho terminó, prueban que no
+        # pudimos mirar. Y no se ejecuta en `--dry-run`, que no escribe hechos.
+        if (
+            fuente.es_snapshot
+            and not dry_run
+            and estado == "ok"
+            # Guarda 3: la corrida tiene que haber cubierto TODO el dominio.
+            # `tomtom` por corredor, o cortada por el tope mensual, no lo cubre.
+            and fuente.snapshot_completo(corredor)
+        ):
+            try:
+                with con.cursor() as cur:
+                    # Guarda 4: si algo del snapshot no se pudo leer, el
+                    # snapshot no está completo aunque la corrida diga `ok`. Un
+                    # `fallo_parseo` ya degrada a `parcial` y lo frena la guarda
+                    # 1, pero un fallo de EXTRACCIÓN (JSON del LLM inválido, ver
+                    # `extraction_failures`) no toca el estado de la corrida:
+                    # `vialidad_nacional` produce parte de sus observaciones por
+                    # LLM, y sin esto un mal día del modelo cerraría tramos que
+                    # la Sheet sigue publicando —y la corrida siguiente los
+                    # recrearía, que es flapping puro.
+                    if raws_procesados:
+                        cur.execute(
+                            "SELECT count(*) AS n FROM extraction_failures "
+                            " WHERE raw_document_id = ANY(%s) AND creado_en >= %s",
+                            (sorted(raws_procesados), inicio_utc),
+                        )
+                        fallos = cur.fetchone()["n"]
+                        if fallos:
+                            log.warning(
+                                "%s: %d fallo(s) de extracción en esta corrida; no se "
+                                "cierra por ausencia (el snapshot no se leyó entero)",
+                                fuente.clave, fallos,
+                            )
+                            raise _SnapshotIncompleto
+                    # Sin `motivo`: el trigger decide `alta`/`cambio` solo. Acá
+                    # se pasa el `run_id` para que la revisión quede atada a la
+                    # corrida que la causó.
+                    marcar_contexto(cur, run_id=run_id)
+                    cerrados_por_ausencia = cerrar_ausentes_del_snapshot(
+                        cur, source_id=source["id"], ids_vistos=ids_vistos
+                    )
+                con.commit()
+            except _SnapshotIncompleto:
+                con.rollback()
+            except Exception:
+                con.rollback()
+                # No degrada la corrida a `parcial`: la ingesta salió bien y los
+                # hechos entraron. Lo que falló es el cierre, y para eso está el
+                # vencimiento por cadencia como red.
+                log.exception("Falló el cierre por ausencia de %s", fuente.clave)
+
     except Exception as exc:
         con.rollback()
         estado = "error"
@@ -725,6 +860,8 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
         log.exception("Fallo la corrida de %s", fuente.clave)
     finally:
         contadores.update(contadores_extra)
+        if cerrados_por_ausencia:
+            contadores["cerrados_por_ausencia"] = len(cerrados_por_ausencia)
         try:
             fuente.finalizar()
         except Exception:

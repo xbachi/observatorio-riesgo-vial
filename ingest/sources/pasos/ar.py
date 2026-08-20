@@ -95,6 +95,14 @@ class FuentePasosAr(FuenteBase):
     clave = "pasos_ar"
     itera_corredores = False
 
+    # Mismo caso exacto que `pasos_gna`: el listado del Ministerio publica TODOS
+    # los pasos con su estado (sin ventana temporal) y esta fuente **sólo emite
+    # observación por paso CERRADO**, así que reabrir no produce nada y el
+    # evento sobrevivía hasta la regla de horas de `marcar_vencidos`. Detectado
+    # por `cli.py paridad` (7 eventos activos que la fuente ya no reportaba),
+    # que es justamente para lo que se escribió ese comando.
+    es_snapshot = True
+
     def __init__(self, cliente_http: httpx.Client | None = None):
         self._http = cliente_http
         self._propio = cliente_http is None
