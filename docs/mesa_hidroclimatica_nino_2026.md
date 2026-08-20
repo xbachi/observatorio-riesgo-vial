@@ -120,6 +120,10 @@ probabilidad de nuevos tránsitos hacia septiembre/octubre; Paraná Corrientes�
 almacenamiento óptimo oscilante en ~87 % y puntas que exceden niveles de alerta en el tramo
 medio e inferior. **Capa: inferencia ajena + medición.**
 
+El producto concreto de este escalón, con su anatomía y sus trampas de lectura, está
+diseccionado aparte en [`briefing_hidrologico_ina.md`](briefing_hidrologico_ina.md)
+(mensaje 10467 del 19/08/2026).
+
 ### 2.11 Decisión local
 La Nota Técnica Conjunta Nº 4 (UFSM/UNNE/APA Chaco) es el ejemplo del último escalón: SMN,
 NOAA/CPC, IRI, ECMWF y OMM convergen en un evento fuerte o muy fuerte con máxima expresión
