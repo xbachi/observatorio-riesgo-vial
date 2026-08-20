@@ -2274,6 +2274,124 @@ def cmd_alertas_evaluar(args) -> int:
     return 0
 
 
+def cmd_alertas_cap(args) -> int:
+    """Regenera el CAP 1.2 de una alerta ya emitida.
+
+    Se REGENERA, no se lee de ninguna columna: el XML es una proyección del
+    cuerpo congelado en `alertas.cuerpo` y guardarlo sería tener dos copias de
+    la misma verdad. Por eso tampoco lo sirve la web (`docs/cap_salida.md`).
+
+    Lo único que no está en el cuerpo es la geometría, que sale de `red_vial`:
+    el grupo es ruta + rango de km, así que los tramos se resuelven por eso.
+    Cuando la alerta trae provincias se filtra además por ellas, porque `ruta`
+    NO incluye la provincia y "RP2" nombra la RP2 de cada una (ver CLAUDE.md).
+    """
+    from pathlib import Path
+
+    from core.alertas import config_por_defecto
+    from core.cap import serializar_alerta_cap
+
+    cfg = config_por_defecto()
+    ccap = (cfg or {}).get("cap") or {}
+    sender = str(ccap.get("sender") or "observatorio")
+    prefijo = str(ccap.get("prefijo_identifier") or "observatorio")
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, clave, emitida_en, ruta, km_desde, km_hasta,
+                       provincias, tramo_id, cuerpo
+                  FROM alertas WHERE id = %s
+                """,
+                (args.alerta,),
+            )
+            fila = cur.fetchone()
+            if not fila:
+                print(f"no existe la alerta {args.alerta}")
+                return 1
+
+            # `references` = el mensaje anterior del MISMO episodio. Sin esto un
+            # `Update` no se puede encadenar con lo que se dijo antes y el
+            # receptor recibe dos alertas sueltas del mismo temporal.
+            cur.execute(
+                """
+                SELECT id, emitida_en FROM alertas
+                 WHERE clave = %s AND emitida_en < %s
+                 ORDER BY emitida_en DESC LIMIT 1
+                """,
+                (fila["clave"], fila["emitida_en"]),
+            )
+            previa = cur.fetchone()
+
+            # Los tramos del grupo. `ST_DWithin` no entra acá: es una selección
+            # por atributos sobre la unidad espacial estable, no un cruce
+            # geométrico.
+            criterio = {
+                "r": fila["ruta"],
+                "kd": fila["km_desde"],
+                "kh": fila["km_hasta"],
+                "prov": list(fila["provincias"] or []),
+            }
+            filtro = """
+                 WHERE ruta = %(r)s
+                   AND km_hasta > %(kd)s AND km_desde < %(kh)s
+                   AND (cardinality(%(prov)s::text[]) = 0
+                        OR provincia = ANY(%(prov)s::text[]))
+            """
+            cur.execute(f"SELECT id FROM red_vial {filtro} ORDER BY km_desde", criterio)
+            tramos = cur.fetchall()
+            # La envolvente de los tramos del grupo. CAP publica un polígono, no
+            # una polilínea: la caja es la afirmación honesta —"el aviso cae acá
+            # adentro"— y no una traza que no medimos. El cast a `geometry` no
+            # rompe ningún índice acá: es una agregación sobre un puñado de
+            # filas ya filtradas por atributo, no un predicado espacial.
+            cur.execute(
+                f"""
+                SELECT ST_AsGeoJSON(ST_Envelope(ST_Union(geom::geometry)))::text
+                       AS caja
+                  FROM red_vial {filtro}
+                """,
+                criterio,
+            )
+            envolvente = cur.fetchone()
+    finally:
+        con.close()
+
+    tramo_ids = [t["id"] for t in tramos] or [fila["tramo_id"]]
+    poligono = None
+    caja = (envolvente or {}).get("caja")
+    if caja:
+        geo = json.loads(caja)
+        if geo.get("type") == "Polygon" and geo.get("coordinates"):
+            poligono = [(float(x), float(y)) for x, y in geo["coordinates"][0]]
+
+    referencia = None
+    if previa:
+        referencia = (
+            f"{sender},{prefijo}:{previa['id']},"
+            f"{previa['emitida_en'].isoformat(timespec='seconds')}"
+        )
+
+    xml = serializar_alerta_cap(
+        fila["cuerpo"],
+        sender=sender,
+        identifier=f"{prefijo}:{fila['id']}",
+        referencia=referencia,
+        poligono=poligono,
+        tramo_ids=tramo_ids,
+        prueba=args.prueba,
+    )
+
+    if args.salida:
+        Path(args.salida).write_text(xml + "\n", encoding="utf-8")
+        print(f"escrito {args.salida} ({len(xml)} bytes)")
+    else:
+        print(xml)
+    return 0
+
+
 def cmd_alertas_listar(args) -> int:
     """Por defecto, sólo las VIGENTES. El histórico sigue estando, con el flag.
 
@@ -3821,6 +3939,19 @@ def construir_parser() -> argparse.ArgumentParser:
         help="también las vencidas (por defecto solo vigentes; nunca se borran)",
     )
     p_ale_ls.set_defaults(func=cmd_alertas_listar)
+    p_ale_cap = sub_ale.add_parser(
+        "cap", help="una alerta ya emitida como XML CAP 1.2 (OASIS)"
+    )
+    p_ale_cap.add_argument("--alerta", type=int, required=True)
+    p_ale_cap.add_argument(
+        "--salida", help="archivo donde escribir el XML (por defecto, stdout)"
+    )
+    p_ale_cap.add_argument(
+        "--prueba", action="store_true",
+        help="marca el CAP como status=Test (un CAP de prueba con status=Actual "
+             "hace que el receptor actúe sobre algo que nunca ocurrió)",
+    )
+    p_ale_cap.set_defaults(func=cmd_alertas_cap)
     p_ale_rs = sub_ale.add_parser(
         "responder", help="qué decidí y qué pasó (escribe impactos con origen=manual)"
     )

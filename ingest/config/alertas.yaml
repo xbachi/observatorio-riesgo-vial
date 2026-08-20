@@ -247,3 +247,23 @@ webhook:
 # la mire, así que el silencio del sistema no significa que la ruta esté bien.
 # Va en el cuerpo del webhook y va en el dashboard.
 leyenda: "Una ausencia de alerta no autoriza el despacho."
+
+# ---------------------------------------------------------------------------
+# CAP 1.2 DE SALIDA
+# ---------------------------------------------------------------------------
+# La misma alerta en el formato que un organismo sabe leer (OASIS CAP 1.2). No
+# es una fuente nueva ni una columna nueva: es una PROYECCIÓN del cuerpo que ya
+# se congela en `alertas.cuerpo`, y se regenera con `cli.py alertas cap`.
+#
+# Que no haya columna es una decisión, no una omisión: guardar el XML sería
+# tener dos copias de la misma verdad y una forma de que divergieran. Por eso
+# tampoco hay ruta web que lo sirva. Ver `docs/cap_salida.md`.
+cap:
+  # `<sender>`: identificador del emisor. CAP pide algo estable y atribuible;
+  # no se publica a ningún lado hoy (el `<scope>` es siempre `Private`), así
+  # que alcanza con que identifique al observatorio.
+  sender: "observatorio.riesgo.vial@interno"
+  # Prefijo de `<identifier>`. Junto con el id de la alerta forma la identidad
+  # del mensaje, y es lo que `<references>` usa para encadenar un `Update` o un
+  # `Cancel` con lo que se dijo antes.
+  prefijo_identifier: "observatorio"
