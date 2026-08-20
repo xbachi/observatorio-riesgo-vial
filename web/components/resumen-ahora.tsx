@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+import { ESTADO_VIGENTE } from "@/lib/vigencia";
 import Link from "next/link";
 import type {
   Corredor,
@@ -127,7 +129,7 @@ function TarjetaNaturaleza({ naturaleza }: { naturaleza: ResumenNaturaleza }) {
         {filas.map(({ clave, n }) => (
           <li key={clave}>
             <Link
-              href={`/?naturaleza=${clave}&estado=activo`}
+              href={`/?naturaleza=${clave}&estado=${ESTADO_VIGENTE}`}
               className="transicion-rapida flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted"
               title={glosaNaturaleza(clave)}
             >
@@ -172,7 +174,7 @@ function TarjetaFronteras({ fronteras }: { fronteras: ResumenFronteras }) {
             {fronteras.con_demora} con demora · {fronteras.provincias} provincia(s)
           </p>
           <Link
-            href="/?tipo=frontera_cerrada&estado=activo"
+            href={`/?tipo=frontera_cerrada&estado=${ESTADO_VIGENTE}`}
             className="text-[11px] text-ring hover:underline"
           >
             Ver pasos cerrados
@@ -198,9 +200,18 @@ function TarjetaCorredor({
 
   return (
     <Link
-      href={`/?corredor=${id}&estado=activo`}
-      className="card-app card-app-interactiva flex flex-col gap-1.5 p-4"
-      style={destacar ? { backgroundColor: 'var(--sev-alta-suave)' } : undefined}
+      href={`/?corredor=${id}&estado=${ESTADO_VIGENTE}`}
+      /*
+       * El corredor con eventos graves se marca con un BORDE, no lavando la
+       * tarjeta entera. Hoy los tres corredores tienen graves, así que el
+       * lavado los pintaba a los tres y dejaba de distinguir nada — además de
+       * leerse como una advertencia sobre el corredor cuando lo que dice es
+       * "acá adentro hay N graves", y eso ya está escrito abajo.
+       */
+      className={cn(
+        'card-app card-app-interactiva flex flex-col gap-1.5 p-4',
+        destacar && 'border-l-2 border-l-(--sev-alta)',
+      )}
     >
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-[13px] font-semibold text-foreground">

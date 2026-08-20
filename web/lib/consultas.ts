@@ -1,3 +1,4 @@
+import { ESTADO_VIGENTE, eventoEstaPasando } from "@/lib/vigencia";
 import { sql } from "@/lib/db";
 
 /**
@@ -111,7 +112,15 @@ export async function listarEventos(f: FiltrosFeed): Promise<FilaEvento[]> {
       AND (${f.ruta}::text IS NULL OR e.ruta = ${f.ruta}::text)
       AND (${f.tipo}::text IS NULL OR e.tipo::text = ${f.tipo}::text)
       AND (${f.severidad}::text IS NULL OR e.severidad::text = ${f.severidad}::text)
-      AND (${f.estado}::text IS NULL OR e.estado::text = ${f.estado}::text)
+      AND ${
+        // `vigente` no es un valor del enum `estado_evento`: es la pregunta
+        // "¿esto está pasando?", y la contesta `lib/vigencia.ts` para todo el
+        // sitio. Cualquier otro valor sigue filtrando por el estado literal,
+        // que es lo que permite pedir el histórico de `vencido`.
+        f.estado === ESTADO_VIGENTE
+          ? eventoEstaPasando('e')
+          : sql`(${f.estado}::text IS NULL OR e.estado::text = ${f.estado}::text)`
+      }
       AND (${f.naturaleza}::text IS NULL
            OR e.naturaleza_ventana::text = ${f.naturaleza}::text)
       AND (${f.desde}::text IS NULL OR e.ultima_actualizacion >=
@@ -151,7 +160,7 @@ export async function resumenPorCorredor(): Promise<ResumenCorredor[]> {
                   THEN ARRAY[NULL]::text[]
                   ELSE e.corredores END AS corredores
       FROM events e
-      WHERE e.estado = 'activo'
+      WHERE ${eventoEstaPasando('e')}
     )
     SELECT
       c AS corredor,
@@ -197,7 +206,7 @@ export async function eventosMasGraves(limite = 3): Promise<EventoGrave[]> {
       e.ocurrido_desde,
       e.ultima_actualizacion
     FROM events e
-    WHERE e.estado = 'activo'
+    WHERE ${eventoEstaPasando('e')}
     ORDER BY
       CASE e.severidad
         WHEN 'critica' THEN 4
@@ -300,7 +309,7 @@ export async function resumenNaturaleza(): Promise<ResumenNaturaleza> {
       COUNT(*) FILTER (WHERE provincia IS NULL)::int AS sin_provincia,
       MAX(ultima_actualizacion) AS mas_reciente
     FROM events
-    WHERE estado = 'activo'
+    WHERE ${eventoEstaPasando()}
   `;
   return (
     rows[0] ?? {
@@ -343,7 +352,7 @@ export async function resumenPorProvincia(
         WHERE COALESCE(e.ocurrido_desde, e.vigencia_desde) > now())::int AS futuros,
       MAX(e.ultima_actualizacion) AS ultima_actualizacion
     FROM events e
-    WHERE e.estado = 'activo'
+    WHERE ${eventoEstaPasando('e')}
     GROUP BY e.provincia
     ORDER BY COUNT(*) DESC, e.provincia NULLS LAST
     LIMIT ${limite}
@@ -361,7 +370,7 @@ export async function resumenPorRuta(limite = 12): Promise<FilaTerritorio[]> {
         WHERE COALESCE(e.ocurrido_desde, e.vigencia_desde) > now())::int AS futuros,
       MAX(e.ultima_actualizacion) AS ultima_actualizacion
     FROM events e
-    WHERE e.estado = 'activo' AND e.ruta IS NOT NULL
+    WHERE ${eventoEstaPasando('e')} AND e.ruta IS NOT NULL
     GROUP BY e.ruta
     ORDER BY COUNT(*) DESC, e.ruta
     LIMIT ${limite}
@@ -382,7 +391,7 @@ export async function resumenFronteras(): Promise<ResumenFronteras> {
       COUNT(*) FILTER (WHERE tipo = 'frontera_demora')::int  AS con_demora,
       COUNT(DISTINCT provincia)::int                         AS provincias
     FROM events
-    WHERE estado = 'activo'
+    WHERE ${eventoEstaPasando()}
       AND tipo IN ('frontera_cerrada', 'frontera_demora')
   `;
   return rows[0] ?? { cerrados: 0, con_demora: 0, provincias: 0 };

@@ -1,3 +1,4 @@
+import { ESTADO_VIGENTE } from "@/lib/vigencia";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -76,19 +77,26 @@ export function FiltrosFeed({
         </select>
       </label>
 
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Estado
         <select
           name="estado"
-          defaultValue={valores.estado || "activo"}
+          defaultValue={valores.estado || ESTADO_VIGENTE}
           className={CLASES_SELECT}
         >
+          {/* "Está pasando" NO es un valor del enum: es la misma pregunta que
+              contesta el mapa, y la define `lib/vigencia.ts` para todo el
+              sitio. Antes acá decía "Activo (vigente)" y filtraba por el enum
+              `activo` a secas, que no es lo mismo: dejaba entrar eventos que
+              un humano ya había marcado como incorrectos. Los valores del enum
+              siguen abajo, para pedir el histórico de uno en particular. */}
+          <option value={ESTADO_VIGENTE}>Está pasando</option>
+          <option value="todos">Todos (incluye vencidos)</option>
           {ESTADOS_EVENTO.map((e) => (
             <option key={e} value={e}>
-              {e === "activo" ? "Activo (vigente)" : etiqueta(e)}
+              Sólo {etiqueta(e)}
             </option>
           ))}
-          <option value="todos">Todos (incluye vencidos)</option>
         </select>
       </label>
 

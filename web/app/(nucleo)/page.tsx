@@ -1,3 +1,4 @@
+import { ESTADO_VIGENTE } from "@/lib/vigencia";
 import { EstadoVacio } from "@/components/estado-vacio";
 import { FiltrosFeed } from "@/components/filtros-feed";
 import { MedicionAhora } from "@/components/medicion-ahora";
@@ -23,7 +24,9 @@ export const dynamic = "force-dynamic";
 type Busqueda = Record<string, string | string[] | undefined>;
 
 /** Valor por defecto del filtro Estado: sin él, el feed sería una pared de vencidos. */
-const ESTADO_POR_DEFECTO = "activo";
+// El default del feed es la MISMA pregunta que contesta el mapa, no el enum
+// `activo`: ver `lib/vigencia.ts`.
+const ESTADO_POR_DEFECTO = ESTADO_VIGENTE;
 const ESTADO_TODOS = "todos";
 
 function texto(v: string | string[] | undefined): string | null {
@@ -142,6 +145,14 @@ export default async function PaginaFeed({
 
   const soloVigentes = estadoElegido === ESTADO_POR_DEFECTO;
 
+  // `listarEventos` topea en 200 filas y la línea de arriba decía
+  // "200 evento(s) vigente(s)" cuando había 454: se leía como el total y era
+  // el tope. El total real sale de la clasificación por naturaleza, que ya
+  // está pedida y cuenta lo mismo (los cuatro valores son exhaustivos).
+  const totalVigentes =
+    naturaleza.observada + naturaleza.anunciada + naturaleza.pronosticada + naturaleza.desconocida;
+  const truncado = soloVigentes && eventos.length < totalVigentes;
+
   return (
     <div className="animar-escalonado flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
       <div className="flex flex-col gap-1">
@@ -149,7 +160,11 @@ export default async function PaginaFeed({
           Estado de las rutas del país
         </h1>
         <p className="text-[12px] text-muted-foreground">
-          Resumen nacional · {eventos.length} evento(s) {soloVigentes ? "vigente(s)" : "con filtros aplicados"} · ordenado por última actualización
+          Resumen nacional ·{' '}
+          {truncado
+            ? `${eventos.length} de ${totalVigentes} evento(s) vigente(s)`
+            : `${eventos.length} evento(s) ${soloVigentes ? 'vigente(s)' : 'con filtros aplicados'}`}{' '}
+          · ordenado por última actualización
         </p>
       </div>
 

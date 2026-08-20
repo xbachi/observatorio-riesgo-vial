@@ -1,3 +1,4 @@
+import { ESTADO_VIGENTE } from "@/lib/vigencia";
 import Link from "next/link";
 import type { FilaTerritorio } from "@/lib/consultas";
 import { formatearHace, formatearNumero } from "@/lib/formato";
@@ -106,7 +107,7 @@ function Tabla({
                   <td className="py-1 text-foreground">
                     {clave ? (
                       <Link
-                        href={`/?${parametro}=${encodeURIComponent(clave)}&estado=activo`}
+                        href={`/?${parametro}=${encodeURIComponent(clave)}&estado=${ESTADO_VIGENTE}`}
                         className="hover:underline"
                       >
                         {clave}
