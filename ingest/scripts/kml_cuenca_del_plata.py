@@ -186,8 +186,10 @@ def convertir(ruta: Path) -> dict:
             "rio": rio,
             "pais": pais,
             "red": red,
-            "lat": round(float(lat), 6),
-            "lon": round(float(lon), 6),
+            # SIN redondear: un catálogo congelado con coordenadas
+            # redondeadas ya duplicó las 21 presas a 42 (tests/test_catalogos.py).
+            "lat": float(lat),
+            "lon": float(lon),
             "url_publicacion": url,
             "activa": inactiva is None,
             "notas": inactiva,

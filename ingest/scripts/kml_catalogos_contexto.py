@@ -67,7 +67,9 @@ def _placemarks(raiz: ET.Element):
             yield campos, None, None
             continue
         lon, lat, *_ = (coords.text or "").strip().split(",")
-        yield campos, round(float(lat), 6), round(float(lon), 6)
+        # SIN redondear: un catálogo congelado con coordenadas redondeadas ya
+        # duplicó las 21 presas a 42 (ver tests/test_catalogos.py).
+        yield campos, float(lat), float(lon)
 
 
 def _en_argentina(lat: float, lon: float) -> bool:

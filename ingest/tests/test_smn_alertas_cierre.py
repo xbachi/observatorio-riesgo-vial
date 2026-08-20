@@ -32,6 +32,7 @@ lado de una ingesta viva.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 
 
 
@@ -157,12 +158,19 @@ def _evento(cursor, clave: str, *, desde: str, hasta: str | None = None) -> int:
 
 
 def test_la_alerta_levantada_se_cierra_y_la_vigente_no(cursor):
+    # Las fechas son RELATIVAS a ahora, no fijas. Con `hasta` clavado en
+    # 2026-08-20 el test pasó hasta esa medianoche y falló el 2026-08-20 a la
+    # mañana: `LEAST(ocurrido_hasta, GREATEST(now(), ocurrido_desde))` ya no
+    # podía acortar nada porque el fin declarado había quedado en el pasado.
+    # La invariante que se afirma abajo —la ventana se acorta, nunca se
+    # extiende— sigue siendo la misma; lo que estaba mal era el fixture.
+    ahora = datetime.now(timezone.utc)
+    desde = (ahora - timedelta(hours=12)).isoformat()
+    hasta = (ahora + timedelta(hours=12)).isoformat()
     viva = f"{PREFIJO_CLAVE}990827:42:2026-08-19"
     levantada = f"{PREFIJO_CLAVE}990999:42:2026-08-19"
-    id_viva = _evento(cursor, viva, desde="2026-08-19 00:00-03", hasta="2026-08-20 00:00-03")
-    id_levantada = _evento(
-        cursor, levantada, desde="2026-08-19 00:00-03", hasta="2026-08-20 00:00-03"
-    )
+    id_viva = _evento(cursor, viva, desde=desde, hasta=hasta)
+    id_levantada = _evento(cursor, levantada, desde=desde, hasta=hasta)
 
     zonas = [_zona("CORDILLERA NEUQUEN NORTE", 990827, max_level1_42="4")]
     cerradas = _fuente().cerrar_levantadas(cursor, _doc(zonas))

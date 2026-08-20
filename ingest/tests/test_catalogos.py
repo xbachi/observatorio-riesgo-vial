@@ -118,22 +118,40 @@ def test_las_coordenadas_no_estan_redondeadas():
     redibujado—, cometido de nuevo dos días después.
 
     Un catálogo cuya clave incluye la geometría no tolera redondeo. Ninguno.
+
+    SE MIDE POR ARCHIVO, NO POR COORDENADA, y eso importa: un valor con
+    exactamente 6 decimales puede ser el dato real (`-30.984375` es una fracción
+    binaria exacta y viene así del KML del IGN). Uno es coincidencia; que la
+    mitad del archivo tenga exactamente 6 es redondeo — en `presas` eran las 21
+    de 21. El umbral está en la mitad porque la firma del bug es un archivo
+    ENTERO pasado por `round(x, 6)`, no una fila suelta.
     """
     for nombre in TODOS:
-        for fila in cargar_archivo(nombre)["filas"]:
-            for campo in ("lat", "lon"):
-                valor = fila.get(campo)
-                if valor is None:
-                    continue
-                texto = repr(float(valor))
-                assert "." in texto, f"{nombre}.{campo} sin parte decimal: {valor}"
-                # 6 decimales exactos es la firma del redondeo que rompió esto.
-                # Los datos reales tienen mucha más precisión o mucha menos.
-                decimales = len(texto.split(".")[1])
-                assert decimales != 6 or valor == round(valor, 4), (
-                    f"{nombre}.{campo} = {valor} parece redondeado a 6 decimales; "
-                    "congelar sin redondear (ver el docstring de este test)"
-                )
+        filas = cargar_archivo(nombre)["filas"]
+        coordenadas = [
+            (campo, float(fila[campo]))
+            for fila in filas
+            for campo in ("lat", "lon")
+            if fila.get(campo) is not None
+        ]
+        if not coordenadas:
+            continue
+
+        sin_decimales = [c for c in coordenadas if "." not in repr(c[1])]
+        assert not sin_decimales, f"{nombre}: coordenada sin parte decimal: {sin_decimales[:3]}"
+
+        # 6 decimales exactos es la firma del redondeo que rompió esto, salvo
+        # que el valor también sea exacto a 4 (ahí no hubo pérdida posible).
+        sospechosas = [
+            c
+            for c in coordenadas
+            if len(repr(c[1]).split(".")[1]) == 6 and c[1] != round(c[1], 4)
+        ]
+        assert len(sospechosas) * 2 < len(coordenadas), (
+            f"{nombre}: {len(sospechosas)} de {len(coordenadas)} coordenadas tienen "
+            f"exactamente 6 decimales (ej. {sospechosas[0][1]}): el archivo parece "
+            "congelado con round(x, 6). Ver el docstring de este test."
+        )
 
 
 def test_cargar_escribe_una_vez_por_fila():
