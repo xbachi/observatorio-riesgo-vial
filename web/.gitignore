@@ -20,6 +20,9 @@
 # worker de MapLibre copiado por scripts/copiar-worker-maplibre.mjs
 /public/maplibre/
 
+# assets de Cesium copiados por scripts/copiar-cesium-assets.mjs
+/public/cesium/
+
 # production
 /build
 
