@@ -98,6 +98,38 @@ CATALOGOS: dict[str, dict] = {
                 cargado_en = now()
         """,
     },
+    "estaciones_cuenca_plata": {
+        "archivo": "estaciones_cuenca_plata.json",
+        "tabla": "estaciones_hidro",
+        "clave": "(operador, codigo)",
+        # A DIFERENCIA de `cli.py ina catalogo`, este upsert SÍ escribe `activa`
+        # y `notas`: para estos operadores la decisión humana no vive en la
+        # tabla sino en el catálogo (`INACTIVAS` de
+        # scripts/kml_cuenca_del_plata.py, con el motivo escrito al lado). La
+        # regla sigue siendo la misma —una decisión curada no se pisa con un
+        # default— sólo que acá el archivo ES la curaduría.
+        #
+        # No toca ningún umbral (`nivel_alerta_cm` y compañía): el KML no los
+        # trae y escribir NULL sobre un umbral cargado sería perder el único
+        # número que convierte "el río subió" en una decisión.
+        "sql": """
+            INSERT INTO estaciones_hidro (operador, codigo, nombre, rio, pais,
+                                          red, geom, url_publicacion, activa, notas)
+            VALUES (%(operador)s, %(codigo)s, %(nombre)s, %(rio)s, %(pais)s,
+                    %(red)s,
+                    CASE WHEN %(lat)s::float8 IS NULL OR %(lon)s::float8 IS NULL
+                         THEN NULL
+                         ELSE ST_SetSRID(ST_MakePoint(%(lon)s, %(lat)s), 4326)::geography
+                    END,
+                    %(url_publicacion)s, %(activa)s, %(notas)s)
+            ON CONFLICT (operador, codigo) DO UPDATE SET
+                nombre = EXCLUDED.nombre, rio = EXCLUDED.rio,
+                pais = EXCLUDED.pais, red = EXCLUDED.red, geom = EXCLUDED.geom,
+                url_publicacion = EXCLUDED.url_publicacion,
+                activa = EXCLUDED.activa, notas = EXCLUDED.notas,
+                actualizado_en = now()
+        """,
+    },
     # ⚠️ `aparcaderos` NO está acá, y el archivo congelado existe igual.
     #
     # Su tabla tiene clave única `(capa, id_externo, actualizado)`: **no es un
