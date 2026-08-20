@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import Link from 'next/link';
 import { AlertTriangle } from 'lucide-react';
 
 import { anunciar } from '@/components/nucleo/cascara/anunciador';
@@ -29,11 +30,13 @@ import {
 import type { CambiosEdicion, CapasVisibles, CategoriaAmenaza, EventoNucleo, FiltrosEventos as FiltrosEventosValor, Subcategoria, CapaConceptual } from '@/data';
 import { useAtajos } from '@/lib/nucleo/atajos';
 import { useTema } from '@/lib/nucleo/tema';
+import { cn } from '@/lib/utils';
 import { useParametroUrl } from '@/lib/nucleo/url';
 
 import { AvisoCobertura } from './aviso-cobertura';
 import type { ClaveBloque } from './bloque-eventos';
 import { DialogoCombinar } from './dialogo-combinar';
+import { EleccionModo, esModoValido, type ModoMapa } from './eleccion-modo';
 import { DialogoEditar } from './dialogo-editar';
 import { FiltrosEventos } from './filtros-eventos';
 import { alternarCategoria, estadoCategoria, type EstadoVisibilidad } from './visibilidad-categorias';
@@ -49,6 +52,21 @@ import { TarjetasSalud } from './tarjetas-salud';
 const VISIBLES_INICIAL: CapasVisibles = {
   conceptuales: { eventos: true, observaciones: USA_MOCK, predicciones: true, crudos: false },
   subcategorias: new Set(SUBCATEGORIAS),
+};
+
+/**
+ * Qué capas prende cada modo.
+ *
+ * `predicciones` NO deja los eventos prendidos, y ésa es la decisión entera:
+ * un tramo que pinta el motor y un corte que publicó Vialidad son afirmaciones
+ * de distinta naturaleza, y superpuestas en el mismo mapa se leen como una
+ * sola. Quien quiera las dos juntas las prende a mano en el panel de capas —
+ * pero entonces lo hizo a propósito, que es distinto de encontrárselas
+ * mezcladas por defecto.
+ */
+const CAPAS_POR_MODO: Record<ModoMapa, CapasVisibles['conceptuales']> = {
+  activos: { eventos: true, observaciones: USA_MOCK, predicciones: false, crudos: false },
+  predicciones: { eventos: false, observaciones: false, predicciones: true, crudos: false },
 };
 
 const ESTADOS_SALUD_PROBLEMA = new Set(['caida', 'atrasada', 'ok_sin_dato_nuevo', 'sin_cerrar']);
@@ -71,6 +89,75 @@ function useEsPantallaAncha(): boolean {
   );
 }
 
+/**
+ * Cabecera del mapa ya elegido: qué se está mirando y cómo cambiarlo.
+ *
+ * El interruptor está siempre a la vista y no escondido en el panel de capas
+ * porque es la pregunta que la pantalla contesta, no una preferencia de
+ * dibujo: quien mira predicciones tiene que saber en todo momento que ninguna
+ * autoridad afirmó lo que está viendo.
+ */
+function CabeceraModo({
+  modo,
+  onCambiar,
+  onVolver,
+}: {
+  modo: ModoMapa;
+  onCambiar: (m: ModoMapa) => void;
+  onVolver: () => void;
+}) {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-3">
+      <h1 className="text-lg font-semibold tracking-tight text-foreground">
+        {modo === 'activos' ? 'Lo que está pasando' : 'Lo que puede pasar'}
+      </h1>
+
+      <div role="group" aria-label="Qué mira el mapa" className="flex rounded-md border border-border p-0.5">
+        {(['activos', 'predicciones'] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            aria-pressed={modo === m}
+            onClick={() => onCambiar(m)}
+            className={cn(
+              'rounded-[3px] px-2.5 py-1 text-xs transition-colors duration-(--tiempo) ease-(--curva)',
+              'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
+              modo === m ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {m === 'activos' ? 'Hechos' : 'Predicciones'}
+          </button>
+        ))}
+      </div>
+
+      {modo === 'predicciones' && (
+        <>
+          <span className="text-[0.7rem] text-muted-foreground">
+            Inferencia nuestra: ninguna autoridad afirmó esto.
+          </span>
+          {/* El listado no se duplica acá: ya existe en `/amenazas`, con la
+              advertencia metodológica arriba y el corte entre cierres
+              confirmados e inferencias. Un segundo listado se desincroniza. */}
+          <Link
+            href="/amenazas"
+            className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+          >
+            Ver el listado
+          </Link>
+        </>
+      )}
+
+      <button
+        type="button"
+        onClick={onVolver}
+        className="ml-auto text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+      >
+        Cambiar de mapa
+      </button>
+    </div>
+  );
+}
+
 /** Orquestador de la pantalla A: lista de eventos + mapa sincronizados. */
 export function PantallaMapa() {
   const inst = useInstantanea();
@@ -79,8 +166,17 @@ export function PantallaMapa() {
   const amenazas = useAmenazas();
   const esPantallaAncha = useEsPantallaAncha();
 
+  // El modo vive en la URL y no en `useState`: un mapa de predicciones que
+  // alguien mandó por chat tiene que abrirse en predicciones, y volver atrás
+  // desde el detalle de un evento tiene que devolver al mapa que se estaba
+  // mirando y no a la pantalla de elección otra vez.
+  const [modoUrl, setModoUrl] = useParametroUrl('modo', null);
+  const modo: ModoMapa | null = esModoValido(modoUrl) ? modoUrl : null;
+
   const [filtros, setFiltros] = useState<FiltrosEventosValor>({});
-  const [visibles, setVisibles] = useState<CapasVisibles>(VISIBLES_INICIAL);
+  const [visibles, setVisibles] = useState<CapasVisibles>(() =>
+    modo ? { ...VISIBLES_INICIAL, conceptuales: CAPAS_POR_MODO[modo] } : VISIBLES_INICIAL,
+  );
   const [soloEnVista, setSoloEnVista] = useState(false);
   const [ultimaVista, setUltimaVista] = useState<VistaMapa | null>(null);
   const [avisoExpandido, setAvisoExpandido] = useState(false);
@@ -116,6 +212,18 @@ export function PantallaMapa() {
       if (sel === null || sel.capa === 'evento') setSeleccionadoIdUrl(sel ? String(sel.id) : null);
     },
     [setSeleccionadoIdUrl],
+  );
+
+  const elegirModo = useCallback(
+    (siguiente: ModoMapa) => {
+      setModoUrl(siguiente);
+      // Las capas se reponen al preset del modo. Es a propósito que pisen lo
+      // que el usuario hubiera prendido a mano: cambiar de modo es cambiar de
+      // mapa, no acumular capas de los dos.
+      setVisibles((v) => ({ ...v, conceptuales: CAPAS_POR_MODO[siguiente] }));
+      setSeleccionadoState(null);
+    },
+    [setModoUrl],
   );
 
   const filtrosEfectivos = useMemo<FiltrosEventosValor>(
@@ -161,6 +269,15 @@ export function PantallaMapa() {
   }, []);
 
   const pendientesTotal = useMemo(() => inst.eventos.filter((e) => e.pendiente_validacion).length, [inst.eventos]);
+
+  // Lo que la tarjeta de predicciones cuenta. `INFO` queda afuera: son casi
+  // todas las filas y casi todo ruido de fondo (14.796 de 15.024 en la ventana
+  // de 24 h), así que un contador que las incluyera diría «15.024» sobre un
+  // mapa donde nada pide atención.
+  const prediccionesQueImportan = useMemo(
+    () => amenazas.filter((a) => a.estado !== 'INFO').length,
+    [amenazas],
+  );
 
   // El mapa refleja `filtros` en la capa de eventos; observaciones/crudos/amenazas son otra capa: todo el conjunto.
   const colecciones = useMemo(
@@ -295,10 +412,32 @@ export function PantallaMapa() {
   const sinDatosPorFuentes = salud.fuentes_con_error > 0;
   const variante = sinDatosPorFuentes ? 'sin-datos' : total > 0 ? 'sin-resultados' : 'sin-eventos';
 
-  return (
-    <div className="animar-aparecer flex h-full min-h-0 flex-col gap-3 p-3">
-      <h1 className="shrink-0 text-lg font-semibold tracking-tight text-foreground">Mapa de eventos</h1>
+  // Sin modo elegido no se dibuja el mapa. El `return` va acá abajo y no arriba
+  // porque todos los hooks de este componente tienen que haber corrido igual:
+  // la instantánea que alimenta los dos contadores es la misma que después
+  // alimenta el mapa, y montarla recién al elegir haría que la pantalla de
+  // elección mostrara guiones y el mapa arrancara en frío.
+  if (modo === null) {
+    return (
+      <EleccionModo
+        activos={inst.eventos.length}
+        predicciones={prediccionesQueImportan}
+        cargando={inst.cargando}
+        onElegir={elegirModo}
+      />
+    );
+  }
 
+  return (
+    <div key={modo} className="animar-abrir-mapa flex h-full min-h-0 flex-col gap-3 p-3">
+      <CabeceraModo modo={modo} onCambiar={elegirModo} onVolver={() => setModoUrl(null)} />
+
+      {/* La tira de salud cuenta eventos activos, observaciones y pendientes de
+          revisar: son los números del pipeline de HECHOS. Encima de un mapa de
+          predicciones daría a entender que esos 381 eventos son lo que el mapa
+          está dibujando, y no lo son. El aviso de cobertura sí queda en los dos
+          modos: una fuente caída degrada tanto el hecho como la inferencia. */}
+      {modo === 'activos' && (
       <TarjetasSalud
         salud={salud}
         escenario={inst.escenario}
@@ -308,13 +447,26 @@ export function PantallaMapa() {
         onActivarObservaciones={() => setVisibles((v) => ({ ...v, conceptuales: { ...v.conceptuales, observaciones: true } }))}
         cargando={inst.cargando}
       />
+      )}
 
       {fuentesConProblema.length > 0 && (
         <AvisoCobertura fuentes={fuentesConProblema} expandido={avisoExpandido} onAlternar={() => setAvisoExpandido((v) => !v)} />
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[360px_1fr] gap-3 min-[1440px]:grid-cols-[340px_1fr_360px]">
-        <div className="card-app flex min-h-0 min-w-0 flex-col overflow-hidden">
+      {/* En predicciones el mapa se queda con todo el ancho: la columna de la
+          izquierda lista EVENTOS, y una lista de hechos al lado de un mapa de
+          inferencias es justamente la mezcla que este modo existe para evitar.
+          El listado de amenazas ya vive en `/amenazas`, con su propia
+          advertencia arriba de todo. */}
+      <div
+        className={cn(
+          'grid min-h-0 flex-1 gap-3',
+          modo === 'activos'
+            ? 'grid-cols-[360px_1fr] min-[1440px]:grid-cols-[340px_1fr_360px]'
+            : 'grid-cols-1',
+        )}
+      >
+        <div className={cn('card-app flex min-h-0 min-w-0 flex-col overflow-hidden', modo !== 'activos' && 'hidden')}>
           <FiltrosEventos
             filtros={filtros}
             onCambiar={setFiltros}
@@ -380,7 +532,7 @@ export function PantallaMapa() {
           {dev && <PanelRendimiento primerRenderMs={primerRenderMs} ultimaMedicion={ultimaMedicion} midiendo={midiendo} onMedir={manejarMedirPan} />}
         </div>
 
-        <div className="card-app hidden min-h-0 overflow-hidden min-[1440px]:block">{panel}</div>
+        {modo === 'activos' && <div className="card-app hidden min-h-0 overflow-hidden min-[1440px]:block">{panel}</div>}
       </div>
 
       <Sheet open={!esPantallaAncha && !!eventoSeleccionado} onOpenChange={(o) => !o && setSeleccionado(null)}>

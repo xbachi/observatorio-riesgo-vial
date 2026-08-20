@@ -349,6 +349,25 @@ body:has([data-nucleo]) {
   animation: nucleo-aparecer var(--tiempo-lento) var(--curva-entrada) both;
 }
 
+/* Entrada del mapa despues de elegir modo: un acercamiento corto, no un
+   deslizamiento. La tarjeta elegida ocupaba el centro de la pantalla y el mapa
+   nace desde ahi; que ademas se desplazara lateralmente lo leeria como "otra
+   pagina" en vez de "esto que elegi, abierto". */
+@keyframes nucleo-abrir-mapa {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animar-abrir-mapa {
+  animation: nucleo-abrir-mapa var(--tiempo-lento) var(--curva-entrada) both;
+}
+
 .animar-panel {
   animation: nucleo-entrar-derecha var(--tiempo) var(--curva-entrada) both;
 }
