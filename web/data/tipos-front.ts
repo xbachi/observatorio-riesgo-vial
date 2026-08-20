@@ -19,6 +19,7 @@ import type {
   Sentido,
   Severidad,
   TipoEvento,
+  VerificacionHumana,
 } from './tipos';
 import { TIPOS_FUENTE } from './tipos';
 
@@ -193,6 +194,8 @@ export interface DetalleEvento {
   amenazas: AmenazaNucleo[];
   hitos: HitoEvento[];
   fuentes: FuenteNucleo[];
+  /** Firmas humanas sobre este hecho. Vacío = sin verificación, y se dice. */
+  verificaciones: VerificacionHumana[];
 }
 
 export interface SaludSistema {

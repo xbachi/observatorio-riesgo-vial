@@ -670,6 +670,7 @@ def cuerpo_de_alerta(
     evidencia: list[dict],
     ahora: datetime,
     cfg: dict,
+    verificacion: list[dict] | None = None,
 ) -> dict:
     """Lo mismo que dice la pantalla de detalle, y por el mismo motivo.
 
@@ -731,6 +732,16 @@ def cuerpo_de_alerta(
         # lea como un numero del modelo.
         "cierre_confirmado_por_autoridad": g.forzada_por_cierre,
         "senales": senales,
+        # Lo que un humano FIRMO sobre este tramo (`impactos.verificado_*`), y
+        # que no es evidencia: no entro al calculo ni lo corrobora. Va aparte
+        # porque contesta la otra pregunta —"¿alguien ya miro que paso aca?"— y
+        # porque mezclarlo con `senales` seria calibrar el motor contra su
+        # propia salida.
+        #
+        # `[]` significa "sin verificacion humana" y se DICE en el texto: una
+        # clave ausente se leeria como que no aplica. **Una ausencia de firma no
+        # autoriza el despacho**, igual que una ausencia de alerta.
+        "verificacion_humana": list(verificacion or []),
         "version_reglas": lider.version_reglas,
         "emitida_en": ahora,
         "leyenda": str((cfg or {}).get("leyenda") or LEYENDA),
@@ -746,6 +757,17 @@ def texto_de_alerta(cuerpo: dict) -> str:
     partes.append(f"p={cuerpo.get('probabilidad_max')}")
     if cuerpo.get("corroborada"):
         partes.append(f"corroborada ({', '.join(cuerpo.get('roles') or [])})")
+    # La ausencia de firma se dice con esas palabras. Si no se imprimiera, el
+    # operador no podria distinguir "nadie miro" de "no se le pregunto a nadie".
+    verificacion = cuerpo.get("verificacion_humana")
+    if verificacion:
+        ultima = verificacion[0]
+        partes.append(
+            f"verificado por {ultima.get('verificado_por')} "
+            f"({ultima.get('consecuencia')}, {len(verificacion)} firma(s))"
+        )
+    else:
+        partes.append("sin verificacion humana")
     return " · ".join(str(p) for p in partes if p)
 
 
@@ -913,6 +935,33 @@ def _leer_evidencia(cur, amenaza_id: int) -> list[dict]:
     return cur.fetchall()
 
 
+def _leer_verificacion_humana(cur, tramo_id: int, desde: datetime) -> list[dict]:
+    """Las firmas humanas sobre el tramo lider, desde el inicio de la ventana.
+
+    `impactos.verificado_por/verificado_en` (migracion 043) se escribian desde
+    el dashboard y no los leia nadie: la firma existia en la base y no en el
+    aviso. Una consecuencia que un humano MIRO y una que salio del pipeline no
+    son la misma afirmacion, y el que recibe la alerta necesita saber cual de
+    las dos tiene delante.
+
+    NO es evidencia y no entra a `senales`: `impactos` no toca el motor. Se lee
+    aparte, con su propia clave en el cuerpo.
+    """
+    cur.execute(
+        """
+        SELECT i.id, i.tramo_id, i.fenomeno, i.consecuencia::text AS consecuencia,
+               i.origen::text AS origen, i.verificado_por, i.verificado_en, i.nota
+          FROM impactos i
+         WHERE i.tramo_id = %(t)s
+           AND i.verificado_en IS NOT NULL
+           AND i.hasta >= %(desde)s
+         ORDER BY i.verificado_en DESC, i.fenomeno
+        """,
+        {"t": tramo_id, "desde": desde},
+    )
+    return cur.fetchall()
+
+
 def _ultima_alerta_por_clave(cur, claves: list[str]) -> dict[str, dict]:
     if not claves:
         return {}
@@ -1026,7 +1075,12 @@ def evaluar(
             for g, clave in emitibles:
                 lider = g.lider
                 evidencia = _leer_evidencia(cur, lider.amenaza_id)
-                cuerpo = cuerpo_de_alerta(g, ventana, evidencia, ahora, cfg)
+                verificacion = _leer_verificacion_humana(
+                    cur, lider.tramo_id, lider.desde
+                )
+                cuerpo = cuerpo_de_alerta(
+                    g, ventana, evidencia, ahora, cfg, verificacion
+                )
                 resumen["alertas"].append(cuerpo)
                 resumen["por_estado"][g.estado] = resumen["por_estado"].get(g.estado, 0) + 1
                 for f in g.fenomenos or ["(sin fenomeno)"]:

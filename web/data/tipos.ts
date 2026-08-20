@@ -274,3 +274,26 @@ export interface AmenazaEvidencia {
   fenomeno: string | null;
   rol: string | null;
 }
+
+/**
+ * Una firma humana sobre lo que pasó: `impactos.verificado_por/verificado_en`
+ * (migración 043).
+ *
+ * NO es un `event` (nadie de afuera lo reportó) ni una `amenaza` (no la
+ * calculamos): es el registro de que alguien MIRÓ y dijo qué consecuencia tuvo.
+ * Se muestra al lado del hecho porque una consecuencia firmada y una que salió
+ * del pipeline no son la misma afirmación.
+ */
+export interface VerificacionHumana {
+  id: number;
+  tramo_id: number;
+  ruta: string | null;
+  km_desde: number | null;
+  km_hasta: number | null;
+  fenomeno: string;
+  consecuencia: string;
+  origen: string;
+  verificado_por: string;
+  verificado_en: string;
+  nota: string | null;
+}

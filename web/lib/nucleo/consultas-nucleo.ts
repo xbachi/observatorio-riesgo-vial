@@ -22,6 +22,7 @@ import type {
   DocumentoCrudo,
   EventoRevision,
   VentanaHoras,
+  VerificacionHumana,
 } from "@/data/tipos";
 
 /**
@@ -149,7 +150,7 @@ export async function obtenerDetalleEvento(
 
   // Tres viajes en paralelo: el detalle es un round-trip para el front
   // (REQUERIMIENTOS §2) pero no tiene por qué serlo contra la base.
-  const [observaciones, revisiones, amenazas, hitos] = await Promise.all([
+  const [observaciones, revisiones, amenazas, hitos, verificaciones] = await Promise.all([
     sql`SELECT * FROM observaciones_nucleo WHERE event_id = ${id}
         ORDER BY creado_en, id`,
     sql`SELECT id, event_id, conocido_desde, conocido_hasta, motivo,
@@ -170,6 +171,18 @@ export async function obtenerDetalleEvento(
          ORDER BY a.calculado_en DESC, a.id
          LIMIT 200`,
     sql`SELECT hitos_evento(${id}) AS hitos`,
+    // Quién firmó qué pasó. `impactos` no entra al motor ni a la confianza:
+    // esto es el registro de que un humano MIRÓ, y hasta ahora se escribía
+    // desde el dashboard sin que lo leyera nadie. Lista vacía = sin
+    // verificación humana, y la UI lo dice con esas palabras.
+    sql`SELECT i.id, i.tramo_id, r.ruta, r.km_desde::float8 AS km_desde,
+               r.km_hasta::float8 AS km_hasta, i.fenomeno,
+               i.consecuencia::text AS consecuencia, i.origen::text AS origen,
+               i.verificado_por, i.verificado_en, i.nota
+          FROM impactos i
+          LEFT JOIN red_vial r ON r.id = i.tramo_id
+         WHERE i.hecho_id = ${id} AND i.verificado_en IS NOT NULL
+         ORDER BY i.verificado_en DESC, i.fenomeno`,
   ]);
 
   const idsDocumento = [
@@ -200,6 +213,7 @@ export async function obtenerDetalleEvento(
     amenazas: filas<AmenazaNucleo>(amenazas),
     hitos: fila<DetalleEvento["hitos"]>(hitos[0]?.hitos ?? []),
     fuentes: filas<FuenteNucleo>(fuentes),
+    verificaciones: filas<VerificacionHumana>(verificaciones),
   };
 }
 

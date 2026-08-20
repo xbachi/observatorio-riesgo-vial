@@ -35,6 +35,7 @@ from core.alertas import (
     redactar,
     responder,
     silenciada,
+    texto_de_alerta,
     validar_destino,
 )
 
@@ -328,6 +329,44 @@ def test_el_cuerpo_dice_el_porque_con_su_antiguedad():
     assert cuerpo["senales"][0]["senal"] == "evento_corte_total"
     assert cuerpo["senales"][0]["antiguedad_horas"] == 3.0
     assert cuerpo["senales"][1]["antiguedad_horas"] == 1.5
+
+
+def test_el_cuerpo_dice_quien_firmo_que_paso():
+    """`impactos.verificado_*` viaja en el aviso, aparte de las señales.
+
+    No es evidencia: no entro al calculo ni corrobora nada. Es la otra mitad
+    —que paso de verdad— y quien recibe la alerta tiene que poder distinguir una
+    consecuencia que un humano MIRO de una que salio del pipeline.
+    """
+    g = agrupar([candidato()], CFG)[0]
+    verificacion = [
+        {
+            "id": 1,
+            "tramo_id": 1,
+            "fenomeno": "nieve",
+            "consecuencia": "corte_total",
+            "origen": "corroborado",
+            "verificado_por": "dashboard",
+            "verificado_en": AHORA - timedelta(hours=2),
+            "nota": "Confirmado con Vialidad.",
+        }
+    ]
+    cuerpo = cuerpo_de_alerta(g, 24, [], AHORA, CFG, verificacion)
+    assert cuerpo["verificacion_humana"] == verificacion
+    # No se cuela entre las señales: son capas distintas.
+    assert cuerpo["senales"] == []
+    texto = texto_de_alerta(cuerpo)
+    assert "verificado por dashboard" in texto
+    assert "corte_total" in texto
+
+
+def test_sin_firma_el_cuerpo_lo_dice_en_vez_de_callarlo():
+    """La ausencia se declara. Una clave ausente o un texto mudo se leerian
+    como "no aplica"; lo que corresponde leer es que nadie miro todavia."""
+    g = agrupar([candidato()], CFG)[0]
+    cuerpo = cuerpo_de_alerta(g, 24, [], AHORA, CFG)
+    assert cuerpo["verificacion_humana"] == []
+    assert "sin verificacion humana" in texto_de_alerta(cuerpo)
 
 
 def test_antiguedad_sin_dato_es_none_y_no_se_inventa():

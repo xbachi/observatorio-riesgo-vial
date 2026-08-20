@@ -17,6 +17,7 @@ import { LineaDeTiempo } from './linea-de-tiempo';
 import { MapaFicha } from './mapa-ficha';
 import { PanelConflicto } from './panel-conflicto';
 import { RevisionesEvento } from './revisiones-evento';
+import { VerificacionAnalista } from './verificacion-analista';
 import { VigenciaEvento } from './vigencia-evento';
 
 interface PantallaFichaProps {
@@ -62,7 +63,7 @@ export function PantallaFicha({ id }: PantallaFichaProps) {
     );
   }
 
-  const { evento, observaciones, documentos, revisiones, amenazas, hitos, fuentes } = detalle;
+  const { evento, observaciones, documentos, revisiones, amenazas, hitos, fuentes, verificaciones } = detalle;
 
   async function manejarConfirmar() {
     await repositorio.validacion.confirmar(evento.id);
@@ -109,6 +110,7 @@ export function PantallaFicha({ id }: PantallaFichaProps) {
           <VigenciaEvento evento={evento} ahora={instantanea.ahora} />
           <LineaDeTiempo hitos={hitos} fuentes={fuentes} />
           <AmenazasRelacionadas amenazas={amenazas} />
+          <VerificacionAnalista verificaciones={verificaciones} />
         </div>
 
         <div className="animar-aparecer xl:col-span-2">

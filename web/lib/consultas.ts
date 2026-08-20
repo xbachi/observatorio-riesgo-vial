@@ -3020,6 +3020,73 @@ export async function listarColaImpactos(
   `;
 }
 
+export type VerificacionHumana = {
+  id: number;
+  tramo_id: number;
+  ruta: string | null;
+  km_desde: number | null;
+  km_hasta: number | null;
+  fenomeno: string;
+  consecuencia: string;
+  origen: string;
+  verificado_por: string;
+  verificado_en: string;
+  nota: string | null;
+};
+
+/**
+ * Quién firmó qué pasó, sobre un hecho.
+ *
+ * `impactos.verificado_por/verificado_en` se escriben desde el dashboard
+ * (`firmarConsecuenciaEnDb`) y hasta ahora no los leía nadie: la firma existía
+ * en la base y no en la pantalla. Una consecuencia que un humano MIRÓ y una que
+ * salió del pipeline no son la misma afirmación, y la única forma de que eso se
+ * note es publicarlo al lado del hecho.
+ *
+ * Una lista vacía significa "sin verificación humana" y la UI lo dice con esas
+ * palabras: la ausencia se declara, no se oculta.
+ */
+export async function verificacionesDeEvento(
+  eventoId: number,
+): Promise<VerificacionHumana[]> {
+  return sql<VerificacionHumana[]>`
+    SELECT i.id, i.tramo_id, r.ruta, r.km_desde::float8 AS km_desde,
+           r.km_hasta::float8 AS km_hasta, i.fenomeno,
+           i.consecuencia::text AS consecuencia, i.origen::text AS origen,
+           i.verificado_por, i.verificado_en, i.nota
+    FROM impactos i
+    LEFT JOIN red_vial r ON r.id = i.tramo_id
+    WHERE i.hecho_id = ${eventoId} AND i.verificado_en IS NOT NULL
+    ORDER BY i.verificado_en DESC, i.fenomeno
+  `;
+}
+
+/**
+ * Lo mismo para la pantalla de una amenaza: las firmas humanas sobre el tramo
+ * en cuestión, desde `desde`.
+ *
+ * No es la evidencia de la amenaza ni entra a su cálculo (`impactos` no toca el
+ * motor). Es la respuesta a "¿alguien ya miró qué pasó acá?", que es distinta
+ * de "¿qué dice el modelo?" y no debe leerse como confirmación de la inferencia.
+ */
+export async function verificacionesDeTramo(
+  tramoId: number,
+  desde: Date,
+): Promise<VerificacionHumana[]> {
+  return sql<VerificacionHumana[]>`
+    SELECT i.id, i.tramo_id, r.ruta, r.km_desde::float8 AS km_desde,
+           r.km_hasta::float8 AS km_hasta, i.fenomeno,
+           i.consecuencia::text AS consecuencia, i.origen::text AS origen,
+           i.verificado_por, i.verificado_en, i.nota
+    FROM impactos i
+    LEFT JOIN red_vial r ON r.id = i.tramo_id
+    WHERE i.tramo_id = ${tramoId}
+      AND i.verificado_en IS NOT NULL
+      AND i.hasta >= ${desde}
+    ORDER BY i.verificado_en DESC, i.fenomeno
+  `;
+}
+
 /** Cuántos hechos catalogados esperan la firma de un humano (sin tope). */
 export async function contarColaImpactos(): Promise<number> {
   const filas = await sql<{ n: number }[]>`

@@ -31,8 +31,10 @@ import {
   listarEvidenciaDeAmenaza,
   metaAmenazas,
   obtenerAmenaza,
+  verificacionesDeTramo,
   type AmenazaDetalle,
   type FilaEvidencia,
+  type VerificacionHumana,
 } from "@/lib/consultas";
 import {
   UMBRALES_AMENAZA,
@@ -79,12 +81,18 @@ export default async function PaginaAmenaza({
   const amenaza = await obtenerAmenaza(amenazaId);
   if (!amenaza) notFound();
 
-  const [evidencia, hermanas, historial, meta] = await Promise.all([
-    listarEvidenciaDeAmenaza(amenazaId),
-    amenazasDelTramo(amenaza.tramo_id),
-    historialAmenaza(amenaza.tramo_id, amenaza.ventana_horas),
-    metaAmenazas(amenaza.ventana_horas),
-  ]);
+  const [evidencia, hermanas, historial, meta, verificaciones] =
+    await Promise.all([
+      listarEvidenciaDeAmenaza(amenazaId),
+      amenazasDelTramo(amenaza.tramo_id),
+      historialAmenaza(amenaza.tramo_id, amenaza.ventana_horas),
+      metaAmenazas(amenaza.ventana_horas),
+      // Firmas humanas sobre ESTE tramo desde que arrancó la ventana. No entran
+      // al cálculo ni lo confirman: `impactos` no toca el motor. Contestan otra
+      // pregunta —"¿alguien ya miró qué pasó acá?"— y por eso van en su propio
+      // bloque, lejos de la evidencia.
+      verificacionesDeTramo(amenaza.tramo_id, new Date(amenaza.desde)),
+    ]);
 
   // El desglose viene indexado por FENÓMENO (reglas v3). Cada fila de
   // evidencia se cuelga de su fenómeno; las filas viejas, anteriores a la v3,
@@ -309,6 +317,9 @@ export default async function PaginaAmenaza({
         </CardContent>
       </Card>
 
+      {/* --------------------------------------------- Verificado por analista */}
+      <BloqueVerificacion verificaciones={verificaciones} />
+
       {/* ------------------------------------------------------- Historial */}
       <Card className="gap-3 py-4">
         <CardHeader className="px-4">
@@ -369,6 +380,78 @@ export default async function PaginaAmenaza({
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Verificado por analista
+// ---------------------------------------------------------------------------
+
+/**
+ * Las firmas humanas sobre el tramo (`impactos.verificado_por/verificado_en`).
+ *
+ * Va DESPUÉS de la evidencia y aparte a propósito: no es lo que el motor usó
+ * para inferir, y leerlo como corroboración de la amenaza sería calibrar el
+ * modelo contra su propia salida. Es la otra mitad —qué pasó de verdad— y es la
+ * única de las tres capas que mira hacia atrás.
+ *
+ * Sin firmas se dice "sin verificación humana", no se oculta el bloque: una
+ * sección ausente se lee como "no aplica", y acá lo que corresponde leer es que
+ * nadie revisó todavía.
+ */
+function BloqueVerificacion({
+  verificaciones,
+}: {
+  verificaciones: VerificacionHumana[];
+}) {
+  return (
+    <Card className="gap-3 py-4">
+      <CardHeader className="px-4">
+        <CardTitle className="text-sm">
+          Verificado por analista ({verificaciones.length})
+        </CardTitle>
+        <p className="text-[11px] leading-relaxed text-neutral-500">
+          Qué consecuencia firmó un humano sobre este tramo desde el inicio de la
+          ventana. No entra al cálculo de la amenaza ni la confirma: es la capa
+          de lo que pasó, no la de lo que inferimos.
+        </p>
+      </CardHeader>
+      <CardContent className="px-4">
+        {verificaciones.length === 0 ? (
+          <p className="text-xs text-neutral-500">
+            Sin verificación humana en esta ventana: nadie firmó qué pasó en el
+            tramo.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {verificaciones.map((v) => (
+              <li
+                key={v.id}
+                className="rounded-md border border-neutral-200 bg-white p-2.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="rounded-full bg-neutral-100 px-2 py-0.5 font-medium">
+                    {etiqueta(v.consecuencia)}
+                  </span>
+                  <span>{etiqueta(v.fenomeno)}</span>
+                  <span className="text-neutral-500">
+                    {v.ruta ?? "—"} {formatearKm(v.km_desde, v.km_hasta)}
+                  </span>
+                  <span className="text-neutral-500 tabular-nums">
+                    {v.verificado_por} · {formatearFechaHora(v.verificado_en)}
+                  </span>
+                </div>
+                {v.nota ? (
+                  <p className="mt-1 whitespace-pre-wrap text-neutral-600">
+                    {v.nota}
+                  </p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

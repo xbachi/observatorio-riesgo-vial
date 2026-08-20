@@ -7,6 +7,7 @@ import * as almacen from './almacen';
 import * as bitacora from './bitacora';
 import { crearHitosPorEvento } from './fixtures/eventos-base';
 import { hashFalso } from './fixtures/documentos-base';
+import { crearVerificacionesBase } from './fixtures/verificaciones-base';
 import { cajaDe, puntoEnKm, provinciaAproximada, segmentoEntreKm } from './fixtures/trazas-rutas';
 import { calcularSalud, crearEscenario } from './escenarios';
 import { filtrarYOrdenar } from './filtros';
@@ -90,7 +91,9 @@ export function armarDetalleEvento(inst: Instantanea, id: number): DetalleEvento
   const clavesFuente = new Set(observaciones.map((o) => o.fuente_clave));
   const fuentes = inst.fuentes.filter((f) => clavesFuente.has(f.clave));
 
-  return { evento, observaciones, documentos, revisiones, amenazas, hitos, fuentes };
+  const verificaciones = crearVerificacionesBase(new Date(inst.ahora))[id] ?? [];
+
+  return { evento, observaciones, documentos, revisiones, amenazas, hitos, fuentes, verificaciones };
 }
 
 export function armarDetalleFuente(inst: Instantanea, id: number): DetalleFuente | null {
