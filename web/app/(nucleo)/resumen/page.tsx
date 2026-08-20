@@ -90,7 +90,7 @@ export default async function ResumenPage() {
   }));
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div>
       <div className="mx-auto flex max-w-[1600px] flex-col gap-5 p-5">
         <div className="animar-aparecer flex flex-col gap-1">
           <h1 className="text-[22px] font-semibold text-foreground">Resumen</h1>

@@ -24,7 +24,20 @@ export function CascaraNucleo({ children }: { children: React.ReactNode }) {
       <TooltipProvider>
         <div className="flex min-h-0 flex-1">
           <RailNucleo />
-          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+          {/*
+            El scroll de TODAS las pantallas vive acá y no en cada página.
+            Antes era `overflow-hidden` y cada `page.tsx` tenía que acordarse
+            de poner su propio `h-full overflow-y-auto`: se acordaban dos
+            (`resumen`, `cobertura`) y las otras siete quedaban con el
+            contenido cortado sin ninguna barra —`/metricas` entre ellas—.
+            Una pantalla que nace rota por olvidarse una clase es un defecto
+            de la cáscara, no de la pantalla.
+
+            Las que ocupan exactamente el alto (`/mapa`, con su raíz en
+            `h-full`) no generan overflow, así que no les aparece barra: el
+            `auto` sólo se nota cuando hay algo que scrollear.
+          */}
+          <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
         </div>
         <Anunciador />
       </TooltipProvider>

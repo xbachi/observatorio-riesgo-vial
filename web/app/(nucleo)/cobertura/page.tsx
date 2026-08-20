@@ -48,7 +48,7 @@ export default async function PaginaCobertura() {
   const conProvincia = porProvincia.filter((p) => p.provincia !== null);
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div>
       <div className="animar-escalonado mx-auto flex max-w-[1600px] flex-col gap-4 p-5">
         <HeaderCobertura resumen={resumen} total={total} />
         <BloqueCpasRed resumen={resumen} total={total} />
