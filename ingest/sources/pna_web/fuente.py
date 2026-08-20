@@ -4,17 +4,26 @@ MEDICIÓN, no hecho reportado: `extraer()` devuelve siempre `[]` y las filas van
 a `alturas_pna` (con `fuente = 'pna_web'`) desde `persistir_extra`. En dry-run
 el runner pasa `cur=None` y acá sólo se imprime.
 
-Un `DocumentoCrudo` por puerto, como `ana`: así la página de cada puerto se
-hashea por separado y un puerto que no cambió se saltea sin arrastrar al resto.
+DOS MODOS, y el default cambió el 2026-08-20:
 
-Las cinco trampas del formato (el parámetro `tiempo` decorativo, la zona
-horaria medida contra SINAME, `emitido_en = medido_en`, lo que no se deriva y
-los umbrales que se contrastan sin pisarse) están en FUENTE.md.
+- **índice** (default): UN GET a `index.php`, que publica el estado actual de
+  los 90 puertos en ~110 kB — las dos últimas lecturas de cada uno más la
+  variación, el estado y el período entre lecturas. Un `DocumentoCrudo`.
+- **histórico** (`PNA_WEB_HISTORICO=1`): una página por puerto con el año
+  entero, un `DocumentoCrudo` cada una, como `ana`. Es el backfill, y ya corrió
+  una vez (63.464 filas). Repetirlo cada 6 h son ~27 MB para capturar 2
+  lecturas nuevas por puerto, y bajar `tiempo` no lo abarata: la tabla trae el
+  año completo igual.
+
+Las cinco trampas del formato (qué ignora `tiempo` y qué no, la zona horaria
+medida contra SINAME, `emitido_en = medido_en`, lo que no se deriva y los
+umbrales que se contrastan sin pisarse) están en FUENTE.md.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -31,12 +40,24 @@ from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 log = logging.getLogger(__name__)
 
 URL_BASE = "https://contenidosweb.prefecturanaval.gob.ar/alturas/"
+URL_INDICE = URL_BASE + "index.php"
 
-# `tiempo` lo IGNORA el servidor (medido 2026-08-20: 7 y 365 devuelven las
-# mismas 728 filas). Se manda 365 igual, para que la intención quede escrita en
-# la URL del crudo: si algún día el servidor empieza a respetarlo, ya pedimos
-# el año entero.
+# `tiempo` lo ignora la TABLA, que es lo que este scraper lee: medido el
+# 2026-08-20, `tiempo=7` y `tiempo=365` devuelven las mismas 729 filas y pesan
+# casi igual (291 kB vs 306 kB). Lo que sí respeta `tiempo` es la serie del
+# GRÁFICO (14 puntos con 7, 729 con 365), que no se usa. O sea que bajar
+# `tiempo` NO ahorra tráfico. Se manda 365 igual, para que la intención quede
+# escrita en la URL del crudo.
 PARAMS = {"page": "historico", "tiempo": "365"}
+
+# Modo backfill: una página por puerto con el año entero. Es lo que corrió una
+# vez para traer el histórico (63.464 filas). Para el día a día alcanza el
+# índice, así que esto queda detrás de una variable de entorno y NO es el
+# default: son 90 GETs de ~300 kB (~27 MB por corrida) para capturar 2 lecturas
+# nuevas por puerto.
+#
+#     PNA_WEB_HISTORICO=1 uv run cli.py run --source pna_web
+ENV_HISTORICO = "PNA_WEB_HISTORICO"
 
 # Las fechas de la tabla vienen sin zona y son hora local argentina. No es una
 # suposición: la lectura `2026-08-19 12:00 → 2.97 Mts` de Rosario coincide
@@ -46,6 +67,17 @@ TZ_PNA = ZoneInfo("America/Argentina/Buenos_Aires")
 
 RE_FECHA = re.compile(r"(\d{4})-(\d{2})-(\d{2}).*?(\d{1,2}):(\d{2})", re.S)
 RE_METROS = re.compile(r"(-?\d+(?:[.,]\d+)?)\s*Mts", re.I)
+
+# El índice fecha distinto que la página de un puerto: `20/AUG/26 - 1200`, con
+# el mes en inglés abreviado y el año en dos dígitos. Misma zona horaria (ART).
+RE_FECHA_INDICE = re.compile(r"(\d{1,2})/([A-Z]{3})/(\d{2})\s*-\s*(\d{2})(\d{2})", re.I)
+MESES_INDICE = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+# El `id` del puerto sólo aparece en el link a la vista histórica de la fila.
+RE_ID_HISTORICO = re.compile(r"[?&]id=(\d+)")
 
 SQL_PUERTOS = """
 SELECT id_externo, estacion, rio, pais,
@@ -85,6 +117,55 @@ ON CONFLICT (fuente, id_externo, medido_en) DO UPDATE SET
     WHERE alturas_pna.registro   IS DISTINCT FROM EXCLUDED.registro
        OR alturas_pna.alerta     IS DISTINCT FROM EXCLUDED.alerta
        OR alturas_pna.evacuacion IS DISTINCT FROM EXCLUDED.evacuacion
+RETURNING (xmax = 0) AS insertada
+"""
+
+
+# El índice trae cuatro columnas que la página de un puerto no publica
+# (`registro_precedente`, `variacion`, `estado_pna`, `horas_entre_lecturas`) y
+# que hasta hoy sólo llenaba la capa de SINAME. Por eso un UPSERT propio en vez
+# de reusar el de arriba con NULLs.
+#
+# El `DO UPDATE` NO pisa esas cuatro con NULL cuando la fila ya existe por el
+# otro camino: usa `COALESCE(EXCLUDED.x, alturas_pna.x)`. Sin eso, una corrida
+# de backfill (que no las trae) borraría la variación y el estado que el índice
+# había escrito para la misma lectura.
+SQL_UPSERT_INDICE = f"""
+INSERT INTO alturas_pna (
+    fuente,
+    id_externo, estacion, rio, pais,
+    lat, lon, geom,
+    registro, registro_precedente, variacion, alerta, evacuacion,
+    estado_pna, horas_entre_lecturas,
+    medido_en, emitido_en, capturado_en
+) VALUES (
+    'pna_web',
+    %s, %s, %s, %s,
+    %s::float8, %s::float8,
+    CASE WHEN %s::float8 IS NULL OR %s::float8 IS NULL THEN NULL
+         ELSE ST_SetSRID(ST_MakePoint(%s::float8, %s::float8), 4326)::geography END,
+    %s, %s, %s, %s, %s,
+    %s, %s,
+    %s, %s, {SQL_CAPTURADO_EN}
+)
+ON CONFLICT (fuente, id_externo, medido_en) DO UPDATE SET
+    registro            = EXCLUDED.registro,
+    registro_precedente = COALESCE(EXCLUDED.registro_precedente, alturas_pna.registro_precedente),
+    variacion           = COALESCE(EXCLUDED.variacion, alturas_pna.variacion),
+    alerta              = EXCLUDED.alerta,
+    evacuacion          = EXCLUDED.evacuacion,
+    estado_pna          = COALESCE(EXCLUDED.estado_pna, alturas_pna.estado_pna),
+    horas_entre_lecturas = COALESCE(EXCLUDED.horas_entre_lecturas, alturas_pna.horas_entre_lecturas),
+    emitido_en          = EXCLUDED.emitido_en,
+    capturado_en        = EXCLUDED.capturado_en
+    -- Mismo motivo que el UPSERT de arriba: sin este WHERE, cada corrida le
+    -- reescribe `capturado_en` a lecturas que no cambiaron y se pierde cuándo
+    -- las vimos por primera vez.
+    WHERE alturas_pna.registro   IS DISTINCT FROM EXCLUDED.registro
+       OR alturas_pna.alerta     IS DISTINCT FROM EXCLUDED.alerta
+       OR alturas_pna.evacuacion IS DISTINCT FROM EXCLUDED.evacuacion
+       OR alturas_pna.variacion  IS DISTINCT FROM COALESCE(EXCLUDED.variacion, alturas_pna.variacion)
+       OR alturas_pna.estado_pna IS DISTINCT FROM COALESCE(EXCLUDED.estado_pna, alturas_pna.estado_pna)
 RETURNING (xmax = 0) AS insertada
 """
 
@@ -165,6 +246,93 @@ def parsear_pagina(html: str) -> dict:
     }
 
 
+def _momento_indice(texto: str | None) -> datetime | None:
+    """'20/AUG/26 - 1200' (hora argentina) -> datetime con tz."""
+    m = RE_FECHA_INDICE.search(texto or "")
+    if not m:
+        return None
+    dia, mes_txt, anio, hora, minuto = m.groups()
+    mes = MESES_INDICE.get(mes_txt.lower())
+    if mes is None:
+        return None
+    try:
+        return datetime(2000 + int(anio), mes, int(dia), int(hora), int(minuto), tzinfo=TZ_PNA)
+    except ValueError:
+        return None
+
+
+def _decimal(texto: str | None) -> Decimal | None:
+    """Celda numérica del índice ('-0.44', '10.50', '-') -> Decimal o None.
+
+    El índice usa `-` para "no informado". Eso NO es cero: un puerto sin umbral
+    de evacuación publicado y uno con evacuación en 0 m son cosas distintas.
+    """
+    if texto is None:
+        return None
+    limpio = texto.strip().replace(",", ".")
+    if limpio in {"", "-", "--", "s/d", "S/D"}:
+        return None
+    try:
+        return Decimal(limpio)
+    except InvalidOperation:
+        return None
+
+
+def parsear_indice(html: str) -> list[dict]:
+    """`index.php` -> una entrada por puerto con sus DOS últimas lecturas.
+
+    El índice publica el estado actual de los 90 puertos en un solo GET de
+    ~110 kB. Trae más columnas que la página de un puerto: además del registro
+    y los umbrales, la variación, el estado (BAJA/CRECE/ESTABLE) y el período
+    en horas entre las dos lecturas — que en `alturas_pna` son columnas reales
+    (`variacion`, `estado_pna`, `horas_entre_lecturas`) y que hasta hoy sólo
+    llenaba la capa de SINAME.
+
+    Las celdas se leen por `data-label`, no por posición: el orden de columnas
+    de una tabla HTML no es un contrato. El `id_externo` sale del link a la
+    vista histórica, que es el único lugar de la fila donde aparece.
+    """
+    arbol = HTMLParser(html)
+    entradas: list[dict] = []
+
+    for fila in arbol.css("tbody tr"):
+        celdas: dict[str, str] = {}
+        for celda in fila.css("th, td"):
+            etiqueta = (celda.attributes.get("data-label") or "").strip().rstrip(":").lower()
+            if etiqueta:
+                celdas[etiqueta] = (celda.text() or "").strip()
+
+        enlace = fila.css_first("a[href*='id=']")
+        m = RE_ID_HISTORICO.search(enlace.attributes.get("href", "")) if enlace else None
+        if not m:
+            # Sin `id` no hay con qué unir la fila al catálogo ni a la serie ya
+            # cargada. Se saltea en vez de inventarle una identidad.
+            continue
+
+        estacion = celdas.get("puerto")
+        if not estacion:
+            continue
+
+        entradas.append(
+            {
+                "id_externo": m.group(1),
+                "estacion": estacion,
+                "rio": celdas.get("río") or celdas.get("rio"),
+                "registro": _decimal(celdas.get("ultimo registro")),
+                "variacion": _decimal(celdas.get("variacion")),
+                "horas": _decimal(celdas.get("periodo")),
+                "medido_en": _momento_indice(celdas.get("fecha hora")),
+                "estado": (celdas.get("estado") or "").strip() or None,
+                "registro_anterior": _decimal(celdas.get("registro anterior")),
+                "medido_en_anterior": _momento_indice(celdas.get("fecha anterior")),
+                "alerta": _decimal(celdas.get("alerta")),
+                "evacuacion": _decimal(celdas.get("evacuación") or celdas.get("evacuacion")),
+            }
+        )
+
+    return entradas
+
+
 # --------------------------------------------------------------------- catálogo
 
 
@@ -194,14 +362,60 @@ class FuentePnaWeb(FuenteBase):
     clave = "pna_web"
     itera_corredores = False
 
-    def __init__(self) -> None:
+    def __init__(self, historico: bool | None = None) -> None:
         self._ok: list[str] = []
         self._con_error: list[str] = []
         self._discrepancias: list[str] = []
+        # El runner instancia las fuentes sin argumentos (`clase()`), así que el
+        # modo entra por entorno. El default es el índice: el backfill ya corrió
+        # y repetirlo cada 6 h son 27 MB para 2 lecturas por puerto.
+        self._historico = (
+            historico if historico is not None else os.environ.get(ENV_HISTORICO) == "1"
+        )
+        # Catálogo cacheado: en modo índice se pide una vez para resolver
+        # geometría y umbrales de contraste de los 90 puertos.
+        self._catalogo: dict[str, dict] | None = None
 
     # ---------------------------------------------------------------- descarga
 
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
+        if self._historico:
+            yield from self._descargar_historico()
+        else:
+            yield from self._descargar_indice()
+
+    def _descargar_indice(self) -> Iterable[DocumentoCrudo]:
+        """Un GET: el estado actual de los 90 puertos.
+
+        Es el camino normal. Trae las DOS últimas lecturas de cada puerto (la
+        actual y la anterior), y el sitio publica a las 00 y a las 12 — con la
+        cadencia de la fuente eso no deja huecos. Si el scheduler se cae más de
+        un día sí los deja, y ahí el backfill (`PNA_WEB_HISTORICO=1`) los
+        recupera: el año entero sigue estando en la página de cada puerto.
+        """
+        with cliente(self.clave, follow_redirects=True) as http:
+            respuesta = http.get(URL_INDICE)
+            respuesta.raise_for_status()
+
+        entradas = parsear_indice(respuesta.text)
+        if not entradas:
+            # Un índice que parsea a cero es drift de formato, no "no hay
+            # novedades": son 90 puertos que siempre están.
+            raise ErrorPnaWeb(
+                "el índice de Prefectura no devolvió ningún puerto: "
+                "cambió el formato de la tabla"
+            )
+
+        self._ok = [e["id_externo"] for e in entradas]
+        yield DocumentoCrudo(
+            url=URL_INDICE,
+            contenido_texto=respuesta.text,
+            content_type="text/html",
+            id_externo="indice",
+            metadatos={"modo": "indice", "puertos": len(entradas)},
+        )
+
+    def _descargar_historico(self) -> Iterable[DocumentoCrudo]:
         puertos = puertos_del_catalogo()
         if not puertos:
             raise ErrorPnaWeb(
@@ -261,6 +475,64 @@ class FuentePnaWeb(FuenteBase):
 
     # ------------------------------------------------------------ persistencia
 
+    def _puerto_del_catalogo(self, id_externo: str) -> dict:
+        if self._catalogo is None:
+            self._catalogo = {str(p["id_externo"]): p for p in puertos_del_catalogo()}
+        return self._catalogo.get(id_externo, {})
+
+    def filas_indice(self, doc: DocumentoCrudo) -> list[tuple]:
+        """El índice -> hasta DOS filas de `alturas_pna` por puerto.
+
+        La lectura anterior se escribe con `registro` solo: el índice publica la
+        variación y el estado de la ACTUAL, no de la anterior, y colgarle los de
+        su sucesora sería atribuirle un dato que nadie informó. Si el backfill
+        ya la había escrito, el `COALESCE` del UPSERT no la toca.
+        """
+        filas: list[tuple] = []
+        for e in parsear_indice(doc.contenido_texto or ""):
+            id_externo = e["id_externo"]
+            puerto = self._puerto_del_catalogo(id_externo)
+            # Igual que en el modo histórico: lo que publica la página manda
+            # sobre el catálogo, y el catálogo cubre lo que la página no trae.
+            estacion = e["estacion"] or puerto.get("estacion")
+            rio = e["rio"] or puerto.get("rio")
+            pais = puerto.get("pais") or "AR"
+            lat, lon = puerto.get("lat"), puerto.get("lon")
+            alerta, evacuacion = e["alerta"], e["evacuacion"]
+
+            self._anotar_discrepancia(id_externo, alerta, _float(puerto.get("alerta")), "alerta")
+            self._anotar_discrepancia(
+                id_externo, evacuacion, _float(puerto.get("evacuacion")), "evacuación"
+            )
+
+            if e["registro"] is not None and e["medido_en"] is not None:
+                momento = e["medido_en"]
+                filas.append(
+                    (
+                        id_externo, estacion, rio, pais,
+                        lat, lon, lon, lat, lon, lat,
+                        e["registro"], e["registro_anterior"], e["variacion"],
+                        alerta, evacuacion,
+                        e["estado"], e["horas"],
+                        momento, momento,
+                    )
+                )
+
+            if e["registro_anterior"] is not None and e["medido_en_anterior"] is not None:
+                previo = e["medido_en_anterior"]
+                filas.append(
+                    (
+                        id_externo, estacion, rio, pais,
+                        lat, lon, lon, lat, lon, lat,
+                        e["registro_anterior"], None, None,
+                        alerta, evacuacion,
+                        None, None,
+                        previo, previo,
+                    )
+                )
+
+        return filas
+
     def filas(self, doc: DocumentoCrudo) -> list[tuple]:
         if not doc.contenido_texto:
             return []
@@ -299,17 +571,19 @@ class FuentePnaWeb(FuenteBase):
         return filas
 
     def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
-        filas = self.filas(doc)
+        es_indice = (doc.metadatos or {}).get("modo") == "indice"
+        filas = self.filas_indice(doc) if es_indice else self.filas(doc)
+        sql = SQL_UPSERT_INDICE if es_indice else SQL_UPSERT
         if not filas:
             return {"encontrados": 0, "nuevos": 0}
 
         if cur is None:  # dry-run: no se escribe nada
-            self._imprimir_dry_run(doc, filas)
+            self._imprimir_dry_run(doc, filas, es_indice)
             return {"encontrados": len(filas), "nuevos": 0}
 
         insertadas = 0
         for fila in filas:
-            cur.execute(SQL_UPSERT, fila)
+            cur.execute(sql, fila)
             resultado = cur.fetchone()
             if resultado and resultado["insertada"]:
                 insertadas += 1
@@ -352,7 +626,25 @@ class FuentePnaWeb(FuenteBase):
             log.warning("pna_web umbral discrepante: %s", detalle)
 
     @staticmethod
-    def _imprimir_dry_run(doc: DocumentoCrudo, filas: list[tuple]) -> None:
+    def _imprimir_dry_run(doc: DocumentoCrudo, filas: list[tuple], es_indice: bool = False) -> None:
+        if es_indice:
+            puertos = {f[0] for f in filas}
+            momentos = sorted(f[-1] for f in filas)
+            print(
+                f"\n[dry-run] alturas_pna fuente=pna_web modo=indice "
+                f"puertos={len(puertos)} filas={len(filas)}"
+            )
+            print(f"  rango medido_en: {momentos[0].isoformat()} .. {momentos[-1].isoformat()}")
+            print(f"  {'puerto':<24} {'registro':>9} {'var':>7} {'estado':>9} {'alerta':>8} {'evac':>8}")
+            for fila in filas[:5]:
+                print(
+                    f"  {str(fila[1])[:24]:<24} {str(fila[10]):>9} {str(fila[12]):>7} "
+                    f"{str(fila[15]):>9} {str(fila[13]):>8} {str(fila[14]):>8}"
+                )
+            if len(filas) > 5:
+                print(f"  ... {len(filas) - 5} filas más (no se escriben en dry-run)")
+            return
+
         momentos = [f[-1] for f in filas]
         print(
             f"\n[dry-run] alturas_pna fuente=pna_web puerto={doc.id_externo} "

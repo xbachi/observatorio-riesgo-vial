@@ -18,7 +18,36 @@ GET https://contenidosweb.prefecturanaval.gob.ar/alturas/?page=historico&tiempo=
 
 El `id` es el **mismo `cod_puerto`** que `puertos_pna.id_externo` (migración
 098), así que el catálogo congelado que ya está en el repo es la lista de qué
-pedir. 90 puertos ⇒ 90 GETs por corrida.
+pedir. 90 puertos ⇒ 90 GETs, y **eso es el backfill, no la corrida normal**.
+
+### El índice: 90 puertos en un GET (default desde 2026-08-20)
+
+```
+GET https://contenidosweb.prefecturanaval.gob.ar/alturas/index.php
+→ HTTP 200, text/html, ~110 kB, 90 filas
+```
+
+Una fila por puerto con las **dos últimas lecturas** y cuatro datos que la
+página de un puerto NO publica: `Variación`, `Estado` (BAJA/CRECE/ESTABLE),
+`Periodo` (horas entre lecturas) y `Registro Anterior`. En `alturas_pna` son
+columnas reales (`variacion`, `estado_pna`, `horas_entre_lecturas`,
+`registro_precedente`) que hasta hoy sólo llenaba la capa de SINAME.
+
+Las celdas se leen por `data-label`, no por posición: el orden de columnas de
+una tabla HTML no es un contrato. El `id_externo` sale del link a la vista
+histórica (`?page=historico&tiempo=7&id=10`), único lugar de la fila donde
+aparece.
+
+**Por qué el cambio.** El histórico cada 6 h son ~27 MB por corrida para
+capturar 2 lecturas nuevas por puerto. El índice hace lo mismo con ~110 kB:
+**200× menos tráfico**. El backfill sigue disponible con `PNA_WEB_HISTORICO=1`,
+y es lo que hay que correr si el scheduler estuvo caído más de un día — el año
+entero sigue en la página de cada puerto, así que un hueco no se pierde para
+siempre (a diferencia de `tiepre`).
+
+**`-` no es 0.** Medido el 2026-08-20: BOUVIER publica `-` en el registro
+actual y SANTA TERESITA también (con anterior `0.00`). Esas lecturas se
+saltean; escribirlas como 0 inventaría una bajante que nadie midió.
 
 ### Lo que trae cada página
 
@@ -31,12 +60,22 @@ pedir. 90 puertos ⇒ 90 GETs por corrida.
 
 ## Las cinco trampas, y dónde se resuelve cada una
 
-**1. El parámetro `tiempo` es decorativo.** El formulario ofrece 7 / 30 / 180 /
-365 días. Medido: `tiempo=7` y `tiempo=365` devuelven **las mismas 728 filas**,
-desde 2025-08-20. El servidor lo ignora. Consecuencia de diseño: **no hay modo
-`--backfill`**, porque no habría diferencia entre una corrida de backfill y una
-normal — cada corrida trae el año entero y el upsert lo vuelve barato. Un flag
-que no cambia nada es peor que no tenerlo: promete un control que no existe.
+**1. `tiempo` lo ignora la TABLA, pero no el GRÁFICO.** El formulario ofrece
+7 / 30 / 180 / 365 días. Medido el 2026-08-20 sobre el puerto 580:
+
+| `tiempo` | filas de la tabla | puntos del gráfico | peso |
+|---|---|---|---|
+| 7 | **729** | 14 | 291 kB |
+| 365 | **729** | 729 | 306 kB |
+
+La tabla —que es lo que este scraper lee— trae el año entero siempre. La serie
+del gráfico sí respeta el parámetro, pero no se usa. Consecuencia: **bajar
+`tiempo` no ahorra tráfico**, el peso está en la tabla.
+
+Esto decía antes que por eso no había modo backfill. La conclusión no se
+sostuvo: el modo backfill existe (`PNA_WEB_HISTORICO=1`) y su razón de ser no
+es `tiempo` sino **cuántas páginas se piden** — 90 con el histórico contra 1
+con el índice.
 
 **2. Las fechas son hora local argentina, y eso está medido, no supuesto.** La
 página muestra `2026-08-19 12:00 → 2.97 Mts` para Rosario. La fila que ya tenía
