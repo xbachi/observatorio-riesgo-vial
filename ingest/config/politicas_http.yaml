@@ -116,3 +116,18 @@ cortacircuito:
 # pero prolijo de corregir el dia que se pueda tocar `core/http.py`.
 dlq:
   max_intentos: 5
+
+# Sitio publico de Prefectura (`sources/pna_web`): 90 GETs seguidos, uno por
+# puerto, contra un organismo publico sin token que no nos debe nada. El ritmo
+# minimo es el punto; el timeout sube porque cada pagina trae un ano de
+# lecturas (~285 kB).
+pna_web:
+  intervalo_min_s: 1.0
+  timeout_s: 45
+
+# DMH Paraguay (`sources/dmh_py`): 20 GETs por corrida, mismo criterio de ritmo
+# que pna_web. `http://` redirige a `https://` con 301; la fuente pide https
+# directo, asi que no hace falta follow_redirects para eso.
+dmh_py:
+  intervalo_min_s: 1.0
+  timeout_s: 45

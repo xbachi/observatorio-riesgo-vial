@@ -27,6 +27,7 @@ from sources.pasos.ar import FuentePasosAr
 from sources.pasos.cl import FuentePasosCl
 from sources.pasos.gna import FuentePasosGna
 from sources.pna.fuente import FuentePna
+from sources.pna_web.fuente import FuentePnaWeb
 from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
 from sources.ruta0.fuente import FuenteRuta0
 from sources.rutas_ra.fuente import FuenteRutasRA
@@ -123,6 +124,12 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # genera observations ni events. El umbral alerta/evacuacion viene
     # embebido por puerto y se clasifica en sources/pna/umbrales.py, no acá.
     "pna": FuentePna,
+    # La MISMA altura de rio que `pna`, leida del sitio publico de Prefectura y
+    # sin credencial SINAME. MEDICION pura: escribe en `alturas_pna` con
+    # fuente = 'pna_web', que desde la migracion 117 es parte de la clave para
+    # que las dos series convivan sin pisarse. Aporta lo que la capa SINAME no
+    # da: un ano de historia por puerto (ver sources/pna_web/FUENTE.md).
+    "pna_web": FuentePnaWeb,
     "ruta0": FuenteRuta0,
     "rutas_ra": FuenteRutasRA,
     # MEDICION: nivel de alerta viva de SERNAGEOMIN (Chile) sobre volcanes de
