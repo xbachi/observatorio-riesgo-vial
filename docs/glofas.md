@@ -128,8 +128,11 @@ Las coordenadas nominales de Santa Fe y Asunción daban **0,06 y 0,14 m³/s**.
 1. **Calibrar y fijar en `config/` el lat/lon exacto de cada punto de aforo**
    (barrido ±0,1° quedándose con el caudal máximo), más un chequeo de sanidad
    que avise si el caudal cae por debajo de un piso esperado.
-2. **Licencia CC BY 4.0 no comercial**, con atribución. Para un observatorio
-   interno está bien; si se comercializa hay que pasar a plan pago.
+2. **Licencia**: el dato es "CEMS-FLOODS datasets licence" (sin cláusula
+   non-commercial; CC-BY en EWDS desde el 2025-07-02) con atribución obligatoria
+   *"Generated using Copernicus Emergency Management Service information [Year]"*.
+   Lo no comercial es el plan gratuito de Open-Meteo: para un observatorio interno
+   está bien, y si se comercializa alcanza con pasar a plan pago.
 
 Encajaría como `sources/openmeteo_flood/` con su `FUENTE.md`, escribiendo en una
 tabla de mediciones (es una muestra ambiental, **no un evento**, igual que

@@ -61,9 +61,13 @@ GET https://flood-api.open-meteo.com/v1/flood
   llega lejos), y no está hecho.
 - Resolución temporal **diaria**: no hay resolución horaria.
 - Límite del plan gratuito: 10.000 llamadas/día. Nosotros hacemos **2**.
-- Licencia **CC BY 4.0, no comercial**, con atribución (GloFAS / Copernicus vía
-  Open-Meteo). Para un observatorio interno alcanza; si se comercializa, hay que
-  pasar a plan pago.
+- Licencia: el **dato** (GloFAS por el CEMS Early Warning Data Store) es
+  "CEMS-FLOODS datasets licence" **sin cláusula non-commercial** (y CC-BY en EWDS
+  desde el 2025-07-02); lo no comercial es el **plan gratuito de Open-Meteo**, por
+  contrato. Atribución obligatoria de CEMS: *"Generated using Copernicus Emergency
+  Management Service information [Year]"*. Para un observatorio interno alcanza; si
+  se comercializa, hay que pasar a plan pago de Open-Meteo — y con eso queda
+  habilitado, no hay que cambiar de fuente. Ver `docs/licencias_fuentes.md`.
 
 ## LA TRAMPA: la grilla de 0,05° devuelve basura sin avisar
 
@@ -244,5 +248,7 @@ cambia en cada llamada, así que dos corridas seguidas nunca colisionan por hash
 8. **La fecha es GMT**, no hora argentina: el "día" del pronóstico está corrido
    respecto del día local. Con resolución diaria y horizonte de 15 días, el
    error de encuadre es despreciable, pero está.
-9. **Licencia no comercial.** Si el observatorio se comercializa, hay que pasar
-   a plan pago de Open-Meteo.
+9. **Lo no comercial es el plan gratuito de Open-Meteo, no el dato.** La licencia
+   CEMS-FLOODS de GloFAS no tiene cláusula NC. Si el observatorio se comercializa,
+   alcanza con pasar a plan pago de Open-Meteo (mismo plan que `clima` y
+   `reanalisis`) y agregar la atribución de CEMS.

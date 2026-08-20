@@ -28,7 +28,7 @@ un riesgo abierto, no un permiso), **condicionado** (sí, pero con una condició
 | `medios` | NULL | no | **no** sin acuerdo: contenido de terceros con derechos propios | no del texto; sí de la cita y el enlace | 071 (punto 4) |
 | `clima` (Open-Meteo) | CC BY 4.0 | sí (puesta en `web/app/layout.tsx`) | **condicionado**: la licencia lo permite, pero el **plan gratuito es de uso no comercial** por contrato → pasar a `customer-api.open-meteo.com` **antes** de vender | sí, con atribución (CC BY) | `clima/FUENTE.md:277-293`; 071; A `FUENTES_PUBLICAS.md` ("prototipo no comercial; validar plan") |
 | `reanalisis` (Open-Meteo ERA5) | CC BY 4.0 (derivada de `clima`) | sí | condicionado, igual que `clima` (misma API, mismo plan) | sí, con atribución | 071 (único valor derivado; explica por qué) |
-| `inundacion` (GloFAS vía Open-Meteo) | CC BY-NC 4.0 | sí | **no** — no comercial (GloFAS/Copernicus vía plan gratuito); si se comercializa, plan pago | sí, sólo no comercial y con atribución | `inundacion/FUENTE.md:64,247`; `027_pronostico_caudal.sql:20`; `docs/glofas.md:131`; 071; A ("GloFAS free = no comercial, `UNKNOWN`") |
+| `inundacion` (GloFAS vía Open-Meteo) | **dato vs canal**: el *dato* (GloFAS por el CEMS Early Warning Data Store) es "CEMS-FLOODS datasets licence", **sin cláusula NC**, y desde el 2025-07-02 CC-BY en CDS/ADS/EWDS; el *canal* (plan gratuito de Open-Meteo) es el que restringe por contrato a uso no comercial. En `sources` figura CC BY-NC 4.0, que describe el canal, no el dato | sí | **condicionado por el canal**, no por el dato: con plan pago de Open-Meteo queda habilitado el uso comercial (el mismo plan cubre `clima`, `reanalisis` e `inundacion`) | sí, con atribución obligatoria de CEMS: *"Generated using Copernicus Emergency Management Service information [Year]"* (o *"Contains modified Copernicus Emergency Management Service information [Year]"* si se modificó) | `inundacion/FUENTE.md:64,247`; `027_pronostico_caudal.sql:20`; `docs/glofas.md:131`; 071; `docs/investigacion_apps_externas.md` §9 (licencia CEMS-FLOODS, anuncio ECMWF del pasaje a CC-BY, términos de Open-Meteo) |
 | `smn_alertas` (espejo en portal MinSeg) | CC BY 4.0 | sí | **condicionado**: el contenido del SMN es CC BY 4.0 (feed CAP) → sí con atribución; el **canal** es una capa protegida del portal (`access: org`, token) con condiciones propias no relevadas | contenido sí; canal no | 071 (matiz explícito); `fuentes_candidatas.md:18-19`; `smn/FUENTE.md`; A: web SMN declara CC BY 2.5 AR, feed CAP CC BY 4.0 (`key_sources.smn_alertas.reuse_status`) |
 | `smn_cap` (feeds CAP públicos) | CC BY 4.0 | sí | sí, con atribución ("Servicio Meteorológico Nacional (SMN). Licencia CC BY 4.0", en el `<copyright>` del feed) | sí, con atribución | 080; `smn_cap/FUENTE.md:12,390` |
 | `smn_acp` (espejo en portal MinSeg) | NULL | no | condicionado, igual que `smn_alertas`: contenido SMN (el mismo aviso viene por `smn_cap` con CC BY 4.0), canal protegido | contenido sí (vía feed público); canal no | 071 (punto 3: "la de mayor valor" sin licencia relevada); `smn_acp/FUENTE.md` |
@@ -43,7 +43,7 @@ un riesgo abierto, no un permiso), **condicionado** (sí, pero con una condició
 | `ana` (ANA Brasil) | NULL | sí ("citar la fuente al publicar") | no declarado ("acceso abierto") | no declarado | `ana/FUENTE.md:192-195`; 071 |
 | `ina`, `ina_wfs`, `ina_pluviometros` | NULL | no | no declarado — público sin licencia confirmada | no declarado | 071 (punto 3); A `FUENTES_PUBLICAS.md` ("términos de reutilización por aprobar; cuota y uso comercial por confirmar"), `key_sources.ina_siyah.reuse_status` |
 | `shn` (CAP público) | NULL | no | no declarado — A: "faltan términos/licencias explícitos para upstreams SHN XML" | no declarado | 071 (punto 3); `shn/FUENTE.md`; bundle A `known_gaps` |
-| `focos_viirs` (NASA FIRMS vía Esri) | NULL | no | **público con atribución** según A (política de datos NASA/FIRMS); **no relevado en B**, y el canal es un FeatureServer de Esri (`services9.arcgis.com`) cuyos términos tampoco están relevados | según A, sí con atribución; no relevado en B | 071 (punto 3); `snmf/FUENTE.md:102`; A `COBERTURA_FENOMENOS_Y_FUENTES.md` (FIRMS), `key_sources.nasa_firms_viirs.reuse_status` |
+| `focos_viirs` (NASA FIRMS vía Esri) | NULL | no | **dato vs canal**: el *dato* (NASA FIRMS/VIIRS) es abierto con atribución según la política de datos de la NASA; el *canal* es un FeatureServer de Esri (`services9.arcgis.com`) con términos **no relevados**. Como el canal es lo que efectivamente usamos, la fila **sigue `desconocido`**: la apertura del dato no promueve el canal a `permitido` | según A, sí con atribución del dato; el canal no relevado | 071 (punto 3); `snmf/FUENTE.md:102`; A `COBERTURA_FENOMENOS_Y_FUENTES.md` (FIRMS), `key_sources.nasa_firms_viirs.reuse_status` |
 | `conae` | mixta: CC BY 4.0 (agua superficial `*_FLD`) + CONAE restringida (SAOCOM: leyenda literal obligatoria «Producto SAOCOM® - ©CONAE - año. Todos los derechos reservados», **uso comercial restringido**, acceso revocable) + sin declarar (API, percentiles, número de curva) | sí | **condicionado por rama**: `*_FLD` sí; SAOCOM **no** sin resolverlo con CONAE; API/percentiles/curva no declarado — y esa rama es la que sostiene el modulador | `*_FLD` sí con atribución; SAOCOM no; resto no declarado | `conae/FUENTE.md:532-563`; 071; A ("CONAE público sin licencia confirmada; verificar términos por capa y SAOCOM") |
 | `dnv_obras` (SIG Vial DNV, WFS) | NULL | sí ("Dirección Nacional de Vialidad — SIG Vial") | no declarado (sin términos en el GeoServer) | no declarado | `dnv_obras/FUENTE.md:133-137`; 071 |
 | `ruta0` (sitio privado, scraper) | NULL | no | **no hay permiso documentado** ("sin API, sin contrato, sin términos"; se integra por decisión explícita del usuario) | no | 071 (punto 2); `ruta0/FUENTE.md:1-5` |
@@ -70,8 +70,9 @@ que se muestran y se venden igual.
 - **Con licencia explícita y compatible con vender, con atribución**: `smn_cap` (y el contenido de
   `smn_alertas`/`smn_acp`, no su canal), la rama `*_FLD` de `conae`, y `clima`/`reanalisis`
   **sólo después** de pasar al plan pago de Open-Meteo.
-- **Explícitamente no comercial hoy**: `inundacion` (CC BY-NC), el plan gratuito de Open-Meteo
-  (`clima`, `reanalisis`), los productos SAOCOM de `conae`.
+- **Explícitamente no comercial hoy**: el **plan gratuito de Open-Meteo** (`clima`,
+  `reanalisis` **e `inundacion`** — la restricción es del canal contratado, no del dato: la
+  licencia CEMS-FLOODS de GloFAS no tiene cláusula NC) y los productos SAOCOM de `conae`.
 - **Canal protegido del portal MinSeg** (7 fuentes + carga de `red_vial` cuelgan de la misma
   credencial): `smn_alertas`, `smn_acp`, `rutas_ra`, `pasos_gna`, `aparcaderos`, `snmf`, `fwi`.
   Los registros son protegidos; el permiso institucional es para el fin por el que se otorgó.
@@ -92,10 +93,15 @@ En orden de lo que rompe más si aparece una restricción, y qué acción concre
    tanto, para lo que tiene upstream público ya existe el camino: `smn_cap` (SMN), `pasos_ar`
    (pasos), SIG Vial (progresivas). Lo que **no** tiene upstream público hoy: `Rutas_RA`,
    `Pasos_Fronterizos_GNA`, `Aparcamiento_*`, `indices_kriging`, formulario de eventos.
-2. **Open-Meteo** — contratar el plan comercial (`customer-api.open-meteo.com` + `apikey`) para
-   `clima` y `reanalisis`; decidir qué se hace con `inundacion` (GloFAS es CC BY-NC aun con plan
-   pago: o se acepta que el pronóstico de caudal no se vende, o se busca la fuente Copernicus
-   directa con sus términos).
+2. **Open-Meteo** — contratar el plan comercial (`customer-api.open-meteo.com` + `apikey`),
+   que cierra las **tres** fuentes de una vez: `clima`, `reanalisis` **e `inundacion`**. No hay
+   que elegir entre no vender el pronóstico de caudal y reimplementar el acceso directo a
+   Copernicus: el "NC" nunca fue del dato (licencia CEMS-FLOODS, sin cláusula non-commercial, y
+   CC-BY en EWDS desde el 2025-07-02) sino del plan gratuito de Open-Meteo. Falta además sumar
+   la atribución de CEMS (*"Generated using Copernicus Emergency Management Service information
+   [Year]"*) donde ya está la de Open-Meteo (`web/app/layout.tsx`).
+   **[NO VERIFICADO] los montos**: se citan USD 29/mes (Standard) y USD 99/mes (Professional),
+   sin confirmar contra la página de pricing. Verificado sólo la **estructura** de planes.
 3. **TomTom** — leer el contrato del plan: atribución, almacenamiento, presentación a terceros y
    redistribución de incidentes. Hoy es `UNKNOWN` en A y NULL en B.
 4. **CONAE SAOCOM** — resolver con CONAE la restricción de uso comercial de `DSS_MSM/MSMKR/PSM/PSMKR`
