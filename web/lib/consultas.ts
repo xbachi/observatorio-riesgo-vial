@@ -3020,6 +3020,17 @@ export async function listarColaImpactos(
   `;
 }
 
+export type VerificacionDeHecho = {
+  verificado_por: string;
+  verificado_en: string;
+  consecuencia: string;
+  origen: string;
+  tramos: number;
+  fenomenos: string[];
+  rutas: string[];
+  nota: string | null;
+};
+
 export type VerificacionHumana = {
   id: number;
   tramo_id: number;
@@ -3045,19 +3056,29 @@ export type VerificacionHumana = {
  *
  * Una lista vacía significa "sin verificación humana" y la UI lo dice con esas
  * palabras: la ausencia se declara, no se oculta.
+ *
+ * Devuelve una fila POR FIRMA y no por `impacto`: `firmarConsecuenciaEnDb`
+ * escribe todas las filas del hecho en un solo UPDATE, así que 27 tramos × 5
+ * fenómenos son 135 filas con el mismo firmante, el mismo instante y la misma
+ * consecuencia. Eso no es más información, es la misma afirmación repetida.
  */
 export async function verificacionesDeEvento(
   eventoId: number,
-): Promise<VerificacionHumana[]> {
-  return sql<VerificacionHumana[]>`
-    SELECT i.id, i.tramo_id, r.ruta, r.km_desde::float8 AS km_desde,
-           r.km_hasta::float8 AS km_hasta, i.fenomeno,
+): Promise<VerificacionDeHecho[]> {
+  return sql<VerificacionDeHecho[]>`
+    SELECT i.verificado_por, i.verificado_en,
            i.consecuencia::text AS consecuencia, i.origen::text AS origen,
-           i.verificado_por, i.verificado_en, i.nota
+           COUNT(DISTINCT i.tramo_id)::int AS tramos,
+           ARRAY(SELECT DISTINCT x FROM unnest(array_agg(i.fenomeno)) x
+                  ORDER BY x) AS fenomenos,
+           ARRAY(SELECT DISTINCT x FROM unnest(array_agg(r.ruta)) x
+                  WHERE x IS NOT NULL ORDER BY x) AS rutas,
+           string_agg(DISTINCT i.nota, ' · ') AS nota
     FROM impactos i
     LEFT JOIN red_vial r ON r.id = i.tramo_id
     WHERE i.hecho_id = ${eventoId} AND i.verificado_en IS NOT NULL
-    ORDER BY i.verificado_en DESC, i.fenomeno
+    GROUP BY i.verificado_por, i.verificado_en, i.consecuencia, i.origen
+    ORDER BY i.verificado_en DESC
   `;
 }
 

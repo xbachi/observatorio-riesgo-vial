@@ -22,7 +22,7 @@ import type {
   DocumentoCrudo,
   EventoRevision,
   VentanaHoras,
-  VerificacionHumana,
+  VerificacionDeHecho,
 } from "@/data/tipos";
 
 /**
@@ -175,14 +175,28 @@ export async function obtenerDetalleEvento(
     // esto es el registro de que un humano MIRÓ, y hasta ahora se escribía
     // desde el dashboard sin que lo leyera nadie. Lista vacía = sin
     // verificación humana, y la UI lo dice con esas palabras.
-    sql`SELECT i.id, i.tramo_id, r.ruta, r.km_desde::float8 AS km_desde,
-               r.km_hasta::float8 AS km_hasta, i.fenomeno,
+    //
+    // AGREGADO por firma y no una fila por `impacto`: `firmarConsecuenciaEnDb`
+    // toca todas las filas del hecho en un solo UPDATE, así que un evento de 27
+    // tramos × 5 fenómenos deja 135 filas con el mismo firmante, el mismo
+    // instante y la misma consecuencia. Medido en la ficha del evento 131279:
+    // 135 renglones idénticos que entierran el dato en vez de mostrarlo.
+    sql`SELECT i.verificado_por, i.verificado_en,
                i.consecuencia::text AS consecuencia, i.origen::text AS origen,
-               i.verificado_por, i.verificado_en, i.nota
+               COUNT(DISTINCT i.tramo_id)::int AS tramos,
+               ARRAY(SELECT DISTINCT x FROM unnest(array_agg(i.fenomeno)) x
+                      ORDER BY x) AS fenomenos,
+               ARRAY(SELECT DISTINCT x FROM unnest(array_agg(r.ruta)) x
+                      WHERE x IS NOT NULL ORDER BY x) AS rutas,
+               -- Las notas distintas se muestran TODAS: si dos firmas del mismo
+               -- instante dijeran cosas diferentes, esconder una sería inventar
+               -- un consenso que no hubo.
+               string_agg(DISTINCT i.nota, ' · ') AS nota
           FROM impactos i
           LEFT JOIN red_vial r ON r.id = i.tramo_id
          WHERE i.hecho_id = ${id} AND i.verificado_en IS NOT NULL
-         ORDER BY i.verificado_en DESC, i.fenomeno`,
+         GROUP BY i.verificado_por, i.verificado_en, i.consecuencia, i.origen
+         ORDER BY i.verificado_en DESC`,
   ]);
 
   const idsDocumento = [
@@ -213,7 +227,7 @@ export async function obtenerDetalleEvento(
     amenazas: filas<AmenazaNucleo>(amenazas),
     hitos: fila<DetalleEvento["hitos"]>(hitos[0]?.hitos ?? []),
     fuentes: filas<FuenteNucleo>(fuentes),
-    verificaciones: filas<VerificacionHumana>(verificaciones),
+    verificaciones: filas<VerificacionDeHecho>(verificaciones),
   };
 }
 

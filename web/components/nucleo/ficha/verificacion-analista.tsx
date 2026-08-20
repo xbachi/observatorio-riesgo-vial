@@ -1,13 +1,13 @@
 import { BadgeCheck, CircleDashed } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
-import type { VerificacionHumana } from '@/data';
-import { etiqueta, formatearFechaHora, formatearKm } from '@/lib/formato';
+import type { VerificacionDeHecho } from '@/data';
+import { etiqueta, formatearFechaHora } from '@/lib/formato';
 
 import { TituloBloque } from './titulo-bloque';
 
 interface VerificacionAnalistaProps {
-  verificaciones: VerificacionHumana[];
+  verificaciones: VerificacionDeHecho[];
 }
 
 /**
@@ -17,6 +17,12 @@ interface VerificacionAnalistaProps {
  * fuente (`events`) ni lo que calculó el motor (`amenazas`), sino el registro de
  * que un humano MIRÓ y dijo qué consecuencia tuvo sobre la calzada. Es la única
  * de las tres que mira hacia atrás.
+ *
+ * Una entrada = UNA FIRMA, con el alcance al lado (cuántos tramos, qué
+ * fenómenos). El veredicto es sobre el hecho y toca todas sus filas de
+ * `impactos` de un solo UPDATE: el evento 131279 tiene 135, todas con el mismo
+ * firmante y el mismo instante. Listarlas de a una no agrega información,
+ * repite la misma afirmación hasta enterrarla.
  *
  * La ausencia se DICE. Un bloque vacío se leería como "no aplica"; "sin
  * verificación humana" se lee como lo que es: nadie lo revisó todavía, y la
@@ -34,17 +40,32 @@ export function VerificacionAnalista({ verificaciones }: VerificacionAnalistaPro
       ) : (
         <ul className="flex flex-col gap-2">
           {verificaciones.map((v) => (
-            <li key={v.id} className="flex flex-col gap-1 rounded-[var(--radio-control)] bg-muted/40 p-2.5 text-[12px]">
+            <li
+              key={`${v.verificado_por}-${v.verificado_en}-${v.consecuencia}`}
+              className="flex flex-col gap-1 rounded-[var(--radio-control)] bg-muted/40 p-2.5 text-[12px]"
+            >
               <span className="flex flex-wrap items-center gap-1.5">
                 <Badge variant="outline" className="gap-1">
                   <BadgeCheck className="size-3" aria-hidden="true" />
                   {etiqueta(v.consecuencia)}
                 </Badge>
-                <span className="text-foreground">{etiqueta(v.fenomeno)}</span>
                 <span className="text-foreground">
-                  {v.ruta ?? '—'} {formatearKm(v.km_desde, v.km_hasta)}
+                  {v.tramos} {v.tramos === 1 ? 'tramo' : 'tramos'}
                 </span>
+                {v.rutas.length > 0 && (
+                  <span className="dato-mono text-muted-foreground">{v.rutas.join(' · ')}</span>
+                )}
                 {v.origen !== 'corroborado' && <Badge variant="outline">{etiqueta(v.origen)}</Badge>}
+              </span>
+              <span className="flex flex-wrap gap-1">
+                {v.fenomenos.map((f) => (
+                  <span
+                    key={f}
+                    className="dato-mono rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground"
+                  >
+                    {etiqueta(f)}
+                  </span>
+                ))}
               </span>
               <span className="dato-mono text-[11px] text-muted-foreground">
                 {v.verificado_por} · {formatearFechaHora(v.verificado_en)}

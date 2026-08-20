@@ -70,7 +70,8 @@ que se muestran y se venden igual.
 - **Con licencia explícita y compatible con vender, con atribución**: `smn_cap` (y el contenido de
   `smn_alertas`/`smn_acp`, no su canal), la rama `*_FLD` de `conae`, y `clima`/`reanalisis`
   **sólo después** de pasar al plan pago de Open-Meteo.
-- **Explícitamente no comercial hoy**: el **plan gratuito de Open-Meteo** (`clima`,
+- **Explícitamente no comercial hoy** (y por decisión del 2026-08-20, así se queda): el **plan
+  gratuito de Open-Meteo** (`clima`,
   `reanalisis` **e `inundacion`** — la restricción es del canal contratado, no del dato: la
   licencia CEMS-FLOODS de GloFAS no tiene cláusula NC) y los productos SAOCOM de `conae`.
 - **Canal protegido del portal MinSeg** (7 fuentes + carga de `red_vial` cuelgan de la misma
@@ -93,7 +94,12 @@ En orden de lo que rompe más si aparece una restricción, y qué acción concre
    tanto, para lo que tiene upstream público ya existe el camino: `smn_cap` (SMN), `pasos_ar`
    (pasos), SIG Vial (progresivas). Lo que **no** tiene upstream público hoy: `Rutas_RA`,
    `Pasos_Fronterizos_GNA`, `Aparcamiento_*`, `indices_kriging`, formulario de eventos.
-2. **Open-Meteo** — contratar el plan comercial (`customer-api.open-meteo.com` + `apikey`),
+2. **Open-Meteo** — ⛔ **DECIDIDO EL 2026-08-20: no se contrata por ahora.** El pendiente queda
+   ABIERTO y con eso `clima`, `reanalisis` e `inundacion` **siguen siendo no comerciales por
+   contrato** mientras se use el plan gratuito. No es un hueco de relevamiento sino una decisión
+   tomada: lo que falta es plata, no información. Sigue valiendo para un observatorio interno.
+   Lo que cierra el pendiente, cuando se decida: contratar el plan comercial
+   (`customer-api.open-meteo.com` + `apikey`),
    que cierra las **tres** fuentes de una vez: `clima`, `reanalisis` **e `inundacion`**. No hay
    que elegir entre no vender el pronóstico de caudal y reimplementar el acceso directo a
    Copernicus: el "NC" nunca fue del dato (licencia CEMS-FLOODS, sin cláusula non-commercial, y
