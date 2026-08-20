@@ -106,12 +106,14 @@ def descargar_alturas(cliente: ClienteSiname | None = None) -> list[dict]:
 
 SQL_UPSERT = f"""
 INSERT INTO alturas_pna (
+    fuente,
     id_externo, estacion, rio, pais,
     lat, lon, geom,
     registro, registro_precedente, variacion, alerta, evacuacion,
     estado_pna, horas_entre_lecturas,
     medido_en, emitido_en, capturado_en
 ) VALUES (
+    'siname',
     %s, %s, %s, %s,
     %s::float8, %s::float8,
     CASE WHEN %s::float8 IS NULL OR %s::float8 IS NULL THEN NULL
@@ -120,7 +122,9 @@ INSERT INTO alturas_pna (
     %s, %s,
     %s, %s, {SQL_CAPTURADO_EN}
 )
-ON CONFLICT (id_externo, medido_en) DO UPDATE SET
+-- `fuente` entra en la clave desde la migración 117: `pna_web` publica las
+-- mismas lecturas por el sitio público y las dos series conviven sin pisarse.
+ON CONFLICT (fuente, id_externo, medido_en) DO UPDATE SET
     registro             = EXCLUDED.registro,
     registro_precedente  = EXCLUDED.registro_precedente,
     variacion             = EXCLUDED.variacion,
