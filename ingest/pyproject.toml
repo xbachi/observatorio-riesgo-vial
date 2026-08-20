@@ -18,6 +18,17 @@ dependencies = [
     "python-dotenv>=1.0",
 ]
 
+# NO son dependencias del observatorio: son las de un SPIKE, que corre a mano
+# para contestar una pregunta y despues no vuelve a correr. Fuera de las deps
+# base a proposito — el scheduler, la ingesta y los tests no las ven, y una
+# rueda de 30 MB con GDAL adentro no tiene por que estar en la maquina que corre
+# la ingesta cada 15 min. Se instalan con `uv sync --extra spike`.
+[project.optional-dependencies]
+spike = [
+    "rasterio>=1.3",
+    "numpy>=1.26",
+]
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
