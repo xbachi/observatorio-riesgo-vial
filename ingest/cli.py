@@ -3087,6 +3087,66 @@ def cmd_ina_cargar(args) -> int:
     return 0
 
 
+def cmd_ina_validar_pronostico(args) -> int:
+    """Contrasta el pronóstico de nivel del INA contra lo que efectivamente pasó.
+
+    NO enciende nada: produce la evidencia con la que se decide si
+    `rio_pronostico.habilitada` pasa a `true`. Ver
+    `sources/ina_pronostico/validacion.py` para por qué se mide contra
+    persistencia y por qué la contingencia va separada del error medio.
+    """
+    from sources.ina_pronostico.validacion import validar
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            res = validar(cur, args.desde, args.hasta)
+    finally:
+        con.close()
+
+    print(f"\nvalidación del pronóstico del INA  [{args.desde.date()} → {args.hasta.date()}]")
+    print(f"  corridas: {res.corridas}   series: {res.series}   estaciones: {res.estaciones}")
+    print(f"  puntos pronosticados: {res.puntos:,}")
+    print(f"    de los cuales hindcast (valido_en < emitido_en): {res.puntos_hindcast:,}"
+          "   <- el motor ya los excluye")
+    print(f"    todavía en el futuro (aún no verificables): {res.puntos_futuros:,}")
+    print(f"    huecos de la serie observada: {res.puntos_sin_observacion:,}")
+    if res.puntos_unidad_desconocida:
+        print(f"    descartados por unidad desconocida: {res.puntos_unidad_desconocida:,}")
+
+    print("\n  error por horizonte (cm), y la persistencia al lado:")
+    print(f"    {'horizonte':<14}{'N':>6}{'EAM':>8}{'sesgo':>8}"
+          f"{'EAM pers.':>11}{'mejora':>9}")
+    for b in res.bins:
+        if not b.n:
+            continue
+        etiqueta = f"{b.desde_h}-{b.hasta_h} h" if b.hasta_h < 10_000 else f">{b.desde_h} h"
+        mejora = b.mejora_pct
+        print(f"    {etiqueta:<14}{b.n:>6}"
+              f"{b.eam_prono_cm:>8.1f}{b.sesgo_prono_cm:>+8.1f}"
+              f"{(b.eam_persist_cm if b.eam_persist_cm is not None else float('nan')):>11.1f}"
+              f"{(f'{mejora:+.1f}%' if mejora is not None else '—'):>9}")
+    print("    (mejora negativa = el pronóstico es PEOR que decir 'sigue igual')")
+
+    c = res.contingencia
+    print("\n  cruce del umbral oficial, una fila por corrida y estación:")
+    print(f"    aciertos             {c.aciertos:>4}   (dijo que cruza y cruzó)")
+    print(f"    falsas alarmas       {c.falsas_alarmas:>4}   (dijo que cruza y no cruzó)")
+    print(f"    sorpresas            {c.sorpresas:>4}   (no lo dijo y cruzó)")
+    print(f"    correctos negativos  {c.correctos_negativos:>4}")
+    print(f"    total clasificado    {c.n:>4}   con {c.eventos_observados} cruce(s) observado(s)")
+    print(f"    pendientes           {res.corridas_pendientes:>4}   (tramo verificado < 24 h)")
+    print(f"    sin cobertura        {res.corridas_mal_cubiertas:>4}   (serie observada con demasiados huecos)")
+    if c.n and not c.eventos_observados:
+        print("    SIN NINGUN CRUCE OBSERVADO: la contingencia no dice nada todavía.")
+    for caso in c.casos:
+        print(f"      {str(caso['estacion'])[:26]:<28} emitido {caso['emitido_en']:%Y-%m-%d %H:%M}  "
+              f"alerta {caso['alerta_cm']:.0f}  pronosticó {caso['pico_prono_cm']:.0f}  "
+              f"observó {caso['pico_obs_cm']:.0f}  "
+              f"{'ACIERTO' if caso['dijo'] and caso['paso'] else ('FALSA ALARMA' if caso['dijo'] else 'SORPRESA')}")
+    return 0
+
+
 def cmd_sources_activar(args) -> int:
     return _cambiar_activa(args.clave, True)
 
@@ -3848,6 +3908,20 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_ina_car.add_argument("--dry-run", action="store_true")
     p_ina_car.set_defaults(func=cmd_ina_cargar)
+
+    p_ina_val = sub_ina.add_parser(
+        "validar-pronostico",
+        help="contrastar el pronóstico de nivel del INA contra lo observado",
+    )
+    p_ina_val.add_argument(
+        "--desde", type=_instante, required=True, metavar="ISO8601",
+        help="primera emisión a validar",
+    )
+    p_ina_val.add_argument(
+        "--hasta", type=_instante, required=True, metavar="ISO8601",
+        help="última emisión a validar",
+    )
+    p_ina_val.set_defaults(func=cmd_ina_validar_pronostico)
 
     p_evt = sub.add_parser("eventos", help="historial de revisiones de eventos")
     sub_evt = p_evt.add_subparsers(dest="sub", required=True)
