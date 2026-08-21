@@ -216,6 +216,12 @@ class Acumulado:
     desde: datetime
     hasta: datetime
     miembros: list[float]
+    # La celda de `celdas_clima` por la que se pidió. NO es (lat, lon): la API
+    # devuelve el punto de la grilla DEL MODELO que la contiene (0,25° de ECMWF
+    # contra 0,35° nuestros), así que dos celdas nuestras pueden caer en el
+    # mismo punto. Ver migración 126.
+    lat_pedida: float | None = None
+    lon_pedida: float | None = None
     umbral_disparo_mm: float | None = None
 
     @property
@@ -273,8 +279,13 @@ def _miembros_de(horario: dict, variable: str) -> list[str]:
     return sorted(k for k in horario if k.startswith(f"{variable}_member"))
 
 
-def parsear(crudo: str, disparos: dict[tuple[float, float], float] | None = None) -> Parseo:
-    """Respuesta de la API -> acumulados por punto, variable y ventana."""
+def parsear(crudo: str, pedidos: list[dict] | None = None) -> Parseo:
+    """Respuesta de la API -> acumulados por punto, variable y ventana.
+
+    `pedidos` son las celdas que se pidieron, EN ORDEN. Se aparean por posición
+    y no por coordenada, que es la única forma que funciona: la API devuelve el
+    punto de la grilla del modelo, no el que se le pidió (ver migración 126).
+    """
     salida = Parseo()
     try:
         datos = json.loads(crudo)
@@ -284,14 +295,24 @@ def parsear(crudo: str, disparos: dict[tuple[float, float], float] | None = None
     bloques = datos if isinstance(datos, list) else [datos]
     salida.puntos = len(bloques)
 
-    for bloque in bloques:
+    if pedidos is not None and len(pedidos) != len(bloques):
+        # Sin la correspondencia por posición no se puede saber qué celda
+        # originó cada bloque, y adivinarla por cercanía sería inventar. Se
+        # sigue sin la celda pedida antes que con una equivocada.
+        log.warning("clima_ensemble: %d bloques para %d pedidos, se pierde la "
+                    "celda de origen", len(bloques), len(pedidos))
+        pedidos = None
+
+    for i, bloque in enumerate(bloques):
         lat, lon = bloque.get("latitude"), bloque.get("longitude")
         horario = bloque.get("hourly") or {}
         tiempos = [_momento(t) for t in (horario.get("time") or [])]
         if lat is None or lon is None or not tiempos:
             salida._contar("bloque_incompleto")
             continue
-        disparo = (disparos or {}).get((round(float(lat), 4), round(float(lon), 4)))
+        pedido = pedidos[i] if pedidos else {}
+        lat_pedida, lon_pedida = pedido.get("lat"), pedido.get("lon")
+        disparo = pedido.get("mm")
 
         for variable in VARIABLES:
             claves = _miembros_de(horario, variable)
@@ -327,6 +348,7 @@ def parsear(crudo: str, disparos: dict[tuple[float, float], float] | None = None
                     desde=tiempos[0],
                     hasta=tiempos[0] + timedelta(hours=ventana),
                     miembros=acum,
+                    lat_pedida=lat_pedida, lon_pedida=lon_pedida,
                     umbral_disparo_mm=disparo,
                 ))
     salida.acumulados.sort(key=lambda a: (a.lat, a.lon, a.variable, a.ventana_horas))
@@ -339,11 +361,11 @@ SQL_UPSERT = """
 INSERT INTO ensemble_clima (
     modelo, lat, lon, variable, ventana_horas, emitido_en, desde, hasta,
     n_miembros, miembros, minimo, p10, p50, p90, maximo, media,
-    umbral_disparo_mm
+    umbral_disparo_mm, lat_pedida, lon_pedida
 ) VALUES (
     %(modelo)s, %(lat)s, %(lon)s, %(variable)s, %(ventana)s, %(emitido)s,
     %(desde)s, %(hasta)s, %(n)s, %(miembros)s, %(minimo)s, %(p10)s, %(p50)s,
-    %(p90)s, %(maximo)s, %(media)s, %(disparo)s
+    %(p90)s, %(maximo)s, %(media)s, %(disparo)s, %(lat_pedida)s, %(lon_pedida)s
 )
 ON CONFLICT (modelo, lat_r, lon_r, variable, ventana_horas, emitido_en)
 DO UPDATE SET
@@ -356,6 +378,8 @@ DO UPDATE SET
     maximo            = EXCLUDED.maximo,
     media             = EXCLUDED.media,
     umbral_disparo_mm = EXCLUDED.umbral_disparo_mm,
+    lat_pedida        = EXCLUDED.lat_pedida,
+    lon_pedida        = EXCLUDED.lon_pedida,
     capturado_en      = now()
 RETURNING (xmax = 0) AS insertada
 """
@@ -382,6 +406,7 @@ def escribir(cur, acumulados: list[Acumulado]) -> tuple[int, int]:
             "maximo": max(a.miembros),
             "media": round(sum(a.miembros) / a.n, 2),
             "disparo": a.umbral_disparo_mm,
+            "lat_pedida": a.lat_pedida, "lon_pedida": a.lon_pedida,
         })
         escritas += 1
         if cur.fetchone()["insertada"]:
@@ -422,7 +447,6 @@ class FuenteClimaEnsemble(FuenteBase):
                      UMBRAL_DISPARO_MM, VENTANA_DISPARO_HORAS)
             return
 
-        disparos = {(round(c["lat"], 4), round(c["lon"], 4)): c["mm"] for c in celdas}
         lotes = [celdas[i:i + LOTE_PUNTOS] for i in range(0, len(celdas), LOTE_PUNTOS)]
         log.info("clima_ensemble: %d celdas en %d lotes de hasta %d",
                  len(celdas), len(lotes), LOTE_PUNTOS)
@@ -445,10 +469,13 @@ class FuenteClimaEnsemble(FuenteBase):
                 content_type="application/json",
                 id_externo=(f"ensemble-{MODELO}-{n}-"
                             f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H')}"),
+                # Las celdas pedidas van EN ORDEN en el crudo: es la única
+                # forma de saber después qué celda originó cada bloque de la
+                # respuesta (ver migración 126). Sin esto un reproceso pierde
+                # la correspondencia.
                 metadatos={"modelo": MODELO, "lote": n, "puntos": len(puntos),
-                           "disparos": {f"{k[0]},{k[1]}": v for k, v in disparos.items()
-                                        if (k[0], k[1]) in {(round(p[0], 4), round(p[1], 4))
-                                                            for p in puntos}}},
+                           "pedidos": [{"lat": c["lat"], "lon": c["lon"],
+                                        "mm": c["mm"]} for c in lote]},
             )
             # Ritmo por punto, no pausa fija: el tope es por minuto y la API
             # tarda distinto cada vez. Mismo criterio que `clima`.
@@ -468,15 +495,8 @@ class FuenteClimaEnsemble(FuenteBase):
     def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
         if not doc.contenido_texto:
             return {"encontrados": 0, "nuevos": 0}
-        crudos = (doc.metadatos or {}).get("disparos") or {}
-        disparos = {}
-        for k, v in crudos.items():
-            try:
-                lat, lon = k.split(",")
-                disparos[(round(float(lat), 4), round(float(lon), 4))] = float(v)
-            except (TypeError, ValueError):
-                continue
-        parseo = parsear(doc.contenido_texto, disparos)
+        pedidos = (doc.metadatos or {}).get("pedidos")
+        parseo = parsear(doc.contenido_texto, pedidos)
         for motivo, n in parseo.descartes.items():
             self.descartes[motivo] = self.descartes.get(motivo, 0) + n
         if not parseo.acumulados:
