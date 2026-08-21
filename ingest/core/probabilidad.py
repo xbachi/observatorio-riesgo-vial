@@ -6773,25 +6773,35 @@ def amenaza_de_cierre(
 
 
 def _ultimas_amenazas(cur, ventana: int) -> dict[int, dict]:
-    """Ultima amenaza registrada de cada tramo para esa ventana."""
+    """Ultima amenaza registrada de cada tramo para esa ventana.
+
+    Lee `amenaza_vigente`, la tabla de estado que mantiene el trigger
+    `tr_amenazas_vigente` (migracion 128), y NO la historia de `amenazas`.
+
+    POR QUE NO SE PREGUNTA MAS SOBRE `amenazas`
+    `amenazas` es un REGISTRO DE CAMBIOS que crece ~168 k filas y ~415 MB por
+    dia y que **no se puede purgar** (migracion 034: es la serie de predicciones
+    y el insumo del backtest). Preguntarle "la ultima de cada tramo" con un
+    `DISTINCT ON` escaneaba la historia entera: medido el 2026-08-21 con
+    1.010.604 filas, **Parallel Seq Scan + sort a disco, 7,1 s por ventana**, o
+    sea ~35 s por ciclo contra un `statement_timeout` de 30 s. `calcular_amenazas`
+    fallo 5 veces en 29 h, y cada fallo es un ciclo entero sin amenazas. El costo
+    crecia solo: el mismo dia, esa tabla llego a llenar el disco de la maquina.
+
+    La tabla nueva tiene una fila por `(tramo, ventana)` —79.771 en total contra
+    el millon de la historia— y deriva 100 % de `amenazas`: la migracion la
+    reconstruye entera y se verifico `EXCEPT` en los dos sentidos = 0 filas.
+    """
     cur.execute(
         """
-        SELECT DISTINCT ON (tramo_id) tramo_id, estado::text AS estado,
-               probabilidad, calculado_en,
-               -- `riesgo` puede no existir todavia (base sin migrar): se lee
-               -- por `to_jsonb` para no romper contra un esquema viejo.
-               (to_jsonb(amenazas.*) ->> 'riesgo') AS riesgo,
-               -- Igual que `riesgo`: por `to_jsonb` para no romper contra un
-               -- esquema anterior a la migracion 061.
-               (to_jsonb(amenazas.*) ->> 'composicion') AS composicion,
-               -- Idem, para la 072. Viaja como TEXTO ('true'/'false'/NULL) a
-               -- proposito: hay que poder distinguir los tres casos, y el
-               -- tercero —columna ausente o fila anterior a la migracion— es
-               -- "no evaluado", que no es "cobertura sana".
-               (to_jsonb(amenazas.*) ->> 'cobertura_degradada') AS cobertura_degradada
-          FROM amenazas
+        SELECT tramo_id, estado::text AS estado, probabilidad, calculado_en,
+               riesgo::text AS riesgo, composicion,
+               -- Viaja como TEXTO ('true'/'false'/NULL) a proposito: hay que
+               -- poder distinguir los tres casos, y el tercero es "no evaluado",
+               -- que NO es "cobertura sana". Mismo criterio que antes.
+               cobertura_degradada::text AS cobertura_degradada
+          FROM amenaza_vigente
          WHERE ventana_horas = %s
-         ORDER BY tramo_id, calculado_en DESC
         """,
         (ventana,),
     )
