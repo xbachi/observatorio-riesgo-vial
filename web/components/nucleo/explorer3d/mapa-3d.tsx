@@ -11,7 +11,7 @@
  * `Viewer` recreado en cada render pierde la cámara del usuario y vuelve a
  * bajar todos los tiles.
  */
-import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   Cartesian2,
   Color,
@@ -43,6 +43,17 @@ import {
 } from './conversor-geojson-3d';
 import { COLOR_HOVER, TAMANO_PUNTO } from './tokens-3d';
 import { useCesium, type Seleccion } from './use-cesium-context';
+
+/**
+ * Marca el lugar de una capa que se está bajando, para que dos renders seguidos
+ * no la pidan dos veces. Nunca se agrega al visor.
+ */
+const PLACEHOLDER = new GeoJsonDataSource('__reservado__');
+
+/** Un fallo al dibujar una capa guardada no puede tumbar el visor. */
+function log(mensaje: string, error: unknown): void {
+  console.error(`[explorador-3d] ${mensaje}`, error);
+}
 
 /** Formatea un valor de `properties` para el popup. `null` = la fuente no lo informa. */
 function formatearValor(valor: unknown, unidad?: string): string | null {
@@ -77,7 +88,7 @@ function seleccionDeEntidad(entidad: Entity, capa: CapaEsquema): Seleccion {
 }
 
 /** Popup de un rasgo de archivo importado: se muestran sus propias propiedades. */
-function seleccionDeArchivo(entidad: Entity, archivoId: string, nombreArchivo: string): Seleccion {
+function seleccionDeArchivo(entidad: Entity, archivoId: number, nombreArchivo: string): Seleccion {
   const campos: { etiqueta: string; valor: string }[] = [];
   const bolsa = entidad.properties;
   if (bolsa) {
@@ -103,8 +114,8 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
   const visor = useRef<Viewer | null>(null);
   /** DataSources de las capas del catálogo, por id de capa. */
   const fuentes = useRef<Map<string, DataSource>>(new Map());
-  /** DataSources de los archivos importados, por id de archivo. */
-  const fuentesArchivo = useRef<Map<string, DataSource>>(new Map());
+  /** DataSources de las capas guardadas, por id de `capas_usuario`. */
+  const fuentesArchivo = useRef<Map<number, DataSource>>(new Map());
   const [listo, setListo] = useState(false);
 
   const {
@@ -260,12 +271,22 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
     if (visor.current) visor.current.scene.requestRender();
   }, [opacidades]);
 
-  /** Visibilidad y baja de los archivos importados. */
+  /**
+   * Sincroniza el visor con las capas guardadas: baja las que faltan, saca las
+   * que se borraron y ajusta la visibilidad.
+   *
+   * El GeoJSON se pide acá y no viaja por el estado de React: son megabytes de
+   * coordenadas que ningún render necesita leer. Una capa se baja UNA vez —si
+   * ya está en `fuentesArchivo` no se vuelve a pedir— porque un archivo
+   * guardado, por definición, no cambia.
+   */
   useEffect(() => {
+    if (!listo) return;
     const v = visor.current;
     if (!v) return;
-    const vigentes = new Set(archivos.map((archivo) => archivo.id));
+    let cancelado = false;
 
+    const vigentes = new Set(archivos.map((archivo) => archivo.id));
     for (const [id, fuente] of fuentesArchivo.current) {
       if (!vigentes.has(id)) {
         v.dataSources.remove(fuente, true);
@@ -275,8 +296,57 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
       const archivo = archivos.find((item) => item.id === id);
       if (archivo) fuente.show = archivo.visible;
     }
+
+    (async () => {
+      for (const archivo of archivos) {
+        if (fuentesArchivo.current.has(archivo.id)) continue;
+        // Se reserva el lugar ANTES del await: sin esto, dos renders seguidos
+        // mientras el fetch está en vuelo bajan la misma capa dos veces y la
+        // dibujan encima de sí misma.
+        fuentesArchivo.current.set(archivo.id, PLACEHOLDER);
+        try {
+          const respuesta = await fetch(`/api/nucleo/explorer3d/capas/${archivo.id}`);
+          const cuerpo = await respuesta.json();
+          if (cancelado) return;
+          if (!respuesta.ok) throw new Error(cuerpo?.error ?? `HTTP ${respuesta.status}`);
+
+          const color = colorDeArchivo(archivo.indiceColor);
+          const fuente = await GeoJsonDataSource.load(cuerpo.geojson, {
+            clampToGround: false,
+            stroke: color,
+            fill: color.withAlpha(0.35),
+            strokeWidth: 3,
+          });
+          if (cancelado) return;
+
+          aplicarSimboloPunto(fuente, { color: () => color, tamano: TAMANO_PUNTO.archivo });
+          aplicarSimboloArchivo(fuente, color);
+          fuente.show = archivo.visible;
+          await v.dataSources.add(fuente);
+          if (cancelado) return;
+
+          // Pudo haberse borrado mientras se bajaba: si ya no está reservada,
+          // esta capa no va al visor.
+          if (!fuentesArchivo.current.has(archivo.id)) {
+            v.dataSources.remove(fuente, true);
+            continue;
+          }
+          fuentesArchivo.current.set(archivo.id, fuente);
+          v.scene.requestRender();
+        } catch (error) {
+          fuentesArchivo.current.delete(archivo.id);
+          if (!cancelado) {
+            log(`no se pudo dibujar la capa "${archivo.nombre}"`, error);
+          }
+        }
+      }
+    })();
+
     v.scene.requestRender();
-  }, [archivos]);
+    return () => {
+      cancelado = true;
+    };
+  }, [archivos, listo]);
 
   /** Click y hover sobre los rasgos. */
   useEffect(() => {
@@ -336,28 +406,6 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
     };
   }, [listo, fijarSeleccion]);
 
-  const cargarArchivo = useCallback(
-    async (id: string, geojson: unknown, indiceColor: number) => {
-      const v = visor.current;
-      if (!v) throw new Error('El visor 3D todavía no está listo');
-
-      const color = colorDeArchivo(indiceColor);
-      const fuente = await GeoJsonDataSource.load(geojson, {
-        clampToGround: false,
-        stroke: color,
-        fill: color.withAlpha(0.35),
-        strokeWidth: 3,
-      });
-
-      aplicarSimboloPunto(fuente, { color: () => color, tamano: TAMANO_PUNTO.archivo });
-      aplicarSimboloArchivo(fuente, color);
-      await v.dataSources.add(fuente);
-      fuentesArchivo.current.set(id, fuente);
-      v.scene.requestRender();
-    },
-    [],
-  );
-
   useImperativeHandle(
     mapa,
     () => ({
@@ -378,15 +426,14 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
         if (!v || !fuente || fuente.entities.values.length === 0) return;
         void v.flyTo(fuente, { duration: 1.2 });
       },
-      volarAArchivo: (archivoId: string) => {
+      volarAArchivo: (archivoId: number) => {
         const v = visor.current;
         const fuente = fuentesArchivo.current.get(archivoId);
         if (!v || !fuente || fuente.entities.values.length === 0) return;
         void v.flyTo(fuente, { duration: 1.2 });
       },
-      cargarArchivo,
     }),
-    [cargarArchivo],
+    [],
   );
 
   /** Atajos de teclado (Paso 6.2). No se capturan si el foco está en un input. */

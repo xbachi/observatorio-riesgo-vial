@@ -14,6 +14,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -22,9 +23,17 @@ import {
 
 import { capasIniciales } from './capas-3d';
 
-/** Un KML/KMZ que el usuario subió en esta sesión. Nada de esto se persiste. */
+const RUTA_CAPAS = '/api/nucleo/explorer3d/capas';
+
+/**
+ * Un KML/KMZ guardado en `capas_usuario` (migración 120).
+ *
+ * Persiste: sobrevive a recargar la página y a cerrar el navegador. El GeoJSON
+ * NO viaja acá — son megabytes y ningún render lo necesita; el mapa lo pide por
+ * separado a `/capas/{id}` cuando le toca dibujarlo.
+ */
 export type ArchivoCargado = {
-  id: string;
+  id: number;
   nombre: string;
   /** Rasgos con geometría utilizable. */
   cantidad: number;
@@ -32,13 +41,41 @@ export type ArchivoCargado = {
   descartados: number;
   formato: 'kml' | 'kmz';
   visible: boolean;
-  /** Índice en la paleta rotativa, para que el color no cambie al remover otro. */
+  /** Índice en la paleta, asignado al subir y estable para siempre. */
   indiceColor: number;
   bbox: [number, number, number, number] | null;
+  subidoEn: string;
 };
 
+/** Lo que devuelve la API, en snake_case como sale de Postgres. */
+type CapaApi = {
+  id: number;
+  nombre: string;
+  formato: 'kml' | 'kmz';
+  cantidad: number;
+  descartados: number;
+  bbox: [number, number, number, number] | null;
+  indice_color: number;
+  visible: boolean;
+  subido_en: string;
+};
+
+function deApi(capa: CapaApi): ArchivoCargado {
+  return {
+    id: capa.id,
+    nombre: capa.nombre,
+    cantidad: capa.cantidad,
+    descartados: capa.descartados,
+    formato: capa.formato,
+    visible: capa.visible,
+    indiceColor: capa.indice_color,
+    bbox: capa.bbox,
+    subidoEn: capa.subido_en,
+  };
+}
+
 export type Seleccion = {
-  capaId: string;
+  capaId: string | number;
   titulo: string;
   campos: { etiqueta: string; valor: string }[];
 } | null;
@@ -46,16 +83,10 @@ export type Seleccion = {
 /** API imperativa que el mapa expone y el panel invoca. */
 export type ApiMapa3D = {
   volarACapa: (capaId: string) => void;
-  volarAArchivo: (archivoId: string) => void;
+  volarAArchivo: (archivoId: number) => void;
   /** `factor > 1` acerca, `< 1` aleja. */
   acercar: (factor: number) => void;
   reiniciarVista: () => void;
-  /**
-   * Mete en el visor un GeoJSON ya parseado por el importador. El GeoJSON no
-   * pasa por el estado de React: son megabytes de coordenadas que ningún
-   * render necesita leer.
-   */
-  cargarArchivo: (id: string, geojson: unknown, indiceColor: number) => Promise<void>;
 };
 
 export type EstadoCesium = {
@@ -71,9 +102,15 @@ export type EstadoCesium = {
   fijarCargando: (id: string, valor: boolean) => void;
 
   archivos: ArchivoCargado[];
-  agregarArchivo: (archivo: Omit<ArchivoCargado, 'visible'>) => void;
-  alternarArchivo: (id: string) => void;
-  removerArchivo: (id: string) => void;
+  cargandoArchivos: boolean;
+  errorArchivos: string | null;
+  /** Reemplaza la lista con lo que hay guardado. Se llama al montar. */
+  recargarArchivos: () => Promise<void>;
+  /** Suma al estado una capa recién subida (la API ya la persistió). */
+  agregarArchivo: (capa: unknown) => ArchivoCargado | null;
+  alternarArchivo: (id: number) => Promise<void>;
+  /** Borra la capa de la base. No hay deshacer. */
+  removerArchivo: (id: number) => Promise<void>;
 
   seleccion: Seleccion;
   fijarSeleccion: (valor: Seleccion) => void;
@@ -90,6 +127,8 @@ export function useEstadoCesium(): EstadoCesium {
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [cargando, setCargando] = useState<Record<string, boolean>>({});
   const [archivos, setArchivos] = useState<ArchivoCargado[]>([]);
+  const [cargandoArchivos, setCargandoArchivos] = useState(true);
+  const [errorArchivos, setErrorArchivos] = useState<string | null>(null);
   const [seleccion, setSeleccion] = useState<Seleccion>(null);
 
   const mapa = useRef<ApiMapa3D | null>(null);
@@ -122,23 +161,79 @@ export function useEstadoCesium(): EstadoCesium {
     setCargando((previo) => ({ ...previo, [id]: valor }));
   }, []);
 
-  const agregarArchivo = useCallback((archivo: Omit<ArchivoCargado, 'visible'>) => {
-    setArchivos((previo) => [...previo, { ...archivo, visible: true }]);
+  const recargarArchivos = useCallback(async () => {
+    setCargandoArchivos(true);
+    try {
+      const respuesta = await fetch(RUTA_CAPAS);
+      const cuerpo = await respuesta.json();
+      if (!respuesta.ok) throw new Error(cuerpo?.error ?? `HTTP ${respuesta.status}`);
+      setArchivos((cuerpo.capas as CapaApi[]).map(deApi));
+      setErrorArchivos(null);
+    } catch (error) {
+      setErrorArchivos(error instanceof Error ? error.message : 'error desconocido');
+    } finally {
+      setCargandoArchivos(false);
+    }
   }, []);
 
-  const alternarArchivo = useCallback((id: string) => {
+  const agregarArchivo = useCallback((capa: unknown) => {
+    const archivo = deApi(capa as CapaApi);
+    setArchivos((previo) => {
+      // Subir dos veces el mismo archivo devuelve la capa que ya estaba (el
+      // hash es único): se reemplaza en vez de duplicar la fila del panel.
+      const sinRepetido = previo.filter((item) => item.id !== archivo.id);
+      return [archivo, ...sinRepetido];
+    });
+    return archivo;
+  }, []);
+
+  const alternarArchivo = useCallback(async (id: number) => {
+    // Optimista: el toggle tiene que sentirse inmediato. Si el PATCH falla se
+    // vuelve atrás, porque dejar el panel diciendo lo contrario de lo que hay
+    // guardado es peor que no haber cambiado nada.
+    let previoVisible: boolean | undefined;
     setArchivos((previo) =>
-      previo.map((archivo) =>
-        archivo.id === id ? { ...archivo, visible: !archivo.visible } : archivo,
-      ),
+      previo.map((archivo) => {
+        if (archivo.id !== id) return archivo;
+        previoVisible = archivo.visible;
+        return { ...archivo, visible: !archivo.visible };
+      }),
     );
+    try {
+      const respuesta = await fetch(`${RUTA_CAPAS}/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visible: !previoVisible }),
+      });
+      if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+    } catch {
+      setArchivos((previo) =>
+        previo.map((archivo) =>
+          archivo.id === id && previoVisible !== undefined
+            ? { ...archivo, visible: previoVisible }
+            : archivo,
+        ),
+      );
+    }
   }, []);
 
-  const removerArchivo = useCallback((id: string) => {
+  const removerArchivo = useCallback(async (id: number) => {
+    // Acá NO se es optimista: borrar no tiene deshacer. Primero se confirma que
+    // la base lo borró, después se saca de la pantalla.
+    const respuesta = await fetch(`${RUTA_CAPAS}/${id}`, { method: 'DELETE' });
+    if (!respuesta.ok) {
+      const cuerpo = await respuesta.json().catch(() => null);
+      throw new Error(cuerpo?.error ?? `no se pudo borrar (HTTP ${respuesta.status})`);
+    }
     setArchivos((previo) => previo.filter((archivo) => archivo.id !== id));
     // La selección puede estar apuntando a una entidad del archivo que se va.
     setSeleccion((previo) => (previo && previo.capaId === id ? null : previo));
   }, []);
+
+  // Lo guardado se trae una vez, al montar.
+  useEffect(() => {
+    void recargarArchivos();
+  }, [recargarArchivos]);
 
   return useMemo(
     () => ({
@@ -153,6 +248,9 @@ export function useEstadoCesium(): EstadoCesium {
       cargando,
       fijarCargando,
       archivos,
+      cargandoArchivos,
+      errorArchivos,
+      recargarArchivos,
       agregarArchivo,
       alternarArchivo,
       removerArchivo,
@@ -172,6 +270,9 @@ export function useEstadoCesium(): EstadoCesium {
       cargando,
       fijarCargando,
       archivos,
+      cargandoArchivos,
+      errorArchivos,
+      recargarArchivos,
       agregarArchivo,
       alternarArchivo,
       removerArchivo,
