@@ -1,0 +1,110 @@
+{
+ "ellitoral_ctes": {
+  "url": "https://www.ellitoral.com.ar/rss",
+  "status": 404,
+  "items": 0,
+  "relevantes": 0,
+  "titulos": [],
+  "con_fecha": 0
+ },
+ "diarionorte_chaco": {
+  "url": "https://www.diarionorte.com/rss",
+  "status": 200,
+  "items": 30,
+  "relevantes": 0,
+  "titulos": [],
+  "con_fecha": 30
+ },
+ "lamañana_formosa": {
+  "url": "https://www.xn--lamaana-7za.com/rss",
+  "status": 200,
+  "items": 10,
+  "relevantes": 1,
+  "titulos": [
+   "Lluvias dejan 558 desplazados y 15 puntos de rutas cortadas en Treinta y Tres"
+  ],
+  "con_fecha": 10
+ },
+ "unosantafe": {
+  "url": "https://www.unosantafe.com.ar/rss/ultimas-noticias.xml",
+  "status": 200,
+  "items": 100,
+  "relevantes": 1,
+  "titulos": [
+   "Tras un diciembre de calor extremo, la EPE se prepara para resistir el pico de demanda de febrero"
+  ],
+  "con_fecha": 100
+ },
+ "unoentrerios": {
+  "url": "https://www.unoentrerios.com.ar/rss/ultimas-noticias.xml",
+  "status": 404,
+  "items": 0,
+  "relevantes": 0,
+  "titulos": [],
+  "con_fecha": 0
+ },
+ "losandes_mza": {
+  "url": "https://www.losandes.com.ar/rss/",
+  "status": 404,
+  "items": 0,
+  "relevantes": 0,
+  "titulos": [],
+  "con_fecha": 0
+ },
+ "lmneuquen": {
+  "url": "https://www.lmneuquen.com/rss/ultimas-noticias.xml",
+  "status": 200,
+  "items": 100,
+  "relevantes": 2,
+  "titulos": [
+   "Vuelven los jeans bootcut que definen el denim 2026: cómo es el corte que favorece a todos los cuerp",
+   "Día Mundial de la papa frita: por qué se celebra el 20 de agosto"
+  ],
+  "con_fecha": 100
+ },
+ "rionegro": {
+  "url": "https://www.rionegro.com.ar/feed/",
+  "status": 200,
+  "items": 20,
+  "relevantes": 1,
+  "titulos": [
+   "Servicio a la comunidad: CALF anunció dos cortes de luz programados para este sábado 22 de agosto en"
+  ],
+  "con_fecha": 20
+ },
+ "eldiariochubut": {
+  "url": "https://www.elchubut.com.ar/rss",
+  "status": 404,
+  "items": 0,
+  "relevantes": 0,
+  "titulos": [],
+  "con_fecha": 0
+ },
+ "laopinionaustral_sc": {
+  "url": "https://laopinionaustral.com.ar/feed/",
+  "status": 404,
+  "items": 0,
+  "relevantes": 0,
+  "titulos": [],
+  "con_fecha": 0
+ },
+ "lavoz_cba": {
+  "url": "https://www.lavoz.com.ar/arc/outboundfeeds/rss/?outputType=xml",
+  "status": 530,
+  "items": 0,
+  "relevantes": 0,
+  "titulos": [],
+  "con_fecha": 0
+ },
+ "lacapital_sf": {
+  "url": "https://www.lacapital.com.ar/rss/ultimas-noticias.xml",
+  "status": 200,
+  "items": 100,
+  "relevantes": 2,
+  "titulos": [
+   "Volcó un camión con vacas en Circunvalación y detuvieron a cinco personas por robo",
+   "Un choque múltiple en avenida Circunvalación provocó importantes demoras este jueves"
+  ],
+  "con_fecha": 100
+ }
+}

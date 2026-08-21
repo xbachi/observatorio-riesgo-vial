@@ -1,0 +1,16 @@
+vialidad.gob.ar/* -> 214 [('2021', 4), ('2022', 100), ('2023', 2), ('2024', 1), ('2025', 1)]
+    http://www.vialidad.gob.ar:80/consejos-para-salir-la-ruta
+    http://www.vialidad.gob.ar:80/content/licitaci%C3%B3n-directa-n%C2%B0-012018-ruta-nacional-n%C2%BA-3
+    http://www.vialidad.gob.ar:80/content/licitaci%C3%B3n-directa-n%C2%B0-052017-ruta-nacional-n%C2%B0-9
+    http://www2.vialidad.gob.ar:80/content/licitaci%C3%B3n-p%C3%BAblica-internacional-n%C2%B0-072019-ruta-nacional
+    https://www2.vialidad.gob.ar/content/licitaci%C3%B3n-p%C3%BAblica-internacional-n%C2%B0-162016-ruta-nacional-n
+    http://www2.vialidad.gob.ar/content/licitaci%C3%B3n-p%C3%BAblica-internacional-n%C2%B0-632017-ruta-nacional-n%
+vialidad.gov.ar/* -> 0 []
+argentina.gob.ar/transporte/vialidad-nacional/* -> 40 [('2019', 1), ('2024', 2), ('2025', 32), ('2026', 5)]
+    https://www.argentina.gob.ar/transporte/vialidad-nacional/corredores-viales-concesionados/tramo-sur-atlantico-
+    https://www.argentina.gob.ar/transporte/vialidad-nacional/estado-de-las-rutas
+    https://www.argentina.gob.ar/transporte/vialidad-nacional/estado-de-rutas
+    https://www.argentina.gob.ar/transporte/vialidad-nacional/estado-de-rutas?amp%3Bnbsp%3BMantenerse=
+    https://www.argentina.gob.ar/transporte/vialidad-nacional/estado-de-rutas?amp%3Bnbsp%3Bo=
+    https://www.argentina.gob.ar/transporte/vialidad-nacional/estado-de-rutas?amp%3Bnbsp%3BPron=&amp%3Boacute%3Bst
+ruta0.com/*estado* -> 0 []

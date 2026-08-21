@@ -1,0 +1,531 @@
+{
+ "dnv_argob": {
+  "patron": "argentina.gob.ar/transporte/vialidad-nacional/estado-de-rutas",
+  "snapshots_200_digest_distinto": 59,
+  "por_anio": {
+   "2024": 36,
+   "2025": 18,
+   "2026": 5
+  },
+  "intervalo_mediano_h": 103.0,
+  "intervalo_mediano_h_ultimos_2_anios": 103.0,
+  "urls_mas_frecuentes": [
+   [
+    "https://www.argentina.gob.ar/transporte/vialidad-nacional/estado-de-rutas",
+    59
+   ]
+  ],
+  "truncado": false
+ },
+ "dnv_viejo": {
+  "patron": "vialidad.gob.ar/estado-de-rutas*",
+  "snapshots_200_digest_distinto": 0,
+  "por_anio": {},
+  "intervalo_mediano_h": null,
+  "intervalo_mediano_h_ultimos_2_anios": null,
+  "urls_mas_frecuentes": [],
+  "truncado": false
+ },
+ "dnv_transit": {
+  "patron": "transitabilidad.vialidad.gob.ar*",
+  "snapshots_200_digest_distinto": 0,
+  "por_anio": {},
+  "intervalo_mediano_h": null,
+  "intervalo_mediano_h_ultimos_2_anios": null,
+  "urls_mas_frecuentes": [],
+  "truncado": false
+ },
+ "dnv_viejo2": {
+  "patron": "vialidad.gov.ar/*rutas*",
+  "snapshots_200_digest_distinto": 0,
+  "por_anio": {},
+  "intervalo_mediano_h": null,
+  "intervalo_mediano_h_ultimos_2_anios": null,
+  "urls_mas_frecuentes": [],
+  "truncado": false
+ },
+ "pasos_argob": {
+  "patron": "argentina.gob.ar/seguridad/pasosinternacionales*",
+  "snapshots_200_digest_distinto": 2246,
+  "por_anio": {
+   "2020": 6,
+   "2021": 157,
+   "2022": 550,
+   "2023": 1180,
+   "2024": 131,
+   "2025": 191,
+   "2026": 31
+  },
+  "intervalo_mediano_h": 0.0,
+  "intervalo_mediano_h_ultimos_2_anios": 14.4,
+  "urls_mas_frecuentes": [
+   [
+    "https://www.argentina.gob.ar/seguridad/pasosinternacionales",
+    81
+   ],
+   [
+    "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/29/Cristo-Redentor",
+    33
+   ],
+   [
+    "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/42/Cardenal-Antonio-Samor%C3%A9",
+    19
+   ],
+   [
+    "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/27/Agua-Negra",
+    18
+   ],
+   [
+    "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/37/Pino-Hachado",
+    17
+   ],
+   [
+    "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/35/El-Condado-La-Mamora",
+    16
+   ],
+   [
+    "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/40/Mamuil-Malal",
+    16
+   ],
+   [
+    "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/12/Bernardo-de-Irigoyen-Dionisio-Cerqueira",
+    14
+   ]
+  ],
+  "truncado": false
+ },
+ "pasos_gna_viejo": {
+  "patron": "gendarmeria.gob.ar/pasos*",
+  "snapshots_200_digest_distinto": 1065,
+  "por_anio": {
+   "2011": 240,
+   "2012": 292,
+   "2013": 3,
+   "2014": 2,
+   "2015": 68,
+   "2016": 340,
+   "2017": 120
+  },
+  "intervalo_mediano_h": 0.0,
+  "intervalo_mediano_h_ultimos_2_anios": null,
+  "urls_mas_frecuentes": [
+   [
+    "http://www.gendarmeria.gob.ar:80/pasos-bolivia/la-quiaca.html",
+    14
+   ],
+   [
+    "http://www.gendarmeria.gob.ar:80/pasos-chile/cristo-redentor.html",
+    14
+   ],
+   [
+    "http://www.gendarmeria.gob.ar:80/pasos-fronterizos/",
+    14
+   ],
+   [
+    "http://www.gendarmeria.gob.ar:80/pasos-fronterizos/sanfrancisco.html",
+    13
+   ],
+   [
+    "http://www.gendarmeria.gob.ar:80/pasos-chile/jama.html",
+    12
+   ],
+   [
+    "http://www.gendarmeria.gob.ar:80/pasos-chile/pircas-negras.html",
+    12
+   ],
+   [
+    "http://www.gendarmeria.gob.ar:80/pasos/",
+    11
+   ],
+   [
+    "http://www.gendarmeria.gob.ar:80/pasos-brasil/b-de-irigoyen.html",
+    11
+   ]
+  ],
+  "truncado": false
+ },
+ "ruta0": {
+  "patron": "ruta0.com/*",
+  "snapshots_200_digest_distinto": 30000,
+  "por_anio": {
+   "2001": 8,
+   "2002": 19,
+   "2003": 31,
+   "2004": 75,
+   "2005": 187,
+   "2006": 98,
+   "2007": 628,
+   "2008": 2129,
+   "2009": 2916,
+   "2010": 1542,
+   "2011": 1372,
+   "2012": 2778,
+   "2013": 1715,
+   "2014": 2082,
+   "2015": 815,
+   "2016": 1925,
+   "2017": 1636,
+   "2018": 20,
+   "2019": 1013,
+   "2020": 680,
+   "2021": 585,
+   "2022": 687,
+   "2023": 648,
+   "2024": 2161,
+   "2025": 3927,
+   "2026": 323
+  },
+  "intervalo_mediano_h": 0.1,
+  "intervalo_mediano_h_ultimos_2_anios": 0.2,
+  "urls_mas_frecuentes": [
+   [
+    "http://www.ruta0.com:80/",
+    870
+   ],
+   [
+    "https://www.ruta0.com/",
+    206
+   ],
+   [
+    "http://www.ruta0.com/",
+    91
+   ],
+   [
+    "http://www.ruta0.com:80/bariloche.htm",
+    70
+   ],
+   [
+    "http://www.ruta0.com:80/bahia-blanca.htm",
+    64
+   ],
+   [
+    "http://www.ruta0.com:80/bariloche/cabanas.htm",
+    64
+   ],
+   [
+    "http://www.ruta0.com:80/bahia-blanca/hoteles.htm",
+    61
+   ],
+   [
+    "http://www.ruta0.com:80/baradero.htm",
+    57
+   ]
+  ],
+  "truncado": true
+ },
+ "rutas_ar": {
+  "patron": "rutas.ar*",
+  "snapshots_200_digest_distinto": 1,
+  "por_anio": {
+   "2006": 1
+  },
+  "intervalo_mediano_h": null,
+  "intervalo_mediano_h_ultimos_2_anios": null,
+  "urls_mas_frecuentes": [
+   [
+    "http://www.rutas.ar/robots.txt",
+    1
+   ]
+  ],
+  "truncado": false
+ },
+ "dvba": {
+  "patron": "vialidad.gba.gob.ar/*",
+  "snapshots_200_digest_distinto": 2377,
+  "por_anio": {
+   "2017": 57,
+   "2018": 28,
+   "2019": 63,
+   "2020": 7,
+   "2021": 72,
+   "2022": 18,
+   "2023": 6,
+   "2024": 1,
+   "2025": 2078,
+   "2026": 47
+  },
+  "intervalo_mediano_h": 0.0,
+  "intervalo_mediano_h_ultimos_2_anios": 0.0,
+  "urls_mas_frecuentes": [
+   [
+    "https://www.vialidad.gba.gob.ar/",
+    13
+   ],
+   [
+    "http://www.vialidad.gba.gob.ar:80/licitalista/",
+    11
+   ],
+   [
+    "http://www.vialidad.gba.gob.ar:80/licitalista/licitacion_list.php?",
+    11
+   ],
+   [
+    "http://www.vialidad.gba.gob.ar:80/licitalista/propuestas_list.php?",
+    8
+   ],
+   [
+    "http://www.vialidad.gba.gob.ar/",
+    6
+   ],
+   [
+    "http://www.vialidad.gba.gob.ar:80/licitalista/licitacion_list.php",
+    4
+   ],
+   [
+    "http://www.vialidad.gba.gob.ar:80/licitalista/licitacion_list.php?llamadoOrder=Sorter1&llamadoDir=ASC",
+    4
+   ],
+   [
+    "http://www.vialidad.gba.gob.ar:80/licitalista/licitacion_list.php?llamadoOrder=Sorter_Fecha&llamadoDir=ASC",
+    4
+   ]
+  ],
+  "truncado": false
+ },
+ "cba": {
+  "patron": "vialidad.cba.gov.ar/*",
+  "snapshots_200_digest_distinto": 0,
+  "por_anio": {},
+  "intervalo_mediano_h": null,
+  "intervalo_mediano_h_ultimos_2_anios": null,
+  "urls_mas_frecuentes": [],
+  "truncado": false
+ },
+ "santafe": {
+  "patron": "santafe.gov.ar/*vialidad*",
+  "snapshots_200_digest_distinto": 0,
+  "por_anio": {},
+  "intervalo_mediano_h": null,
+  "intervalo_mediano_h_ultimos_2_anios": null,
+  "urls_mas_frecuentes": [],
+  "truncado": false
+ },
+ "mendoza": {
+  "patron": "vialidad.mendoza.gov.ar/*",
+  "snapshots_200_digest_distinto": 10999,
+  "por_anio": {
+   "2004": 2,
+   "2005": 46,
+   "2006": 40,
+   "2007": 616,
+   "2008": 388,
+   "2009": 52,
+   "2010": 67,
+   "2011": 758,
+   "2012": 438,
+   "2013": 5,
+   "2014": 7,
+   "2015": 86,
+   "2016": 133,
+   "2017": 366,
+   "2018": 590,
+   "2019": 1782,
+   "2020": 1713,
+   "2021": 823,
+   "2022": 931,
+   "2023": 510,
+   "2024": 1071,
+   "2025": 569,
+   "2026": 6
+  },
+  "intervalo_mediano_h": 0.0,
+  "intervalo_mediano_h_ultimos_2_anios": 0.0,
+  "urls_mas_frecuentes": [
+   [
+    "http://www.vialidad.mendoza.gov.ar:80/",
+    132
+   ],
+   [
+    "http://www.vialidad.mendoza.gov.ar:80/index.php?",
+    99
+   ],
+   [
+    "http://www.vialidad.mendoza.gov.ar:80/index.php",
+    67
+   ],
+   [
+    "http://www.vialidad.mendoza.gov.ar/",
+    63
+   ],
+   [
+    "http://www.vialidad.mendoza.gov.ar:80/index.php?id_menu=51",
+    44
+   ],
+   [
+    "http://www.vialidad.mendoza.gov.ar:80/index.php?id_menu=50",
+    40
+   ],
+   [
+    "http://vialidad.mendoza.gov.ar/",
+    36
+   ],
+   [
+    "http://www.vialidad.mendoza.gov.ar/index.php?id_menu=51",
+    34
+   ]
+  ],
+  "truncado": false
+ },
+ "neuquen": {
+  "patron": "dpvneuquen.gob.ar/*",
+  "snapshots_200_digest_distinto": 22,
+  "por_anio": {
+   "2015": 1,
+   "2017": 20,
+   "2018": 1
+  },
+  "intervalo_mediano_h": 0.0,
+  "intervalo_mediano_h_ultimos_2_anios": null,
+  "urls_mas_frecuentes": [
+   [
+    "http://www.dpvneuquen.gob.ar:80/estadorutas.php",
+    4
+   ],
+   [
+    "http://www.dpvneuquen.gob.ar:80/",
+    2
+   ],
+   [
+    "http://www.dpvneuquen.gob.ar:80/concursos.php",
+    1
+   ],
+   [
+    "http://www.dpvneuquen.gob.ar:80/contacto.php",
+    1
+   ],
+   [
+    "http://www.dpvneuquen.gob.ar:80/crucesderuta.php",
+    1
+   ],
+   [
+    "http://www.dpvneuquen.gob.ar:80/default.php",
+    1
+   ],
+   [
+    "http://www.dpvneuquen.gob.ar:80/distritos.php",
+    1
+   ],
+   [
+    "http://www.dpvneuquen.gob.ar:80/flashes.php",
+    1
+   ]
+  ],
+  "truncado": false
+ },
+ "rionegro": {
+  "patron": "dpv.rionegro.gov.ar/*",
+  "snapshots_200_digest_distinto": 0,
+  "por_anio": {},
+  "intervalo_mediano_h": null,
+  "intervalo_mediano_h_ultimos_2_anios": null,
+  "urls_mas_frecuentes": [],
+  "truncado": false
+ },
+ "chile_pasos": {
+  "patron": "pasosfronterizos.gob.cl/*",
+  "snapshots_200_digest_distinto": 2739,
+  "por_anio": {
+   "2013": 2,
+   "2014": 134,
+   "2015": 137,
+   "2016": 162,
+   "2017": 39,
+   "2018": 126,
+   "2019": 141,
+   "2020": 66,
+   "2021": 42,
+   "2022": 1316,
+   "2023": 29,
+   "2024": 122,
+   "2025": 360,
+   "2026": 63
+  },
+  "intervalo_mediano_h": 0.0,
+  "intervalo_mediano_h_ultimos_2_anios": 0.1,
+  "urls_mas_frecuentes": [
+   [
+    "http://www.pasosfronterizos.gob.cl:80/",
+    37
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl/",
+    31
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl:80/complejos_pais.html",
+    28
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl:80/recomendaciones/",
+    20
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl:80/descarga-formulario/",
+    17
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl:80/tramites-en-la-frontera/",
+    17
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl:80/preguntas-frecuentes/",
+    16
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl:80/cf_loslibertadores.html",
+    14
+   ]
+  ],
+  "truncado": false
+ },
+ "chile_pasos_viejo": {
+  "patron": "pasosfronterizos.gob.cl/complejos-fronterizos*",
+  "snapshots_200_digest_distinto": 106,
+  "por_anio": {
+   "2018": 3,
+   "2019": 2,
+   "2020": 34,
+   "2022": 35,
+   "2023": 1,
+   "2024": 25,
+   "2025": 6
+  },
+  "intervalo_mediano_h": 0.1,
+  "intervalo_mediano_h_ultimos_2_anios": 0.1,
+  "urls_mas_frecuentes": [
+   [
+    "http://www.pasosfronterizos.gob.cl/complejos-fronterizos/",
+    6
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl:80/complejos-fronterizos/",
+    4
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl/complejos-fronterizos/aysen/paso-huemules/",
+    4
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl/complejos-fronterizos/magallanes/paso-san-sebastian/",
+    4
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl/complejos-fronterizos/valparaiso/paso-sistema-cristo-redentor/",
+    4
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl/complejos-fronterizos/antofagasta/paso-hito-cajon/",
+    3
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl/complejos-fronterizos/antofagasta/paso-jama/",
+    3
+   ],
+   [
+    "http://www.pasosfronterizos.gob.cl/complejos-fronterizos/antofagasta/paso-ollague/",
+    3
+   ]
+  ],
+  "truncado": false
+ }
+}
