@@ -31,6 +31,14 @@ fuentes_viales:
   - pasos_ar               # pasos fronterizos (miran un punto, no un corredor)
   - pasos_cl
   - pasos_gna
+  # Partes de transitabilidad provinciales (docs/fuentes_estado_rutas.md).
+  # Entran por el mismo criterio que vialidad_cordoba: publican HECHOS DE
+  # CALZADA (transitable / con precaucion / intransitable) por tramo, a diario.
+  # Antes de agregarlas, Santa Cruz tenia 121 de sus 933 tramos vigilados (13 %)
+  # y el catalogo negativo no podia escribir un 0 en el 87 % restante aunque la
+  # AGVP estuviera mirandolo todos los dias.
+  - vialidad_neuquen
+  - vialidad_santa_cruz_agvp
 
 # ---------------------------------------------------------------------------
 # COBERTURA ESPACIAL

@@ -99,3 +99,26 @@ WHERE e.severidad < m.max_obs AND e.estado = 'activo' GROUP BY 1;
 viva sostiene, pero corregirlo sube la severidad de 30 eventos activos de golpe, y una alerta es un
 **cambio de estado** de una amenaza (`core/alertas.py`): el arreglo puede disparar una tanda de alertas
 de una vez. Es una decisión aparte, con su propia medición previa de cuántas alertas produciría.
+
+## Efecto en el catálogo negativo (`fuentes_viales`)
+
+Las dos fuentes entran en `ingest/config/no_impactos.yaml → fuentes_viales` por el mismo criterio que
+`vialidad_cordoba`: publican **hechos de calzada** (transitable / con precaución / intransitable) por
+tramo, a diario. Sin eso, un tramo que la AGVP mira todos los días figuraba como **ciego**, y el catálogo
+no podía escribir ahí un `sin_impacto` aunque hubiera quien mirara — que es justamente lo que esa lista
+decide.
+
+Medido antes y después de `cli.py impactos vigilancia`:
+
+| Provincia | Tramos en `red_vial` | Vigilados antes | Vigilados después |
+|---|---|---|---|
+| Santa Cruz | 933 | **121 (13 %)** | **920 (99 %)** |
+| Neuquén | 676 | 620 (92 %) | 620 (92 %) |
+
+Total nacional: 5.211 de 20.345 tramos observables (25,6 %). Neuquén no se movió porque ya estaba cubierta
+por `ruta0` y los pasos; el salto es todo de Santa Cruz, y viene de que su fuente publica geometría (1.298
+pares tramo↔observación en una sola corrida).
+
+Ojo con lo que **no** significa: 99 % de tramos *observables* no es 99 % de tramos *observados*. Quiere
+decir que ahí un `sin_impacto` ya no sería falso; sigue haciendo falta que el umbral se cruce y que la
+fuente no reporte nada para que se escriba el 0.
