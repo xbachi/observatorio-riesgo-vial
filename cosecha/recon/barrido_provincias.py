@@ -11,6 +11,11 @@ donde un organismo puede esconder un parte:
 import json, re, sys
 from comun import get
 
+# UA de navegador: varios portales devuelven otra cosa a un UA no reconocido
+# (San Juan responde 200 con este y 403 a ritmo de scraper).
+NAVEGADOR = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+             "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
+
 SITIOS = {
     "buenos_aires": "https://www.vialidad.gba.gob.ar/",
     "catamarca": "https://www.catamarca.gob.ar/",

@@ -267,3 +267,42 @@ equivocada mete un corte en otro camino.
 2. **Chubut** — mapa por visión + backfill de 593 partes a $15. El histórico diario desde 2020 no lo tiene
    ninguna otra provincia.
 3. **La Pampa** — sólo si alguna vez se quiere el eje de conservación de calzada, que es otra pregunta.
+
+---
+
+# Auditoría de afirmaciones de ausencia ya escritas en el repo
+
+Una afirmación de ausencia ("no publica", "descartar", "sin fuente pública") **envejece mal y nadie la
+vuelve a probar**: queda escrita, se cita, y con el tiempo se vuelve indistinguible de un hecho verificado.
+Después del error de Chubut re-probé las que tenemos, con el método de los seis lugares y UA de navegador.
+Script: `cosecha/recon/auditoria_inactivas.py`.
+
+| Afirmación en el repo | Re-probada el 2026-08-21 | Veredicto |
+|---|---|---|
+| `vialidad_buenos_aires`: *"La DVBA no publica parte de transitabilidad… sólo un listado de noticias de obras"* | Home, `?p=rutas_iframe` y `?p=estado_rutas`: 200, **0 menciones de ruta**, sin tabla. Las únicas imágenes fechadas son fotos de prensa (una se llama `restricción san martin.jpeg`) y los PDF son organigrama y pliegos | **Se sostiene** |
+| `vialidad_santa_fe`: *"la APSV dejó de publicar el parte después de 2019"* | Las cuatro URLs candidatas: 404, 404, 401 y una 200 sin estado ni rutas | **Se sostiene** |
+| `fuentes_candidatas.md` §1e: *"SMN API `ws.smn.gob.ar` — descartar: 404/503"* | `/map_items/weather` → **503**, `/forecast/location/4762` → **503**, `/alerts/type/AL` → **404** | **Se sostiene** |
+| `sources/dnv_obras`: usa `dnv:Obras_en_ejecución` con `pki`/`pkf` y traza | 82 features, progresivas reales y `MultiLineString`. **Es la única fuente del sistema con km Y geometría** | **Correcto, y mejor de lo que recordaba** |
+| San Juan: *"portal con bloqueo de bots"* | Ver `sources/provincias/san_juan/FUENTE.md` | **Medio cierto** — no filtra por UA, pero **sí devuelve 403 por ritmo** |
+
+## Revisión del WFS de la DNV (23 capas)
+
+Aprovechando la auditoría listé el `GetCapabilities` completo de `sigvial.vialidad.gob.ar/geoserver/dnv/ows`
+para ver si estábamos dejando algo afuera. **No**:
+
+- `dnv:Obras_en_ejecución` (82) — ya la usa `dnv_obras`.
+- `dnv:Puentes_2024` (10.800) — ya la usa `red_vial/sigvial.py`. Existe `dnv:Puentes_2025`, **con el mismo
+  conteo y la misma primera fila**: es la capa renombrada, no datos nuevos. No hay que migrar.
+- `dnv:Túneles_2024` (24) — ya está en el catálogo de anclas.
+- El resto son estáticos ya cubiertos (TMDA, postes kilométricos, red vial, tipo de pavimento) o sin uso
+  vial directo (alambrados, señales, topografía).
+
+## La lección, escrita para que sobreviva
+
+De cinco afirmaciones re-probadas, **cuatro se sostuvieron y una era medio falsa** — y la medio falsa es la
+que más enseña: descartar una afirmación entera porque una parte es falsa es el mismo error que aceptarla
+entera. "No anda con bots" era falso; "bloquea" era verdad.
+
+Lo que hace falsa a una afirmación de ausencia casi nunca es que el organismo haya empezado a publicar:
+es que **se buscó en un solo lugar**. Por eso el chequeo quedó escrito como script
+(`cosecha/recon/barrido_provincias.py`) y no como prosa: un script se puede volver a correr.
