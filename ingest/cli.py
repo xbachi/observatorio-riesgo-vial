@@ -491,6 +491,19 @@ SELECT s.clave,
        u.en                                                     AS ultima_corrida_ok,
        count(*)::int                                            AS activos,
        count(*) FILTER (WHERE a.ultimo_reporte < u.en)::int      AS sin_reporte,
+       -- De esos, los que OTRA fuente todavía sostiene. Es la guarda 3 de
+       -- `dedup.cerrar_ausentes_del_snapshot`: si GNA calla pero Chile sigue
+       -- diciendo que el paso está cerrado, el hecho no terminó, y el cierre por
+       -- ausencia NO los toca a propósito. Sin esta columna, `paridad` los
+       -- contaba como agujero y gritaba para siempre sobre un caso deliberado
+       -- (medido el 2026-08-21: el único residuo real de `pasos_ar` era el
+       -- Sistema Cristo Redentor, sostenido por pasos_ar + pasos_cl + pasos_gna).
+       count(*) FILTER (
+           WHERE a.ultimo_reporte < u.en
+             AND EXISTS (SELECT 1 FROM observations o2
+                          WHERE o2.event_id = a.event_id
+                            AND o2.source_id <> a.source_id)
+       )::int                                                   AS sostenidos_por_otra,
        min(a.ultimo_reporte) FILTER (WHERE a.ultimo_reporte < u.en) AS mas_viejo
   FROM activos a
   JOIN sources s ON s.id = a.source_id
@@ -575,11 +588,17 @@ def cmd_paridad(args) -> int:
         )
         marca = ("sí" if not parcial_por_diseno else "parc") if snap else "-"
         alerta = ""
-        if snap and f["sin_reporte"] > 0 and not parcial_por_diseno:
+        # El residuo que importa es el que el cierre por ausencia PODRÍA haber
+        # cerrado y no cerró. Lo que otra fuente sostiene queda afuera por la
+        # guarda 3, no por un agujero.
+        residuo_real = f["sin_reporte"] - (f.get("sostenidos_por_otra") or 0)
+        if snap and residuo_real > 0 and not parcial_por_diseno:
             alerta = "  <-- SNAPSHOT CON RESIDUO: el cierre por ausencia no lo alcanzó"
             problemas += 1
-        elif snap and f["sin_reporte"] > 0:
+        elif snap and f["sin_reporte"] > 0 and parcial_por_diseno:
             alerta = "  (residuo esperado: declara corridas parciales)"
+        elif snap and f["sin_reporte"] > 0:
+            alerta = f"  ({f['sostenidos_por_otra']} sostenido(s) por otra fuente)"
         elif not snap and f["sin_reporte"] > 0 and not reafirma:
             # `repetido_reafirma = False` (hoy sólo `medios`) significa que
             # repetir NO es reafirmar: un RSS que relista una nota vieja no dice

@@ -6776,7 +6776,7 @@ def _ultimas_amenazas(cur, ventana: int) -> dict[int, dict]:
     """Ultima amenaza registrada de cada tramo para esa ventana.
 
     Lee `amenaza_vigente`, la tabla de estado que mantiene el trigger
-    `tr_amenazas_vigente` (migracion 128), y NO la historia de `amenazas`.
+    `tr_amenazas_vigente` (migracion 129), y NO la historia de `amenazas`.
 
     POR QUE NO SE PREGUNTA MAS SOBRE `amenazas`
     `amenazas` es un REGISTRO DE CAMBIOS que crece ~168 k filas y ~415 MB por

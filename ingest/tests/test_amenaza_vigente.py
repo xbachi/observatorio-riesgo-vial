@@ -1,4 +1,4 @@
-"""El trigger `tr_amenazas_vigente` (migracion 128) mantiene el estado vigente.
+"""El trigger `tr_amenazas_vigente` (migracion 129) mantiene el estado vigente.
 
 Existe porque `_ultimas_amenazas` preguntaba "la ultima de cada tramo" con un
 `DISTINCT ON` sobre la historia de `amenazas`, que no se puede purgar y crece
