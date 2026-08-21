@@ -59,6 +59,39 @@ def gracia_misfire(frecuencia_minutos: int) -> int:
     return max(300, int(frecuencia_minutos) * 60 // 2)
 
 
+def _claves_del_registro_en_disco() -> set[str]:
+    """Claves del dict `FUENTES` leyendo el ARCHIVO de `core.registro`, no el modulo.
+
+    Se parsea con `ast` en vez de importar o recargar: importar ya se hizo al
+    arrancar (y eso es justo lo que quedo viejo), y `importlib.reload` sobre el
+    registro obligaria a recargar cada modulo de fuente. Acá sólo hace falta
+    saber QUE claves declara el archivo de hoy, no construir las clases.
+
+    Ante cualquier problema devuelve el conjunto vacío: este helper existe para
+    afinar una advertencia, y una advertencia no puede voltear al scheduler.
+    """
+    try:
+        import ast
+        from pathlib import Path
+        import core.registro as registro_modulo
+
+        arbol = ast.parse(Path(registro_modulo.__file__).read_text(encoding="utf-8"))
+        for nodo in ast.walk(arbol):
+            if not isinstance(nodo, ast.AnnAssign | ast.Assign):
+                continue
+            destinos = [nodo.target] if isinstance(nodo, ast.AnnAssign) else nodo.targets
+            if not any(isinstance(d, ast.Name) and d.id == "FUENTES" for d in destinos):
+                continue
+            if isinstance(nodo.value, ast.Dict):
+                return {
+                    c.value for c in nodo.value.keys
+                    if isinstance(c, ast.Constant) and isinstance(c.value, str)
+                }
+    except Exception:  # noqa: BLE001 - ver docstring
+        log.debug("no se pudo leer el registro en disco para el aviso de fuentes", exc_info=True)
+    return set()
+
+
 def leer_fuentes_activas() -> list[dict]:
     """Fuentes activas en DB que además tienen implementación.
 
@@ -83,6 +116,43 @@ def leer_fuentes_activas() -> list[dict]:
             filas = cur.fetchall()
     finally:
         con.close()
+
+    # LO QUE ESTA DB DICE QUE HAY QUE CORRER Y ESTE PROCESO NO PUEDE.
+    #
+    # `implementadas` sale de `core.registro.FUENTES`, un dict de modulo que se
+    # arma con los imports **al arrancar el proceso**. `sincronizar` corre cada
+    # 10 min y relee la DB, pero NO relee el codigo: una fuente agregada al
+    # registro despues del arranque queda `activa` en `sources`, no esta en
+    # `FUENTES`, y este filtro la descarta **en silencio**. La fuente nunca
+    # corre y nada avisa.
+    #
+    # Medido el 2026-08-21: `pna_web` entro al registro el 20/08 a las 12:17 y
+    # el scheduler venia corriendo desde las 08:02. Resultado: 20 h sin correr
+    # con cadencia de 6 h, `alturas_pna` con un dia de atraso, y CERO lineas de
+    # `job programado: pna_web` en el log. Lo mismo con `vialidad_neuquen`,
+    # `vialidad_santa_cruz_agvp` y `vialidad_san_juan`, dadas de alta ese dia.
+    #
+    # No se recarga el modulo a proposito: `importlib.reload` sobre el registro
+    # obligaria a recargar tambien cada modulo de fuente, y un registro a medio
+    # recargar es peor que uno viejo. Lo que se arregla es el SILENCIO — el
+    # scheduler corre supervisado con `KeepAlive`, asi que reiniciarlo es barato;
+    # lo caro era no enterarse.
+    # Se avisa SOLO de las que el registro EN DISCO ya conoce: una fuente activa
+    # sin implementacion en ningun lado (`manual`, que se carga desde /carga y
+    # el scheduler no ingiere) no es un problema y avisar de ella seria ruido
+    # cada 10 minutos. La diferencia entre "todavia no existe" y "existe pero
+    # este proceso no la tiene cargada" es justo la que hay que ver.
+    faltantes = sorted(
+        ({f["clave"] for f in filas} - implementadas) & _claves_del_registro_en_disco()
+    )
+    if faltantes:
+        log.warning(
+            "%d fuente(s) activa(s) que este proceso NO puede correr: %s. Estan en el "
+            "registro EN DISCO pero no en memoria, o sea que entraron despues del "
+            "arranque. No se van a ejecutar hasta reiniciar el scheduler "
+            "(launchctl kickstart -k gui/$UID/observatorio.scheduler).",
+            len(faltantes), ", ".join(faltantes),
+        )
     return [f for f in filas if f["clave"] in implementadas]
 
 
@@ -271,6 +341,78 @@ def job_fuente(clave: str, corredores: list[str]) -> None:
             _registrar_resultado_breaker(clave, resultado)
         except Exception:
             log.exception("Falló la corrida de %s (%s)", clave, corredor)
+
+
+#: Cuántas filas borra cada lote de la purga de evidencia. El DELETE con join
+#: sobre la tabla entera arma un hash join que pide un archivo temporal enorme:
+#: el 2026-08-21, con el disco lleno, fallaba con "could not create temporary
+#: file". Por lotes acotados usa el índice `ix_amenazas_info_calculado_en` y no
+#: necesita temporal.
+LOTE_PURGA_EVIDENCIA = 50_000
+#: Tope de lotes por corrida. La purga es de mantenimiento: si hay más para
+#: borrar, lo termina la corrida siguiente en vez de tomarse la conexión una hora.
+MAX_LOTES_PURGA = 20
+
+
+def job_purgar_evidencia() -> None:
+    """Borra la evidencia de las amenazas INFO más viejas que la retención.
+
+    POR QUÉ ESTE JOB EXISTE
+    `purgar_evidencia_amenazas()` está en la base desde la migración 034 y
+    **nunca la llamó nadie** — la propia migración lo dice: *"La purga NO está
+    automatizada a propósito […] se corre a mano o desde el scheduler cuando el
+    volumen moleste"*. El volumen molestó: el 2026-08-21 `amenaza_evidencia`
+    llegó a **2,88 GB con 2,34 M filas en 6 días** y **llenó el disco de la
+    máquina** (137 MB libres), lo que además dejó a Postgres sin espacio para
+    los archivos temporales del propio DELETE que la habría limpiado. Purgada a
+    mano bajó a 783 MB y la base de 7,7 GB a 5,6 GB.
+
+    QUÉ BORRA Y QUÉ NO (la política es de la migración 034, no de acá)
+    Sólo `amenaza_evidencia` de amenazas en **INFO** más viejas que `dias`.
+    Nunca la evidencia de WATCH/WARNING/CRITICAL —esa es la que hay que poder
+    auditar— y **nunca una fila de `amenazas`**, que es la serie de predicciones
+    y el insumo del backtest.
+
+    Se hace por lotes: ver `LOTE_PURGA_EVIDENCIA`.
+    """
+    from core.probabilidad import cargar_reglas
+
+    dias = int((cargar_reglas().get("retencion") or {}).get("dias_evidencia_info", 30))
+    borradas = 0
+    con = obtener_conexion()
+    try:
+        for _ in range(MAX_LOTES_PURGA):
+            with con.cursor() as cur:
+                cur.execute(
+                    """
+                    DELETE FROM amenaza_evidencia
+                     WHERE ctid IN (
+                        SELECT ev.ctid
+                          FROM amenaza_evidencia ev
+                          JOIN amenazas a ON a.id = ev.amenaza_id
+                         WHERE a.estado = 'INFO'
+                           AND a.calculado_en < now() - make_interval(days => %s)
+                         LIMIT %s)
+                    """,
+                    (dias, LOTE_PURGA_EVIDENCIA),
+                )
+                en_el_lote = cur.rowcount or 0
+            con.commit()
+            borradas += en_el_lote
+            if en_el_lote < LOTE_PURGA_EVIDENCIA:
+                break
+        if borradas:
+            log.info(
+                "purga de evidencia: %d filas de amenazas INFO de mas de %d dias",
+                borradas, dias,
+            )
+    except Exception:
+        con.rollback()
+        # No se re-lanza: es mantenimiento. Que falle una vuelta no puede
+        # voltear al scheduler ni impedir que corran las fuentes.
+        log.exception("Falló la purga de evidencia de amenazas")
+    finally:
+        con.close()
 
 
 def job_marcar_vencidos() -> None:
@@ -604,6 +746,17 @@ def main() -> None:
         max_instances=1,
         coalesce=True,
         misfire_grace_time=gracia_misfire(60),
+    )
+    scheduler.add_job(
+        job_purgar_evidencia,
+        # Cada 6 h y no cada 30 min: es mantenimiento, no una lectura del mundo.
+        # Con `dias_evidencia_info: 30` casi siempre no hay nada que borrar y el
+        # job termina en un SELECT vacio.
+        trigger=IntervalTrigger(hours=6, timezone=TZ),
+        id="purgar_evidencia",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=gracia_misfire(360),
     )
     scheduler.add_job(
         programador.sincronizar,

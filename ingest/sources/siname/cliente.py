@@ -166,7 +166,25 @@ def generar_token(
         try:
             respuesta = http.post(URL_TOKEN, data=formulario)
         except (httpx.TimeoutException, httpx.TransportError) as exc:
-            raise ErrorSiname(f"No se pudo contactar {URL_TOKEN}: {exc}") from None
+            # LA CLASE VIAJA EXPLICITA, Y NO ES `AUTH`.
+            #
+            # Sin esto, `ErrorSiname.__init__` cae a su default (`AUTH` cuando
+            # no hay codigo de ArcGIS) y un problema de RED se cobra la pausa
+            # larga sin reintentos que corresponde a una credencial rechazada.
+            # Medido el 2026-08-21: un `[Errno 8] nodename nor servname
+            # provided` —o sea, DNS— dejo `pasos_gna` pausada 6 h con el motivo
+            # "credencial rechazada; revisar .env", mientras `siname_eventos` y
+            # `smn_alertas` corrian `ok` con LAS MISMAS credenciales. Se mandaba
+            # a revisar el `.env`, donde no estaba el problema.
+            #
+            # `from None` se mantiene (esta por higiene del token: la cadena de
+            # causas puede arrastrar la URL con el token en texto plano), y por
+            # eso la clase tiene que declararse acá: `clasificar_fallo` no puede
+            # recuperarla siguiendo `__cause__` si `__cause__` no existe.
+            clase = "TIMEOUT" if isinstance(exc, httpx.TimeoutException) else "NETWORK"
+            raise ErrorSiname(
+                f"No se pudo contactar {URL_TOKEN}: {exc}", clase_fallo=clase
+            ) from None
     finally:
         if propio:
             http.close()
