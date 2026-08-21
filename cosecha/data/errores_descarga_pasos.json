@@ -1,0 +1,386 @@
+[
+ {
+  "timestamp": "20211009125736",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/rio/47/Puerto-Santa-Ana-Puerto-Samuh%C3%BA",
+  "statuscode": "200",
+  "digest": "GKHPQUG2VZPDY2VJKWKXQEPS4SMPAL4M",
+  "length": "6846",
+  "error": "RuntimeError('HTTP 404')"
+ },
+ {
+  "timestamp": "20231210123259",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/32",
+  "statuscode": "200",
+  "digest": "AHGKWUQN6G3AUCH4B24O4LMALJFKG3XT",
+  "length": "7228",
+  "error": "RuntimeError('HTTP 503')"
+ },
+ {
+  "timestamp": "20240916191233",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/45/P%C3%A9rez-Rosales",
+  "statuscode": "200",
+  "digest": "SU3YBAXTOUJQXME5LC4GALANFCZQYM6Z",
+  "length": "5646",
+  "error": "RuntimeError('HTTP 503')"
+ },
+ {
+  "timestamp": "20221005173232",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/50/R%C3%ADo-Encuentro",
+  "statuscode": "200",
+  "digest": "J7QW35NMDC2W6BW4ZJDU5G4JSGOFXJMM",
+  "length": "6642",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20231206184744",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/50/R%C3%ADo-Encuentro",
+  "statuscode": "200",
+  "digest": "RZVUGCQAN2UXBSVZLDL67VDB4MIQ7ZTV",
+  "length": "7259",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230129201841",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/50/R%EF%BF%BD%EF%BF%BDo-Encuentro",
+  "statuscode": "200",
+  "digest": "AVGG2HZDXMEIA7NZCOAOZVJSRMRAMLIS",
+  "length": "6469",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230615135557",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/51",
+  "statuscode": "200",
+  "digest": "YEBBFXW57LR7GZPKV5BMSVA4VMF4W2LE",
+  "length": "7193",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230620073714",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/51",
+  "statuscode": "200",
+  "digest": "MPI63KMWEACD2RIQVHXGPT7LYHASZIFC",
+  "length": "7175",
+  "error": "RuntimeError('HTTP 503')"
+ },
+ {
+  "timestamp": "20231206184706",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/58/Jeinimeni",
+  "statuscode": "200",
+  "digest": "OUCJFU7M4RQME2FNUKXZHLEA3HL3VW3B",
+  "length": "7220",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20250215110906",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/58/Jeinimeni",
+  "statuscode": "200",
+  "digest": "6Y5SPORLSU5AS5TVV5LCXUGC55FXQS7P",
+  "length": "5858",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20251018131600",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/58/Jeinimeni",
+  "statuscode": "200",
+  "digest": "HN2R4JKKLIMQHVLNG2IGGK67E5IF6B4G",
+  "length": "7957",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20211009144126",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/58/R%C3%ADo-Jeinimeni",
+  "statuscode": "200",
+  "digest": "OEOPK53DARTO3LJFWOPC2QFL4C2EQJG6",
+  "length": "6679",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20220308232812",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/58/R%C3%ADo-Jeinimeni",
+  "statuscode": "200",
+  "digest": "NT7XZPNQC42NRI7XIEE3AZOK3Y23NIZE",
+  "length": "5468",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20221001151602",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/58/R%C3%ADo-Jeinimeni",
+  "statuscode": "200",
+  "digest": "IB5ZD7BKH2OCGKK54TCKRNJMR6ONWJBL",
+  "length": "6662",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230923050447",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/58/R%C3%ADo-Jeinimeni",
+  "statuscode": "200",
+  "digest": "2BXXIUUJP47X774TXQBDKLWMLVJHKD4C",
+  "length": "7204",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230615135415",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59",
+  "statuscode": "200",
+  "digest": "C2O42MGJJ3HPV26SFZFBNF5AATETNJMD",
+  "length": "7165",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230620073638",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59",
+  "statuscode": "200",
+  "digest": "4P4AVZ42ITYLE2SOOVBENAFEYSABU7DC",
+  "length": "7156",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20231210123241",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59",
+  "statuscode": "200",
+  "digest": "YLBJTCNV73DG2YW3PSBFHK52FAOE2H4C",
+  "length": "7201",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20231212092631",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59",
+  "statuscode": "200",
+  "digest": "FVFGTUQRHVR57K3SKP4FI32RIOODITI3",
+  "length": "7192",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20211009132023",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "6AEJ2DEEVIMP5JMJFIDCAVNU45OOVDVV",
+  "length": "6657",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20220301223011",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "ZLYSIVLLC67FBTWGVBCADYCBIUZDXJ2V",
+  "length": "5437",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20220517073448",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "ZUVK2CH35YL53RTJVTHLP4BBF4FRD62A",
+  "length": "6698",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20220808185756",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "2TDI3XGDQROV5U4ROP2H4YFX3OOGCSM2",
+  "length": "6988",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20221007025019",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "PJDIZRWS62BGSF6XE6ZD274VALTRU77Z",
+  "length": "6481",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230401175225",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "R27BT46GEJZCNCI23Z4BCRZ75GAYI4IW",
+  "length": "7063",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230605231853",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "ZNOYA7Z64OWMDLTF6MPEJ452PQHAA6V2",
+  "length": "7185",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20231206184731",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "YYGD4AVPAJDDOD4ZIEEPPRKV2YCHJ4SQ",
+  "length": "7218",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20240918014942",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "WJKP524U24SWPA6AL5DFVBBKMEGOY27P",
+  "length": "7293",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20241227171331",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "LEHDBNJLU73XEYNAARV4I556CDZX36VD",
+  "length": "5763",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20250518195430",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "OCIPHF37F47SDODDYF7XPOV7XMK5QEQU",
+  "length": "7585",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20260510054732",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/59/Roballos",
+  "statuscode": "200",
+  "digest": "72ZZLJS6YM7XMP7ZU3PIJBNSALL2WGGD",
+  "length": "10959",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230615135834",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6",
+  "statuscode": "200",
+  "digest": "HCA3AFTCG2G2AJV6FIL7GK3AZISA7ELI",
+  "length": "7259",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230620073800",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6",
+  "statuscode": "200",
+  "digest": "J2R635BCAG5H6JZHVORH2ROAO5HSRK4P",
+  "length": "7265",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20231210123305",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6",
+  "statuscode": "200",
+  "digest": "BP4NG2VSQJVH64RVHIYY5E3LAS3KU3ZU",
+  "length": "7269",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20231212092637",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6",
+  "statuscode": "200",
+  "digest": "KOOIQDZRLOWSGLXVVJZLR6JBNAET2TGM",
+  "length": "7304",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20211009125938",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6/Isleta-Paraje-Rojas-Silva",
+  "statuscode": "200",
+  "digest": "3JVOTVTHBPISGNXZTFE2JHBV5BTRT5YI",
+  "length": "6812",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20220519194412",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6/Isleta-Paraje-Rojas-Silva",
+  "statuscode": "200",
+  "digest": "YD4I7MZ7R43HVYFQIKDZHNMDSVPFURNV",
+  "length": "6850",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20220808192831",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6/Isleta-Paraje-Rojas-Silva",
+  "statuscode": "200",
+  "digest": "6AQIJCJX2RAKHBCSJBHF6NP33PT7NJIE",
+  "length": "7147",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20221005193248",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6/Isleta-Paraje-Rojas-Silva",
+  "statuscode": "200",
+  "digest": "ALOJQ3LJWXJAJJP6GI3ODGYRIRJB5A4O",
+  "length": "6728",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230605232033",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6/Isleta-Paraje-Rojas-Silva",
+  "statuscode": "200",
+  "digest": "2LMWKGNPYHLOZKG3Y4EINE6CWF5QUQIV",
+  "length": "7304",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20231206184745",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6/Isleta-Paraje-Rojas-Silva",
+  "statuscode": "200",
+  "digest": "R564KQHEFJQ7KCPEZTWVLTJPOW3RRABI",
+  "length": "7343",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20250410142132",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/6/Isleta-Paraje-Rojas-Silva",
+  "statuscode": "200",
+  "digest": "WNU4LWMSVPZWLWKNKU3KFBKTR6HJXZKG",
+  "length": "6565",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230615135313",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/60",
+  "statuscode": "200",
+  "digest": "G46HBSVBGJ7ESCCFAQ4I4UENUGZ66C3V",
+  "length": "7193",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20230620073624",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/60",
+  "statuscode": "200",
+  "digest": "HYQD22GY33L6WKQOG4ZBPHQJG6SMVXVT",
+  "length": "7205",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20231210123234",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/60",
+  "statuscode": "200",
+  "digest": "VC4ELNEI75KUQX4A34CIRB5KCU67MTSG",
+  "length": "7201",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20231212092624",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/60",
+  "statuscode": "200",
+  "digest": "ZHTLPNIIISIJSHA4T5WHHTHQ5H6SDOSB",
+  "length": "7260",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20211009132124",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/60/Ingeniero-Pallavicini-Ib%C3%A1%C3%B1ez",
+  "statuscode": "200",
+  "digest": "L5XSV7UXUCNDQ6VWHT33CLKE2MPAOH6P",
+  "length": "6714",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ {
+  "timestamp": "20220302033005",
+  "original": "https://www.argentina.gob.ar/seguridad/pasosinternacionales/detalle/ruta/60/Ingeniero-Pallavicini-Ib%C3%A1%C3%B1ez",
+  "statuscode": "200",
+  "digest": "ENLEOPOFYMQS66U2OA7BHPWUNQE4LAOS",
+  "length": "5494",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ }
+]
