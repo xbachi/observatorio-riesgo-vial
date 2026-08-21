@@ -18,6 +18,7 @@ from sources.fwi.fuente import FuenteFwi
 from sources.ina.fuente import FuenteIna
 from sources.ina.pluviometros import FuenteInaPluviometros
 from sources.ina.wfs import FuenteInaWfs
+from sources.calidad_aire.fuente import FuenteCalidadAire
 from sources.clima_ensemble.fuente import FuenteClimaEnsemble
 from sources.ina_pma.fuente import FuenteInaPma
 from sources.ina_pronostico.fuente import FuenteInaPronostico
@@ -69,6 +70,15 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # grilla entera serian 77 GB/año de crudo. Ver
     # sources/clima_ensemble/FUENTE.md.
     "clima_ensemble": FuenteClimaEnsemble,
+    # MEDICION: aerosoles de CAMS. Es lo unico que veria el HUMO de un
+    # incendio llegar a la calzada -- el campo `visibility` del modelo
+    # meteorologico ve niebla y nube, no humo. Las quemas del Delta
+    # cortaron la RN168 y la RN174 por la pluma, no por el fuego. NO
+    # enciende ninguna senal: los indices AQI son oficiales pero de SALUD,
+    # y pasar PM2,5 a metros de visibilidad necesita un coeficiente que hoy
+    # habria que elegir. Corre solo donde hay foco de calor a 50 km. Ver
+    # sources/calidad_aire/FUENTE.md.
+    "calidad_aire": FuenteCalidadAire,
     # MEDICION de CONDICION ANTECEDENTE, no hecho reportado: escribe en
     # `condicion_antecedente` y no genera observations ni events. Es el "factor
     # adverso" (suelo saturado) del criterio de alerta del SMN y se usa como
