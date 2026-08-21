@@ -1426,6 +1426,7 @@ def cmd_pronostico_pasado_cargar(args) -> int:
             anticipos=args.anticipos,
             todas=args.todas,
             solo_verificados=args.solo_verificados,
+            en_estaciones=args.en_estaciones,
             limite=args.limite,
             dry_run=args.dry_run,
         )
@@ -1456,6 +1457,22 @@ def cmd_pronostico_pasado_cargar(args) -> int:
 # --------------------------------------------------------------------------
 # subcuencas
 # --------------------------------------------------------------------------
+
+
+def cmd_pronostico_pasado_verificar(args) -> int:
+    """¿Acierta el pronóstico? Contra pluviómetros, no contra sí mismo.
+
+    NO contesta si acierta el motor: eso es `cli.py backtest correr`. Ver
+    sources/pronostico_pasado/verificacion.py."""
+    from datetime import date
+
+    from sources.pronostico_pasado.verificacion import imprimir, verificar
+
+    desde = date.fromisoformat(args.desde)
+    hasta = date.fromisoformat(args.hasta) if args.hasta else date.today()
+    imprimir(verificar(desde, hasta, umbral_mm=args.umbral,
+                       fuente_observacion=args.observacion))
+    return 0
 
 
 def cmd_subcuencas_cargar(args) -> int:
@@ -3929,12 +3946,37 @@ def construir_parser() -> argparse.ArgumentParser:
         "--solo-verificados", action="store_true", dest="solo_verificados",
         help="sólo las celdas con impactos verificados por una persona",
     )
+    p_pp_car.add_argument(
+        "--en-estaciones", action="store_true", dest="en_estaciones",
+        help="pedirlo EN las estaciones que midieron lluvia en el rango "
+             "(pluviómetros del INA, OHMC…): es lo que permite verificar el "
+             "pronóstico contra un instrumento real, sin depender de la verdad "
+             "de campo vial",
+    )
     p_pp_car.add_argument("--limite", type=int, help="cortar en N celdas")
     p_pp_car.add_argument(
         "--dry-run", action="store_true",
         help="imprimir el presupuesto (llamadas y filas) sin pedir nada",
     )
     p_pp_car.set_defaults(func=cmd_pronostico_pasado_cargar)
+
+    p_pp_ver = sub_pp.add_parser(
+        "verificar",
+        help="¿acierta el pronóstico? POD/FAR/CSI contra pluviómetros reales, "
+             "por día de anticipo",
+    )
+    p_pp_ver.add_argument("--desde", required=True, help="YYYY-MM-DD")
+    p_pp_ver.add_argument("--hasta", help="YYYY-MM-DD (default: hoy)")
+    p_pp_ver.add_argument(
+        "--umbral", type=float, default=10.0,
+        help="mm en 24 h que separan 'llovió' de 'no llovió' (default 10)",
+    )
+    p_pp_ver.add_argument(
+        "--observacion", default="ina-pluviometro-diario",
+        help="fuente de weather_samples con la que comparar "
+             "(default: ina-pluviometro-diario; también ohmc, ina-pluviometro)",
+    )
+    p_pp_ver.set_defaults(func=cmd_pronostico_pasado_verificar)
 
     p_sub = sub.add_parser(
         "subcuencas",

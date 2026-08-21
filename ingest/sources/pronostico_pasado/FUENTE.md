@@ -94,6 +94,75 @@ mensaje, en vez de dejar que la API recorte en silencio y quede un backfill con
 huecos que nadie nota. Para más atrás está ERA5 (`cli.py reanalisis cargar`), que
 es **otra cosa**: es lo que pasó, no lo que se pronosticaba.
 
+## La coordenada que vuelve no es la que se pidió
+
+Medido el 2026-08-21: se pidió `-51.6808,-72.0783` (un pluviómetro del INA) y la
+API respondió `-51.704746,-72.131165`.
+
+Y **no es una particularidad de este endpoint**: la migración 126 había
+encontrado lo mismo en la API de ensemble y se asumió que era propio de esa capa.
+No lo es — **todo endpoint de Open-Meteo snapea a la grilla de su modelo**.
+
+La consecuencia fue concreta: la verificación contra pluviómetros unía por
+`(lat_r, lon_r)` y daba **cero pares**. No *"el pronóstico no acierta"*, sino
+*"no hay con qué compararlo"* — y **un cero por join fallido se ve exactamente
+igual que un cero por falta de destreza** en una planilla. Es la peor clase de
+error que puede tener una verificación.
+
+Arreglado en la migración 128: se guardan **las dos** coordenadas
+(`lat`/`lon` del modelo, `lat_pedida`/`lon_pedida` la nuestra) y la
+correspondencia se hace **por posición** en la respuesta, nunca por cercanía:
+aparear por distancia sería adivinar, y con estaciones a pocos km adivinaría mal
+justo donde más importa.
+
+Tiene un costo que conviene decir: dos estaciones cercanas que caen en la misma
+celda del modelo comparten fila, así que la verificación las cuenta **una** vez.
+Es lo correcto —el pronóstico es el mismo para las dos y contarlo dos veces
+inflaría la muestra sin agregar información— pero significa que
+`pares comparables` puede ser menor que la cantidad de estaciones.
+
+## `cli.py pronostico-pasado verificar`
+
+Lo que esta tabla habilita hoy, sin esperar los 42 días de historia del backtest:
+comparar el pronóstico contra un **instrumento real**, por día de anticipo.
+
+Contra `weather_samples` de estación (`ina-pluviometro-diario`, `ohmc`), **no**
+contra el análisis del propio modelo, que sería el modelo calificándose a sí
+mismo. La diaria del INA cierra a las **09:00 ART** y acumula 24 h, así que el
+pronóstico se acumula sobre la misma ventana: comparar contra un acumulado de
+calendario mezcla dos días distintos y no se nota.
+
+Cuatro métricas, **por anticipo y nunca agregadas**:
+
+| | qué dice |
+|---|---|
+| **POD** | de lo que pasó, cuánto se había pronosticado |
+| **FAR** | de lo que se avisó, cuánto **no** pasó |
+| **CSI** | aciertos / (aciertos + fallos + falsas alarmas) |
+| **sesgo** | veces que avisó / veces que pasó (>1 exagera) |
+
+El **error medio en mm no alcanza** y por eso no es la métrica principal: casi
+todos los días son de 0 mm, así que un modelo que pronostique *"nunca llueve"*
+tiene error medio bajísimo y es inútil. Lo que decide un despacho es el
+comportamiento **en el umbral**.
+
+`dias_de_anticipo = 0` aparece como `mejor`: **no es un pronóstico**, es la vara.
+Su error contra el pluviómetro es el piso de todo lo demás — si la mejor
+estimación ya erra, ningún anticipo puede errar menos.
+
+Por debajo de **30 casos observados** por encima del umbral se imprime un aviso:
+con menos, POD y FAR son dos o tres episodios y no tasas.
+
+## Y lo que esto NO contesta
+
+Si acierta **el motor**. Que llueva 30 mm y que la RN9 quede intransitable son
+dos hechos distintos. Eso lo mide `cli.py backtest correr` y hoy no es
+calculable: faltan días de historia de amenazas y nadie firmó completitud del
+corpus de impactos.
+
+Esta es la mitad **previa**: si el pronóstico no sirve, nada de lo que se
+construya encima puede servir — y si sirve, el error que quede es del motor.
+
 ## Por qué no corre en el scheduler
 
 El pasado no cambia: correrlo en cada ciclo sería reescribir lo mismo.
@@ -127,5 +196,6 @@ Open-Meteo es de **uso no comercial por contrato**. Ver `docs/licencias_fuentes.
 cd ingest
 uv run cli.py pronostico-pasado cargar --desde 2026-08-14 --dry-run   # presupuesto
 uv run cli.py pronostico-pasado cargar --desde 2026-08-14 --limite 20
-uv run cli.py pronostico-pasado cargar --desde 2026-06-01 --solo-verificados
+uv run cli.py pronostico-pasado cargar --desde 2026-08-10 --en-estaciones
+uv run cli.py pronostico-pasado verificar --desde 2026-08-10 [--umbral 10]
 ```

@@ -126,13 +126,36 @@ SELECT DISTINCT c.lat::float8 AS lat, c.lon::float8 AS lon
 
 SQL_TODAS = "SELECT lat::float8 AS lat, lon::float8 AS lon FROM celdas_clima ORDER BY lat, lon"
 
+# Donde hay con qué comparar: los puntos con MEDICIÓN de una estación real en el
+# rango (pluviómetros del INA, OHMC, tiepre). No son celdas de `celdas_clima`
+# sino las coordenadas de las estaciones, y eso es a propósito: verificar el
+# pronóstico contra el pluviómetro exige pedirlo EN el pluviómetro, no en el
+# centroide de una celda de 0,35° que puede estar a 20 km.
+#
+# Es la única verificación disponible que NO depende de la verdad de campo VIAL:
+# contesta si acierta el PRONÓSTICO, que es una pregunta distinta —y previa— a
+# si acierta el motor.
+SQL_CELDAS_CON_ESTACION = """
+SELECT DISTINCT lat_r::float8 AS lat, lon_r::float8 AS lon
+  FROM weather_samples
+ WHERE NOT es_pronostico
+   AND estacion IS NOT NULL
+   AND precipitacion_mm IS NOT NULL
+   AND medido_en >= %(desde)s
+   AND medido_en < %(hasta)s
+"""
+
 
 def celdas_objetivo(
     cur, desde: date, hasta: date, *, todas: bool = False,
-    solo_verificados: bool = False, limite: int | None = None,
+    solo_verificados: bool = False, en_estaciones: bool = False,
+    limite: int | None = None,
 ) -> list[tuple[float, float]]:
     if todas:
         cur.execute(SQL_TODAS)
+    elif en_estaciones:
+        cur.execute(SQL_CELDAS_CON_ESTACION,
+                    {"desde": desde, "hasta": hasta + timedelta(days=1)})
     elif solo_verificados:
         cur.execute(SQL_CELDAS_CON_IMPACTO_VERIFICADO)
     else:
@@ -226,6 +249,13 @@ class Fila:
     medido_en: datetime
     dias_de_anticipo: int
     valor: float
+    # El punto por el que se PREGUNTÓ. No es (lat, lon): todo endpoint de
+    # Open-Meteo snapea a la grilla de su modelo (medido 2026-08-21: se pidió
+    # -51.6808,-72.0783 y respondió -51.704746,-72.131165). Sin esto el join
+    # con `weather_samples` da cero pares, que se ve igual que un pronóstico
+    # sin destreza. Ver migración 128.
+    lat_pedida: float | None = None
+    lon_pedida: float | None = None
 
 
 @dataclass
@@ -248,8 +278,14 @@ def _momento(texto) -> datetime | None:
 
 
 def parsear(crudo: str, variables: Iterable[str], anticipos: int,
-            desde: date | None = None) -> Parseo:
+            desde: date | None = None,
+            pedidos: list[tuple[float, float]] | None = None) -> Parseo:
     """Respuesta -> filas. `desde` recorta lo que la API devuelve de más.
+
+    `pedidos` son las coordenadas que se pidieron, EN ORDEN. Se aparean por
+    posición y nunca por cercanía: la API snapea a la grilla del modelo, y
+    aparear por distancia sería adivinar — con estaciones a pocos km adivinaría
+    mal justo donde más importa.
 
     `past_days` cuenta días hacia atrás desde HOY, así que pedir un rango viejo
     arrastra todo lo que hay en el medio. Recortar acá y no en el pedido es lo
@@ -263,13 +299,21 @@ def parsear(crudo: str, variables: Iterable[str], anticipos: int,
     bloques = datos if isinstance(datos, list) else [datos]
     salida.puntos = len(bloques)
 
-    for bloque in bloques:
+    if pedidos is not None and len(pedidos) != len(bloques):
+        # Sin correspondencia por posición no se sabe qué punto originó cada
+        # bloque. Se sigue sin el punto pedido antes que con uno equivocado.
+        log.warning("pronostico_pasado: %d bloques para %d pedidos, se pierde "
+                    "el punto de origen", len(bloques), len(pedidos))
+        pedidos = None
+
+    for i, bloque in enumerate(bloques):
         lat, lon = bloque.get("latitude"), bloque.get("longitude")
         horario = bloque.get("hourly") or {}
         tiempos = [_momento(t) for t in (horario.get("time") or [])]
         if lat is None or lon is None or not tiempos:
             salida._contar("bloque_incompleto")
             continue
+        lat_ped, lon_ped = pedidos[i] if pedidos else (None, None)
         for variable in variables:
             for anticipo in range(0, anticipos + 1):
                 clave = variable if anticipo == 0 else f"{variable}_previous_day{anticipo}"
@@ -289,7 +333,9 @@ def parsear(crudo: str, variables: Iterable[str], anticipos: int,
                         continue
                     salida.filas.append(Fila(
                         lat=float(lat), lon=float(lon), variable=variable,
-                        medido_en=t, dias_de_anticipo=anticipo, valor=round(float(v), 2),
+                        medido_en=t, dias_de_anticipo=anticipo,
+                        valor=round(float(v), 2),
+                        lat_pedida=lat_ped, lon_pedida=lon_ped,
                     ))
     return salida
 
@@ -298,11 +344,15 @@ def parsear(crudo: str, variables: Iterable[str], anticipos: int,
 
 SQL_UPSERT = """
 INSERT INTO pronostico_pasado (fuente, lat, lon, variable, medido_en,
-                               dias_de_anticipo, valor)
-SELECT %(fuente)s, %(lat)s, %(lon)s, %(variable)s, m.medido, %(anticipo)s, m.valor
+                               dias_de_anticipo, valor, lat_pedida, lon_pedida)
+SELECT %(fuente)s, %(lat)s, %(lon)s, %(variable)s, m.medido, %(anticipo)s,
+       m.valor, %(lat_pedida)s, %(lon_pedida)s
   FROM unnest(%(momentos)s::timestamptz[], %(valores)s::numeric[]) AS m(medido, valor)
 ON CONFLICT (fuente, lat_r, lon_r, variable, medido_en, dias_de_anticipo)
-DO UPDATE SET valor = EXCLUDED.valor, capturado_en = now()
+DO UPDATE SET valor      = EXCLUDED.valor,
+              lat_pedida = EXCLUDED.lat_pedida,
+              lon_pedida = EXCLUDED.lon_pedida,
+              capturado_en = now()
 RETURNING (xmax = 0) AS insertada
 """
 
@@ -316,17 +366,19 @@ def escribir(cur, filas: list[Fila]) -> tuple[int, int]:
     grupos: dict[tuple, list[Fila]] = {}
     for f in filas:
         grupos.setdefault(
-            (round(f.lat, 4), round(f.lon, 4), f.variable, f.dias_de_anticipo), []
+            (round(f.lat, 4), round(f.lon, 4), f.variable, f.dias_de_anticipo,
+             f.lat_pedida, f.lon_pedida), []
         ).append(f)
 
     escritas = nuevas = 0
-    for (lat, lon, variable, anticipo), grupo in grupos.items():
+    for (lat, lon, variable, anticipo, lat_ped, lon_ped), grupo in grupos.items():
         # Dos filas con la misma clave en el MISMO INSERT rompen el ON CONFLICT
         # ("cannot affect row a second time"). Se queda la última leída.
         por_momento = {f.medido_en: f.valor for f in grupo}
         cur.execute(SQL_UPSERT, {
             "fuente": FUENTE, "lat": lat, "lon": lon, "variable": variable,
             "anticipo": anticipo,
+            "lat_pedida": lat_ped, "lon_pedida": lon_ped,
             "momentos": list(por_momento.keys()),
             "valores": list(por_momento.values()),
         })
@@ -361,6 +413,7 @@ def cargar(
     anticipos: int = ANTICIPO_MAX,
     todas: bool = False,
     solo_verificados: bool = False,
+    en_estaciones: bool = False,
     limite: int | None = None,
     dry_run: bool = False,
     hoy: date | None = None,
@@ -394,7 +447,8 @@ def cargar(
 
     with obtener_conexion() as con, con.cursor() as cur:
         puntos = celdas_objetivo(cur, desde, hasta, todas=todas,
-                                 solo_verificados=solo_verificados, limite=limite)
+                                 solo_verificados=solo_verificados,
+                                 en_estaciones=en_estaciones, limite=limite)
 
     res = Resultado(dry_run=dry_run, celdas=len(puntos))
     res.presupuesto = presupuestar(len(puntos), desde, hasta, variables, anticipos)
@@ -415,7 +469,7 @@ def cargar(
                 log.warning("pronostico_pasado: cuota %s agotada en el lote %d", CLAVE_CUOTA, n)
                 break
             crudo, _ = pedir(lote, dias_atras, variables, anticipos)
-            parseo = parsear(crudo, variables, anticipos, desde=desde)
+            parseo = parsear(crudo, variables, anticipos, desde=desde, pedidos=lote)
             for motivo, veces in parseo.descartes.items():
                 res.descartes[motivo] = res.descartes.get(motivo, 0) + veces
             res.celdas_pedidas += len(lote)

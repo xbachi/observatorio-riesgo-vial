@@ -8,6 +8,10 @@ Lo que se prueba es lo que puede romper en silencio:
   * un `None` en la serie es un hueco del archivo, no lluvia cero — escribirlo
     como 0 haría que un anticipo sin archivo pareciera un pronóstico de seco
     (pasó de verdad: `previous_day8` responde pero viene todo nulo);
+  * la API devuelve el punto de la grilla DEL MODELO y no el pedido, así que
+    el punto de origen se aparea por POSICIÓN y nunca por cercanía — sin eso el
+    join con `weather_samples` da cero pares, que se ve igual que un pronóstico
+    sin destreza;
   * `past_days` cuenta desde HOY, así que la respuesta arrastra días de más y
     hay que recortar por `desde`;
   * el rango se valida contra lo medido en vez de dejar que la API recorte en
@@ -113,6 +117,36 @@ def test_json_invalido_es_error_no_silencio():
         parsear("{no", ["precipitation"], 0)
 
 
+# ------------------------------------------------- la coordenada que se corre
+
+
+def test_el_punto_pedido_se_aparea_por_posicion():
+    """Medido 2026-08-21: se pidió -51.6808,-72.0783 (un pluviómetro del INA) y
+    la API respondió -51.704746,-72.131165."""
+    crudo = json.dumps([
+        _bloque(-51.704746, -72.131165, {"precipitation": [1.0] * 48}),
+        _bloque(-31.0, -60.0, {"precipitation": [2.0] * 48}),
+    ])
+    pedidos = [(-51.6808, -72.0783), (-31.05, -60.05)]
+    p = parsear(crudo, ["precipitation"], 0, pedidos=pedidos)
+    por_valor = {f.valor: f for f in p.filas}
+    # La coordenada del dato es la del MODELO...
+    assert por_valor[1.0].lat == -51.704746
+    # ...y la del pedido es la de la estación, que es la que une con
+    # weather_samples.
+    assert por_valor[1.0].lat_pedida == -51.6808
+    assert por_valor[2.0].lat_pedida == -31.05
+
+
+def test_si_no_coinciden_los_conteos_se_pierde_el_punto_a_proposito():
+    """Aparear por cercanía sería adivinar, y con estaciones a pocos km
+    adivinaría mal justo donde más importa."""
+    crudo = json.dumps(_bloque(-31.0, -60.0, {"precipitation": [1.0] * 48}))
+    p = parsear(crudo, ["precipitation"], 0, pedidos=[(-1.0, -1.0), (-2.0, -2.0)])
+    assert p.filas
+    assert all(f.lat_pedida is None for f in p.filas)
+
+
 # ---------------------------------------------------------------- validaciones
 
 
@@ -163,8 +197,24 @@ LAT_TEST, LON_TEST = -0.4321, -0.8765
 def _filas(anticipo: int, valor: float, n: int = 3) -> list[Fila]:
     return [Fila(lat=LAT_TEST, lon=LON_TEST, variable="precipitation",
                  medido_en=BASE + timedelta(hours=h),
-                 dias_de_anticipo=anticipo, valor=valor)
+                 dias_de_anticipo=anticipo, valor=valor,
+                 lat_pedida=LAT_TEST + 0.01, lon_pedida=LON_TEST + 0.01)
             for h in range(n)]
+
+
+def test_el_punto_pedido_se_persiste(cursor):
+    """Es la columna por la que une la verificación: si no se escribe, el join
+    da cero pares y parece que el pronóstico no acierta."""
+    escribir(cursor, _filas(1, 4.0, n=1))
+    cursor.execute(
+        "SELECT lat_pedida, lon_pedida FROM pronostico_pasado "
+        "WHERE lat_r = round(%s::numeric,4) AND lon_r = round(%s::numeric,4) "
+        "  AND dias_de_anticipo = 1",
+        (LAT_TEST, LON_TEST),
+    )
+    f = cursor.fetchone()
+    assert float(f["lat_pedida"]) == pytest.approx(LAT_TEST + 0.01)
+    assert float(f["lon_pedida"]) == pytest.approx(LON_TEST + 0.01)
 
 
 def test_segunda_corrida_no_duplica(cursor):
