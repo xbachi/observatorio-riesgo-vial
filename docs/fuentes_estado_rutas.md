@@ -69,3 +69,33 @@ prospectiva —, y su valor está en que empiezan a correr hoy, no en lo que pue
 - **Licencias**: las dos fuentes nuevas quedan en `reuso_comercial='desconocido'` y
   `redistribucion='desconocido'`. **`desconocido` no es `permitido`** (migración 085); van al relevamiento
   de `docs/licencias_fuentes.md`.
+
+## Hallazgo colateral: 30 eventos activos subreportan la severidad de su propia evidencia
+
+Al verificar la primera corrida de Neuquén apareció esto, que **no es de esas fuentes sino general**:
+`core/dedup.py` consolida la severidad del evento con `_primero_no_nulo(filas, "severidad")`, sobre filas
+ordenadas por `(categoria_confianza='oficial') DESC, creado_en DESC`. Cuando un evento junta varias
+observaciones, el evento se queda con la severidad de la más reciente de fuente oficial — que **puede ser
+más baja** que la que otra observación viva del mismo evento está afirmando.
+
+Medido sobre la base el 2026-08-21:
+
+```sql
+WITH m AS (SELECT event_id, max(severidad) AS max_obs FROM observations
+           WHERE event_id IS NOT NULL GROUP BY 1)
+SELECT e.severidad || ' <- ' || m.max_obs, count(*) FROM events e JOIN m ON m.event_id = e.id
+WHERE e.severidad < m.max_obs AND e.estado = 'activo' GROUP BY 1;
+```
+
+| Evento dice | Su evidencia dice | Casos activos |
+|---|---|---|
+| `media` | `alta` | 13 |
+| `baja` | `media` | 12 |
+| `baja` | `alta` | **5** |
+
+30 eventos activos en total (sobre 373), más 18 ya vencidos.
+
+**No se cambió.** Un evento nunca debería reportar menos severidad que la máxima que alguna observación
+viva sostiene, pero corregirlo sube la severidad de 30 eventos activos de golpe, y una alerta es un
+**cambio de estado** de una amenaza (`core/alertas.py`): el arreglo puede disparar una tanda de alertas
+de una vez. Es una decisión aparte, con su propia medición previa de cuántas alertas produciría.
