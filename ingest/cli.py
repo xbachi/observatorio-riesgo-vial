@@ -1402,6 +1402,58 @@ def cmd_puentes_cargar(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# pronostico-pasado
+# --------------------------------------------------------------------------
+
+
+def cmd_pronostico_pasado_cargar(args) -> int:
+    """Backfill de qué decía el pronóstico N días antes, para el backtest.
+
+    No es una fuente del scheduler: el pasado no cambia. Ver
+    sources/pronostico_pasado/carga.py."""
+    from datetime import date
+
+    from sources.pronostico_pasado.carga import cargar
+
+    desde = date.fromisoformat(args.desde)
+    hasta = date.fromisoformat(args.hasta) if args.hasta else date.today()
+    variables = tuple(args.variables.split(",")) if args.variables else None
+
+    try:
+        r = cargar(
+            desde, hasta,
+            variables=variables or ("precipitation",),
+            anticipos=args.anticipos,
+            todas=args.todas,
+            solo_verificados=args.solo_verificados,
+            limite=args.limite,
+            dry_run=args.dry_run,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}")
+        return 2
+
+    p = r.presupuesto
+    print(f"celdas objetivo: {r.celdas} — días: {p.dias} — variables: {p.variables} — "
+          f"anticipos: 0..{args.anticipos}")
+    print(f"presupuesto: {p.llamadas} llamadas (1 por celda), hasta {p.filas:,} filas")
+    if r.dry_run:
+        print("[dry-run] no se pidió ni se escribió nada")
+        return 0
+    if not r.celdas:
+        print("ninguna celda con hechos registrados en el rango: no hay contra qué "
+              "comparar un pronóstico. Probá --todas o un rango con eventos.")
+        return 0
+    print(f"celdas pedidas: {r.celdas_pedidas} — filas leídas: {r.filas_leidas:,} — "
+          f"escritas: {r.filas_escritas:,} ({r.filas_nuevas:,} nuevas)")
+    if r.sin_cuota:
+        print(f"AVISO: {r.sin_cuota} celdas quedaron SIN PEDIR por cuota agotada")
+    if r.descartes:
+        print("descartes: " + ", ".join(f"{k} {v}" for k, v in sorted(r.descartes.items())))
+    return 0
+
+
+# --------------------------------------------------------------------------
 # subcuencas
 # --------------------------------------------------------------------------
 
@@ -3852,6 +3904,37 @@ def construir_parser() -> argparse.ArgumentParser:
              "dnv:Puentes_2024 (ruta + km, tolerancia 2 km)",
     )
     p_pue_car.set_defaults(func=cmd_puentes_cargar)
+
+    p_pp = sub.add_parser(
+        "pronostico-pasado",
+        help="qué decía el pronóstico N días antes (backfill para el backtest)",
+    )
+    sub_pp = p_pp.add_subparsers(dest="sub", required=True)
+    p_pp_car = sub_pp.add_parser("cargar", help="bajar y guardar en pronostico_pasado")
+    p_pp_car.add_argument("--desde", required=True, help="YYYY-MM-DD")
+    p_pp_car.add_argument("--hasta", help="YYYY-MM-DD (default: hoy)")
+    p_pp_car.add_argument(
+        "--anticipos", type=int, default=8,
+        help="hasta cuántos días de anticipo pedir (0-8, default 8)",
+    )
+    p_pp_car.add_argument(
+        "--variables", help="lista separada por comas (default: precipitation)",
+    )
+    p_pp_car.add_argument(
+        "--todas", action="store_true",
+        help="todas las celdas de la grilla, no sólo donde hubo hechos "
+             "(cuidado con el volumen: ver el presupuesto que imprime --dry-run)",
+    )
+    p_pp_car.add_argument(
+        "--solo-verificados", action="store_true", dest="solo_verificados",
+        help="sólo las celdas con impactos verificados por una persona",
+    )
+    p_pp_car.add_argument("--limite", type=int, help="cortar en N celdas")
+    p_pp_car.add_argument(
+        "--dry-run", action="store_true",
+        help="imprimir el presupuesto (llamadas y filas) sin pedir nada",
+    )
+    p_pp_car.set_defaults(func=cmd_pronostico_pasado_cargar)
 
     p_sub = sub.add_parser(
         "subcuencas",
