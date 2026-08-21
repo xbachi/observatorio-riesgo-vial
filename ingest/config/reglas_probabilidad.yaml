@@ -127,11 +127,25 @@ matching:
   # Tampoco figuran las senales de evento: sus aportes no traen distancia y su
   # match ya es de 2 km.
   distancia:
-    # APAGADA por defecto. Encenderla cambia que aporte gana el maximo dentro de
-    # un fenomeno, o sea la senal dominante que se publica, asi que se mide antes
-    # y despues sobre las mismas amenazas y recien ahi se enciende. Mismo
-    # criterio que `rio_pronostico.habilitada`.
-    activa: false
+    # ENCENDIDA el 2026-08-21, despues de medirla. Nacio apagada porque atenuar
+    # cambia que aporte gana el MAXIMO dentro de un fenomeno -- o sea la senal
+    # dominante que se publica --, asi que no alcanzaba con que la idea fuera
+    # razonable. Mismo criterio que `rio_pronostico.habilitada`.
+    #
+    # MEDIDO, `amenazas calcular --dry-run`, ventanas 6/24/72 h, las tres iguales:
+    #   sin atenuar:  WATCH 86  WARNING 15  CRITICAL 143
+    #   atenuando:    WATCH 81  WARNING 15  CRITICAL 143
+    # Saca 5 de 86 WATCH (-6 %) y NO pierde ni una WARNING ni una CRITICAL, que
+    # es exactamente el comportamiento que se queria: recorta el margen y no
+    # toca lo que ya era grave. Si hubiera bajado una CRITICAL, el piso estaba
+    # mal elegido.
+    #
+    # El efecto es mas chico de lo que sugiere la idea, y la razon es medible: la
+    # poblacion WATCH esta dominada por aportes que NO declaran distancia
+    # (eventos, `alerta_smn`, las celdas de clima). Las senales que si la
+    # declaran son minoria, asi que el recorte se nota en ellas y se diluye en el
+    # total.
+    activa: true
     # 0,35 y no 0,30: el piso de frescura es 0,30 para 24 h de antiguedad, y una
     # estacion a 15 km informa MAS sobre el tramo que una lectura de ayer. El
     # numero es juicio operativo, como el de frescura, y no esta calibrado.
