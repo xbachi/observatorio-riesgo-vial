@@ -526,6 +526,17 @@ def _aplicar_topes_conjuntos(
                 desglose[k]["aporte"] = round(valores[k], 4)
 
 
+@lru_cache(maxsize=8)
+def _sombras_de(claves: tuple[str, ...]) -> frozenset[str]:
+    return frozenset(claves)
+
+
+def senales_en_sombra(cfg: dict) -> frozenset[str]:
+    """Las senales declaradas `en_sombra` en el YAML: se guardan y no deciden."""
+    corr = cfg.get("correlacion") or {}
+    return _sombras_de(tuple(corr.get("senales_en_sombra") or ()))
+
+
 def combinar_aportes(
     aportes: list[Aporte],
     cfg: dict,
@@ -553,9 +564,26 @@ def combinar_aportes(
     recalcula en otro lado justamente para que no pueda divergir del numero.
     """
     moduladores = list(moduladores or ())
+    sombras = senales_en_sombra(cfg)
     grupos: dict[str, list[Aporte]] = {}
     for ap in aportes:
-        grupos.setdefault(ap.fenomeno or ap.senal, []).append(ap)
+        # SEÑALES EN SOMBRA: se calculan y se PERSISTEN, pero no deciden.
+        #
+        # Van a su propio grupo (`<fenomeno>_sombra`) en vez de al del fenomeno,
+        # por una razon concreta: dentro del grupo la combinacion es el MAXIMO, y
+        # una senal en sombra metida ahi decidiria igual cada vez que fuera la
+        # mas alta. Aparte, no puede.
+        #
+        # Existe para poder comparar una senal nueva contra la que ya decide,
+        # sobre las MISMAS amenazas y sin cambiar lo que el tablero dice, hasta
+        # tener evidencia escrita para encenderla. Es el camino que siguio
+        # `rio_pronostico` (ver docs/validacion_rio_pronostico.md), pero hecho
+        # explicito: antes habia que elegir entre no calcularla —y entonces no
+        # hay con que comparar— o encenderla a ciegas.
+        clave = ap.fenomeno or ap.senal
+        if ap.senal in sombras:
+            clave = f"{clave}_sombra"
+        grupos.setdefault(clave, []).append(ap)
 
     desglose: dict[str, dict] = {}
     valores: dict[str, float] = {}
@@ -642,6 +670,18 @@ def combinar_aportes(
         desglose[clave] = item
 
     _aplicar_topes_conjuntos(desglose, valores, moduladores)
+    # Las sombras salen de `valores` (no deciden) pero quedan en `desglose` (se
+    # persisten). El orden importa: se sacan DESPUES de los topes conjuntos para
+    # que el numero que se guarda sea el que la senal habria aportado de verdad,
+    # y no uno calculado a medias.
+    for clave in list(valores):
+        if clave.endswith("_sombra"):
+            desglose[clave]["en_sombra"] = True
+            desglose[clave]["nota_sombra"] = (
+                "Se calcula y se guarda, pero NO entra en la probabilidad. "
+                "Existe para compararla contra la senal que hoy decide."
+            )
+            del valores[clave]
     return combinar_noisy_or(list(valores.values())), desglose
 
 
