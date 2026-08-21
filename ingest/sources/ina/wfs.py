@@ -61,7 +61,7 @@ import logging
 import sys
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
 import httpx
@@ -81,6 +81,7 @@ URL_WFS = "https://alerta.ina.gob.ar/geoserver/public2/ows"
 
 CAPA_ALTURAS = "public2:ultimas_alturas_con_timeseries"
 CAPA_TRAMOS = "public2:tramos_condicion_params"
+CAPA_CAUDALES = "public2:ultimos_caudales_con_timeseries"
 
 TIMEOUT_S = 180.0
 REINTENTOS = 2
@@ -308,6 +309,226 @@ def parsear_estaciones(geojson: dict) -> list[EstacionWfs]:
             )
         )
     return salida
+
+
+# --------------------------------------------------------------------------
+# CAUDAL OBSERVADO: SON 21 ESTACIONES, NO 360
+# --------------------------------------------------------------------------
+# `ultimos_caudales_con_timeseries` es la hermana de `ultimas_alturas_*`: mismo
+# GeoServer, mismo `unid`, misma forma. Pero es mucho mas chica -- 21 features
+# contra 360 (medido 2026-08-21) -- y el numero importa porque es facil leer
+# "360 estaciones con caudal" del tamano de la capa de alturas. Las 21 no son
+# una muestra: son las que tienen curva de descarga publicada, o sea el eje
+# Parana/Paraguay/Uruguay de Prefectura (`tabla = alturas_prefe`, 15), cuatro
+# telemetricas `sat2`, una del BDHI y el tunel subfluvial.
+#
+# QUE APORTA SOBRE LA ALTURA QUE YA LEEMOS
+# La altura tiene un cero LOCAL y arbitrario: 700 cm en Corrientes y 700 cm en
+# Santa Fe no son la misma crecida, y el umbral que los separa es de esa
+# estacion y de ninguna otra (ver el COMMENT de `niveles_rio.nivel_cm`). El
+# caudal es absoluto y aditivo: 17.420 m3/s es la misma agua en cualquier lado,
+# se puede comparar entre estaciones y sumar aportes de tributarios. Es como
+# razona el INA, y es lo que hoy `sources/ina/umbral.py` tiene que aproximar
+# con una cascada por estacion.
+#
+# NO ES UNA SERIE NUEVA: ES LA MISMA ESTACION
+# `unid` es la misma identidad que en alturas (ver `EstacionWfs.codigo`), asi
+# que el caudal entra en la MISMA fila de `niveles_rio` cuando el instante
+# coincide con el de la altura, y en una fila propia con `nivel_cm` NULL cuando
+# no. Por eso el upsert de aca toca `caudal_m3s` y NADA MAS: escribir `nivel_cm`
+# (aunque fuera NULL) pisaria la altura que `SQL_UPSERT_NIVEL` acaba de dejar en
+# la misma corrida.
+#
+# LA TRAMPA DEL "Z" QUE NO ES UTC, Y QUE ACA SI ESTA
+# En la capa de ALTURAS `fecha` coincide exacto con el ultimo punto de
+# `timeseries` (verificado 2026-08-21 en 5 estaciones). En la de CAUDALES no:
+# `fecha` va SIEMPRE 3 h adelante de `timeend` y del ultimo punto de la serie,
+# con el MISMO valor (unid 103: fecha 16:08Z, serie 13:08Z, 203,58 en las dos;
+# unid 8/19/30/55/57: fecha 03:00Z, serie 00:00Z). O sea: `fecha` es UTC de
+# verdad -- es la que concuerda con la capa de alturas de la misma estacion -- y
+# la serie embebida esta en hora ART con un `Z` que le puso GeoServer a un
+# `timestamp` sin zona. Es la misma trampa que documenta `pluviometros.py`.
+#
+# Por eso la serie se corrige sumando el desfase, y no se confia en que el
+# desfase sea 3 h: se VERIFICA por estacion contra `fecha` (mismo instante,
+# mismo valor). Una estacion donde la verificacion no cierra pierde la serie y
+# se cuenta en `series_descartadas`, pero conserva su ultimo valor. Escribir 7
+# dias corridos 3 h seria peor que no escribirlos: quedarian intercalados con
+# las alturas de la misma estacion como si fueran otro instante.
+
+CAPA_CAUDALES_CAMPOS = (
+    "unid,fecha,valor,valor_precedente,tendencia,nombre,tabla,geom,"
+    "series_id,timeseries,timestart,timeend"
+)
+
+# Banda de plausibilidad, en m3/s. El maximo medido en la capa es 17.420
+# (Parana en Santa Fe); la crecida historica del Parana de 1983 rondo los
+# 60.000 m3/s. 100.000 deja lugar de sobra a un extremo real y ataja el
+# centinela y el error de unidad. Un caudal NEGATIVO existe en la naturaleza
+# (reflujo de marea), pero ninguna de las 21 estaciones es de marea, asi que
+# aca un negativo es un sensor roto y no un rio que vuelve.
+CAUDAL_MIN_M3S = 0.0
+CAUDAL_MAX_M3S = 100_000.0
+
+
+def caudal_plausible(valor: float) -> bool:
+    return CAUDAL_MIN_M3S <= valor <= CAUDAL_MAX_M3S
+
+
+@dataclass
+class CaudalWfs:
+    """Una feature de `ultimos_caudales_con_timeseries`, ya normalizada.
+
+    `serie` viene YA corregida a UTC (ver el comentario de arriba) o vacia si la
+    correccion no se pudo verificar contra `fecha`.
+    """
+
+    codigo: str
+    serie_id: int | None
+    nombre: str | None
+    tabla: str | None
+    lat: float
+    lon: float
+    valor_m3s: float | None
+    valor_precedente_m3s: float | None
+    medido_en: datetime | None
+    tendencia: str | None
+    serie: list[tuple[datetime, float]] = field(default_factory=list)
+    serie_verificada: bool = False
+
+
+# Tolerancia al comparar el ultimo punto de la serie contra `valor`. GeoServer
+# NO redondea la serie a un numero fijo de decimales sino a CIFRAS
+# SIGNIFICATIVAS: 203.578 -> "203.58" (2 decimales) pero 12798.334 -> "12798.3"
+# (1 decimal). O sea el error de redondeo crece con el valor, asi que la
+# tolerancia tiene que ser relativa, con un piso absoluto para los caudales
+# chicos. Una tolerancia fija de 0,02 dejaba afuera a Confluencia (12798.334
+# contra 12798.3, diferencia 0,034) por redondeo y no por desfase, que es
+# justo lo contrario de lo que este control busca.
+TOLERANCIA_CAUDAL_REL = 1e-5
+TOLERANCIA_CAUDAL_PISO_M3S = 0.05
+
+
+def _tolerancia_caudal(valor: float) -> float:
+    return max(TOLERANCIA_CAUDAL_PISO_M3S, abs(valor) * TOLERANCIA_CAUDAL_REL)
+
+
+def _corregir_serie(
+    serie: list[tuple[datetime, float]],
+    fecha: datetime | None,
+    valor: float | None,
+) -> tuple[list[tuple[datetime, float]], bool]:
+    """Lleva la serie de hora ART a UTC, sólo si el desfase se puede verificar.
+
+    Devuelve `(serie, verificada)`. La verificacion es: el ULTIMO punto de la
+    serie tiene el mismo valor que `valor` y su instante mas el desfase da
+    `fecha`. Si no cierra, se devuelve la serie VACIA: una serie corrida es
+    peor que ninguna, porque queda intercalada con las alturas de la misma
+    estacion como si fuera otro instante.
+    """
+    if not serie or fecha is None or valor is None:
+        return [], False
+    ultimo_momento, ultimo_valor = serie[-1]
+    if abs(ultimo_valor - valor) > _tolerancia_caudal(valor):
+        return [], False
+    desfase = fecha - ultimo_momento
+    if desfase < timedelta(0) or desfase > timedelta(hours=12):
+        return [], False
+    return [(m + desfase, v) for m, v in serie], True
+
+
+def parsear_caudales(geojson: dict) -> list[CaudalWfs]:
+    salida: list[CaudalWfs] = []
+    for feature in (geojson or {}).get("features") or []:
+        p = feature.get("properties") or {}
+        geom = feature.get("geometry") or {}
+        coords = geom.get("coordinates") or []
+        if geom.get("type") != "Point" or len(coords) < 2:
+            continue
+        if p.get("unid") is None:
+            continue
+        valor = _numero(p.get("valor"))
+        fecha = _momento(p.get("fecha"))
+        serie, verificada = _corregir_serie(_parsear_serie(p.get("timeseries")), fecha, valor)
+        salida.append(
+            CaudalWfs(
+                codigo=str(p["unid"]),
+                serie_id=int(p["series_id"]) if p.get("series_id") is not None else None,
+                nombre=(p.get("nombre") or "").strip() or None,
+                tabla=(p.get("tabla") or "").strip() or None,
+                lat=float(coords[1]),
+                lon=float(coords[0]),
+                valor_m3s=valor,
+                valor_precedente_m3s=_numero(p.get("valor_precedente")),
+                medido_en=fecha,
+                tendencia=normalizar_tendencia(p.get("tendencia")),
+                serie=serie,
+                serie_verificada=verificada,
+            )
+        )
+    return salida
+
+
+# `caudal_m3s` y nada mas en el DO UPDATE: la altura de la misma estacion y el
+# mismo instante la escribe `SQL_UPSERT_NIVEL` en esta misma corrida, y las dos
+# tienen que poder convivir en la fila. `nombre_estacion`/`rio`/`geom` sólo se
+# rellenan si estaban vacios, por lo mismo.
+SQL_UPSERT_CAUDAL = """
+INSERT INTO niveles_rio (
+    codigo_estacion, nombre_estacion, rio, pais,
+    nivel_cm, caudal_m3s, lluvia_mm, medido_en, capturado_en, emitido_en,
+    carga, geom
+) VALUES (
+    %(codigo)s, %(nombre)s, NULL, 'AR',
+    NULL, %(caudal)s, NULL, %(medido_en)s, now(), now(), 'vivo',
+    CASE WHEN %(lat)s::float8 IS NULL OR %(lon)s::float8 IS NULL THEN NULL
+         ELSE ST_SetSRID(ST_MakePoint(%(lon)s::float8, %(lat)s::float8), 4326)::geography
+    END
+)
+ON CONFLICT (codigo_estacion, medido_en) DO UPDATE SET
+    caudal_m3s      = EXCLUDED.caudal_m3s,
+    nombre_estacion = COALESCE(niveles_rio.nombre_estacion, EXCLUDED.nombre_estacion),
+    geom            = COALESCE(niveles_rio.geom, EXCLUDED.geom),
+    capturado_en    = now()
+RETURNING (xmax = 0) AS insertada
+"""
+
+
+def escribir_caudales(cur, caudales: list[CaudalWfs]) -> tuple[int, int, int]:
+    """Upsert de `caudal_m3s`. Devuelve `(escritas, nuevas, fuera_de_banda)`.
+
+    Escribe el ultimo valor (`fecha`) y, si la serie quedo verificada, los 7
+    dias embebidos. La capa son 21 estaciones: la serie entera cuesta ~140
+    filas por corrida y hace el backfill sin un pedido mas, al reves que en
+    alturas, donde son 33.100 lecturas y por eso la serie va aparte.
+    """
+    escritas = nuevas = fuera = 0
+    for c in caudales:
+        puntos: dict[datetime, float] = {}
+        for momento, valor in c.serie:
+            puntos[momento] = valor
+        if c.medido_en is not None and c.valor_m3s is not None:
+            puntos[c.medido_en] = c.valor_m3s
+        for momento in sorted(puntos):
+            valor = puntos[momento]
+            if not caudal_plausible(valor):
+                fuera += 1
+                log.warning("ina_wfs caudal: valor fuera de banda descartado "
+                            "(%s m3/s en %s, estacion %s %s)",
+                            valor, momento.isoformat(), c.codigo, c.nombre)
+                continue
+            cur.execute(SQL_UPSERT_CAUDAL, {
+                "codigo": prefijo_codigo(c.codigo),
+                "nombre": c.nombre,
+                "caudal": round(valor, 2),
+                "medido_en": momento,
+                "lat": c.lat,
+                "lon": c.lon,
+            })
+            escritas += 1
+            if cur.fetchone()["insertada"]:
+                nuevas += 1
+    return escritas, nuevas, fuera
 
 
 @dataclass
@@ -1012,6 +1233,12 @@ class FuenteInaWfs(FuenteBase):
         self._filas = 0
         self._con_umbral = 0
         self._en_alerta: list[str] = []
+        self._caudal_estaciones = 0
+        self._caudal_filas = 0
+        self._caudal_nuevas = 0
+        self._caudal_fuera = 0
+        self._caudal_sin_serie: list[str] = []
+        self._caudal_error: str | None = None
 
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
         campos = None if self.con_series else CAMPOS_LIVIANOS
@@ -1029,6 +1256,29 @@ class FuenteInaWfs(FuenteBase):
             },
         )
 
+        # La capa de caudal va en su PROPIO documento: es otra capa, con otro
+        # contrato y otro tamano (21 features contra 360), y mezclarlas en un
+        # solo crudo haria que un cambio en cualquiera de las dos rompiera el
+        # `repetido` de la otra. Si se cae, no se lleva la altura: son 21
+        # estaciones contra 360, y la altura es la que sostiene la senal del
+        # motor.
+        try:
+            caudales = pedir_capa(CAPA_CAUDALES, CAPA_CAUDALES_CAMPOS)
+        except ErrorIna as exc:
+            self._caudal_error = str(exc)
+            log.warning("ina_wfs: la capa de caudal no respondio: %s", exc)
+            return
+        yield DocumentoCrudo(
+            url=url_capa(CAPA_CAUDALES, CAPA_CAUDALES_CAMPOS),
+            contenido_texto=contenido_snapshot(caudales),
+            content_type="application/json",
+            id_externo=f"ina-wfs-caudal-{datetime.now(timezone.utc).date().isoformat()}",
+            metadatos={
+                "capa": CAPA_CAUDALES,
+                "features": len(caudales.get("features") or []),
+            },
+        )
+
     def extraer(self, doc: DocumentoCrudo) -> list[Observacion]:
         """Un nivel de río no es un hecho vial reportado: va a `niveles_rio`."""
         return []
@@ -1041,7 +1291,34 @@ class FuenteInaWfs(FuenteBase):
         except (ValueError, TypeError) as exc:
             raise ErrorIna(f"la capa WFS no vino como GeoJSON: {exc}") from exc
 
+    def _persistir_caudal(self, cur, doc: DocumentoCrudo) -> dict:
+        if not doc.contenido_texto:
+            return {"encontrados": 0, "nuevos": 0}
+        try:
+            caudales = parsear_caudales(json.loads(doc.contenido_texto))
+        except (ValueError, TypeError) as exc:
+            raise ErrorIna(f"la capa de caudal no vino como GeoJSON: {exc}") from exc
+        self._caudal_estaciones = len(caudales)
+        self._caudal_sin_serie = [
+            f"{c.codigo} {c.nombre}" for c in caudales if not c.serie_verificada
+        ]
+        con_dato = [c for c in caudales if c.medido_en is not None and c.valor_m3s is not None]
+        if not con_dato:
+            return {"encontrados": 0, "nuevos": 0}
+
+        if cur is None:  # dry-run
+            self._imprimir_dry_run_caudal(con_dato)
+            return {"encontrados": len(con_dato), "nuevos": 0}
+
+        escritas, nuevas, fuera = escribir_caudales(cur, con_dato)
+        self._caudal_filas, self._caudal_nuevas, self._caudal_fuera = escritas, nuevas, fuera
+        log.info("ina_wfs caudal -> %d lecturas de %d estaciones (%d nuevas)",
+                 escritas, len(caudales), nuevas)
+        return {"encontrados": escritas, "nuevos": nuevas}
+
     def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
+        if (doc.metadatos or {}).get("capa") == CAPA_CAUDALES:
+            return self._persistir_caudal(cur, doc)
         estaciones = self._leer(doc)
         self._estaciones = len(estaciones)
         self._con_umbral = sum(1 for e in estaciones if e.nivel_alerta_cm is not None)
@@ -1094,11 +1371,26 @@ class FuenteInaWfs(FuenteBase):
         ]
         if self._en_alerta:
             partes.append("por encima del umbral: " + ", ".join(self._en_alerta[:5]))
+        if self._caudal_error:
+            partes.append(f"caudal: SIN RESPUESTA ({self._caudal_error[:120]})")
+        else:
+            caudal = (f"caudal: {self._caudal_estaciones} estaciones, "
+                      f"{self._caudal_filas} lecturas, {self._caudal_nuevas} nuevas")
+            if self._caudal_fuera:
+                caudal += f", {self._caudal_fuera} fuera de banda"
+            # Se publica siempre, tambien cuando es 0: una serie descartada es
+            # una decision nuestra de no escribir, no un dato que no llego.
+            caudal += f", {len(self._caudal_sin_serie)} sin serie verificable"
+            partes.append(caudal)
         return " — ".join(partes)
 
     def finalizar(self) -> None:
         log.info("ina_wfs: %d lecturas de %d estaciones (%d con umbral, %d sobre umbral)",
                  self._filas, self._estaciones, self._con_umbral, len(self._en_alerta))
+        log.info("ina_wfs caudal: %d lecturas de %d estaciones (%d nuevas, %d fuera de "
+                 "banda, %d sin serie verificable)",
+                 self._caudal_filas, self._caudal_estaciones, self._caudal_nuevas,
+                 self._caudal_fuera, len(self._caudal_sin_serie))
 
     @staticmethod
     def _imprimir_dry_run(estaciones: list[EstacionWfs], filas: list[tuple]) -> None:
@@ -1114,6 +1406,18 @@ class FuenteInaWfs(FuenteBase):
                   f"{str(est.estado_calculado() or '-'):<11} {est.tendencia or '-'}")
         if len(filas) > 10:
             print(f"  ... {len(filas) - 10} filas más (no se escriben en dry-run)")
+
+
+    @staticmethod
+    def _imprimir_dry_run_caudal(caudales: list[CaudalWfs]) -> None:
+        print(f"\n[dry-run] niveles_rio.caudal_m3s (INA WFS) estaciones={len(caudales)}")
+        print(f"  {'estacion':<12} {'nombre':<30} {'medido_en (UTC)':<26} "
+              f"{'m3/s':>12}  {'tendencia':<9} serie")
+        for c in sorted(caudales, key=lambda c: -(c.valor_m3s or 0)):
+            print(f"  {prefijo_codigo(c.codigo):<12} {str(c.nombre)[:30]:<30} "
+                  f"{c.medido_en.isoformat():<26} {c.valor_m3s:>12,.2f}  "
+                  f"{str(c.tendencia or '-'):<9} "
+                  f"{len(c.serie) if c.serie_verificada else 'sin verificar'}")
 
 
 # ------------------------------------------------------------------- CLI mínima

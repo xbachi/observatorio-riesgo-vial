@@ -1,0 +1,80 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "ultimos_caudales_con_timeseries.fid--7e5b4651_1a02488671c_-8d5",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -60.70023192,
+     -31.65147722
+    ]
+   },
+   "geometry_name": "geom",
+   "properties": {
+    "unid": 30,
+    "fecha": "2026-08-20T03:00:00Z",
+    "valor": 17420.41,
+    "valor_precedente": 17367.45,
+    "tendencia": "crece",
+    "nombre": "Santa Fe",
+    "tabla": "alturas_prefe",
+    "series_id": 879,
+    "timeseries": "[[\"2026-08-15T00:00:00.000Z\", \"17262.00\"], [\"2026-08-16T00:00:00.000Z\", \"17314.60\"], [\"2026-08-17T00:00:00.000Z\", \"17262.00\"], [\"2026-08-18T00:00:00.000Z\", \"17262.00\"], [\"2026-08-19T00:00:00.000Z\", \"17367.40\"], [\"2026-08-20T00:00:00.000Z\", \"17420.40\"]]",
+    "timestart": "2026-08-15T00:00:00.000Z",
+    "timeend": "2026-08-20T00:00:00.000Z"
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "ultimos_caudales_con_timeseries.fid--7e5b4651_1a02488671c_-8c9",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -54.593363,
+     -25.592701
+    ]
+   },
+   "geometry_name": "geom",
+   "properties": {
+    "unid": 93,
+    "fecha": "2026-08-20T03:00:00Z",
+    "valor": 12798.334,
+    "valor_precedente": 11686.06,
+    "tendencia": "crece",
+    "nombre": "Confluencia",
+    "tabla": "alturas_prefe",
+    "series_id": 942,
+    "timeseries": "[[\"2026-08-15T00:00:00.000Z\", \"10252.90\"], [\"2026-08-16T00:00:00.000Z\", \"10821.90\"], [\"2026-08-17T00:00:00.000Z\", \"12598.90\"], [\"2026-08-18T00:00:00.000Z\", \"11869.20\"], [\"2026-08-19T00:00:00.000Z\", \"11686.10\"], [\"2026-08-20T00:00:00.000Z\", \"12798.30\"]]",
+    "timestart": "2026-08-15T00:00:00.000Z",
+    "timeend": "2026-08-20T00:00:00.000Z"
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "ultimos_caudales_con_timeseries.fid--7e5b4651_1a02488671c_-8c8",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -59.17833333,
+     -34.58944444
+    ]
+   },
+   "geometry_name": "geom",
+   "properties": {
+    "unid": 2128,
+    "fecha": "2026-08-21T13:00:00Z",
+    "valor": 6.2965317,
+    "valor_precedente": 6.5,
+    "tendencia": "baja",
+    "nombre": "Lujan - Lujan",
+    "tabla": "sat2",
+    "series_id": 34843,
+    "timeseries": "[[\"2026-08-21T05:00:00.000Z\", \"6.50\"], [\"2026-08-21T06:00:00.000Z\", \"6.50\"], [\"2026-08-21T07:00:00.000Z\", \"6.50\"], [\"2026-08-21T08:00:00.000Z\", \"6.30\"], [\"2026-08-21T09:00:00.000Z\", \"6.30\"], [\"2026-08-21T10:00:00.000Z\", \"6.30\"]]",
+    "timestart": "2026-08-14T12:00:00.000Z",
+    "timeend": "2026-08-21T10:00:00.000Z"
+   }
+  }
+ ]
+}

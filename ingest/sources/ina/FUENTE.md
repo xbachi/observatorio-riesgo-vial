@@ -643,6 +643,89 @@ ORDER BY pct DESC;
 
 ---
 
+# El caudal observado: 21 estaciones, y por qué **no** enciende una señal
+
+`public2:ultimos_caudales_con_timeseries`, misma casa y mismo `unid` que la capa
+de alturas. Se baja en el mismo `descargar()` de `ina_wfs`, en un documento
+crudo aparte.
+
+## Son 21, no 360 (medido 2026-08-21)
+
+El número importa porque es fácil arrastrar el 360 de la capa de alturas. Las 21
+no son una muestra: son las que tienen curva de descarga publicada.
+
+| `tabla` | estaciones | qué son |
+|---|---|---|
+| `alturas_prefe` | 15 | el eje Paraná / Paraguay / Uruguay de Prefectura, valor diario a las 00:00 ART |
+| `sat2` | 5 | telemétricas horarias (Luján, Gualeguay, Corriente, Los Laureles, Túnel subfluvial) |
+| `alturas_bdhi` | 1 | Recreo, RP 70 |
+
+Escribe 795 filas por corrida (el último valor + los 7 días embebidos de cada
+una), de las cuales 748 caen sobre filas que ya existían con `nivel_cm`.
+
+## Qué aporta sobre la altura que ya leemos
+
+La altura tiene un cero **local y arbitrario**: 700 cm en Corrientes y 700 cm en
+Santa Fe no son la misma crecida, y el umbral que las separa es de esa estación
+y de ninguna otra. El caudal es absoluto y aditivo — 17.420 m³/s es la misma
+agua en cualquier lado —, así que se puede comparar entre estaciones y sumar
+aportes de tributarios. Es como razona el INA.
+
+## Es la MISMA estación, no una serie nueva
+
+`unid` es la misma identidad que en alturas, así que el caudal entra en la misma
+fila de `niveles_rio` cuando el instante coincide, y en una fila propia con
+`nivel_cm` NULL cuando no. Por eso hay un `SQL_UPSERT_CAUDAL` propio en vez de
+reusar `SQL_UPSERT_NIVEL`: el upsert toca `caudal_m3s` y nada más, porque la
+altura de esa misma `(codigo_estacion, medido_en)` la escribe la otra capa en la
+misma corrida. No hizo falta migración: `niveles_rio.caudal_m3s` existe desde la
+026.
+
+## La trampa del `Z` que acá sí está
+
+En la capa de **alturas**, `fecha` coincide exacto con el último punto de
+`timeseries` (verificado 2026-08-21 en 5 estaciones). En la de **caudales** no:
+`fecha` va siempre **3 h adelante** de `timeend` y del último punto de la serie,
+con el **mismo valor**.
+
+| `unid` | `fecha` | último de `timeseries` | valor |
+|---|---|---|---|
+| 103 | `2026-08-20T16:08Z` | `2026-08-20T13:08Z` | 203,58 |
+| 8, 19, 30, 55, 57 | `2026-08-20T03:00Z` | `2026-08-20T00:00Z` | — |
+
+O sea: `fecha` es UTC de verdad (es la que concuerda con la capa de alturas de la
+misma estación) y la serie embebida está en hora ART con un `Z` que le puso
+GeoServer a un `timestamp` sin zona. Es la misma trampa que documentan los
+pluviómetros.
+
+El desfase **no se asume**: se verifica por estación (mismo instante, mismo
+valor) y una serie que no cierra se descarta **entera**, conservando el último
+valor. Una serie corrida 3 h sería peor que ninguna: quedaría intercalada con
+las alturas de la misma estación como si fuera otro instante. La tolerancia es
+**relativa**, porque GeoServer redondea a cifras significativas (`203.578` →
+`"203.58"`, pero `12798.334` → `"12798.3"`): una tolerancia fija de 0,02
+descartaba Confluencia por redondeo y no por desfase.
+
+## Por qué NO enciende una señal del motor
+
+Porque no hay con qué. La capa **no publica umbral de caudal** — ni alerta, ni
+evacuación, ni aguas bajas —, así que una señal `rio_caudal` necesitaría
+números en m³/s inventados por nosotros, que es exactamente lo que este
+proyecto no hace con umbrales (ver la advertencia sobre los umbrales del SMN en
+CLAUDE.md).
+
+`public2:ultimos_caudales_cume_dist` sí publica un percentil climatológico
+(`cume_dist`; Paso de los Libres 0,87 el 2026-08-20), pero son **16** estaciones
+y es el mismo tipo de número que el `percentil` que la capa de alturas ya trae
+para las mismas estaciones y que ya guardamos en
+`estaciones_hidro.percentil_actual`. Agregarlo sería una segunda copia del mismo
+percentil, no una señal nueva.
+
+Así que hoy el caudal es **serie guardada, no señal**: sirve para calibrar la
+cascada por estación de `umbral.py` contra una magnitud comparable, y para el
+día que haya umbral operativo o corpus de impactos suficiente. Encenderlo antes
+sería una heurística disfrazada de dato oficial.
+
 # Los pluviómetros: precipitación MEDIDA, y por qué es `weather_samples`
 
 Tercer producto del mismo GeoServer `public2` (verificado el 2026-08-16). Es la
