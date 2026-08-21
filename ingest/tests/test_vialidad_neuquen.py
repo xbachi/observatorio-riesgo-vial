@@ -101,3 +101,24 @@ def test_sin_sello_la_observacion_sale_sin_publicado_en():
     fila = _fila(["P013", "Primeros Pinos - Litrán", "55", "No Pav", "I", "No transitar", "Nieve."], False)
     obs = FuenteVialidadNeuquen._observacion(fila, None)
     assert obs.publicado_en is None
+
+
+def test_intransitable_es_corte_total_diga_lo_que_diga_la_causa():
+    """El ESTADO manda sobre la causa, igual que en `vialidad_cordoba`.
+
+    El motor fuerza CRITICAL cuando una AUTORIDAD VIAL declara `corte_total`
+    (`cierre_confirmado.tipos_cierre_vial`). Tipar por la causa hacía que un
+    "I — Acumulacion de nieve y hielo" de la DPV saliera `nieve_hielo` y **no
+    forzara el cierre**. Medido el 2026-08-21: las tres rutas intransitables de
+    Neuquén no forzaban CRITICAL.
+    """
+    assert tipo_y_severidad("I", "Acumulacion de nieve y hielo.") == (
+        TipoEvento.CORTE_TOTAL, Severidad.ALTA)
+    assert tipo_y_severidad("I", "Crecida del arroyo") == (
+        TipoEvento.CORTE_TOTAL, Severidad.ALTA)
+    assert tipo_y_severidad("I", "") == (TipoEvento.CORTE_TOTAL, Severidad.ALTA)
+
+
+def test_en_precaucion_la_causa_SI_elige_el_tipo():
+    assert tipo_y_severidad("TCP", "Acumulacion de nieve")[0] is TipoEvento.NIEVE_HIELO
+    assert tipo_y_severidad("TCP", "Equipos operando")[0] is TipoEvento.OBRA

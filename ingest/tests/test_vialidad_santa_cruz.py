@@ -53,14 +53,29 @@ def test_ruta_sale_del_prefijo_del_nombre():
     assert ruta_del_nombre("Acc. Cuevas") == (None, None)
 
 
-def test_intransitable_es_alta_y_el_texto_solo_elige_el_tipo():
-    assert tipo_y_severidad("I", "Acumulación de nieve") == (TipoEvento.NIEVE_HIELO, Severidad.ALTA)
-    # El mismo texto con estado de precaución NO es alta.
-    assert tipo_y_severidad("TCP", "Acumulación de nieve")[1] is Severidad.BAJA
+def test_intransitable_es_corte_total_diga_lo_que_diga_la_causa():
+    """El ESTADO manda sobre la causa, igual que en `vialidad_cordoba`.
 
-
-def test_intransitable_sin_causa_legible_sigue_siendo_corte():
+    No es cosmética: el motor fuerza CRITICAL sin pasar por el modelo cuando una
+    AUTORIDAD VIAL declara un tipo de `cierre_confirmado.tipos_cierre_vial`, que
+    es `[corte_total]`. Tipar por la causa hacía que un "Intransitable /
+    Acumulación de nieve" de la AGVP saliera `nieve_hielo` y NO forzara el
+    cierre: la autoridad decía que no se puede pasar y el sistema lo trataba
+    como una amenaza más a discutir con una probabilidad.
+    """
+    assert tipo_y_severidad("I", "Acumulación de nieve") == (
+        TipoEvento.CORTE_TOTAL, Severidad.ALTA)
     assert tipo_y_severidad("I", "") == (TipoEvento.CORTE_TOTAL, Severidad.ALTA)
+    assert tipo_y_severidad("CT", "Animales sueltos") == (
+        TipoEvento.CORTE_TOTAL, Severidad.ALTA)
+
+
+def test_en_los_estados_de_precaucion_la_causa_SI_elige_el_tipo():
+    # Ahí la causa es lo único que distingue, y no hay cierre que forzar.
+    assert tipo_y_severidad("TCP", "Acumulación de nieve") == (
+        TipoEvento.NIEVE_HIELO, Severidad.BAJA)
+    assert tipo_y_severidad("TEP", "Calzada con barro") == (
+        TipoEvento.AGUA_SOBRE_CALZADA, Severidad.MEDIA)
 
 
 def test_no_se_inventan_kilometros_desde_la_longitud():

@@ -152,7 +152,15 @@ def ruta_de(texto: str) -> str | None:
 def tipo_y_severidad(texto: str) -> tuple[TipoEvento, Severidad] | None:
     """`None` cuando el texto no dice NADA del estado: no se asume 'transitable'."""
     if RE_INTRANSITABLE.search(texto) or RE_CORTE_TOTAL.search(texto):
-        base, severidad = TipoEvento.CORTE_TOTAL, Severidad.ALTA
+        # `Intransitable` es `corte_total` sin importar la causa, y se devuelve
+        # ACA sin dejar que el texto lo re-tipe mas abajo. Misma regla que
+        # `vialidad_cordoba`, Neuquen y Santa Cruz: el estado que declara la
+        # autoridad manda; la causa solo afina los estados de precaucion.
+        # El motor fuerza CRITICAL cuando una AUTORIDAD VIAL declara
+        # `corte_total` (`cierre_confirmado.tipos_cierre_vial`), asi que tipar
+        # un "Intransitable por hundimiento de losa" como otra cosa le sacaba al
+        # cierre su efecto. La causa queda completa en `causa`.
+        return TipoEvento.CORTE_TOTAL, Severidad.ALTA
     elif RE_CORTE_PARCIAL.search(texto):
         base, severidad = TipoEvento.CORTE_PARCIAL, Severidad.MEDIA
     elif RE_PRECAUCION.search(texto):

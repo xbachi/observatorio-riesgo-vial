@@ -84,7 +84,15 @@ def tipo_y_severidad(estado: str, observaciones: str) -> tuple[TipoEvento, Sever
     else:
         severidad = Severidad.BAJA
 
-    if estado == "CT":
+    if estado in ("CT", "I"):
+        # `Corte Total` e `Intransitable` son `corte_total`, DIGA LO QUE DIGA la
+        # observacion. Misma regla que `vialidad_cordoba` y que Neuquen: el
+        # ESTADO del catalogo manda y la causa solo afina los estados de
+        # precaucion. Importa porque el motor fuerza CRITICAL sin pasar por el
+        # modelo cuando una AUTORIDAD VIAL declara `corte_total`, y tipar por la
+        # causa hacia que un "Intransitable / Acumulacion de nieve" de la AGVP
+        # saliera `nieve_hielo` y NO forzara el cierre. La causa viaja entera en
+        # `causa` y en `descripcion_original`.
         return TipoEvento.CORTE_TOTAL, severidad
     if re.search(r"NIEVE|HIELO|ESCARCHA|NEVADA|CONGELAD", obs):
         return TipoEvento.NIEVE_HIELO, severidad
@@ -96,9 +104,6 @@ def tipo_y_severidad(estado: str, observaciones: str) -> tuple[TipoEvento, Sever
         return TipoEvento.VISIBILIDAD_REDUCIDA, severidad
     if re.search(r"OBRA|EQUIPO|TRABAJANDO|REPARACION|MANTENIMIENTO", obs):
         return TipoEvento.OBRA, severidad
-    if estado == "I":
-        # Intransitable sin causa legible sigue siendo un corte.
-        return TipoEvento.CORTE_TOTAL, severidad
     return TipoEvento.OTRO, severidad
 
 

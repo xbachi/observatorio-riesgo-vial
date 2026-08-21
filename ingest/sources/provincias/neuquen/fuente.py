@@ -87,12 +87,19 @@ def tipo_y_severidad(codigo: str, observaciones: str) -> tuple[TipoEvento, Sever
     """
     obs = (observaciones or "").upper()
     if codigo == "I":
-        # Intransitable es un corte total; la causa sólo elige el tipo más
-        # específico para que el motor sepa con qué amenaza cruzarlo.
-        if re.search(r"NIEVE|HIELO|ESCARCHA|NEVADA", obs):
-            return TipoEvento.NIEVE_HIELO, Severidad.ALTA
-        if re.search(r"AGUA|CRECIDA|INUNDA|ANEGA", obs):
-            return TipoEvento.AGUA_SOBRE_CALZADA, Severidad.ALTA
+        # INTRANSITABLE ES `corte_total`, DIGA LO QUE DIGA LA CAUSA.
+        #
+        # Es la misma regla que `vialidad_cordoba` (el ESTADO manda; la causa
+        # sólo afina cuando el estado es "precaución"), y no es cosmética: el
+        # motor fuerza CRITICAL sin pasar por el modelo cuando una AUTORIDAD
+        # VIAL declara un tipo de `cierre_confirmado.tipos_cierre_vial`, que es
+        # `[corte_total]`. Tipar por la causa hacía que un "I - Acumulacion de
+        # nieve y hielo" de la DPV saliera `nieve_hielo` y **no forzara el
+        # cierre**: la autoridad decía "no transitar" y el sistema lo trataba
+        # como una amenaza más a discutir con una probabilidad.
+        #
+        # La causa no se pierde: viaja completa en `causa` y en
+        # `descripcion_original`.
         return TipoEvento.CORTE_TOTAL, Severidad.ALTA
     if codigo == "TP":
         # "Transitable pesado": la restricción es por tipo de vehículo.

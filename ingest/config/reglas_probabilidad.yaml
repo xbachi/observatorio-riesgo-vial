@@ -316,6 +316,23 @@ cierre_confirmado:
     - vialidad_buenos_aires
     - dvba
     - rutas_ra
+    # Direcciones PROVINCIALES de Vialidad. Entran por el mismo criterio que
+    # `vialidad_cordoba`: tienen potestad sobre la calzada y publican el estado
+    # que declaran como autoridad, no una lectura de tercero.
+    #
+    # Medido el 2026-08-21, antes de agregarlas: 7 eventos `corte_total` activos
+    # (6 de la AGVP, 1 de San Juan) NO forzaban CRITICAL. La AGVP decia
+    # `Intransitable` sobre un tramo patagonico y el sistema lo trataba como una
+    # amenaza mas a discutir con una probabilidad, en vez del bloqueo duro que
+    # la regla existe para representar.
+    #
+    # Va junto con el arreglo de los tres parsers: `Intransitable` ahora sale
+    # `corte_total` diga lo que diga la causa (el ESTADO manda, como en Cordoba),
+    # porque `tipos_cierre_vial` es `[corte_total]` y tipar por la causa dejaba
+    # el cierre sin efecto.
+    - vialidad_neuquen
+    - vialidad_santa_cruz_agvp
+    - vialidad_san_juan
   # Fuentes con potestad sobre un paso fronterizo (no sobre la ruta en general).
   autoridades_frontera:
     - pasos_gna
