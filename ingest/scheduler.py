@@ -352,6 +352,61 @@ LOTE_PURGA_EVIDENCIA = 50_000
 #: Tope de lotes por corrida. La purga es de mantenimiento: si hay más para
 #: borrar, lo termina la corrida siguiente en vez de tomarse la conexión una hora.
 MAX_LOTES_PURGA = 20
+#: Retención del PRONÓSTICO en `weather_samples`. El número es el que declara
+#: `sources/clima/FUENTE.md`: 180 días «alcanzan para medir el sesgo del
+#: pronóstico sobre dos estaciones completas, que es para lo único que sirve
+#: guardarlo». No toca las observaciones, que crecen para siempre a propósito.
+DIAS_PRONOSTICO_WEATHER = 180
+
+
+#: Umbrales de espacio libre en el volumen donde vive Postgres. El WARNING
+#: existe para enterarse ANTES: el 2026-08-21 el disco llego a 137 MB y nos
+#: enteramos porque `psql` no podia crear un archivo temporal — y con el disco
+#: lleno ni siquiera se podia correr el DELETE que lo habria limpiado.
+GB_LIBRES_AVISO = 10.0
+GB_LIBRES_CRITICO = 3.0
+
+
+def job_espacio_en_disco() -> None:
+    """Avisa cuando queda poco disco donde vive la base.
+
+    No borra nada ni pausa nada: sólo mira y grita. Las tablas que crecen tienen
+    su propia política de retención (`job_purgar_evidencia`), y las que NO se
+    pueden purgar —`amenazas`, que es el insumo del backtest— necesitan una
+    decisión humana, no una automática.
+    """
+    try:
+        import shutil
+
+        con = obtener_conexion()
+        try:
+            with con.cursor() as cur:
+                cur.execute("SHOW data_directory")
+                fila = cur.fetchone()
+                directorio = (fila or {}).get("data_directory") or "/"
+                cur.execute("SELECT pg_database_size(current_database()) AS n")
+                base_bytes = int((cur.fetchone() or {}).get("n") or 0)
+        finally:
+            con.close()
+
+        uso = shutil.disk_usage(directorio)
+        libres_gb = uso.free / 1024**3
+        base_gb = base_bytes / 1024**3
+        if libres_gb < GB_LIBRES_CRITICO:
+            log.error(
+                "DISCO CRITICO: %.1f GB libres en %s (la base ocupa %.1f GB). Postgres "
+                "puede quedarse sin espacio para archivos temporales y fallar a mitad "
+                "de transaccion.", libres_gb, directorio, base_gb,
+            )
+        elif libres_gb < GB_LIBRES_AVISO:
+            log.warning(
+                "poco disco: %.1f GB libres en %s (la base ocupa %.1f GB)",
+                libres_gb, directorio, base_gb,
+            )
+        else:
+            log.debug("disco: %.1f GB libres, base %.1f GB", libres_gb, base_gb)
+    except Exception:
+        log.exception("Falló el chequeo de espacio en disco")
 
 
 def job_purgar_evidencia() -> None:
@@ -406,11 +461,32 @@ def job_purgar_evidencia() -> None:
                 "purga de evidencia: %d filas de amenazas INFO de mas de %d dias",
                 borradas, dias,
             )
+
+        # SEGUNDA FUNCION HUERFANA, misma historia que la primera.
+        #
+        # `purgar_pronosticos_weather(dias=180)` esta en la base desde la
+        # migracion 025 y la citan `tests/` y `sources/clima/FUENTE.md`, que
+        # ademas declara el presupuesto suponiendo que corre: *"55,6 M filas
+        # ~= 23 GB que se mantienen PLANOS"*. Nunca la llamo nadie: ni el
+        # scheduler ni el CLI. El plano no era plano.
+        #
+        # Borra solo `weather_samples` con `es_pronostico` emitidos hace mas de
+        # `dias`, y **nunca toca observaciones**, que son la serie contra la que
+        # se mide todo lo demas.
+        with con.cursor() as cur:
+            cur.execute("SELECT purgar_pronosticos_weather(%s) AS n", (DIAS_PRONOSTICO_WEATHER,))
+            pronosticos = int((cur.fetchone() or {}).get("n") or 0)
+        con.commit()
+        if pronosticos:
+            log.info(
+                "purga de pronostico: %d filas de weather_samples de mas de %d dias",
+                pronosticos, DIAS_PRONOSTICO_WEATHER,
+            )
     except Exception:
         con.rollback()
         # No se re-lanza: es mantenimiento. Que falle una vuelta no puede
         # voltear al scheduler ni impedir que corran las fuentes.
-        log.exception("Falló la purga de evidencia de amenazas")
+        log.exception("Falló la purga de retención")
     finally:
         con.close()
 
@@ -746,6 +822,17 @@ def main() -> None:
         max_instances=1,
         coalesce=True,
         misfire_grace_time=gracia_misfire(60),
+    )
+    scheduler.add_job(
+        job_espacio_en_disco,
+        trigger=IntervalTrigger(minutes=30, timezone=TZ),
+        id="espacio_en_disco",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=gracia_misfire(30),
+        # Primer chequeo inmediato: si arrancas con el disco al limite, querés
+        # saberlo ahora y no en media hora.
+        next_run_time=datetime.now(TZ),
     )
     scheduler.add_job(
         job_purgar_evidencia,
