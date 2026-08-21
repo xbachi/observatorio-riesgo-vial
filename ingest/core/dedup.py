@@ -516,6 +516,50 @@ def _resumen_preferido(filas: list[dict]) -> str | None:
     ) or None
 
 
+# Orden total de `severidad`. Es el MISMO del enum de Postgres
+# (`db/migrations/*`: baja < media < alta < critica), y esta escrito aca para
+# que `severidad_consolidada` no dependa del orden alfabetico, que daria
+# alta < baja < critica < media.
+_ORDEN_SEVERIDAD = {"baja": 0, "media": 1, "alta": 2, "critica": 3}
+
+
+def severidad_consolidada(filas_extension: list[dict]) -> str | None:
+    """La severidad MAS ALTA que alguna fuente sostiene HOY.
+
+    Se calcula sobre `filas_extension` —la ultima observacion de cada
+    `(fuente, id_externo)`— y no sobre `filas`, por la misma razon que la
+    extension: **la severidad es una propiedad del presente, no de la
+    historia**. Con las dos elecciones juntas el resultado es correcto en los
+    dos casos que importan, y ninguna otra lo es:
+
+    * **Desescalada.** El SMN baja un aviso de naranja a amarillo. Las dos
+      observaciones comparten `(fuente, id_externo)`, asi que la vieja no llega
+      a `filas_extension` y el evento baja. Un `max` sobre `filas` dejaria el
+      aviso en naranja para siempre.
+    * **Dos hechos distintos bajo el mismo evento.** Cuando la fuente no
+      publica progresivas, la dedup consolida todos los tramos de una ruta en
+      un evento (ver `sources/provincias/neuquen/FUENTE.md`). Ahi cada tramo es
+      un `id_externo` propio, los dos sobreviven, y gana el mas grave.
+
+    Lo que estaba antes era `_primero_no_nulo(filas, "severidad")` con el orden
+    `(oficial) DESC, creado_en DESC`, o sea "la mas reciente de fuente oficial".
+    Entre dos observaciones **simultaneas de la misma fuente oficial** sobre
+    hechos distintos eso es una moneda al aire, y salia la mas baja: medido el
+    2026-08-21, **30 eventos activos** reportaban menos severidad que su propia
+    evidencia, 5 de ellos `baja` cuando una observacion viva decia `alta` (las
+    tres rutas intransitables de Neuquen figuraban `media`).
+
+    Un evento nunca deberia afirmar menos gravedad que la que alguien esta
+    sosteniendo: el error es en la direccion que no avisa.
+    """
+    severidades = [
+        f.get("severidad") for f in filas_extension if f.get("severidad") is not None
+    ]
+    if not severidades:
+        return None
+    return max(severidades, key=lambda v: _ORDEN_SEVERIDAD.get(str(v), -1))
+
+
 def _ultima_por_id_externo(filas: list[dict]) -> list[dict]:
     """La observacion mas reciente de cada `(fuente, id_externo)`.
 
@@ -1581,7 +1625,9 @@ def recalcular_evento(cur, event_id: int, propagar: bool = True) -> None:
             ejes["ocurrido_hasta"],
             ejes["publicado_en"],
             ejes["naturaleza_ventana"],
-            _primero_no_nulo(filas, "severidad"),
+            # La MAS ALTA que alguna fuente sostiene hoy, no la mas reciente.
+            # Ver `severidad_consolidada`.
+            severidad_consolidada(filas_extension),
             confianza,
             probabilidad_consolidada(filas),
             json.dumps(contradicciones),

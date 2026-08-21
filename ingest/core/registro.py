@@ -18,6 +18,7 @@ from sources.fwi.fuente import FuenteFwi
 from sources.ina.fuente import FuenteIna
 from sources.ina.pluviometros import FuenteInaPluviometros
 from sources.ina.wfs import FuenteInaWfs
+from sources.clima_ensemble.fuente import FuenteClimaEnsemble
 from sources.ina_pma.fuente import FuenteInaPma
 from sources.ina_pronostico.fuente import FuenteInaPronostico
 from sources.inpres.fuente import FuenteInpres
@@ -57,6 +58,17 @@ FUENTES: dict[str, type[FuenteBase]] = {
     "ana": FuenteAna,
     "aparcaderos": FuenteAparcaderos,
     "clima": FuenteClima,
+    # Mismo proveedor y misma cuota que `clima`, otra pregunta: `clima`
+    # trae UN pronostico y esta trae la DISTRIBUCION de 50. Es lo unico
+    # del proyecto que convierte una probabilidad de superar un umbral en
+    # una frecuencia contada en vez de un peso elegido a mano. Escribe en
+    # `ensemble_clima` y todavia NO enciende ninguna senal: encenderla
+    # cambia lo que dice el tablero y va con evidencia escrita, como se
+    # hizo con `rio_pronostico`. Corre solo sobre las celdas que el
+    # determinista marca con lluvia (82 de 2.163 el 2026-08-21): sobre la
+    # grilla entera serian 77 GB/año de crudo. Ver
+    # sources/clima_ensemble/FUENTE.md.
+    "clima_ensemble": FuenteClimaEnsemble,
     # MEDICION de CONDICION ANTECEDENTE, no hecho reportado: escribe en
     # `condicion_antecedente` y no genera observations ni events. Es el "factor
     # adverso" (suelo saturado) del criterio de alerta del SMN y se usa como

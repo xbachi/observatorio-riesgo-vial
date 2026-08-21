@@ -1319,3 +1319,80 @@ def test_una_observacion_sin_id_externo_nunca_se_descarta(cursor):
     _obs_con_km(cursor, evento, None, (300, 310), horas_atras=0)
     recalcular_evento(cursor, evento, propagar=False)
     assert _km_evento(cursor, evento) == (100.0, 310.0)
+
+
+# ---------------------------------------------------------------------------
+# severidad_consolidada (2026-08-21)
+# ---------------------------------------------------------------------------
+#
+# Un evento nunca debe afirmar MENOS gravedad que la que alguna fuente sostiene
+# hoy. Antes se tomaba `_primero_no_nulo(filas, "severidad")` sobre un orden
+# `(oficial) DESC, creado_en DESC`, y entre dos observaciones simultaneas de la
+# misma fuente oficial sobre hechos distintos eso salia una moneda al aire:
+# 30 eventos activos reportaban menos que su evidencia.
+
+
+def test_severidad_consolidada_toma_la_mas_grave():
+    from core.dedup import severidad_consolidada
+
+    filas = [{"severidad": "media"}, {"severidad": "alta"}, {"severidad": "baja"}]
+    assert severidad_consolidada(filas) == "alta"
+
+
+def test_severidad_consolidada_no_usa_orden_alfabetico():
+    # Alfabeticamente "alta" < "media", que daria el resultado opuesto.
+    from core.dedup import severidad_consolidada
+
+    assert severidad_consolidada([{"severidad": "media"}, {"severidad": "alta"}]) == "alta"
+    assert severidad_consolidada([{"severidad": "critica"}, {"severidad": "media"}]) == "critica"
+
+
+def test_severidad_consolidada_sin_datos_no_inventa():
+    from core.dedup import severidad_consolidada
+
+    assert severidad_consolidada([]) is None
+    assert severidad_consolidada([{"severidad": None}]) is None
+
+
+def test_severidad_consolidada_ignora_un_valor_fuera_del_enum():
+    from core.dedup import severidad_consolidada
+
+    assert severidad_consolidada([{"severidad": "baja"}, {"severidad": "rarisima"}]) == "baja"
+
+
+def test_una_desescalada_del_smn_baja_el_evento():
+    """El caso que un `max` sobre TODA la historia romperia.
+
+    El SMN baja un aviso de naranja (`alta`) a amarillo (`media`). Las dos
+    observaciones comparten `(fuente, id_externo)`, asi que `_ultima_por_id_externo`
+    deja solo la nueva y el evento tiene que BAJAR.
+    """
+    from datetime import datetime, timezone
+
+    from core.dedup import _ultima_por_id_externo, severidad_consolidada
+
+    filas = [
+        {"id": 2, "src_id": 7, "id_externo": "aviso-1", "severidad": "media",
+         "creado_en": datetime(2026, 8, 21, 12, tzinfo=timezone.utc)},
+        {"id": 1, "src_id": 7, "id_externo": "aviso-1", "severidad": "alta",
+         "creado_en": datetime(2026, 8, 21, 6, tzinfo=timezone.utc)},
+    ]
+    assert severidad_consolidada(_ultima_por_id_externo(filas)) == "media"
+
+
+def test_dos_tramos_distintos_del_mismo_evento_conservan_el_mas_grave():
+    """El caso Neuquen: sin progresivas, los tramos de una ruta caen en un
+    evento. Cada tramo es un `id_externo` propio, asi que los dos sobreviven y
+    gana el intransitable."""
+    from datetime import datetime, timezone
+
+    from core.dedup import _ultima_por_id_externo, severidad_consolidada
+
+    ahora = datetime(2026, 8, 21, 12, tzinfo=timezone.utc)
+    filas = [
+        {"id": 1, "src_id": 9, "id_externo": "P013|Zapala - Primeros Pinos",
+         "severidad": "media", "creado_en": ahora},
+        {"id": 2, "src_id": 9, "id_externo": "P013|Primeros Pinos - Litran",
+         "severidad": "alta", "creado_en": ahora},
+    ]
+    assert severidad_consolidada(_ultima_por_id_externo(filas)) == "alta"

@@ -306,3 +306,80 @@ entera. "No anda con bots" era falso; "bloquea" era verdad.
 Lo que hace falsa a una afirmación de ausencia casi nunca es que el organismo haya empezado a publicar:
 es que **se buscó en un solo lugar**. Por eso el chequeo quedó escrito como script
 (`cosecha/recon/barrido_provincias.py`) y no como prosa: un script se puede volver a correr.
+
+---
+
+# Arreglo: un evento no puede afirmar menos gravedad que su propia evidencia
+
+## El defecto
+
+`core/dedup.recalcular_evento` consolidaba la severidad con
+`_primero_no_nulo(filas, "severidad")` sobre filas ordenadas por
+`(categoria_confianza = 'oficial') DESC, creado_en DESC`, o sea **"la más reciente de fuente oficial"**.
+
+Entre dos observaciones **simultáneas de la misma fuente oficial** sobre **hechos distintos**, ese orden
+es una moneda al aire — y salía la más baja. Medido el 2026-08-21 antes de tocar nada:
+
+| El evento decía | Su evidencia decía | Activos |
+|---|---|---|
+| `media` | `alta` | 13 |
+| `baja` | `media` | 12 |
+| `baja` | `alta` | **5** |
+
+30 eventos activos (más 21 vencidos). El caso concreto que lo destapó: las **tres rutas intransitables de
+Neuquén** (RP13, RP23, RP26) figuraban `media`, porque cada ruta trae varios tramos y ganó el que la
+fuente listó último.
+
+## Por qué un `max` a secas habría estado mal
+
+Sería el arreglo obvio y rompe la **desescalada**: el SMN baja un aviso de naranja a amarillo y un máximo
+sobre toda la historia lo dejaría en naranja para siempre. La severidad de un aviso del SMN **es** su
+nivel, y tiene que poder bajar.
+
+## La regla que sí es correcta
+
+`severidad_consolidada(filas_extension)`: **la más alta que alguna fuente sostiene HOY**, calculada sobre
+`filas_extension` — la última observación de cada `(fuente, id_externo)` — y no sobre la historia entera.
+Es la misma elección que ya se había hecho para la **extensión** del evento y por la misma razón, que el
+código ya tenía escrita: *"lo que el evento ocupa hoy es lo que cada fuente dice hoy de cada uno de sus
+hechos"*. La severidad es presente, no historia (a diferencia de los ejes temporales, que son historia y
+siguen leyendo `filas` completas).
+
+Con esa combinación los dos casos salen bien y ninguna otra regla los cubre a los dos:
+
+- **Desescalada del SMN**: las dos observaciones comparten `(fuente, id_externo)`, la vieja no llega a
+  `filas_extension`, el evento baja. ✔
+- **Dos hechos bajo un evento** (Neuquén sin progresivas): cada tramo es un `id_externo` propio, los dos
+  sobreviven, gana el más grave. ✔
+
+## Por qué era seguro aplicarlo
+
+La razón para no haberlo hecho antes era el miedo a una tanda de alertas. Se midió y **no existía**:
+
+- `severidad` alimenta el motor en **un solo lugar** (`core/probabilidad.py:1206`), y **sólo para eventos
+  del SMN**, donde codifica el color del aviso. El cierre confirmado depende de `tipo` y `ruta`, no de
+  severidad.
+- De los 30 eventos activos afectados, **ninguno era del SMN** (los 4 del SMN estaban vencidos). O sea:
+  el peso calculado por el motor **no cambia**, las amenazas no se mueven, y sin cambio de amenaza no hay
+  `cambio_significativo` ni alerta.
+
+## Resultado
+
+51 eventos reconsolidados (activos y vencidos). Verificado después:
+
+```sql
+WITH ult AS (SELECT DISTINCT ON (o.event_id, o.source_id, coalesce(o.id_externo,'#'||o.id))
+               o.event_id, o.severidad FROM observations o WHERE o.event_id IS NOT NULL
+             ORDER BY o.event_id, o.source_id, coalesce(o.id_externo,'#'||o.id), o.creado_en DESC, o.id DESC),
+m AS (SELECT event_id, max(severidad) AS viva FROM ult GROUP BY 1)
+SELECT e.estado, count(*) FILTER (WHERE e.severidad < m.viva) FROM events e JOIN m ON m.event_id=e.id GROUP BY 1;
+-- activo|0    vencido|0
+```
+
+Las tres rutas de Neuquén pasaron a `alta`. Quedan 29 eventos cuya severidad histórica máxima es mayor que
+la del evento, y **eso es correcto**: esa gravedad la afirmaba una observación **ya reemplazada**.
+
+El backfill se marcó con `revisiones.marcar_contexto(motivo="reproceso")`, porque reconsolidar es un
+cambio de NUESTRA lectura y no del mundo: 28 revisiones salieron `reproceso`. La 29ª salió `cambio`
+porque `pasos_ar` corrió a las 13:42:30 y el backfill a las 13:42:34, y el trigger fusionó ambas en la
+misma revisión — ahí **sí** hubo un cambio real (de `estado`), así que la etiqueta es la correcta.
