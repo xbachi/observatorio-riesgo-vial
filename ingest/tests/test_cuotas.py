@@ -238,3 +238,79 @@ def test_registrar_gasto_sin_tope_no_borra_el_tope_ya_guardado(cursor):
     fila = cursor.fetchone()
     assert float(fila["tope_usd"]) == 15.0
     assert float(fila["gasto_usd"]) == 2.0
+
+
+# ---------------------------------------------------------------------------
+# TOPE DIARIO (2026-08-21)
+# ---------------------------------------------------------------------------
+# El plan gratuito de Open-Meteo tiene tres topes: 600/min, 10.000/día y
+# 300.000/mes. Hasta hoy acá sólo existía el mensual, así que el diario no lo
+# vigilaba nadie: dos backfills de `pronostico_pasado` más `clima` y
+# `clima_ensemble` lo agotaron y la carga de elevación murió al 26 % con un 429
+# del proveedor. Nos frenó la API, no nosotros.
+
+
+def test_el_periodo_diario_es_la_fecha_art(monkeypatch):
+    from datetime import datetime
+
+    from core.cuotas import TZ_ART, periodo_hoy
+
+    assert periodo_hoy(datetime(2026, 8, 21, 23, 59, tzinfo=TZ_ART)) == "2026-08-21"
+
+
+def test_el_periodo_diario_y_el_mensual_no_se_pisan():
+    """Van a la MISMA columna `periodo`, que es text: '2026-08' y '2026-08-21'
+    conviven en la clave `(source_clave, periodo)` y se distinguen a simple
+    vista."""
+    from datetime import datetime
+
+    from core.cuotas import TZ_ART, periodo_actual, periodo_hoy
+
+    momento = datetime(2026, 8, 21, 12, tzinfo=TZ_ART)
+    assert periodo_actual(momento) != periodo_hoy(momento)
+    assert periodo_hoy(momento).startswith(periodo_actual(momento))
+
+
+def test_sin_env_no_hay_tope_diario(monkeypatch):
+    from core.cuotas import tope_diario
+
+    monkeypatch.delenv("TOPE_DIARIO_OPEN_METEO", raising=False)
+    assert tope_diario("open_meteo") is None
+
+
+def test_el_tope_diario_sale_del_entorno(monkeypatch):
+    from core.cuotas import tope_diario
+
+    monkeypatch.setenv("TOPE_DIARIO_OPEN_METEO", "9000")
+    assert tope_diario("open_meteo") == 9000
+
+
+def test_un_tope_diario_ilegible_se_ignora_en_vez_de_romper(monkeypatch):
+    from core.cuotas import tope_diario
+
+    monkeypatch.setenv("TOPE_DIARIO_OPEN_METEO", "nueve mil")
+    assert tope_diario("open_meteo") is None
+
+
+def test_el_diario_bloquea_al_llegar_al_tope(cursor):
+    """Es el caso que no existía: el mensual no lo habría evitado, porque 10.000
+    al día caben treinta veces en 300.000."""
+    from core.cuotas import periodo_hoy, reservar_llamada
+
+    hoy = periodo_hoy()
+    assert reservar_llamada(cursor, "prueba_diaria", 2, periodo=hoy, diario=True)
+    assert reservar_llamada(cursor, "prueba_diaria", 2, periodo=hoy, diario=True)
+    assert not reservar_llamada(cursor, "prueba_diaria", 2, periodo=hoy, diario=True)
+
+
+def test_la_pausa_por_cuota_diaria_es_hasta_manana_y_no_hasta_fin_de_mes(cursor):
+    """Pausar 20 días por un tope que se resetea a medianoche apagaría la fuente
+    por nada."""
+    from datetime import datetime, timedelta
+
+    from core.cuotas import TZ_ART, _fin_del_dia, _fin_de_mes
+
+    ahora = datetime(2026, 8, 10, 15, tzinfo=TZ_ART)
+    assert _fin_del_dia(ahora) == datetime(2026, 8, 11, 0, 0, tzinfo=TZ_ART)
+    assert _fin_del_dia(ahora) < _fin_de_mes(ahora)
+    assert _fin_del_dia(ahora) - ahora < timedelta(days=1)

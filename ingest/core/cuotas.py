@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from core.db import obtener_conexion
@@ -39,6 +39,43 @@ TZ_ART = ZoneInfo("America/Argentina/Buenos_Aires")
 def periodo_actual(ahora: datetime | None = None) -> str:
     """'YYYY-MM' en hora de Argentina (el mes lo define el negocio, no UTC)."""
     return (ahora or datetime.now(TZ_ART)).strftime("%Y-%m")
+
+
+def periodo_hoy(ahora: datetime | None = None) -> str:
+    """El dia de hoy en hora ART, como `YYYY-MM-DD`.
+
+    Va a la MISMA columna `api_call_counters.periodo` que el mes. La columna es
+    `text` y la clave es `(source_clave, periodo)`, asi que '2026-08' y
+    '2026-08-21' conviven sin pisarse y se distinguen a simple vista.
+    """
+    return (ahora or datetime.now(TZ_ART)).strftime("%Y-%m-%d")
+
+
+def tope_diario(clave: str, *, por_defecto: int | None = None) -> int | None:
+    """Tope de llamadas del DIA para `clave` (env `TOPE_DIARIO_<CLAVE_MAYUS>`).
+
+    POR QUE HIZO FALTA, Y NO ES TEORICO
+    El plan gratuito de Open-Meteo tiene tres topes: 600 por minuto, **10.000
+    por dia** y 300.000 por mes. Hasta el 2026-08-21 aca solo existia el
+    mensual, asi que el diario no lo vigilaba nadie: ese dia dos backfills de
+    `pronostico_pasado` (667 y 1.049 coordenadas) mas las corridas de `clima` y
+    `clima_ensemble` lo agotaron, y la carga de elevacion murio al 26 % con un
+    HTTP 429 del proveedor. Nos freno la API, no nosotros -- y el proveedor
+    frena cortando, sin decir cuanto queda.
+
+    El mensual no lo habria evitado: 10.000 al dia caben treinta veces en
+    300.000, asi que se puede quemar el dia sin acercarse al mes.
+
+    `None` significa "sin tope diario configurado", igual que en `tope_mensual`.
+    """
+    crudo = (os.getenv(f"TOPE_DIARIO_{clave.upper()}") or "").strip()
+    if not crudo:
+        return por_defecto
+    try:
+        return int(crudo)
+    except ValueError:
+        log.warning("TOPE_DIARIO_%s='%s' no es un entero; ignorado", clave.upper(), crudo)
+        return por_defecto
 
 
 def tope_mensual(clave: str, *, por_defecto: int | None = None) -> int | None:
@@ -304,7 +341,8 @@ def registrar_gasto_persistido(
         con.close()
 
 
-def al_agotar(cur, clave: str, *, llamadas: int | None = None, tope: int | None = None) -> None:
+def al_agotar(cur, clave: str, *, llamadas: int | None = None,
+              tope: int | None = None, diario: bool = False) -> None:
     """Qué pasa cuando `reservar_llamada` devuelve `False` para `clave`.
 
     `tomtom` conserva el comportamiento de siempre (exigido por CLAUDE.md y
@@ -324,7 +362,8 @@ def al_agotar(cur, clave: str, *, llamadas: int | None = None, tope: int | None 
     detalle = f" ({llamadas}/{tope})" if llamadas is not None and tope is not None else ""
 
     if clave == "tomtom":
-        motivo = f"Tope mensual TomTom alcanzado{detalle} el {hoy}"
+        cual = "diario" if diario else "mensual"
+        motivo = f"Tope {cual} TomTom alcanzado{detalle} el {hoy}"
         cur.execute(
             "UPDATE sources SET activa = false, motivo_desactivacion = %s WHERE clave = %s AND activa",
             (motivo, clave),
@@ -333,8 +372,15 @@ def al_agotar(cur, clave: str, *, llamadas: int | None = None, tope: int | None 
             log.warning("%s. La fuente tomtom queda desactivada hasta reactivarla a mano.", motivo)
         return
 
-    motivo = "cuota mensual agotada"
-    hasta = _fin_de_mes()
+    if diario:
+        # La pausa es hasta MAÑANA, no hasta fin de mes: el contador diario
+        # vuelve a cero a medianoche y pausar 20 dias por un tope que se
+        # resetea en horas apagaria la fuente por nada.
+        motivo = "cuota diaria agotada"
+        hasta = _fin_del_dia()
+    else:
+        motivo = "cuota mensual agotada"
+        hasta = _fin_de_mes()
     cur.execute(
         """
         UPDATE sources SET pausada_hasta = %s, pausada_motivo = %s
@@ -344,6 +390,13 @@ def al_agotar(cur, clave: str, *, llamadas: int | None = None, tope: int | None 
     )
     if cur.rowcount:
         log.warning("%s: %s%s. Pausada hasta %s.", clave, motivo, detalle, hasta.isoformat())
+
+
+def _fin_del_dia(ahora: datetime | None = None) -> datetime:
+    """Medianoche ART de mañana. El contador diario vuelve a cero ahí."""
+    hoy = (ahora or datetime.now(TZ_ART)).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    return hoy + timedelta(days=1)
 
 
 def _fin_de_mes(ahora: datetime | None = None) -> datetime:
@@ -359,7 +412,8 @@ def _fin_de_mes(ahora: datetime | None = None) -> datetime:
     return datetime(anio, mes + 1, 1, tzinfo=TZ_ART)
 
 
-def reservar_llamada(cur, clave: str, tope: int | None = None, periodo: str | None = None) -> bool:
+def reservar_llamada(cur, clave: str, tope: int | None = None,
+                     periodo: str | None = None, *, diario: bool = False) -> bool:
     """Reserva UNA llamada del mes para `clave`. `False` si ya se llegó al tope.
 
     El incremento y el chequeo van en la misma sentencia (`ON CONFLICT ... DO
@@ -393,12 +447,13 @@ def reservar_llamada(cur, clave: str, tope: int | None = None, periodo: str | No
     fila = cur.fetchone()
 
     if fila is None:  # el WHERE bloqueó el UPDATE: ya estamos en el tope
-        al_agotar(cur, clave, llamadas=llamadas_del_mes(cur, clave, mes), tope=limite)
+        al_agotar(cur, clave, llamadas=llamadas_del_mes(cur, clave, mes),
+                  tope=limite, diario=diario)
         return False
 
     llamadas = int(fila["llamadas"])
     if llamadas >= limite:
-        al_agotar(cur, clave, llamadas=llamadas, tope=limite)
+        al_agotar(cur, clave, llamadas=llamadas, tope=limite, diario=diario)
     return True
 
 
@@ -415,14 +470,33 @@ def reservar_llamada_persistida(clave: str, tope: int | None = None) -> bool:
     Si no hay tope (ni explícito ni por env), NO abre conexión: "no
     cuotifica" tiene que ser gratis en el camino común, no sólo "no bloquea".
     """
-    limite = tope if tope is not None else tope_mensual(clave)
-    if limite is None:
+    mensual = tope if tope is not None else tope_mensual(clave)
+    # El diario NO se puede pasar por `tope`: ese parametro existe para que un
+    # caller fije el mensual a mano (lo usa tomtom). El diario sale siempre del
+    # entorno.
+    diario = tope_diario(clave)
+    if mensual is None and diario is None:
         return True
 
     con = obtener_conexion()
     try:
         with con.cursor() as cur:
-            permitida = reservar_llamada(cur, clave, limite)
+            # El DIARIO primero, porque es el que se agota antes: 10.000 al dia
+            # caben treinta veces en 300.000 al mes, asi que se puede quemar el
+            # dia sin acercarse al mes (medido el 2026-08-21 con Open-Meteo).
+            #
+            # ⚠️ Si el diario pasa y el mensual bloquea, el contador diario queda
+            # con una llamada de mas: se conto una que no se hizo. Se acepta a
+            # proposito porque el error va hacia el lado SEGURO -- sobrestima el
+            # consumo, nunca lo subestima -- y arreglarlo pediria una
+            # transaccion con rollback parcial sobre dos filas distintas, que es
+            # mucho aparato para un caso que solo ocurre el ultimo dia del mes.
+            permitida = True
+            if diario is not None:
+                permitida = reservar_llamada(cur, clave, diario,
+                                             periodo=periodo_hoy(), diario=True)
+            if permitida and mensual is not None:
+                permitida = reservar_llamada(cur, clave, mensual)
         con.commit()
         return permitida
     except Exception:
