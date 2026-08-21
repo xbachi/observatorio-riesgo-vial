@@ -32,6 +32,7 @@ from sources.pna.fuente import FuentePna
 from sources.pna_web.fuente import FuentePnaWeb
 from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
 from sources.provincias.neuquen.fuente import FuenteVialidadNeuquen
+from sources.provincias.san_juan.fuente import FuenteVialidadSanJuan
 from sources.provincias.santa_cruz.fuente import FuenteVialidadSantaCruz
 from sources.ruta0.fuente import FuenteRuta0
 from sources.rutas_ra.fuente import FuenteRutasRA
@@ -193,6 +194,9 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # Santa Cruz: la única fuente vial provincial que publica la TRAZA del
     # tramo, así que su match no depende de adivinar km. Ver su FUENTE.md.
     "vialidad_santa_cruz_agvp": FuenteVialidadSantaCruz,
+    # San Juan: la mas rica de todas (causa Y desvio en texto). Casi se pierde
+    # por repetir sin probar un "bloquea bots" que era falso.
+    "vialidad_san_juan": FuenteVialidadSanJuan,
 }
 
 

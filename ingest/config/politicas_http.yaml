@@ -156,3 +156,9 @@ vialidad_neuquen:
 vialidad_santa_cruz_agvp:
   timeout_s: 90
   intervalo_min_s: 0.5
+
+# San Juan: el portal responde 200 con UA de navegador. Una llamada al indice
+# mas una por parte; el backfill puede pedir decenas, de ahi el intervalo.
+vialidad_san_juan:
+  timeout_s: 45
+  intervalo_min_s: 1.0
