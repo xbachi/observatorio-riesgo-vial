@@ -101,6 +101,63 @@ ventanas_horas: [6, 12, 24, 72, 168]
 # y sin filtrar `km_oficial` un "RP13 km 4" cae en la RP13 de cada provincia que
 # publica una RP13. Por geometria matchean 182 de 280 eventos activos.
 matching:
+  # ATENUACION POR DISTANCIA AL INSTRUMENTO
+  # ---------------------------------------
+  # Hasta 2026-08-21 el aporte decaia con el TIEMPO (`piso_frescura`) y no con
+  # la DISTANCIA: una lectura de hace 12 h valia la mitad, pero una estacion a
+  # 14,9 km valia lo MISMO que una sobre la calzada. Son la misma clase de
+  # incertidumbre y no habia razon para tratarlas distinto.
+  #
+  # El radio NO se toca: ver hasta 15 o 20 km es correcto, lo que estaba mal era
+  # que todos valieran igual adentro. Y nada se descarta: el piso garantiza que
+  # el tramo del borde siga aportando, porque el instrumento informa sobre el.
+  #
+  # `radio_km_por_senal` REPITE los radios que cada lector aplica en su propio
+  # bloque (`rio_umbral.radio_m`, `fuego.foco.radio_m`, ...). Es duplicacion y se
+  # asume a proposito: la alternativa es que esta funcion tenga que saber en que
+  # bloque vive el radio de cada senal, y ahi el proximo radio que alguien mueva
+  # deja la atenuacion desincronizada sin que nada falle. Repetido, una
+  # discrepancia se ve leyendo dos lineas.
+  #
+  # NO figuran `clima_lluvia` ni `clima_nieve`: salen de una celda de 0,35 grados
+  # y no de un punto, asi que la distancia al centro de la celda no es la misma
+  # magnitud -- castigaria a un tramo por estar lejos del centro de un area que
+  # lo contiene entera. Ese caso lo resuelve la elevacion.
+  #
+  # Tampoco figuran las senales de evento: sus aportes no traen distancia y su
+  # match ya es de 2 km.
+  distancia:
+    # APAGADA por defecto. Encenderla cambia que aporte gana el maximo dentro de
+    # un fenomeno, o sea la senal dominante que se publica, asi que se mide antes
+    # y despues sobre las mismas amenazas y recien ahi se enciende. Mismo
+    # criterio que `rio_pronostico.habilitada`.
+    activa: false
+    # 0,35 y no 0,30: el piso de frescura es 0,30 para 24 h de antiguedad, y una
+    # estacion a 15 km informa MAS sobre el tramo que una lectura de ayer. El
+    # numero es juicio operativo, como el de frescura, y no esta calibrado.
+    piso_por_senal:
+      rio_umbral: 0.35
+      pna_umbral: 0.35
+      prior_crecida: 0.35
+      rio_pronostico: 0.35
+      rio: 0.35
+      caudal: 0.35
+      foco_calor: 0.35
+      lluvia_observada: 0.35
+      viento_observado: 0.35
+      clima_visibilidad: 0.35
+    radio_km_por_senal:
+      rio_umbral: 15
+      pna_umbral: 15
+      prior_crecida: 15
+      rio_pronostico: 15
+      rio: 15
+      caudal: 50
+      foco_calor: 20
+      lluvia_observada: 25
+      viento_observado: 25
+      clima_visibilidad: 25
+
   # Radio de ST_DWithin entre la geometria del evento y la traza del tramo.
   # 2 km: la traza de red_vial viene de mojones cada ~1 km y las fuentes ubican
   # el hecho con precision de cuadra a manzana. Menos deja afuera eventos

@@ -1478,6 +1478,39 @@ def cmd_pronostico_pasado_cargar(args) -> int:
 # --------------------------------------------------------------------------
 
 
+def cmd_red_vial_elevacion(args) -> int:
+    """Carga la altura de cada tramo y de cada celda de clima.
+
+    Es lo que después permite que un pronóstico de nieve distinga el paso
+    cordillerano del camino del valle dentro de la misma celda de 30 km. Ver
+    sources/red_vial/elevacion.py."""
+    from sources.red_vial.elevacion import LOTE_PUNTOS, ErrorElevacion, cargar
+
+    try:
+        r = cargar(recargar=args.recargar, limite=args.limite, dry_run=args.dry_run)
+    except ErrorElevacion as exc:
+        print(f"error: {exc}")
+        return 2
+
+    llamadas = -(-r.tramos // LOTE_PUNTOS) + -(-r.celdas // LOTE_PUNTOS)
+    print(f"tramos sin altura: {r.tramos:,} — celdas sin altura: {r.celdas:,} — "
+          f"~{llamadas} llamadas de hasta {LOTE_PUNTOS} puntos")
+    if r.dry_run:
+        print("[dry-run] no se pidió ni se escribió nada")
+        return 0
+    print(f"escritos: {r.tramos_escritos:,} tramos, {r.celdas_escritas:,} celdas "
+          f"({r.llamadas} llamadas)")
+    if r.sin_dato or r.fuera_de_banda:
+        print(f"descartados: {r.sin_dato} sin dato, {r.fuera_de_banda} fuera de banda")
+    if r.sin_cuota:
+        print(f"AVISO: {r.sin_cuota} quedaron SIN PEDIR por cuota agotada")
+    if r.muestra:
+        print("los más altos (sanity check: el paso más alto tiene que estar arriba):")
+        for m in r.muestra:
+            print(f"  {m['ruta']:<8} km {m['km_desde']:<7} {m['elevacion_m']} m")
+    return 0
+
+
 def cmd_pronostico_pasado_verificar(args) -> int:
     """¿Acierta el pronóstico? Contra pluviómetros, no contra sí mismo.
 
@@ -3851,6 +3884,21 @@ def construir_parser() -> argparse.ArgumentParser:
 
     p_red = sub.add_parser("red-vial", help="tramos fijos de la red vial (dato derivado)")
     sub_red = p_red.add_subparsers(dest="sub", required=True)
+    p_red_elev = sub_red.add_parser(
+        "elevacion",
+        help="altura de cada tramo y de cada celda de clima (carga estática, una vez)",
+    )
+    p_red_elev.add_argument(
+        "--recargar", action="store_true",
+        help="volver a pedir la altura de los que ya la tienen",
+    )
+    p_red_elev.add_argument("--limite", type=int, help="cortar en N tramos y N celdas")
+    p_red_elev.add_argument(
+        "--dry-run", action="store_true",
+        help="contar cuántos faltan y cuántas llamadas cuesta, sin pedir nada",
+    )
+    p_red_elev.set_defaults(func=cmd_red_vial_elevacion)
+
     p_red_car = sub_red.add_parser("cargar", help="armar los tramos desde mojones_km y Rutas_RA")
     p_red_car.add_argument(
         "--forzar", action="store_true",

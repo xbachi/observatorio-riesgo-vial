@@ -1561,6 +1561,121 @@ def anotar_procedencias(
     return aportes
 
 
+# ---------------------------------------------------------------------------
+# DISTANCIA: una lectura lejana vale menos, igual que una vieja
+# ---------------------------------------------------------------------------
+#
+# EL AGUJERO QUE TAPA
+# Hasta hoy el aporte decaia con el TIEMPO (`factor_frescura`) y no con la
+# DISTANCIA. O sea: una lectura de hace 12 h valia la mitad, pero una estacion a
+# 14,9 km valia lo MISMO que una sobre la calzada. Las dos son la misma clase de
+# incertidumbre y no habia razon para tratarlas distinto; simplemente no estaba.
+#
+# La consecuencia se ve en la escopeta: cada estacion de rio marca por igual
+# todo lo que tenga a 15 km, cada foco de calor todo lo que tenga a 20 km, y el
+# tramo que esta al lado del instrumento no se distingue del que esta en el
+# borde del radio. Con el umbral de WATCH en 0,40, eso es la diferencia entre
+# avisar sobre 3 tramos o sobre 15.
+#
+# QUE HACE Y QUE NO
+# El radio NO se toca: seguir viendo hasta 15 o 20 km es correcto, lo que estaba
+# mal era que todos valieran igual adentro. Y no se descarta nada: el piso
+# garantiza que un tramo en el borde siga aportando, porque el instrumento
+# efectivamente informa sobre el.
+#
+# POR QUE UNA PASADA CENTRAL Y NO EN CADA `aporte_*`
+# Misma razon que `anotar_procedencias` (ver ahi): un solo punto de resolucion
+# es lo que hace que la regla no tenga excepciones. Hay diez constructores de
+# aporte y agregar el factor en cada uno garantiza que el proximo se olvide.
+#
+# POR QUE NO SE APLICA A LAS SENALES DE CELDA
+# `clima_lluvia` y `clima_nieve` salen de una celda de 0,35 grados, no de un
+# punto: la "distancia a la celda" no es la misma magnitud que la distancia a un
+# pluviometro, y atenuar por ella castigaria a un tramo por estar lejos del
+# CENTRO de un area que lo contiene entera. Ese caso lo resuelve la elevacion
+# (migracion 131), que es la variable que de verdad separa un tramo de otro
+# adentro de una misma celda de montana.
+#
+# POR QUE NO SE APLICA A LOS EVENTOS
+# No hace falta excluirlos: sus aportes no traen `distancia_km`. El match
+# geometrico de eventos ya es de 2 km (`radio_geom_m`) y tiene su propia
+# atenuacion por ruta incompatible.
+
+# Claves donde cada senal deja su distancia al tramo. No hay una sola porque
+# cada lector la nombro distinto y renombrarlas seria reescribir diez consultas.
+CLAVES_DISTANCIA = ("distancia_km", "dist_ruta_km")
+
+
+def distancia_del_aporte(detalle: dict) -> float | None:
+    """La distancia en km que declaro el aporte, o `None` si no declaro ninguna."""
+    for clave in CLAVES_DISTANCIA:
+        valor = detalle.get(clave)
+        if valor is None:
+            continue
+        try:
+            km = float(valor)
+        except (TypeError, ValueError):
+            continue
+        if km >= 0:
+            return km
+    return None
+
+
+def factor_distancia(km: float | None, radio_km: float | None, piso: float) -> float:
+    """Decaimiento lineal por distancia al instrumento, con piso.
+
+    Misma forma que `factor_frescura` a proposito: 1,0 sobre el punto, `piso` en
+    el borde del radio, lineal en el medio. No se eligio una gaussiana ni un
+    inverso del cuadrado porque cualquiera de las dos pretende describir como se
+    propaga el fenomeno, y eso no lo sabemos; lo unico que se esta afirmando es
+    "mas lejos, menos seguro", que es lo que la rampa dice y nada mas.
+
+    `km is None` devuelve 1,0: no declarar distancia no es estar lejos.
+    """
+    if km is None or radio_km is None or radio_km <= 0:
+        return 1.0
+    if km <= 0:
+        return 1.0
+    if km >= radio_km:
+        return piso
+    return piso + (1.0 - piso) * (1.0 - km / radio_km)
+
+
+def atenuar_por_distancia(aportes: list[Aporte], cfg: dict) -> list[Aporte]:
+    """Aplica `factor_distancia` a los aportes que declaran distancia.
+
+    Muta los aportes en el lugar y deja `factor_distancia` y `radio_km` en el
+    detalle, al lado de `frescura`, para que la atenuacion sea auditable desde
+    la ficha sin tener que reproducir la cuenta.
+
+    OJO: `combinar_aportes` toma el MAXIMO del fenomeno, asi que esto no solo
+    baja un valor -- puede cambiar CUAL aporte gana y con eso la senal dominante
+    que se publica. Es el efecto buscado (que gane el instrumento mas cercano),
+    pero es la razon por la que el cambio se mide antes de darlo por bueno.
+    """
+    dcfg = (cfg.get("matching") or {}).get("distancia") or {}
+    if not dcfg.get("activa", False):
+        return aportes
+    pisos = dcfg.get("piso_por_senal") or {}
+    radios = dcfg.get("radio_km_por_senal") or {}
+    for ap in aportes:
+        piso = pisos.get(ap.senal)
+        if piso is None:  # senal no declarada: no se atenua
+            continue
+        km = distancia_del_aporte(ap.detalle or {})
+        if km is None:
+            continue
+        radio = radios.get(ap.senal)
+        f = factor_distancia(km, None if radio is None else float(radio), float(piso))
+        if f >= 1.0:
+            continue
+        ap.valor = round(ap.valor * f, 6)
+        ap.detalle = dict(ap.detalle or {})
+        ap.detalle["factor_distancia"] = round(f, 4)
+        ap.detalle["radio_km"] = radio
+    return aportes
+
+
 def composicion_de_aportes(aportes: list[Aporte], cfg: dict) -> dict:
     """De que esta hecha la amenaza entera, mirando todas sus señales.
 
@@ -3033,6 +3148,7 @@ def evaluar_tramo(
         # (`afirmacion_de_autoridad`). Sin esto, el unico estado que el sistema
         # afirma con certeza seria tambien el unico sin declarar de que esta
         # hecho.
+        atenuar_por_distancia(aportes, cfg)
         anotar_procedencias(aportes, cfg, zona)
         composicion = composicion_de_aportes(aportes, cfg)
         if no_forzados:
@@ -3143,6 +3259,11 @@ def evaluar_tramo(
     # `combinar_aportes` arma el desglose que se persiste, porque ese desglose es
     # el que lee la pantalla. Si se anotara despues, `amenazas.senales` saldria
     # sin procedencia y la unica forma de verla seria la tabla de evidencia.
+    # ANTES de anotar y de combinar: la atenuacion cambia el VALOR del aporte, y
+    # el desglose que se persiste tiene que mostrar el valor ya atenuado o la
+    # ficha diria un numero y la probabilidad saldria de otro.
+    atenuar_por_distancia(aportes, cfg)
+    atenuar_por_distancia(lecturas, cfg)
     anotar_procedencias(aportes, cfg, zona)
     anotar_procedencias(lecturas, cfg, zona)
     composicion = composicion_de_aportes(aportes, cfg)
