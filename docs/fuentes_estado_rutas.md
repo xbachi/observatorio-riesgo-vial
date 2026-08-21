@@ -188,3 +188,82 @@ motivo para inventar apuro.
 
 Cadencia real medida sobre las últimas 100 subidas: **99 son partes diarios**, uno por día corrido
 (31 en julio de 2026, 30 en junio), del 2026-04-22 al 2026-08-20.
+
+---
+
+# Barrido de las 23 provincias con el método corregido
+
+Después del error de Chubut hice lo que correspondía: **automatizar el chequeo que había fallado**, en vez
+de confiar en que no lo repetiría. `cosecha/recon/barrido_provincias.py` busca el parte en los **seis
+lugares** donde un organismo puede tenerlo, no sólo en el texto del HTML:
+
+1. texto del HTML · 2. `<img>` en el contenido · 3. link a PDF/XLS/CSV · 4. `iframe`/`embed`/`object` ·
+5. **API de medios de WordPress** (`wp-json/wp/v2/media`) · 6. contenedor vacío que llena JavaScript
+
+Además con **User-Agent de navegador**: varios sitios devuelven otra cosa a un UA no reconocido.
+
+## Resultado: me había equivocado en tres provincias, no en una
+
+| Provincia | Lo que había dicho | Lo que hay realmente |
+|---|---|---|
+| **Chubut** | "no contiene ningún dato de rutas" | **Mapa JPG diario**, archivo de 593 piezas desde 2020-01-15 |
+| **San Juan** | "portal con bloqueo de bots" (repetí el relevamiento sin probar) | **Parte diario EN TEXTO**, con ruta, tramo, estado, causa y desvío. Archivo por URL fechada al menos hasta 2025-09-30 |
+| **La Pampa** | "falta verificar si el buscador expone el parte sin interacción" | Sí lo expone: **55 filas** (Ruta/Tramo/Estado/Observaciones/Zona) en un GET. **Pero es el eje equivocado** — ver abajo |
+
+### San Juan — la que más duele haber pasado por alto
+
+`https://sisanjuan.gob.ar/23-servicios/parte-de-rutas` lista un parte por día; cada uno vive en
+`/23-parte-de-rutas/AAAA-MM-DD/<id>-parte-de-rutas-DD-MM-AAAA`. Extracto literal del 06/08/2026 08:34:
+
+> **Pocito** — `RP 159`: calle 6, intersección con `RP 64` (calle Chacabuco al oeste). **Intransitable**
+> por hundimiento de losa en puente. **Desvío**: circular por calle Chacabuco hasta la `RP 155` […]
+>
+> **Rivadavia – Chimbas** — `RP 113`: calle Benavídez, tramo `RP 10` – `RP 98`. **Corte parcial.
+> Transitable con precaución** por tareas de repavimentación. Equipos trabajando.
+
+Trae **departamento, ruta, tramo entre intersecciones, estado, causa Y desvío**, en texto, con hora de
+publicación y URL estable por fecha. Es de la misma calidad que Neuquén y **más rica** (Neuquén no publica
+causa estructurada ni desvío). El "bloqueo de bots" no existe: responde 200 con UA de navegador.
+
+### La Pampa — la trampa del eje equivocado
+
+`dpv.lapampa.gob.ar/servicios/estados.avfp` devuelve 55 filas sin interacción, con columnas
+Ruta / Tramo / Estado / Observaciones / Zona de Conservación. Pero el vocabulario completo de `Estado` es
+**`Bueno` (21) · `Regular` (22) · `Malo` (12)**. No existe `Cortada` ni `Intransitable`.
+
+Eso **no es transitabilidad, es estado de conservación de la calzada**: una ruta "Mala" está abierta. Meter
+esto en `events` como si fuera un corte inventaría 12 disrupciones por día que nadie afirmó. Queda afuera —
+no por no haberla encontrado, sino por medir otra cosa. (Es el mismo problema que el relevamiento previo ya
+había marcado en el buscador de Mendoza: "es de conservación, NO de clima".)
+
+## Confirmaciones de lo que ya estaba bien
+
+- **Jujuy** (160 menciones de ruta en la home): son descripciones de **obras públicas** y un listado de
+  comisiones municipales, no un parte. La lectura original era correcta.
+- **Tierra del Fuego** y **La Rioja**: las URLs que probé eran el portal general del gobierno y el sitio de
+  minería. Sus vialidades no se encontraron; queda pendiente con la URL correcta.
+- **Tucumán** (`dpvtucuman.gob.ar`): es el sistema de **recibos de sueldo** de la DPV. 0 menciones de ruta.
+- **Corrientes, Misiones, San Luis, Santiago del Estero, Mendoza**: no resuelven por DNS en las URLs
+  probadas. **No verificado**, que no es lo mismo que "no existe" — la lección de Chubut aplicada.
+
+## Costo de leer un mapa por visión (la pregunta que abrió esto)
+
+Calculado con `ingest/config/precios_llm.yaml` y la fórmula de tokens de imagen (`ancho×alto/750`); el
+mapa de Chubut es 1.080×757 = **1.090 tokens** de entrada, más ~900 de prompt cacheado y ~1.500 de salida:
+
+| Modelo | Por parte | Backfill 593 partes | Corrida diaria (año) |
+|---|---|---|---|
+| `claude-sonnet-4-6` | $0,0260 | **$15,44** | $9,50 |
+| `claude-haiku-4-5` | $0,0087 | **$5,15** | $3,17 |
+
+**No es caro.** Quince dólares por seis años y medio de partes diarios, y menos de un dólar por mes para
+mantenerlo. El costo nunca fue el obstáculo: el obstáculo es que atribuir el color de una línea a la ruta
+equivocada mete un corte en otro camino.
+
+## Orden recomendado
+
+1. **San Juan** — texto, causa, desvío, archivo fechado. Sin LLM de visión y sin ambigüedad de raster.
+   Es la mejor relación valor/riesgo de las tres, y la más parecida a lo ya construido.
+2. **Chubut** — mapa por visión + backfill de 593 partes a $15. El histórico diario desde 2020 no lo tiene
+   ninguna otra provincia.
+3. **La Pampa** — sólo si alguna vez se quiere el eje de conservación de calzada, que es otra pregunta.

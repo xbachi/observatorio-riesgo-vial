@@ -1,0 +1,471 @@
+{
+ "buenos_aires": {
+  "clave": "buenos_aires",
+  "url": "https://www.vialidad.gba.gob.ar/",
+  "status": 200,
+  "bytes": 102197,
+  "texto_menciona_estado": false,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [
+   "webabm/fotos/202608191420310.SNY08607.png",
+   "webabm/fotos/202608181324380.foto 2.jpg",
+   "webabm/fotos/202608130958130.restricción san martin.jpeg",
+   "webabm/fotos/202608111225290.foto 2.jpg"
+  ],
+  "n_imgs": 8,
+  "n_imgs_fechadas": 4,
+  "pdfs": [
+   "datos/OrganigramaOficial.pdf",
+   "datos/mapas/Plano Red Vial 2020.pdf",
+   "datos/Res.490-19 stcomple.pdf",
+   "datos/licitaciones/Pliego Único de Especificaciones Técnicas 2019.pdf",
+   "datos/licitaciones/PLIEG-2019-11126253-GDEBA-GTDV.pdf"
+  ],
+  "iframes": [
+   "./slickpru.php",
+   "./slick.php"
+  ],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "catamarca": {
+  "clave": "catamarca",
+  "url": "https://www.catamarca.gob.ar/",
+  "status": 200,
+  "bytes": 6047,
+  "texto_menciona_estado": false,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [],
+  "n_imgs": 0,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "chaco": {
+  "clave": "chaco",
+  "url": "https://vialidadchaco.net/",
+  "status": 403,
+  "bytes": 5533,
+  "texto_menciona_estado": false,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [],
+  "n_imgs": 0,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "chubut": {
+  "clave": "chubut",
+  "url": "https://www.avp.chubut.gov.ar/estado-de-rutas/",
+  "status": 200,
+  "bytes": 99922,
+  "texto_menciona_estado": true,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [
+   "http://www.avp.chubut.gov.ar/wp-content/uploads/2020/12/avpICO-512x441-1.png",
+   "https://www.avp.chubut.gov.ar/wp-content/uploads/2026/08/1000871058-1024x718.jpg"
+  ],
+  "n_imgs": 2,
+  "n_imgs_fechadas": 2,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": true,
+  "wp_media": {
+   "total": "593",
+   "ultimos": [
+    [
+     "2026-08-20",
+     "2026/08/1000871058.jpg"
+    ],
+    [
+     "2026-08-19",
+     "2026/08/1000869837.jpg"
+    ],
+    [
+     "2026-08-18",
+     "2026/08/1000868321.jpg"
+    ],
+    [
+     "2026-08-17",
+     "2026/08/1000866807.jpg"
+    ],
+    [
+     "2026-08-16",
+     "2026/08/1000865397.jpg"
+    ],
+    [
+     "2026-08-15",
+     "2026/08/1000863982.jpg"
+    ]
+   ]
+  }
+ },
+ "cordoba": {
+  "clave": "cordoba",
+  "url": "https://www.policiacordoba.gov.ar/caminera/estado-de-las-rutas",
+  "status": 200,
+  "bytes": 18336,
+  "texto_menciona_estado": true,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [
+   "images/bootstrap/face1.jpg",
+   "images/bootstrap/gmas1.jpg",
+   "images/bootstrap/twit1.jpg",
+   "images/bootstrap/linha-com-sombra.png",
+   "images/bootstrap/face1.jpg"
+  ],
+  "n_imgs": 8,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [
+   "ruta-resultado-busquedas"
+  ],
+  "wordpress": false
+ },
+ "corrientes": {
+  "clave": "corrientes",
+  "url": "https://www.dpvcorrientes.gob.ar/",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ "entre_rios": {
+  "clave": "entre_rios",
+  "url": "https://www.dpver.gob.ar/",
+  "status": 500,
+  "bytes": 2695,
+  "texto_menciona_estado": false,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [],
+  "n_imgs": 0,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "formosa": {
+  "clave": "formosa",
+  "url": "https://www.formosa.gob.ar/",
+  "status": 200,
+  "bytes": 48471,
+  "texto_menciona_estado": false,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [
+   "https://www.facebook.com/tr?id=2552512744778692&ev=PageView&noscript=1",
+   "/modulos/home/templates/media/navidad2023.png",
+   "https://archivos.formosa.gob.ar/media/uploads/imagenes_destacados/imagen_destacado_7f3fa2006da004ca3b56bbe3579438a8-croped-1.jpg",
+   "https://archivos.formosa.gob.ar/media/uploads/imagenes_destacados/imagen_destacado_58be3f1b38cf1de44bf61c87bf302f49-croped-1.jpg",
+   "https://archivos.formosa.gob.ar/media/uploads/imagenes_destacados/imagen_destacado_94baf27b9419b24a7a55960aec76ad39-croped-1.png"
+  ],
+  "n_imgs": 14,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "jujuy": {
+  "clave": "jujuy",
+  "url": "https://vialidad.jujuy.gob.ar/",
+  "status": 200,
+  "bytes": 616606,
+  "texto_menciona_estado": true,
+  "texto_menciona_ruta": 160,
+  "tablas_html": 1,
+  "imgs_candidatas": [
+   "https://vialidad.jujuy.gob.ar/wp-content/uploads/sites/33/2025/06/btn_Pago-300x154.png",
+   "https://vialidad.jujuy.gob.ar/wp-content/uploads/sites/33/2025/09/RP1-300x225.jpg",
+   "https://vialidad.jujuy.gob.ar/wp-content/uploads/sites/33/2025/09/RP2-300x225.jpg",
+   "https://vialidad.jujuy.gob.ar/wp-content/uploads/sites/33/2025/09/RP3-300x225.jpg",
+   "https://vialidad.jujuy.gob.ar/wp-content/uploads/sites/33/2025/09/RP4-300x225.jpg"
+  ],
+  "n_imgs": 451,
+  "n_imgs_fechadas": 390,
+  "pdfs": [
+   "http://culturayturismo.jujuy.gob.ar/wordpress/wp-content/uploads/EstadoDeGestion.pdf",
+   "https://vialidad.jujuy.gob.ar/wp-content/uploads/sites/33/2026/06/Pliego-RP26-Guardaganado.pdf",
+   "https://vialidad.jujuy.gob.ar/wp-content/uploads/sites/33/2026/06/Planos-RP26-Guardaganado.pdf",
+   "https://vialidad.jujuy.gob.ar/wp-content/uploads/sites/33/2026/06/Pliegos-RP43-Puente-en-Pozo-Cabado.pdf",
+   "https://vialidad.jujuy.gob.ar/wp-content/uploads/sites/33/2026/06/Planos-RP43-Puente-Pozo-Cabado.pdf"
+  ],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": true,
+  "wp_media": null
+ },
+ "la_pampa": {
+  "clave": "la_pampa",
+  "url": "https://dpv.lapampa.gob.ar/servicios/estados.avfp",
+  "status": 200,
+  "bytes": 18822,
+  "texto_menciona_estado": true,
+  "texto_menciona_ruta": 99,
+  "tablas_html": 3,
+  "imgs_candidatas": [],
+  "n_imgs": 0,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "la_rioja": {
+  "clave": "la_rioja",
+  "url": "https://vialidad.larioja.gob.ar/",
+  "status": 200,
+  "bytes": 40839,
+  "texto_menciona_estado": false,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 1,
+  "imgs_candidatas": [
+   "img/slides/2026/08/slide-chachos.png",
+   "img/slides/2026/06/proyectos-mineros.jpg"
+  ],
+  "n_imgs": 47,
+  "n_imgs_fechadas": 2,
+  "pdfs": [
+   "https://larioja.gob.ar/catastro-minero-declaracion-jurada.pdf",
+   "https://larioja.gob.ar/geologia-inscripcion-en-registro-de-profesionales.pdf",
+   "https://larioja.gob.ar/catastro-minero-declaracion-jurada.pdf",
+   "https://larioja.gob.ar/geologia-inscripcion-en-registro-de-profesionales.pdf"
+  ],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "mendoza": {
+  "clave": "mendoza",
+  "url": "https://www.vialidad.mendoza.gov.ar/index.php?id_menu=51",
+  "error": "ConnectTimeout('timed out')"
+ },
+ "misiones": {
+  "clave": "misiones",
+  "url": "https://www.vialidad.misiones.gob.ar/",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ "neuquen": {
+  "clave": "neuquen",
+  "url": "https://w2.dpvneuquen.gov.ar/",
+  "status": 200,
+  "bytes": 12394,
+  "texto_menciona_estado": false,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 5,
+  "imgs_candidatas": [
+   "img/Encabezado.jpg",
+   "/img/inicio/btn_organigrama.jpg",
+   "/img/inicio/btn_distritos.jpg",
+   "/img/inicio/btn_redvial.jpg",
+   "/img/inicio/btn_estadorutas.jpg"
+  ],
+  "n_imgs": 34,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "rio_negro": {
+  "clave": "rio_negro",
+  "url": "https://vialidad.rionegro.gov.ar/",
+  "status": 502,
+  "bytes": 182,
+  "texto_menciona_estado": false,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [],
+  "n_imgs": 0,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "salta": {
+  "clave": "salta",
+  "url": "https://www.vialidadsalta.gob.ar/",
+  "status": 200,
+  "bytes": 20721,
+  "texto_menciona_estado": true,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [],
+  "n_imgs": 0,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "san_juan": {
+  "clave": "san_juan",
+  "url": "https://sisanjuan.gob.ar/23-servicios/parte-de-rutas",
+  "status": 200,
+  "bytes": 104335,
+  "texto_menciona_estado": true,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [
+   "https://sisanjuan.b-cdn.net/media/k2/items/cache/ba258fc0a4276ba79cc63385f3d20e3f_M.jpg?t=20260818_122933",
+   "https://sisanjuan.b-cdn.net/media/k2/items/cache/ae84137fde4841a96cea6c45ae105f08_M.jpg?t=20260814_122625",
+   "https://sisanjuan.b-cdn.net/media/k2/items/cache/287f40e4c9fb4b30e60c2fa8ba0cd249_M.jpg?t=20260813_122203",
+   "https://sisanjuan.b-cdn.net/media/k2/items/cache/e2c5c476899d8a49036a6de52bd156fc_M.jpg?t=20260812_120217",
+   "https://sisanjuan.b-cdn.net/media/k2/items/cache/9554faf8d502e743eb996f46067b2d90_M.jpg?t=20260811_115602"
+  ],
+  "n_imgs": 23,
+  "n_imgs_fechadas": 10,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "san_luis": {
+  "clave": "san_luis",
+  "url": "https://vialidad.sanluis.gov.ar/",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ "santa_cruz": {
+  "clave": "santa_cruz",
+  "url": "https://www.agvp.gob.ar/",
+  "status": 200,
+  "bytes": 217082,
+  "texto_menciona_estado": true,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [
+   "https://www.agvp.gob.ar/wp-content/uploads/2026/08/licitacion1426b.jpg",
+   "https://www.agvp.gob.ar/wp-content/uploads/2026/08/licitacion1326.png",
+   "https://www.agvp.gob.ar/wp-content/uploads/2026/08/licitacion0826.png",
+   "https://www.agvp.gob.ar/wp-content/uploads/2026/06/licitacion1226.webp"
+  ],
+  "n_imgs": 4,
+  "n_imgs_fechadas": 4,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": true,
+  "wp_media": {
+   "total": "2530",
+   "ultimos": [
+    [
+     "2026-08-21",
+     "2026/08/PLIEGO-LIC.-PUBLICA-No14-26.pdf"
+    ],
+    [
+     "2026-08-21",
+     "2026/08/licitacion1426b.jpg"
+    ],
+    [
+     "2026-08-08",
+     "2026/08/fondomapa.jpg"
+    ],
+    [
+     "2026-08-04",
+     "2026/08/licitacion1326.png"
+    ],
+    [
+     "2026-08-04",
+     "2026/08/licitacion0826.png"
+    ],
+    [
+     "2026-08-04",
+     "2026/08/459040-PLIEGO-LICITACION-PUBLICA-No13.pdf"
+    ]
+   ]
+  }
+ },
+ "santa_fe": {
+  "clave": "santa_fe",
+  "url": "https://www.santafe.gov.ar/index.php/web/content/view/full/111375",
+  "status": 404,
+  "bytes": 12635,
+  "texto_menciona_estado": false,
+  "texto_menciona_ruta": 0,
+  "tablas_html": 0,
+  "imgs_candidatas": [
+   "https://www.santafe.gob.ar/assets/app/portal/imgs/gobierno-facebook-shared.png?v=012026",
+   "/assets/standard/images/gob-santafe.png",
+   "//www.santafe.gob.ar/assets/app/portal/imgs/alerta.png",
+   "/assets/app/portal/imgs/whatsApp.svg"
+  ],
+  "n_imgs": 4,
+  "n_imgs_fechadas": 0,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": false
+ },
+ "sgo_estero": {
+  "clave": "sgo_estero",
+  "url": "https://dpvsantiago.gob.ar/",
+  "error": "ConnectError('[Errno 8] nodename nor servname provided, or not known')"
+ },
+ "tierra_del_fuego": {
+  "clave": "tierra_del_fuego",
+  "url": "https://www.tierradelfuego.gob.ar/vialidad/",
+  "status": 200,
+  "bytes": 223090,
+  "texto_menciona_estado": true,
+  "texto_menciona_ruta": 2,
+  "tablas_html": 0,
+  "imgs_candidatas": [
+   "https://www.tierradelfuego.gob.ar/wp-content/uploads/2026/03/GOB-TDF-GRIS-300x70.png",
+   "https://www.tierradelfuego.gob.ar/wp-content/uploads/2022/08/Ninez.jpg",
+   "https://www.tierradelfuego.gob.ar/wp-content/uploads/2022/08/TV.jpg",
+   "https://www.tierradelfuego.gob.ar/wp-content/uploads/2022/08/Ninez.jpg",
+   "https://www.tierradelfuego.gob.ar/wp-content/uploads/2022/08/TV.jpg"
+  ],
+  "n_imgs": 11,
+  "n_imgs_fechadas": 11,
+  "pdfs": [],
+  "iframes": [],
+  "contenedores_js_vacios": [],
+  "wordpress": true,
+  "wp_media": {
+   "total": "32861",
+   "ultimos": [
+    [
+     "2026-08-21",
+     "2026/08/ENCABEZADO-JUVENTUDES.jpg-scaled.jpeg"
+    ],
+    [
+     "2026-08-19",
+     "2026/08/4913949732527344711-e1787168365687.jpg"
+    ],
+    [
+     "2026-08-19",
+     "2026/08/4913949732527344680-e1787166280674.jpg"
+    ],
+    [
+     "2026-08-19",
+     "2026/08/4911580774595759320-e1787165982379.jpg"
+    ],
+    [
+     "2026-08-19",
+     "2026/08/CKR2100-1.jpg"
+    ],
+    [
+     "2026-08-19",
+     "2026/08/CKR2074-1.jpg"
+    ]
+   ]
+  }
+ },
+ "tucuman": {
+  "clave": "tucuman",
+  "url": "https://vialidad.tucuman.gob.ar/",
+  "error": "ConnectError('[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1082)')"
+ }
+}
