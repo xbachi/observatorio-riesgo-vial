@@ -538,6 +538,7 @@ def cmd_paridad(args) -> int:
       dominio y no un pedazo (`tomtom` va por bbox: una corrida es parcial).
     """
     from core.registro import FUENTES
+    from core.runner import FuenteBase
 
     con = obtener_conexion()
     try:
@@ -558,11 +559,27 @@ def cmd_paridad(args) -> int:
         clase = FUENTES.get(f["clave"])
         snap = getattr(clase, "es_snapshot", False) if clase else False
         reafirma = getattr(clase, "repetido_reafirma", True) if clase else True
-        marca = "sí" if snap else "-"
+        # Una fuente que SOBRESCRIBE `snapshot_completo` está declarando que sus
+        # corridas pueden cubrir sólo un pedazo de su dominio, y entonces su
+        # residuo es DELIBERADO: el runner no cierra por ausencia justamente
+        # para no borrar hechos vivos. Hoy es sólo `tomtom` (12 bboxes en 3
+        # corredores + corte por tope mensual), y aparecía en cada corrida como
+        # `SNAPSHOT CON RESIDUO`. No era un dato mal calculado, pero una alarma
+        # que suena siempre es una alarma que se ignora — y este chequeo existe
+        # justamente porque un agujero se encontró comparando a mano contra un
+        # portal. Se detecta por introspección y no con un flag nuevo: dos
+        # lugares donde declarar lo mismo terminan diciendo cosas distintas.
+        parcial_por_diseno = bool(clase) and (
+            getattr(clase, "snapshot_completo", None)
+            is not getattr(FuenteBase, "snapshot_completo", None)
+        )
+        marca = ("sí" if not parcial_por_diseno else "parc") if snap else "-"
         alerta = ""
-        if snap and f["sin_reporte"] > 0:
+        if snap and f["sin_reporte"] > 0 and not parcial_por_diseno:
             alerta = "  <-- SNAPSHOT CON RESIDUO: el cierre por ausencia no lo alcanzó"
             problemas += 1
+        elif snap and f["sin_reporte"] > 0:
+            alerta = "  (residuo esperado: declara corridas parciales)"
         elif not snap and f["sin_reporte"] > 0 and not reafirma:
             # `repetido_reafirma = False` (hoy sólo `medios`) significa que
             # repetir NO es reafirmar: un RSS que relista una nota vieja no dice
