@@ -151,3 +151,8 @@ dmh_py:
 # mínimo: es una sola llamada por corrida.
 vialidad_neuquen:
   timeout_s: 60
+
+# AGVP Santa Cruz: dos GET por corrida, uno de ellos un GeoJSON de ~2,8 MB.
+vialidad_santa_cruz_agvp:
+  timeout_s: 90
+  intervalo_min_s: 0.5

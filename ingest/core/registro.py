@@ -32,6 +32,7 @@ from sources.pna.fuente import FuentePna
 from sources.pna_web.fuente import FuentePnaWeb
 from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
 from sources.provincias.neuquen.fuente import FuenteVialidadNeuquen
+from sources.provincias.santa_cruz.fuente import FuenteVialidadSantaCruz
 from sources.ruta0.fuente import FuenteRuta0
 from sources.rutas_ra.fuente import FuenteRutasRA
 from sources.sernageomin.fuente import FuenteSernageominAlertas
@@ -189,6 +190,9 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # Neuquén: PDF en URL fija con sello propio y vocabulario cerrado. Es la
     # única fuente vial provincial con esas tres cosas juntas; ver su FUENTE.md.
     "vialidad_neuquen": FuenteVialidadNeuquen,
+    # Santa Cruz: la única fuente vial provincial que publica la TRAZA del
+    # tramo, así que su match no depende de adivinar km. Ver su FUENTE.md.
+    "vialidad_santa_cruz_agvp": FuenteVialidadSantaCruz,
 }
 
 
