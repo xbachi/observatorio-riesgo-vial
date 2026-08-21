@@ -1504,6 +1504,12 @@ def cmd_red_vial_elevacion(args) -> int:
         print(f"descartados: {r.sin_dato} sin dato, {r.fuera_de_banda} fuera de banda")
     if r.sin_cuota:
         print(f"AVISO: {r.sin_cuota} quedaron SIN PEDIR por cuota agotada")
+    if r.cuota_diaria_agotada:
+        # No es un fallo: la carga es reanudable y volver mañana cuesta
+        # exactamente lo que falta.
+        print("La API no acepta más llamadas hoy (tope diario del plan gratuito).")
+        print("La carga se corta acá y RETOMA SOLA desde donde quedó: "
+              "volvé a correr el mismo comando mañana.")
     if r.muestra:
         print("los más altos (sanity check: el paso más alto tiene que estar arriba):")
         for m in r.muestra:

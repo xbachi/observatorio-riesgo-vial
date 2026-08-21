@@ -93,6 +93,22 @@ class ErrorElevacion(RuntimeError):
     """Error no recuperable de la API de elevación."""
 
 
+class CuotaDiariaAgotada(RuntimeError):
+    """La API no acepta más llamadas hoy. NO es un fallo: es una frontera.
+
+    El plan gratuito de Open-Meteo tiene 10.000 llamadas por día y esta carga son
+    ~225. Sola no lo agota; lo agota SUMADA a lo demás que se pidió ese día
+    (medido el 2026-08-21: dos backfills de `pronostico_pasado` de 667 y 1.049
+    coordenadas más las corridas de `clima` y `clima_ensemble` lo dejaron sin
+    margen, y esta carga murió al 26 %).
+
+    Se distingue de un error de verdad porque la respuesta es distinta: no hay
+    nada que arreglar, hay que volver mañana. Y la carga es reanudable —commit
+    por lote y `WHERE elevacion_m IS NULL`—, así que volver mañana cuesta
+    exactamente lo que falta.
+    """
+
+
 # `ST_LineInterpolatePoint` sobre `geometry`: acá NO hay cruce contra otra tabla
 # ni índice espacial en juego, es una operación sobre la propia fila, así que el
 # cast no anula nada (la regla de CLAUDE.md es sobre los joins con ST_DWithin).
@@ -145,7 +161,13 @@ def pedir_elevacion(puntos: list[tuple[float, float]]) -> list[float | None]:
             with httpx.Client(timeout=TIMEOUT_S) as cli:
                 r = cli.get(URL_BASE, params=parametros)
             if r.status_code == 429:
-                log.warning("elevacion: 429, se espera %.0f s", ESPERA_429_S)
+                # El 429 por MINUTO se despeja esperando; el DIARIO no. Esperar
+                # 62 s por un tope que se resetea a medianoche es tirar tiempo, y
+                # peor: hace que la carga muera con un mensaje de error cuando lo
+                # que hay que hacer es volver mañana.
+                if "daily" in r.text.lower() or "day" in r.text.lower():
+                    raise CuotaDiariaAgotada(r.text[:200])
+                log.warning("elevacion: 429 por minuto, se espera %.0f s", ESPERA_429_S)
                 time.sleep(ESPERA_429_S)
                 ultimo = ErrorElevacion(f"429: {r.text[:200]}")
                 continue
@@ -177,6 +199,7 @@ class Resultado:
     fuera_de_banda: int = 0
     sin_dato: int = 0
     sin_cuota: int = 0
+    cuota_diaria_agotada: bool = False
     llamadas: int = 0
     muestra: list[dict] = field(default_factory=list)
     dry_run: bool = False
@@ -231,6 +254,8 @@ def cargar(
         (tramos, SQL_ACTUALIZAR, "tramos_escritos"),
         (celdas, SQL_ACTUALIZAR_CELDAS, "celdas_escritas"),
     ):
+        if res.cuota_diaria_agotada:
+            break
         lotes = [filas[i:i + LOTE_PUNTOS] for i in range(0, len(filas), LOTE_PUNTOS)]
         with obtener_conexion() as con, con.cursor() as cur:
             cur.execute("SET LOCAL statement_timeout = '300s'")
@@ -241,7 +266,13 @@ def cargar(
                     log.warning("elevacion: cuota %s agotada en el lote %d",
                                 CLAVE_CUOTA, n)
                     break
-                escritas = _cargar_lote(cur, lote, sql, res)
+                try:
+                    escritas = _cargar_lote(cur, lote, sql, res)
+                except CuotaDiariaAgotada:
+                    res.cuota_diaria_agotada = True
+                    log.warning("elevacion: cuota DIARIA agotada, se corta y se "
+                                "retoma mañana desde donde quedó")
+                    break
                 setattr(res, contador, getattr(res, contador) + escritas)
                 # Commit por lote: una carga larga que se corta no pierde lo que
                 # ya bajó, y `elevacion_m IS NULL` retoma sola desde ahí.
@@ -266,7 +297,8 @@ def cargar(
 
 
 __all__ = [
-    "CLAVE_CUOTA", "ELEV_MAX_M", "ELEV_MIN_M", "ErrorElevacion", "LOTE_PUNTOS",
+    "CLAVE_CUOTA", "CuotaDiariaAgotada", "ELEV_MAX_M", "ELEV_MIN_M",
+    "ErrorElevacion", "LOTE_PUNTOS",
     "ORIGEN", "Resultado", "URL_BASE", "cargar", "elevacion_plausible",
     "pedir_elevacion",
 ]

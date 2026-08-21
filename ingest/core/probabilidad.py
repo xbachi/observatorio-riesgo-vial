@@ -3115,6 +3115,7 @@ def evaluar_tramo(
     prior_crecida: dict | None = None,
     pronostico_nivel: dict | None = None,
     indice_fuego: dict | None = None,
+    ensemble: dict | None = None,
     foco_calor: dict | None = None,
     exposicion: float | None = None,
     viento_obs: dict | None = None,
@@ -3226,6 +3227,13 @@ def evaluar_tramo(
     ap_vis = aporte_visibilidad(visibilidad, ventana_horas, cfg)
     if ap_vis is not None:
         aportes.append(ap_vis)
+    # EN SOMBRA (`correlacion.senales_en_sombra`): se calcula y se guarda, pero
+    # `combinar_aportes` lo manda a su propio grupo y no lo deja decidir. Es la
+    # unica senal del motor cuyo valor no pasa por un peso nuestro: es la
+    # fraccion de miembros del ensemble que superan el umbral del SMN.
+    ap_ens = aporte_ensemble(ensemble, cfg)
+    if ap_ens is not None:
+        aportes.append(ap_ens)
     # v4: el segundo ojo de viento y de lluvia. Comparten fenomeno con el
     # pronostico, asi que `combinar_aportes` los combina por MAXIMO x
     # corroboracion, nunca por suma. La lectura VERDE no aporta ni corrobora,
@@ -4360,6 +4368,168 @@ def _leer_zonas_por_tramo(cur) -> dict[int, dict]:
         }
         for f in cur.fetchall()
     }
+
+
+# ---------------------------------------------------------------------------
+# ENSEMBLE: la probabilidad de superar el umbral, CONTADA en vez de elegida
+# ---------------------------------------------------------------------------
+#
+# QUE HACE DISTINTO A ESTA SEÑAL
+# Todas las demas senales de pronostico hacen lo mismo: toman UN valor
+# determinista y lo pasan por una rampa cuyo `peso_max` elegimos nosotros por
+# criterio operativo. `amenazas` lo confiesa en cada fila
+# (`"peso": "juicio_propio_sin_calibrar"`).
+#
+# Esta no. El aporte es la FRACCION DE MIEMBROS del ensemble que superan el
+# umbral del SMN para esa region y esa ventana. Las dos mitades vienen de
+# afuera: el umbral lo publica el SMN (`config/umbrales_smn.yaml`) y la
+# frecuencia son 50 corridas del modelo contadas. Es el unico numero del motor
+# que no elegimos.
+#
+# LO QUE SIGUE SIN SER
+# Probabilidad de que la ruta se corte. Que llueva mas de 40 mm y que la RN9
+# quede intransitable son dos hechos distintos, y el segundo necesita
+# `impactos`, no meteorologia. Esto acerca la primera mitad y no toca la
+# segunda.
+#
+# POR QUE ARRANCA EN SOMBRA
+# Porque `clima_lluvia`/`clima_nieve` y esta senal son el MISMO fenomeno y el
+# MISMO rol (`pronostico`), asi que `combinar_aportes` tomaria el maximo y no
+# los sumaria. Correcto, pero significa que encenderla no es AGREGAR: es
+# REEMPLAZAR. Eso se decide con evidencia escrita y no de paso, asi que hasta
+# entonces vive en `correlacion.senales_en_sombra` y se guarda al lado sin
+# decidir.
+#
+# LA VENTANA: 12 h O 24 h, NUNCA OTRA
+# El SMN publica umbrales de lluvia para 12 h y para 24 h y NO se interpolan ni
+# se reescalan entre ventanas (lo dice `sources/smn/umbrales.py`). El ensemble
+# tiene acumulados de 6/12/24/72/168 h. Se usa el acumulado de 12 h contra el
+# umbral de 12 h y el de 24 h contra el de 24 h; para las ventanas de amenaza de
+# 72 h y 168 h se usa el de 24 h, que es el maximo que el organismo declara.
+# Para la ventana de 6 h NO hay umbral y la senal no aporta: inventar uno
+# escalando el de 12 h seria exactamente lo que no se hace.
+VENTANA_ENSEMBLE_POR_AMENAZA = {6: None, 12: 12, 24: 24, 72: 24, 168: 24}
+
+# El nivel del SMN contra el que se cuenta. `amarillo` y no `naranja` porque es
+# el primero que el organismo declara como digno de aviso; contra `naranja` la
+# senal casi nunca dispararia y no se podria comparar con nada.
+NIVEL_ENSEMBLE = "amarillo"
+
+
+SQL_ENSEMBLE = """
+SELECT tc.tramo_id,
+       e.variable,
+       e.modelo,
+       e.emitido_en,
+       e.desde,
+       e.hasta,
+       e.n_miembros,
+       e.miembros,
+       e.p50,
+       e.p90,
+       e.maximo,
+       -- La celda pedida es la de `celdas_clima`, no la del modelo: unir por
+       -- (lat, lon) daria cero filas (migracion 126/128).
+       c.id AS celda_id
+  FROM ensemble_clima e
+  JOIN celdas_clima c
+    ON c.lat_r = round(e.lat_pedida::numeric, 4)
+   AND c.lon_r = round(e.lon_pedida::numeric, 4)
+  JOIN tramo_celda_clima tc ON tc.celda_id = c.id
+ WHERE e.ventana_horas = %(ventana)s
+   AND e.variable = 'precipitation'
+   AND e.emitido_en = (
+         SELECT max(e2.emitido_en) FROM ensemble_clima e2
+          WHERE e2.ventana_horas = e.ventana_horas
+            AND e2.variable = e.variable
+            AND e2.lat_r = e.lat_r AND e2.lon_r = e.lon_r)
+"""
+
+
+def _leer_ensemble_por_tramo(
+    cur, cfg: dict, ventana_horas: int, zonas: dict[int, dict]
+) -> dict[int, dict]:
+    """Fraccion de miembros que superan el umbral del SMN, por tramo.
+
+    Devuelve `{tramo_id: {probabilidad, umbral_mm, nivel, region, ...}}`.
+
+    Un tramo SIN region no recibe nada: sin region no hay umbral, y ponerle uno
+    por defecto seria afirmar un riesgo sobre un lugar del que no sabemos nada.
+    Mismo criterio que el resto del motor.
+    """
+    ventana_umbral = VENTANA_ENSEMBLE_POR_AMENAZA.get(ventana_horas)
+    if ventana_umbral is None:
+        return {}
+    cur.execute("SELECT to_regclass('public.ensemble_clima') AS t")
+    if cur.fetchone()["t"] is None:
+        return {}
+
+    cur.execute(SQL_ENSEMBLE, {"ventana": ventana_umbral})
+    salida: dict[int, dict] = {}
+    for f in cur.fetchall():
+        tramo_id = f["tramo_id"]
+        zona = zonas.get(tramo_id) or {}
+        region = zona.get("region")
+        if not region:
+            continue
+        escala = _escala_umbral("lluvia", region, zona.get("altitud") or "llanura",
+                                horas=ventana_umbral)
+        umbral = escala.get(NIVEL_ENSEMBLE)
+        if umbral is None:
+            # El SMN no declara ese nivel para esa ventana y esa region (pasa con
+            # `rojo` en 12 h fuera de Patagonia). No se sustituye por otro.
+            continue
+        miembros = [float(m) for m in (f["miembros"] or [])]
+        if not miembros:
+            continue
+        supera = sum(1 for m in miembros if m >= float(umbral))
+        p = supera / len(miembros)
+        # Un tramo puede caer en dos celdas; se queda la de mayor probabilidad,
+        # que es la lectura conservadora y la misma que usa el resto del motor.
+        previo = salida.get(tramo_id)
+        if previo is not None and previo["probabilidad"] >= p:
+            continue
+        salida[tramo_id] = {
+            "probabilidad": round(p, 4),
+            "miembros_sobre_umbral": supera,
+            "n_miembros": len(miembros),
+            "umbral_mm": float(umbral),
+            "nivel_smn": NIVEL_ENSEMBLE,
+            "region": region,
+            "ventana_umbral_horas": ventana_umbral,
+            "modelo": f["modelo"],
+            "emitido_en": f["emitido_en"],
+            "desde": f["desde"],
+            "hasta": f["hasta"],
+            "p50_mm": None if f["p50"] is None else float(f["p50"]),
+            "p90_mm": None if f["p90"] is None else float(f["p90"]),
+            "maximo_mm": None if f["maximo"] is None else float(f["maximo"]),
+            "celda_id": f["celda_id"],
+        }
+    return salida
+
+
+def aporte_ensemble(lectura: dict | None, cfg: dict) -> Aporte | None:
+    """La fraccion de miembros ES el aporte. No hay rampa ni `peso_max`.
+
+    Esa ausencia es el punto entero de la senal: cualquier peso que le
+    pusieramos encima volveria a meter un numero nuestro en el unico lugar del
+    motor donde no hace falta.
+    """
+    if not lectura:
+        return None
+    p = float(lectura.get("probabilidad") or 0.0)
+    if p <= 0:
+        # Cero miembros sobre el umbral es informacion, pero no es un aporte:
+        # un aporte de 0 no cambia el maximo y ensucia el desglose.
+        return None
+    return Aporte(
+        "clima_ensemble",
+        p,
+        dict(lectura),
+        fenomeno=fenomeno_de_senal("clima_ensemble", cfg) or "lluvia",
+        rol=rol_de_senal("clima_ensemble", cfg, "pronostico"),
+    )
 
 
 def _leer_visibilidad_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, dict]:
@@ -6413,6 +6583,11 @@ def calcular_amenazas(
             # El indice de peligro SI depende de la ventana: publica hoy + 3
             # dias y la ventana decide cuales de esos dias entran.
             indices_fuego = _leer_indice_fuego_por_tramo(cur, cfg, ahora, hasta)
+            # El ensemble depende de la ventana igual que los anteriores, pero
+            # por otro motivo: el SMN declara umbrales de 12 h y de 24 h y NO se
+            # interpolan entre ventanas, asi que la de 6 h se queda sin umbral y
+            # la senal no aporta. Ver `VENTANA_ENSEMBLE_POR_AMENAZA`.
+            ensembles = _leer_ensemble_por_tramo(cur, cfg, ventana, zonas)
 
             # Tramos con clima pero SIN region: no se les puede aplicar ningun
             # umbral y la señal no se emite. No es lo mismo que "no hay riesgo",
@@ -6430,6 +6605,11 @@ def calcular_amenazas(
                 # pronosticado. Los MODULADORES no entran aca a proposito: sin
                 # señal no hay amenaza que modular.
                 | set(viento_obs) | set(lluvia_obs)
+                # El ensemble NO entra a `candidatos`: esta en sombra, no decide,
+                # y crear una amenaza que no existiria sin el seria decidir por
+                # la puerta de atras. Solo se le cuelga a los tramos que ya
+                # tienen amenaza por otra senal, que son los que despues se van a
+                # poder comparar.
             )
             rutas = _leer_rutas_de_tramos(cur, sorted(candidatos))
             if subidas_por_ruta:
@@ -6486,6 +6666,7 @@ def calcular_amenazas(
                     prior_crecida=prior_por_tramo.get(tramo_id),
                     pronostico_nivel=pronosticos_nivel.get(tramo_id),
                     indice_fuego=indices_fuego.get(tramo_id),
+                    ensemble=ensembles.get(tramo_id),
                     foco_calor=focos.get(tramo_id),
                     # `.get(...)` sin default: un tramo sin TMDA recibe None y
                     # queda sin riesgo. Cero seria afirmar que no pasa nadie.

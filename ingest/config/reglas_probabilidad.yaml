@@ -486,10 +486,30 @@ peso_por_nivel:
 correlacion:
   # Fenomeno de cada señal que siempre habla del mismo. Las señales que no
   # figuran (tasa_base, cierre_confirmado) no declaran fenomeno a proposito.
+  # SEÑALES EN SOMBRA: se calculan, se guardan en `amenazas.senales` y NO
+  # deciden. `combinar_aportes` las manda a su propio grupo (`<fenomeno>_sombra`)
+  # y las saca de la probabilidad.
+  #
+  # Existen para poder comparar una señal nueva contra la que ya decide, sobre
+  # las MISMAS amenazas y sin cambiar lo que el tablero dice. Antes había que
+  # elegir entre no calcularla —y entonces no hay contra qué comparar— o
+  # encenderla a ciegas; `rio_pronostico` salió del segundo camino y funcionó
+  # porque alguien se acordó de mirar.
+  #
+  # `clima_ensemble` arranca acá por una razón concreta: comparte fenómeno y rol
+  # con `clima_lluvia`, así que `combinar_aportes` tomaría el máximo. Encenderla
+  # NO es agregar una señal, es REEMPLAZAR la que hoy decide, y eso se decide con
+  # evidencia escrita (docs/validacion_ensemble_clima.md) y no de paso.
+  senales_en_sombra:
+    - clima_ensemble
+
   fenomeno_por_senal:
     clima_lluvia: lluvia
     clima_rafaga: viento
     clima_nieve: nieve
+    # Lluvia y no nieve: hoy el ensemble sólo pide `precipitation`, y llamarle
+    # nieve a la lluvia sería inventar la fase.
+    clima_ensemble: lluvia
     clima_visibilidad: visibilidad
     # v4: el segundo ojo de viento y de lluvia (ver los bloques
     # `viento_observado` y `lluvia_observada`).
@@ -562,6 +582,7 @@ correlacion:
     # formulario del SNMF reporta. Ver el bloque `fuego`.
     indice_fuego: pronostico
     foco_calor: observacion
+    clima_ensemble: pronostico
   # Fenomeno de un evento reportado, por tipo. Su rol es siempre `reporte`: son
   # hechos que alguien en el terreno afirma. `otro` no figura a proposito.
   fenomeno_por_tipo_evento:
