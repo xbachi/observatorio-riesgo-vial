@@ -34,7 +34,7 @@ devuelve `401 Sesión expirada`: no se intenta rodearlo.
 
 | Fuente | Qué se afirmaba | Qué se midió |
 |---|---|---|
-| **Chubut — AVP** `avp.chubut.gov.ar/estado-de-rutas/` | "HTML con estado por tramo, HABILITADA CON PRECAUCIÓN / CORTADA" | La página **no contiene ningún dato de rutas**. Su contenido completo, leído por la API de WordPress (`wp-json/wp/v2/pages/2464`, 1.102 bytes), es: *"Actualizado jueves 20/08/26. Estado de rutas provinciales. Actualizado este jueves 20 de agosto de 2026."* y nada más. Se actualiza a diario **la fecha**, no el parte. |
+| **Chubut — AVP** `avp.chubut.gov.ar/estado-de-rutas/` | "HTML con estado por tramo, HABILITADA CON PRECAUCIÓN / CORTADA" | Ver la sección corregida más abajo: **sí publica el parte, como MAPA EN JPG**, no como HTML. |
 | **Chubut — "API JSON"** `ciencia.chubut.gov.ar/api-situacion` | "posible API JSON, sería la ingesta más limpia" | Es la página institucional de la **Secretaría de Ciencia y Tecnología**, HTML de 25 KB. No es una API de rutas. |
 | **Río Negro** `vialidad.rionegro.gov.ar` | "artículos numerados = histórico navegable; app AppSheet" | El sitio entero devuelve **HTTP 500** (home y `/articulo/25158`). Wayback tiene 844 capturas de `/articulo/*` (2024–2026), así que el histórico existe; **queda pendiente reintentar cuando el sitio vuelva**. |
 | **Neuquén** `parteopendata/` | "endpoint hermano / dataset abierto" | HTML de **763 bytes** casi vacío. No es un dataset. |
@@ -122,3 +122,69 @@ pares tramo↔observación en una sola corrida).
 Ojo con lo que **no** significa: 99 % de tramos *observables* no es 99 % de tramos *observados*. Quiere
 decir que ahí un `sin_impacto` ya no sería falso; sigue haciendo falta que el umbral se cruce y que la
 fuente no reporte nada para que se escriba el 0.
+
+
+## CORRECCIÓN — Chubut sí publica el parte, como imagen
+
+Lo primero que escribí acá estaba **mal**, y el error es instructivo: busqué el dato en el HTML y en el
+`entry-content` de WordPress, no lo encontré, y concluí "no hay datos". Lo que hay es un **mapa provincial
+en JPG** embebido en esa misma página, con el estado **codificado en el color de cada traza**. Un `curl`
+del HTML no lo ve porque el HTML sólo tiene el `<img>`.
+
+Es el mismo error que este proyecto se toma el trabajo de evitar en los datos: **un cero no es una
+ausencia**. "No lo encontré con la herramienta que usé" no es "no existe".
+
+### Qué publica exactamente
+
+`https://www.avp.chubut.gov.ar/estado-de-rutas/` → `<figure class="wp-block-gallery">` con un JPG de
+1.080×757 px (~300 KB en su versión original; la que sirve la página es la de 1.024 px). El mapa dice
+`ESTADO DE RUTAS / 20 de Agosto 2026` y trae **leyenda de 12 categorías**:
+
+Transitables · Precaución HIELO/NIEVE · Precaución por HELADAS · Precaución EQUIPOS TRABAJANDO ·
+Precaución NIEVE Y BARRO · Precaución POZOS y SERRUCHO · Precaución HUMEDAD-LLUVIAS-LLOVIZNA-ESCARCHA ·
+Precaución BARRO · **Extrema Precaución solo 4x4** · **Cerrado al Tránsito para Turismo y Particulares** ·
+**Ruta Cortada** · **Cortada por Obra en Construcción**
+
+Leído a resolución completa, los números de ruta son legibles y los colores distinguibles: en el parte del
+20/08/2026 se ve una traza **roja (Ruta Cortada)** entre Aldea Shaman y Aldea Apeleg sobre RP64/RP65, una
+**negra (solo 4x4)** cerca de Alto Río Senguer, y **azul punteada (HELADAS)** en RP19 hacia Río Pico.
+
+### Y hay archivo diario desde 2020
+
+La API de medios de WordPress lista los partes con su fecha, sin credencial:
+
+```
+GET https://www.avp.chubut.gov.ar/wp-json/wp/v2/media?per_page=20&orderby=date&order=desc
+→ 2026-08-20 2026/08/1000871058.jpg
+  2026-08-19 2026/08/1000869837.jpg
+  2026-08-18 2026/08/1000868321.jpg
+  ...
+```
+
+`X-WP-Total: 593` archivos, el más viejo del **2020-01-15** (`2020/01/15-DE-ENERO-scaled-1.jpg`; en 2020
+también hubo PDF). Uno por día hábil, con huecos de fin de semana.
+
+**Esto es lo más parecido a un histórico diario de estado de rutas que se encontró en todo el país** —
+mejor que las 57 versiones de Neuquén en Wayback y que las 2 de la AGVP. Corrige también la conclusión
+general de más arriba: para Chubut, el histórico **sí** existe y **no** depende de Wayback.
+
+### Por qué NO se implementó igual
+
+El estado está en el **color de una línea sobre un raster**, no en texto. Una extracción tiene que decidir
+a qué ruta pertenece cada píxel coloreado, y en el mapa las trazas se cruzan y los rótulos quedan al lado
+de varias líneas. Errar la ruta no es un dato de menos: es un **corte atribuido a otro camino**, que es
+exactamente el modo de falla contra el que existe la guarda de compatibilidad de ruta.
+
+Lo que sí se puede afirmar sin inventar, con una lectura por LLM de visión: **ruta + categoría de la
+leyenda + los parajes entre los que corre el tramo coloreado**, sin km y sin geometría — o sea, el mismo
+nivel de precisión que `vialidad_neuquen`, con el mismo problema de dedup documentado ahí. Decidir eso
+(costo por día, tolerancia al error de lectura, si se guarda el JPG como crudo para poder reprocesar)
+es una decisión aparte, no una consecuencia de este relevamiento.
+
+**Sin urgencia**: el archivo es estable. El parte más viejo (`2020/01/15-DE-ENERO-scaled-1.jpg`)
+todavía responde `200`, así que la biblioteca de medios no rota ni borra, y esto **no** es un caso
+`tiepre` — no se pierde nada por implementarlo la semana que viene. Verificado, no supuesto: no hay
+motivo para inventar apuro.
+
+Cadencia real medida sobre las últimas 100 subidas: **99 son partes diarios**, uno por día corrido
+(31 en julio de 2026, 30 en junio), del 2026-04-22 al 2026-08-20.
