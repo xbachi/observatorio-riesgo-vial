@@ -81,6 +81,20 @@ orsep:
 segemar:
   timeout_s: 45
 
+# GeoServer del INA (alerta.ina.gob.ar/geoserver/public2/ows). Dos capas muy
+# distintas bajo la misma politica: `areas_pluvio` son 274 poligonos de
+# subcuenca, 17,7 MB en un GET (medido 2026-08-21, 4 s), y `timeseries_areal`
+# es chica pero el servidor tarda. Timeout alto por el tamano de la primera y
+# por la lentitud de la segunda; ritmo suave porque es un endpoint publico sin
+# token de un organismo del Estado. Reintentos y backoff se heredan del default.
+#
+# La misma casa se pide tambien desde sources/ina/wfs.py, que todavia arma su
+# httpx.Client a mano (`pedir_capa`): es la deuda que lista
+# `grep "httpx.Client(" sources` en CLAUDE.md, no una politica distinta.
+ina_pma:
+  timeout_s: 180
+  intervalo_min_s: 1.0
+
 # API publica del OHMC (`/mapa?page_size=2000`, ver sources/ohmc/FUENTE.md): un
 # solo GET por corrida que devuelve las 471 estaciones con su ultima medicion
 # por variable, ~2,7 MB de JSON. Timeout alto porque la respuesta es grande y
@@ -131,3 +145,9 @@ pna_web:
 dmh_py:
   intervalo_min_s: 1.0
   timeout_s: 45
+
+# Neuquén DPV: un solo GET de un PDF de ~120 KB. El timeout sube porque el
+# servidor provincial responde lento en horas pico, y no hace falta intervalo
+# mínimo: es una sola llamada por corrida.
+vialidad_neuquen:
+  timeout_s: 60

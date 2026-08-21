@@ -1385,6 +1385,30 @@ def cmd_puentes_cargar(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# subcuencas
+# --------------------------------------------------------------------------
+
+
+def cmd_subcuencas_cargar(args) -> int:
+    """Carga los 274 polígonos de subcuenca pluviométrica del INA (catálogo
+    estático) y recalcula `tramo_subcuenca` contra `red_vial`.
+
+    Es la geometría de la PMA. La serie la trae la fuente `ina_pma` con el
+    scheduler; acá sólo va el catálogo, y aparte, porque la capa con la serie
+    no se puede pedir con geometría (ver sources/ina_pma/FUENTE.md)."""
+    from sources.ina_pma.carga import cargar_subcuencas
+
+    r = cargar_subcuencas(dry_run=args.dry_run)
+    if r["dry_run"]:
+        print(f"[dry-run] subcuencas: {r['features']} polígonos "
+              f"({r['sin_geometria']} sin geometría o sin sitecode), no se escribió nada")
+        return 0
+    print(f"subcuencas: {r['escritas']} polígonos ({r['nuevas']} nuevos) — "
+          f"tramo_subcuenca: {r['pares']} pares sobre {r['tramos']} tramos")
+    return 0
+
+
+# --------------------------------------------------------------------------
 # volcanes
 # --------------------------------------------------------------------------
 
@@ -3811,6 +3835,20 @@ def construir_parser() -> argparse.ArgumentParser:
              "dnv:Puentes_2024 (ruta + km, tolerancia 2 km)",
     )
     p_pue_car.set_defaults(func=cmd_puentes_cargar)
+
+    p_sub = sub.add_parser(
+        "subcuencas",
+        help="polígonos de subcuenca pluviométrica del INA (catálogo estático, geometría de la PMA)",
+    )
+    sub_sub = p_sub.add_subparsers(dest="sub", required=True)
+    p_sub_car = sub_sub.add_parser(
+        "cargar", help="descargar public2:areas_pluvio y recalcular tramo_subcuenca"
+    )
+    p_sub_car.add_argument(
+        "--dry-run", action="store_true",
+        help="bajar y contar, sin escribir en la base",
+    )
+    p_sub_car.set_defaults(func=cmd_subcuencas_cargar)
 
     p_vol = sub.add_parser("volcanes", help="inventario de volcanes de SEGEMAR (catálogo estático)")
     sub_vol = p_vol.add_subparsers(dest="sub", required=True)

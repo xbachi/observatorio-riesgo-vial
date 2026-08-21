@@ -1,0 +1,89 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "id": "timeseries_areal.fid--7e5b4651_1a02488671c_27fe",
+   "geometry": null,
+   "properties": {
+    "series_id": 7503,
+    "area_id": 704,
+    "timestart": "2026-08-14T21:00:00.000Z",
+    "timeend": "2026-08-19T21:00:00.000Z",
+    "nombre": "cuenca rio paranaiba",
+    "area_km2": 169242,
+    "var_id": 1,
+    "var_nombre": "precipitación diaria 12Z",
+    "var_abrev": "precip_diaria_met",
+    "unit_id": 22,
+    "unit_nombre": "milímetros por día",
+    "proc_id": 6,
+    "proc_nombre": "Análisis",
+    "fuentes_id": 2,
+    "fuentes_nombre": "cpc",
+    "suma": 0.11,
+    "minimo": 0,
+    "maximo": 0.05,
+    "n_obs": 5,
+    "media": 0.02,
+    "valor": "{\"2026-08-14 21:00:00\" : \"0.01\", \"2026-08-15 21:00:00\" : \"0.05\", \"2026-08-16 21:00:00\" : \"0.02\", \"2026-08-17 21:00:00\" : \"0.03\", \"2026-08-18 21:00:00\" : \"0.00\"}"
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "timeseries_areal.fid--7e5b4651_1a02488671c_2800",
+   "geometry": null,
+   "properties": {
+    "series_id": 3051,
+    "area_id": 407,
+    "timestart": "2026-08-14T21:00:00.000Z",
+    "timeend": "2026-08-19T21:00:00.000Z",
+    "nombre": "Salado - cuenca media y alta",
+    "area_km2": 118694,
+    "var_id": 1,
+    "var_nombre": "precipitación diaria 12Z",
+    "var_abrev": "precip_diaria_met",
+    "unit_id": 22,
+    "unit_nombre": "milímetros por día",
+    "proc_id": 6,
+    "proc_nombre": "Análisis",
+    "fuentes_id": 2,
+    "fuentes_nombre": "cpc",
+    "suma": 4.49,
+    "minimo": 0.06,
+    "maximo": 2.91,
+    "n_obs": 5,
+    "media": 0.9,
+    "valor": "{\"2026-08-14 21:00:00\" : \"0.06\", \"2026-08-15 21:00:00\" : \"0.12\", \"2026-08-16 21:00:00\" : \"0.43\", \"2026-08-17 21:00:00\" : \"2.91\", \"2026-08-18 21:00:00\" : \"0.97\"}"
+   }
+  },
+  {
+   "type": "Feature",
+   "id": "timeseries_areal.fid--7e5b4651_1a02488671c_28c4",
+   "geometry": null,
+   "properties": {
+    "series_id": 22,
+    "area_id": 1,
+    "timestart": "2026-08-14T21:00:00.000Z",
+    "timeend": "2026-08-19T21:00:00.000Z",
+    "nombre": "Gualeguaychú - RP 39",
+    "area_km2": 2028,
+    "var_id": 1,
+    "var_nombre": "precipitación diaria 12Z",
+    "var_abrev": "precip_diaria_met",
+    "unit_id": 22,
+    "unit_nombre": "milímetros por día",
+    "proc_id": 6,
+    "proc_nombre": "Análisis",
+    "fuentes_id": 2,
+    "fuentes_nombre": "cpc",
+    "suma": 76.7,
+    "minimo": 0.6,
+    "maximo": 43.34,
+    "n_obs": 5,
+    "media": 15.34,
+    "valor": "{\"2026-08-14 21:00:00\" : \"0.60\", \"2026-08-15 21:00:00\" : \"1.41\", \"2026-08-16 21:00:00\" : \"22.36\", \"2026-08-17 21:00:00\" : \"43.34\", \"2026-08-18 21:00:00\" : \"8.99\"}"
+   }
+  }
+ ]
+}

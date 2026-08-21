@@ -18,6 +18,7 @@ from sources.fwi.fuente import FuenteFwi
 from sources.ina.fuente import FuenteIna
 from sources.ina.pluviometros import FuenteInaPluviometros
 from sources.ina.wfs import FuenteInaWfs
+from sources.ina_pma.fuente import FuenteInaPma
 from sources.ina_pronostico.fuente import FuenteInaPronostico
 from sources.inpres.fuente import FuenteInpres
 from sources.inundacion.fuente import FuenteInundacion
@@ -30,6 +31,7 @@ from sources.pasos.gna import FuentePasosGna
 from sources.pna.fuente import FuentePna
 from sources.pna_web.fuente import FuentePnaWeb
 from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
+from sources.provincias.neuquen.fuente import FuenteVialidadNeuquen
 from sources.ruta0.fuente import FuenteRuta0
 from sources.rutas_ra.fuente import FuenteRutasRA
 from sources.sernageomin.fuente import FuenteSernageominAlertas
@@ -90,6 +92,12 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # `observacion` de `lluvia`), -3h y -diario: no genera observations ni
     # events. La vista horaria retiene 24 h y no tiene backfill.
     "ina_pluviometros": FuenteInaPluviometros,
+    # MEDICION AREAL, la unica del proyecto: lamina de lluvia promediada
+    # sobre una subcuenca del INA, no medida en un punto. Escribe en
+    # `pma_subcuenca` y NO enciende ninguna senal (no hay umbral de lamina
+    # areal publicado). La lluvia de fondo es CPC/NOAA, un producto global:
+    # lo argentino es el poligono. Ver sources/ina_pma/FUENTE.md.
+    "ina_pma": FuenteInaPma,
     # Pronostico OFICIAL de nivel del INA (/pub/datos/seriesProno + datosProno),
     # en las MISMAS unidades que el umbral oficial de `estaciones_hidro`: a
     # diferencia de `inundacion` (GloFAS, caudal sin umbral), esta serie se
@@ -178,6 +186,9 @@ FUENTES: dict[str, type[FuenteBase]] = {
     "tomtom": FuenteTomTom,
     "vialidad_nacional": FuenteVialidadNacional,
     "vialidad_cordoba": FuenteVialidadCordoba,
+    # Neuquén: PDF en URL fija con sello propio y vocabulario cerrado. Es la
+    # única fuente vial provincial con esas tres cosas juntas; ver su FUENTE.md.
+    "vialidad_neuquen": FuenteVialidadNeuquen,
 }
 
 
