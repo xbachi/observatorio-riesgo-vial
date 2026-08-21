@@ -181,6 +181,11 @@ def pedir_elevacion(puntos: list[tuple[float, float]]) -> list[float | None]:
                     "vínculo, así que se descarta el lote entero"
                 )
             return [None if v is None else float(v) for v in elevs]
+        except CuotaDiariaAgotada:
+            # NO entra al reintento: el tope diario no se despeja reintentando,
+            # y atraparla acá era lo que hacía que la carga muriera con cara de
+            # fallo en vez de decir "volvé mañana". Se propaga tal cual.
+            raise
         except Exception as exc:  # noqa: BLE001
             ultimo = exc
     raise ErrorElevacion(f"elevación falló tras {REINTENTOS + 1} intentos: {ultimo}")

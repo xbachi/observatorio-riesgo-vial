@@ -1867,6 +1867,107 @@ def mecanismo_visibilidad(estado_tiempo: str | None, cfg: dict) -> str | None:
     return None
 
 
+# ---------------------------------------------------------------------------
+# NIEVE Y ALTURA: la celda no distingue el paso del valle, la altura si
+# ---------------------------------------------------------------------------
+#
+# EL PROBLEMA MEDIDO
+# `clima_nieve` llega al tramo por `tramo_celda_clima`, sobre una grilla de 0,35
+# grados con radio de 30 km. En la cordillera esa celda cubre a la vez un paso a
+# 3.500 m y un camino de valle a 1.200 m, y hasta hoy los dos recibian el mismo
+# pronostico. De las 118 amenazas WATCH+ que el motor infiere SOLO de medicion
+# (2026-08-21), 47 son de nieve y son las unicas 11 que llegan a WARNING.
+#
+# QUE **NO** SE HACE
+# Inventar un umbral de altura ("arriba de 2.000 m nieva"). Cada cordon tiene el
+# suyo, cambia con la estacion y con cada frente, y elegir un numero seria
+# exactamente lo que este proyecto no hace con umbrales.
+#
+# QUE SE HACE: EL NIVEL DE CONGELAMIENTO, QUE NO LO ELEGIMOS NOSOTROS
+# Se calcula la altura a la que el propio modelo pone los 0 grados, con tres
+# numeros que no son nuestros:
+#
+#   * `temperatura_c` de la celda durante las horas que nieva  (Open-Meteo)
+#   * `elevation` que el modelo le asigna a esa celda           (Open-Meteo)
+#   * el gradiente termico vertical estandar, 6,5 grados C/km   (atmosfera estandar)
+#
+#       nivel_congelamiento = elev_celda + (temp_celda / 6,5) * 1000
+#
+# Un tramo POR ENCIMA de ese nivel recibe nieve; uno por DEBAJO recibe lo mismo
+# que cae, pero derretido. Es fisica de manual, no un peso operativo.
+#
+# LA BANDA DE TRANSICION TAMPOCO ES NUESTRA
+# La nieve no se convierte en lluvia exactamente en el 0: sigue llegando al
+# suelo unos cientos de metros por debajo del nivel de congelamiento porque
+# derretirse lleva tiempo y enfria el aire alrededor. La convencion operativa
+# usual es ~300 m. Se usa esa, declarada como convencion y no como medicion
+# nuestra, y se atenua en rampa dentro de la banda en vez de cortar en seco: un
+# escalon afirmaria que 1 metro de altura cambia el pronostico.
+#
+# LA ABSTENCION ES LA FALLA SEGURA
+# Sin la elevacion del tramo, sin la de la celda o sin temperatura, el factor es
+# 1,0 y no se corrige nada. La carga de elevacion es progresiva (`cli.py
+# red-vial elevacion`, se corta con la cuota diaria y retoma) y a mitad de camino
+# corregir a medias seria peor que no corregir: la mitad de los tramos quedaria
+# atenuada y la otra no, sin que nada lo dijera.
+
+# Gradiente termico vertical de la atmosfera estandar (ICAO), en grados C por
+# km. No es un parametro a tocar: es la definicion.
+GRADIENTE_ESTANDAR_C_KM = 6.5
+
+
+def nivel_de_congelamiento_m(temp_c: float | None, elev_celda_m: float | None) -> float | None:
+    """Altura, en metros, a la que el modelo pone los 0 grados.
+
+    `None` si falta cualquiera de los dos datos: sin ellos no hay nivel que
+    calcular y devolver un numero seria inventarlo.
+    """
+    if temp_c is None or elev_celda_m is None:
+        return None
+    return float(elev_celda_m) + (float(temp_c) / GRADIENTE_ESTANDAR_C_KM) * 1000.0
+
+
+def factor_nieve_por_altura(
+    elev_tramo_m: float | None,
+    elev_celda_m: float | None,
+    temp_c: float | None,
+    cfg: dict,
+) -> tuple[float, dict]:
+    """Cuanto de la nieve de la celda le llega COMO NIEVE a este tramo.
+
+    Devuelve `(factor, detalle)`. El detalle viaja al aporte para que la
+    atenuacion se pueda auditar sin rehacer la cuenta.
+    """
+    ncfg = ((cfg.get("nieve") or {}).get("altura") or {})
+    if not ncfg.get("activa", False):
+        return 1.0, {}
+    h0 = nivel_de_congelamiento_m(temp_c, elev_celda_m)
+    if h0 is None or elev_tramo_m is None:
+        # Abstencion declarada: se dice POR QUE no se corrigio, para que un
+        # tramo sin altura no se confunda con uno que no necesitaba correccion.
+        return 1.0, {"altura_sin_corregir": (
+            "sin elevacion del tramo" if elev_tramo_m is None
+            else "sin temperatura o sin elevacion de la celda")}
+    banda = float(ncfg.get("banda_transicion_m", 300.0))
+    piso = float(ncfg.get("piso", 0.2))
+    delta = float(elev_tramo_m) - h0
+    if delta >= 0:
+        factor = 1.0
+    elif delta <= -banda:
+        factor = piso
+    else:
+        factor = piso + (1.0 - piso) * (1.0 + delta / banda)
+    detalle = {
+        "elev_tramo_m": round(float(elev_tramo_m), 1),
+        "elev_celda_m": round(float(elev_celda_m), 1),
+        "temp_celda_c": round(float(temp_c), 1),
+        "nivel_congelamiento_m": round(h0, 1),
+        "metros_bajo_congelamiento": round(-delta, 1) if delta < 0 else 0.0,
+        "factor_altura": round(factor, 4),
+    }
+    return factor, detalle
+
+
 def aportes_clima(
     clima: dict | None,
     cfg: dict,
@@ -1903,12 +2004,17 @@ def aportes_clima(
     pesos = cfg.get("peso_por_nivel") or {}
     salida: list[Aporte] = []
 
-    def _agregar(senal, fenomeno, nivel_crudo, pico, detalle):
+    def _agregar(senal, fenomeno, nivel_crudo, pico, detalle, factor=1.0):
         if nivel_crudo == VERDE:
             return
         antelacion = horas_antelacion(pico, ahora)
         nivel = nivel_por_plazo(nivel_crudo, antelacion)
         peso = float((pesos.get(fenomeno) or {}).get(nivel, 0.0))
+        # El NIVEL no se toca: sigue siendo el que el SMN le pone a esa magnitud
+        # en esa region, y es lo que la ficha muestra. Lo que se atenua es el
+        # PESO, o sea cuanto de ese nivel le llega a ESTE tramo. Degradar el
+        # nivel seria decir que el SMN clasifico distinto, y no lo hizo.
+        peso *= float(factor)
         if peso <= 0:
             return
         salida.append(
@@ -2057,12 +2163,18 @@ def aportes_clima(
         crudo, variable, magnitud, ventana = max(
             candidatos, key=lambda c: _ORDEN_NIVEL[c[0]]
         )
+        # La celda dice que nieva; la altura del tramo decide si le llega como
+        # nieve o ya derretida. Ver `factor_nieve_por_altura`.
+        f_altura, det_altura = factor_nieve_por_altura(
+            clima.get("elev_tramo_m"), clima.get("elev_celda_m"),
+            clima.get("temp_nevando_c"), cfg,
+        )
         _agregar(
             "clima_nieve",
             "nieve",
             crudo,
             clima.get("nieve_pico"),
-            {
+            det_altura | {
                 "variable": variable,
                 "magnitud": round(magnitud, 2),
                 "ventana_umbral_h": ventana,
@@ -2072,6 +2184,7 @@ def aportes_clima(
                 ).get(crudo),
                 "escala": _escala_umbral("nieve", region, altitud, variable=variable),
             },
+            factor=f_altura,
         )
     return salida
 
@@ -4270,7 +4383,10 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
                    celda_id, medido_en, es_pronostico,
                    coalesce(precipitacion_mm, 0) AS precipitacion_mm,
                    rafaga_kmh, viento_kmh,
-                   coalesce(nieve_cm, 0)         AS nieve_cm
+                   coalesce(nieve_cm, 0)         AS nieve_cm,
+                   -- SIN coalesce: una temperatura ausente NO es 0 grados, y
+                   -- tratarla como 0 diria "esta helando" justo donde no sabemos.
+                   temperatura_c
               FROM weather_samples
              WHERE celda_id IS NOT NULL
                AND medido_en >= %(desde)s - make_interval(hours => %(retro)s)
@@ -4279,11 +4395,13 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
         ),
         movil AS (
             SELECT celda_id, medido_en, rafaga_kmh, viento_kmh, es_pronostico,
+                   nieve_cm,
                    sum(precipitacion_mm) OVER w12 AS mm_12h,
                    sum(precipitacion_mm) OVER w24 AS mm_24h,
                    sum(nieve_cm)         OVER w24 AS nieve_cm_24h,
                    sum(precipitacion_mm) FILTER (WHERE nieve_cm > 0) OVER w12 AS eq_12h,
-                   sum(precipitacion_mm) FILTER (WHERE nieve_cm > 0) OVER w24 AS eq_24h
+                   sum(precipitacion_mm) FILTER (WHERE nieve_cm > 0) OVER w24 AS eq_24h,
+                   temperatura_c
               FROM muestras
             WINDOW w12 AS (PARTITION BY celda_id ORDER BY medido_en
                            RANGE BETWEEN interval '11 hours' PRECEDING AND CURRENT ROW),
@@ -4307,15 +4425,29 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
                    max(nieve_cm_24h)                                    AS nieve_cm_24h,
                    (array_agg(medido_en ORDER BY nieve_cm_24h DESC))[1] AS nieve_pico,
                    max(coalesce(eq_12h, 0))                       AS nieve_mm_eq_12h,
-                   max(coalesce(eq_24h, 0))                       AS nieve_mm_eq_24h
+                   max(coalesce(eq_24h, 0))                       AS nieve_mm_eq_24h,
+                   -- La temperatura de la celda DURANTE LAS HORAS QUE NIEVA, no
+                   -- el promedio de la ventana: lo que decide si esa nieve llega
+                   -- como nieve al tramo es la temperatura del momento en que
+                   -- cae. Se toma la MINIMA, que es la lectura conservadora --
+                   -- con la mas fria el nivel de congelamiento queda mas bajo y
+                   -- se atenua MENOS.
+                   min(temperatura_c) FILTER (WHERE nieve_cm > 0)  AS temp_nevando_c
               FROM movil
              WHERE medido_en >= %(desde)s
              GROUP BY celda_id
         )
-        SELECT t.tramo_id, c.lat_r, c.lon_r, t.metros, a.*
+        SELECT t.tramo_id, c.lat_r, c.lon_r, t.metros, a.*,
+               -- Las dos mitades de la correccion por altura. Cualquiera de las
+               -- dos en NULL y la correccion se ABSTIENE (factor 1,0): la carga
+               -- de elevacion es progresiva y a mitad de camino aplicarla a
+               -- medias seria peor que no aplicarla.
+               c.elevacion_m AS elev_celda_m,
+               r.elevacion_m AS elev_tramo_m
           FROM tramo_celda_clima t
           JOIN celdas_clima c ON c.id = t.celda_id
           JOIN agg a          ON a.celda_id = t.celda_id
+          JOIN red_vial r     ON r.id = t.tramo_id
          WHERE t.metros <= %(radio)s
         """,
         {"radio": radio, "desde": desde, "hasta": hasta, "retro": retro},
@@ -4323,6 +4455,7 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
     numericos = (
         "mm_12h", "mm_24h", "rafaga_kmh", "viento_kmh",
         "nieve_cm_24h", "nieve_mm_eq_12h", "nieve_mm_eq_24h",
+        "temp_nevando_c", "elev_celda_m", "elev_tramo_m",
     )
     salida = {}
     for f in cur.fetchall():
