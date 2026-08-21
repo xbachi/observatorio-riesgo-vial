@@ -426,6 +426,7 @@ correlacion:
     lluvia_observada: lluvia
     rio: crecida
     rio_umbral: crecida
+    pna_umbral: crecida
     prior_crecida: crecida
     caudal: crecida
     # Apagada por defecto (`rio_pronostico.habilitada`), pero declara igual:
@@ -478,6 +479,9 @@ correlacion:
     alerta_smn: pronostico
     rio: observacion
     rio_umbral: observacion
+    # Limnimetro de Prefectura leido ahora. Mismo rol que `rio_umbral` a
+    # proposito: dos observaciones no se corroboran entre si.
+    pna_umbral: observacion
     caudal: pronostico
     # Apagada por defecto, declara igual (ver el comentario de
     # `fenomeno_por_senal.rio_pronostico`, arriba).
@@ -763,6 +767,14 @@ procedencia:
       organismo: ina
       clase: umbral_oficial_operativo
       referencia: "nivel_alerta / nivel_evacuacion del catalogo del INA"
+    pna_umbral:
+      organismo: pna
+      clase: umbral_oficial_operativo
+      referencia: "alerta / evacuacion por puerto, publicados por Prefectura al lado del dato"
+      nota: >-
+        El UMBRAL es oficial y por puerto. El `peso_max` es el mismo 0,55 de
+        `rio_umbral` y arrastra la misma deuda: no esta calibrado contra
+        impacto. La unidad es METROS, no centimetros.
     prior_crecida:
       organismo: ina
       clase: umbral_oficial_operativo
@@ -1468,6 +1480,74 @@ rio_umbral:
     # ademas lo chequea al escribir), pero el motor no puede depender de que un
     # CHECK de otra tabla siga existiendo.
     excluir_umbral_sospechoso: true
+
+# ---------------------------------------------------------------------------
+# UMBRAL OFICIAL DE PREFECTURA (pna_umbral, alturas_pna)
+# ---------------------------------------------------------------------------
+# Hermana de `rio_umbral`: MISMA clase de afirmacion (nivel medido en el punto
+# contra el umbral oficial de esa misma regla) pero de OTRO organismo, con otro
+# catalogo de puntos y en OTRA UNIDAD.
+#
+# **METROS, NO CENTIMETROS.** `alturas_pna.registro/alerta/evacuacion` estan en
+# metros (7.12, 9.50, 11.00); `estaciones_hidro` esta en centimetros. Por eso
+# los campos de este bloque terminan en `_m` y no se comparten con los de
+# `rio_umbral`. Mezclar las dos unidades convierte una crecida en un centesimo
+# de crecida y no lo nota nadie.
+#
+# QUE APORTA, medido el 2026-08-20 y conviene no exagerarlo:
+#   - 90 puertos, 86 con umbral de alerta y evacuacion publicados.
+#   - Cobertura a 15 km: 722 tramos sobre 147 rutas.
+#   - De esos 722, **631 ya los cubre `rio_umbral`**. O sea que como cobertura
+#     NUEVA son 91 tramos, no 722.
+#
+# Sobre los 631 solapados no agrega una mirada independiente en el sentido del
+# factor de corroboracion: declara el MISMO rol (`observacion`) que
+# `rio_umbral`, asi que la corroboracion —que cuenta ROLES distintos— no se
+# activa por tener las dos. Lo que hace es entrar al maximo del fenomeno: si el
+# puerto de Prefectura esta sobre su alerta y la estacion del INA mas cercana
+# no, el tramo deja de estar mudo. Eso es todo, y es honesto decirlo asi.
+#
+# El rol es `observacion` a proposito y NO es negociable: es un limnimetro
+# leido ahora, no un modelo. Declararlo `pronostico` inventaria una
+# corroboracion entre dos observaciones del mismo rio.
+pna_umbral:
+  # Se enciende junto con el cableado (2026-08-20). Sin esto la senal existe en
+  # el codigo pero no emite, igual que `rio_pronostico` antes de validarse.
+  habilitada: true
+  # Mismo radio que `rio_umbral`, y por la misma razon: 15 km es el numero con
+  # el que `dedup.py` decide que dos reportes hablan del mismo lugar. Otro
+  # numero significaria que el puerto "cubre" un tramo que el dedup considera
+  # otro lugar.
+  radio_m: 15000
+  # 36 h, y esta medido, no elegido con holgura. Prefectura publica a las 00 y
+  # a las 12: la mediana de antiguedad de la ultima lectura es 5,8 h y el peor
+  # puerto esta a 29,8 h. Con 24 h se caeria 1 de los 90; con 36 h no se cae
+  # ninguno. NO se usan las 72 h de `rio_umbral`: aquellas existen porque 65 de
+  # las 92 estaciones del INA son escalas de lectura manual con un valor
+  # diario, y esta red no es asi. Se corta duro y no se decae; la antiguedad va
+  # entera a la evidencia (`horas_desde_medicion`).
+  horas_frescura: 36
+  # RAMPA de alerta a evacuacion, igual que `rio_umbral`: los dos extremos los
+  # publica Prefectura por puerto y no hay ningun numero nuestro en el medio.
+  # Medido: la diferencia evacuacion-alerta va de 0,15 m a 4,00 m, mediana
+  # 0,50 m.
+  #
+  # `peso_max` es DELIBERADAMENTE el mismo 0,55 de `rio_umbral`: es la misma
+  # clase de afirmacion (umbral oficial operativo, medido en el punto) y darle
+  # otro numero seria afirmar que la regla de Prefectura vale distinto que la
+  # del INA sin tener con que sostenerlo. Lo que hay que repetir es que ese
+  # 0,55 **no esta calibrado contra impacto** en ninguna de las dos: sale del
+  # mismo lugar y arrastra la misma deuda.
+  peso_max: 0.55
+  # 4 de los 90 puertos no publican umbral (ni alerta ni evacuacion) y quedan
+  # afuera enteros: sin alerta no hay donde arrancar la rampa. De los 86 que si,
+  # todos publican los dos, asi que hoy este default no se usa; queda por la
+  # misma razon que su gemelo en `rio_umbral` — el motor no puede depender de
+  # que el sitio siga publicando las dos columnas.
+  rango_m_defecto: 0.50
+  # Un puerto cuyo nivel de evacuacion no esta por encima del de alerta no
+  # define ninguna rampa. Hoy no dispara; se chequea igual.
+  excluir_umbral_sospechoso: true
 
 # ---------------------------------------------------------------------------
 # PRONOSTICO OFICIAL DE NIVEL (pronostico_nivel, INA seriesProno/datosProno)

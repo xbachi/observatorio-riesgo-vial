@@ -1621,6 +1621,7 @@ SENALES_FIJAS = (
     "lluvia_observada",
     "rio",
     "rio_umbral",
+    "pna_umbral",
     "prior_crecida",
     "caudal",
     # Apagada por defecto (`rio_pronostico.habilitada = false`), pero
@@ -2501,6 +2502,53 @@ def aporte_rio_umbral(nivel: dict | None, cfg: dict) -> Aporte | None:
     )
 
 
+def aporte_pna_umbral(nivel: dict | None, cfg: dict) -> Aporte | None:
+    """Nivel de un puerto de Prefectura contra el umbral oficial de ESE puerto.
+
+    Misma construccion que `aporte_rio_umbral` —rampa de alerta a evacuacion,
+    monotona y continua, sin ningun numero nuestro en los extremos— sobre otro
+    organismo, otro catalogo de puntos y **otra unidad: metros**.
+
+    Por que existe teniendo `rio_umbral`, y hasta donde llega: de los 722
+    tramos que cubre Prefectura a 15 km, **631 ya los cubria el INA**. La
+    cobertura nueva son 91 tramos. En los 631 solapados no aporta
+    corroboracion: declara el mismo rol (`observacion`) que `rio_umbral`, y el
+    factor de corroboracion cuenta ROLES distintos, no fuentes. Lo que hace ahi
+    es entrar al maximo del fenomeno — si el puerto esta sobre su alerta y la
+    estacion del INA mas cercana no, el tramo deja de estar mudo.
+
+    Lo que la senal NO afirma, igual que su gemela: que el agua este sobre la
+    calzada. El nivel de evacuacion de un puerto es el de la poblacion
+    ribereña. Como declara `fenomeno = crecida`, la trampa del puente la atenua
+    y la topea junto con el resto de lo hidrico sin necesidad de nombrarla.
+    """
+    if not nivel:
+        return None
+    r = cfg.get("pna_umbral", {})
+    if not r.get("habilitada", False):
+        return None
+    rango = nivel.get("rango_m")
+    por_defecto = rango is None or float(rango) <= 0
+    if por_defecto:
+        rango = float(r.get("rango_m_defecto", 0.50))
+    valor = rampa(
+        nivel.get("sobre_alerta_m"), 0.0, float(rango), float(r.get("peso_max", 0.55))
+    )
+    if valor <= 0:
+        # Exactamente EN el nivel de alerta el aporte es cero por construccion,
+        # igual que en `rio_umbral`. Hoy es un caso real y no teorico: BOCA
+        # GUALEGUAYCHU esta clavado en su alerta (2,900 sobre 2,900).
+        return None
+    return Aporte(
+        "pna_umbral",
+        valor,
+        dict(nivel) | {"rango_m_aplicado": round(float(rango), 3),
+                       "rango_por_defecto": por_defecto},
+        fenomeno=fenomeno_de_senal("pna_umbral", cfg),
+        rol=rol_de_senal("pna_umbral", cfg, "observacion"),
+    )
+
+
 def aporte_rio_pronostico(pronostico: dict | None, cfg: dict) -> Aporte | None:
     """Nivel PRONOSTICADO por el INA contra su propio umbral oficial, dentro
     de la ventana de la amenaza.
@@ -2908,6 +2956,7 @@ def evaluar_tramo(
     zona: dict | None = None,
     visibilidad: dict | None = None,
     nivel_umbral: dict | None = None,
+    nivel_pna: dict | None = None,
     prior_crecida: dict | None = None,
     pronostico_nivel: dict | None = None,
     indice_fuego: dict | None = None,
@@ -3041,6 +3090,9 @@ def evaluar_tramo(
     ap_umbral = aporte_rio_umbral(nivel_umbral, cfg)
     if ap_umbral is not None:
         aportes.append(ap_umbral)
+    ap_pna = aporte_pna_umbral(nivel_pna, cfg)
+    if ap_pna is not None:
+        aportes.append(ap_pna)
     ap_prior = aporte_prior_crecida(prior_crecida, ventana_horas, cfg)
     if ap_prior is not None:
         aportes.append(ap_prior)
@@ -5019,6 +5071,94 @@ def _leer_niveles_sobre_umbral(cur, cfg: dict, prior: dict | None = None) -> dic
     return salida
 
 
+def _leer_niveles_pna_sobre_umbral(cur, cfg: dict) -> dict[int, dict]:
+    """Tramos con un puerto de Prefectura EN O POR ENCIMA de su nivel de alerta.
+
+    Gemela de `_leer_niveles_sobre_umbral` con TRES diferencias que no son
+    cosmeticas:
+
+    1. **La unidad es METROS.** `alturas_pna` publica `registro`, `alerta` y
+       `evacuacion` en metros; `estaciones_hidro` los publica en centimetros.
+       Las dos senales NO comparten ni configuracion ni campos de evidencia por
+       esto: un `sobre_alerta_cm` de 0,24 y un `sobre_alerta_m` de 0,24 son
+       cosas distintas y confundirlas no rompe nada visible.
+    2. **La lectura se toma por puerto y no por operador.** No hay columna
+       `activa` ni catalogo de operadores: `puertos_pna` es la lista, y los 4
+       puertos sin umbral publicado quedan afuera solos (`alerta IS NOT NULL`).
+    3. **Se mira la lectura mas nueva sin importar por que camino entro.**
+       `alturas_pna` recibe de `pna_web` (sitio publico) y de `pna` (capa
+       SINAME, hoy pausada por AUTH). Son el MISMO organismo publicando el
+       mismo dato: quedarse con la mas nueva es lo correcto, y filtrar por
+       fuente dejaria la senal muda si se cae el camino elegido.
+
+    La frescura corta duro a `horas_frescura` (36 h medidas, no elegidas). Un
+    puerto que no publica hace mas que eso no dice nada de hoy.
+    """
+    r = cfg.get("pna_umbral", {})
+    if not r.get("habilitada", False):
+        return {}
+    cur.execute(
+        """
+        WITH vivo AS (
+            SELECT DISTINCT ON (p.id_externo)
+                   p.id_externo, p.estacion, p.rio, p.geom,
+                   p.alerta AS alerta_m, p.evacuacion AS evacuacion_m,
+                   a.registro AS registro_m, a.medido_en
+              FROM puertos_pna p
+              JOIN alturas_pna a ON a.id_externo = p.id_externo
+             WHERE p.geom IS NOT NULL
+               AND p.alerta IS NOT NULL
+               AND a.registro IS NOT NULL
+               AND a.medido_en >= now() - make_interval(hours => %(frescura)s)
+             ORDER BY p.id_externo, a.medido_en DESC
+        )
+        SELECT r.id AS tramo_id, v.id_externo, v.estacion, v.rio,
+               v.registro_m, v.alerta_m, v.evacuacion_m, v.medido_en,
+               ST_Distance(r.geom, v.geom) AS metros,
+               extract(epoch FROM (now() - v.medido_en)) / 3600.0 AS horas
+          FROM vivo v
+          JOIN red_vial r ON ST_DWithin(r.geom, v.geom, %(radio)s)
+         WHERE r.geom IS NOT NULL
+           AND v.registro_m >= v.alerta_m
+        """,
+        {
+            "frescura": int(r.get("horas_frescura", 36)),
+            "radio": int(r.get("radio_m", 15000)),
+        },
+    )
+    excluir_sospechoso = bool(r.get("excluir_umbral_sospechoso", True))
+    salida: dict[int, dict] = {}
+    for f in cur.fetchall():
+        alerta = float(f["alerta_m"])
+        evac = f["evacuacion_m"]
+        evac = float(evac) if evac is not None else None
+        # Sin rampa que construir: la evacuacion tiene que estar POR ENCIMA de
+        # la alerta. Se descarta el umbral, no el puerto: la rampa cae al ancho
+        # por defecto y queda marcado en la evidencia.
+        if excluir_sospechoso and evac is not None and evac <= alerta:
+            evac = None
+        fila = {
+            "puerto": f["estacion"],
+            "id_externo": f["id_externo"],
+            "rio": f["rio"],
+            "registro_m": float(f["registro_m"]),
+            "alerta_m": alerta,
+            "evacuacion_m": evac,
+            "sobre_alerta_m": round(float(f["registro_m"]) - alerta, 3),
+            "sobre_evacuacion_m": (
+                round(float(f["registro_m"]) - evac, 3) if evac is not None else None
+            ),
+            "rango_m": round(evac - alerta, 3) if evac is not None else None,
+            "medido_en": f["medido_en"].isoformat() if f["medido_en"] else None,
+            "horas_desde_medicion": round(float(f["horas"]), 1),
+            "dist_ruta_km": round(float(f["metros"]) / 1000.0, 2),
+        }
+        actual = salida.get(f["tramo_id"])
+        if actual is None or fila["sobre_alerta_m"] > actual["sobre_alerta_m"]:
+            salida[f["tramo_id"]] = fila
+    return salida
+
+
 def _leer_prior_crecida(cur, cfg: dict, prior: dict | None = None) -> dict[int, dict]:
     """Tasa base de inundacion por TRAMO, desde el prior por estacion.
 
@@ -6006,12 +6146,18 @@ def calcular_amenazas(
         # pero si el tiempo de corrida.
         prior_estaciones = _leer_prior_crecida_estaciones(cur, cfg)
         niveles_umbral = _leer_niveles_sobre_umbral(cur, cfg, prior_estaciones)
+        # Prefectura: otro organismo, mismo rol. No comparte el prior del INA.
+        niveles_pna = _leer_niveles_pna_sobre_umbral(cur, cfg)
         prior_por_tramo = _leer_prior_crecida(cur, cfg, prior_estaciones)
         resumen["estaciones_con_umbral"] = len(prior_estaciones)
         resumen["estaciones_umbral_sospechoso"] = sum(
             1 for p in prior_estaciones.values() if p["umbral_sospechoso"]
         )
         resumen["tramos_sobre_nivel_alerta"] = len(niveles_umbral)
+        resumen["tramos_sobre_alerta_pna"] = len(niveles_pna)
+        resumen["tramos_sobre_alerta_solo_pna"] = len(
+            set(niveles_pna) - set(niveles_umbral)
+        )
         resumen["tramos_con_prior_crecida"] = len(prior_por_tramo)
         zonas = _leer_zonas_por_tramo(cur)
         # La visibilidad es una OBSERVACION: no depende de la ventana, se lee una
@@ -6175,6 +6321,7 @@ def calcular_amenazas(
                     zona=zonas.get(tramo_id),
                     visibilidad=visibilidad.get(tramo_id),
                     nivel_umbral=niveles_umbral.get(tramo_id),
+                    nivel_pna=niveles_pna.get(tramo_id),
                     prior_crecida=prior_por_tramo.get(tramo_id),
                     pronostico_nivel=pronosticos_nivel.get(tramo_id),
                     indice_fuego=indices_fuego.get(tramo_id),
