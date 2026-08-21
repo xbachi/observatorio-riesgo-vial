@@ -1466,12 +1466,18 @@ def cmd_pronostico_pasado_verificar(args) -> int:
     sources/pronostico_pasado/verificacion.py."""
     from datetime import date
 
-    from sources.pronostico_pasado.verificacion import imprimir, verificar
+    from sources.pronostico_pasado.verificacion import (
+        ObservacionNoComparable, imprimir, verificar,
+    )
 
     desde = date.fromisoformat(args.desde)
     hasta = date.fromisoformat(args.hasta) if args.hasta else date.today()
-    imprimir(verificar(desde, hasta, umbral_mm=args.umbral,
-                       fuente_observacion=args.observacion))
+    try:
+        imprimir(verificar(desde, hasta, umbral_mm=args.umbral,
+                           fuente_observacion=args.observacion))
+    except ObservacionNoComparable as exc:
+        print(f"error: {exc}")
+        return 2
     return 0
 
 
@@ -3973,8 +3979,9 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_pp_ver.add_argument(
         "--observacion", default="ina-pluviometro-diario",
-        help="fuente de weather_samples con la que comparar "
-             "(default: ina-pluviometro-diario; también ohmc, ina-pluviometro)",
+        help="serie de weather_samples con la que comparar. Sólo se aceptan "
+             "series de acumulado DIARIO (hoy: ina-pluviometro-diario): una "
+             "serie horaria daría 1 h medida contra 24 h pronosticadas",
     )
     p_pp_ver.set_defaults(func=cmd_pronostico_pasado_verificar)
 

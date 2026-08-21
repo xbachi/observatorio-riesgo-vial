@@ -71,6 +71,36 @@ UMBRAL_MM = 10.0
 # Por debajo de esto, POD y FAR son episodios sueltos y no tasas.
 CASOS_MINIMOS = 30
 
+# QUE FUENTES SE PUEDEN USAR COMO OBSERVACION, Y POR QUE NO CUALQUIERA
+# ====================================================================
+# Esta verificación acumula el PRONÓSTICO sobre 24 h y lo compara contra UNA
+# fila de `weather_samples`. Eso sólo es correcto si esa fila ya es un acumulado
+# de 24 h.
+#
+# `weather_samples.precipitacion_mm` no tiene columna de período: en toda la
+# tabla es el acumulado de una hora, salvo en las series que la fuente declara
+# de otro período con su propio `fuente` (ver el docstring de
+# `sources/ina/pluviometros.py`). Así que comparar contra `ohmc` o contra
+# `ina-pluviometro` —las dos horarias— pondría 1 h de lluvia medida contra 24 h
+# de lluvia pronosticada, y el resultado sería un pronóstico que "exagera"
+# siempre, por 24 veces, sin que nada lo delate.
+#
+# Medido 2026-08-21: `ohmc` tiene 11.597 filas en 180 días y NINGUNA llega a
+# 5 mm, justamente porque son horarias. Con el umbral de 10 mm/24 h daría POD
+# indefinido y FAR = 1 para todo, y eso se leería como "el pronóstico no sirve".
+#
+# Por eso hay una lista blanca y no un `--observacion` libre: una comparación
+# mal alineada es peor que ninguna.
+ACUMULADO_24H: dict[str, str] = {
+    "ina-pluviometro-diario": "pluviómetros del INA, 09:00 → 09:00 ART",
+}
+
+HORARIAS = ("ohmc", "ina-pluviometro", "smn-tiepre", "open-meteo", "era5")
+
+
+class ObservacionNoComparable(ValueError):
+    """La fuente pedida no publica acumulados de 24 h."""
+
 SQL_PARES = """
 WITH obs AS (
     SELECT lat_r, lon_r, estacion, medido_en AS cierre,
@@ -186,6 +216,17 @@ def verificar(
     fuente_observacion: str = "ina-pluviometro-diario",
 ) -> Resultado:
     """Compara el pronóstico contra el instrumento, por día de anticipo."""
+    if fuente_observacion not in ACUMULADO_24H:
+        detalle = ("es una serie HORARIA: cada fila es 1 h de lluvia, y esto "
+                   "compara contra 24 h de pronóstico"
+                   if fuente_observacion in HORARIAS
+                   else "no está en la lista de series de acumulado diario")
+        raise ObservacionNoComparable(
+            f"`{fuente_observacion}` {detalle}. Comparables hoy: "
+            f"{', '.join(sorted(ACUMULADO_24H))}. Ver el encabezado de "
+            "sources/pronostico_pasado/verificacion.py."
+        )
+
     res = Resultado(desde=desde, hasta=hasta, umbral_mm=umbral_mm,
                     fuente_observacion=fuente_observacion)
     por_anticipo: dict[int, Tabla] = {}
@@ -254,4 +295,5 @@ def imprimir(res: Resultado) -> None:
         print("    tasas. No los uses para decidir: bajá el umbral o ampliá el rango.")
 
 
-__all__ = ["CASOS_MINIMOS", "Resultado", "Tabla", "UMBRAL_MM", "imprimir", "verificar"]
+__all__ = ["ACUMULADO_24H", "CASOS_MINIMOS", "HORARIAS", "ObservacionNoComparable",
+           "Resultado", "Tabla", "UMBRAL_MM", "imprimir", "verificar"]
