@@ -19,9 +19,9 @@ import {
   LEYENDA_ALERTAS,
   type Decision,
 } from "@/components/alertas-decisiones";
+import { GrupoRespuesta } from "@/components/nucleo/grupo-respuesta";
+import { useRespuestaHumana } from "@/components/nucleo/usar-respuesta-humana";
 import { Badge } from "@/components/ui/badge";
-import { BotonMultiEstado } from "@/components/ui/boton-multiestado";
-import { useAvisos } from "@/components/ui/avisos";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { etiquetaGrupo, etiquetaRol } from "@/lib/amenazas";
@@ -163,38 +163,23 @@ function Contador({
  * `components/alertas-decisiones.ts`.
  */
 export function TarjetaAlerta({ a }: { a: FilaAlerta }) {
-  const [notas, setNotas] = useState("");
   const [decision, setDecision] = useState<Decision | null>(
     (a.decision as Decision) ?? null,
   );
-  const [error, setError] = useState<string | null>(null);
-  const { avisar } = useAvisos();
+  // Notas, error, avisos y el relanzado viven en el hook: es lo mismo que hace
+  // `/revision`. Ver `components/nucleo/usar-respuesta-humana`.
+  const { notas, setNotas, error, registrar } = useRespuestaHumana();
 
-  // Se relanza: el botón sólo puede decir "guardado" si de verdad se guardó.
   async function guardar(d: Decision, quePaso: Consecuencia | null) {
-    setError(null);
     setDecision(d);
-    try {
-      await responderAlerta(a.id, d, quePaso, notas);
-      avisar({
-        estado: "INFO",
-        clave: `alerta-respondida-${a.id}`,
-        titulo: `Alerta #${a.id} respondida`,
-        detalle: quePaso
-          ? "Queda verdad de campo con origen manual."
-          : "Falta decir qué pasó en la calzada.",
-      });
-    } catch (e) {
-      const mensaje = e instanceof Error ? e.message : "No se pudo guardar";
-      setError(mensaje);
-      avisar({
-        estado: "WARNING",
-        clave: `alerta-error-${a.id}`,
-        titulo: `No se guardó la respuesta de #${a.id}`,
-        detalle: mensaje,
-      });
-      throw e;
-    }
+    await registrar(() => responderAlerta(a.id, d, quePaso, notas), {
+      exito: `Alerta #${a.id} respondida`,
+      detalle: quePaso
+        ? "Queda verdad de campo con origen manual."
+        : "Falta decir qué pasó en la calzada.",
+      fallo: `No se guardó la respuesta de #${a.id}`,
+      clave: `alerta-${a.id}`,
+    });
   }
 
   return (
@@ -375,25 +360,14 @@ export function TarjetaAlerta({ a }: { a: FilaAlerta }) {
               — mide si la alerta sirvió, no si acertó.
             </span>
           </p>
-          <div className="flex flex-wrap gap-1.5">
-            {DECISIONES.map((d) => (
-              <BotonMultiEstado
-                key={d}
-                tamano="sm"
-                etiqueta={ETIQUETA_DECISION[d]}
-                titulo={AYUDA_DECISION[d]}
-                etiquetaCargando="Guardando…"
-                etiquetaHecho="Guardado"
-                etiquetaError="No se guardó"
-                clasesListo={`border bg-white ${CLASES_DECISION[d]} ${
-                  decision === d ? "ring-1 ring-neutral-500" : ""
-                }`}
-                onAccion={() =>
-                  guardar(d, (a.que_paso as Consecuencia) ?? null)
-                }
-              />
-            ))}
-          </div>
+          <GrupoRespuesta
+            opciones={DECISIONES}
+            etiquetas={ETIQUETA_DECISION}
+            ayudas={AYUDA_DECISION}
+            clases={CLASES_DECISION}
+            elegida={decision}
+            onElegir={(d) => guardar(d, (a.que_paso as Consecuencia) ?? null)}
+          />
         </div>
 
         {/* ------------------------------------------ Qué pasó realmente */}
@@ -405,28 +379,16 @@ export function TarjetaAlerta({ a }: { a: FilaAlerta }) {
               impactos con origen manual. Se puede contestar después.
             </span>
           </p>
-          <div className="flex flex-wrap gap-1.5">
-            {CONSECUENCIAS.map((c) => (
-              <BotonMultiEstado
-                key={c}
-                tamano="sm"
-                deshabilitado={decision === null}
-                etiqueta={ETIQUETA_CONSECUENCIA[c]}
-                titulo={
-                  decision === null
-                    ? "Primero contestá qué hiciste con el aviso"
-                    : AYUDA_CONSECUENCIA[c]
-                }
-                etiquetaCargando="Guardando…"
-                etiquetaHecho="Guardado"
-                etiquetaError="No se guardó"
-                clasesListo={`border bg-white ${CLASES_CONSECUENCIA[c]} ${
-                  a.que_paso === c ? "ring-1 ring-neutral-500" : ""
-                }`}
-                onAccion={() => guardar(decision ?? "sin_accion", c)}
-              />
-            ))}
-          </div>
+          <GrupoRespuesta
+            opciones={CONSECUENCIAS}
+            etiquetas={ETIQUETA_CONSECUENCIA}
+            ayudas={AYUDA_CONSECUENCIA}
+            clases={CLASES_CONSECUENCIA}
+            elegida={(a.que_paso as Consecuencia) ?? null}
+            deshabilitado={decision === null}
+            tituloSiDeshabilitado="Primero contestá qué hiciste con el aviso"
+            onElegir={(c) => guardar(decision ?? "sin_accion", c)}
+          />
         </div>
 
         <Textarea
