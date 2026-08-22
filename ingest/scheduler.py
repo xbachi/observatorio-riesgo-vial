@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
+from core.config_frescura import aviso_de_config_vieja
 from core.db import obtener_conexion
 from core.dedup import marcar_vencidos
 from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
@@ -526,6 +527,17 @@ def job_heartbeat(componente: str = COMPONENTE_HEARTBEAT) -> None:
     scheduler de producción**, dejando un `pid` que no existía. Una prueba que
     corrompe la señal de vida del sistema es peor que no tener la prueba.
     """
+    # La config que se editó DESPUÉS de que arrancara este proceso no se está
+    # usando, y peor: este proceso puede deshacer el cambio en su próxima
+    # corrida (ver `core/config_frescura`). Va colgado del latido porque el
+    # latido es lo único que corre SIEMPRE, pase lo que pase con las fuentes.
+    try:
+        aviso = aviso_de_config_vieja(ARRANCADO_EN)
+        if aviso:
+            log.warning("%s", aviso)
+    except Exception:  # noqa: BLE001 — un detector no puede tirar el scheduler
+        log.exception("Falló el chequeo de frescura de config")
+
     con = obtener_conexion()
     try:
         with con.cursor() as cur:
