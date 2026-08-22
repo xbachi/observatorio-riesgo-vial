@@ -42,7 +42,11 @@ from sources.siname_eventos.fuente import (
     tipo_de,
     where,
 )
-from sources.siname_eventos.impactos import consecuencia_de, importar_impactos_siname
+from sources.siname_eventos.impactos import (
+    consecuencia_de,
+    fenomeno_de,
+    importar_impactos_siname,
+)
 
 UTC = timezone.utc
 MUESTRA = Path(__file__).parent.parent / "sources" / "siname_eventos" / "muestras" / (
@@ -473,6 +477,66 @@ def test_consecuencia_corte_total_por_nivel2_o_por_dano_declarado():
 
 def test_consecuencia_por_defecto_es_precaucion():
     assert consecuencia_de(_props(nivel2="Accidente Vial", danio_transporte=None)) == "precaucion"
+
+
+# --------------------------------------------------------------------------
+# `fenomeno_de`: la causa declarada -> el eje con el que se calibra
+# --------------------------------------------------------------------------
+# Hasta el 2026-08-22 TODO entraba como `vial`. El backtest arma episodios por
+# `(tramo, fenomeno, desde)`, asi que una inundacion etiquetada `vial` no
+# apareaba jamas con las cinco senales de crecida del motor: se traia la verdad
+# de campo y se tiraba. Estos tests fijan el mapeo.
+
+
+def test_inundacion_es_crecida_que_es_el_fenomeno_del_motor():
+    """El caso que justifica todo el cambio: 160 hechos que antes no aparearian."""
+    assert fenomeno_de(_props(nivel1="Inundación", nivel2="Crecida Fluvial")) == "crecida"
+    assert fenomeno_de(_props(nivel1="Inundación", nivel2="Urbana")) == "crecida"
+
+
+def test_el_nivel2_gana_sobre_el_nivel1():
+    """Adentro de `Fenomeno Hidrometeorologico` conviven lluvia, viento y nieve.
+
+    Verificar las tres contra la misma variable seria inventar, asi que el
+    subtipo desempata.
+    """
+    hidro = "Fenómeno Hidrometeorológico"
+    assert fenomeno_de(_props(nivel1=hidro, nivel2="Tormenta Severa")) == "lluvia"
+    assert fenomeno_de(_props(nivel1=hidro, nivel2="Vientos Intensos")) == "rafaga"
+    assert fenomeno_de(_props(nivel1=hidro, nivel2="Tornado")) == "rafaga"
+    assert fenomeno_de(_props(nivel1=hidro, nivel2="Viento Zonda")) == "rafaga"
+    assert fenomeno_de(_props(nivel1=hidro, nivel2="Nevadas Intensas")) == "nieve"
+    assert fenomeno_de(_props(nivel1=hidro, nivel2="Niebla")) == "visibilidad"
+
+
+def test_crecida_fluvial_catalogada_bajo_otro_nivel1():
+    """El portal usa el mismo `nivel2` bajo dos `nivel1`. Visto en el dry-run."""
+    assert fenomeno_de(
+        _props(nivel1="Fenómeno Hidrometeorológico", nivel2="Crecida Fluvial")
+    ) == "crecida"
+
+
+def test_sin_causa_declarada_es_vial_y_no_se_adivina():
+    """Ante la duda no se infiere del texto libre: mismo criterio que mantiene
+    `restriccion` sin implementar."""
+    assert fenomeno_de(_props(nivel1="Transporte", nivel2="Accidente Vial")) == "vial"
+    assert fenomeno_de(_props(nivel1=None, nivel2=None)) == "vial"
+    assert fenomeno_de(_props(nivel1="Vaya A Saber", nivel2="Vaya A Saber")) == "vial"
+
+
+def test_el_fenomeno_es_del_vocabulario_que_usa_el_motor():
+    """Un impacto con un nombre que ninguna amenaza usa no aparea con nada."""
+    from core.impactos import FENOMENOS
+
+    conocidos = set(FENOMENOS) | {"crecida", "vial"}
+    for n1, n2 in [
+        ("Inundación", "Crecida Fluvial"),
+        ("Fenómeno Hidrometeorológico", "Tormenta Severa"),
+        ("Fenómeno Hidrometeorológico", "Tornado"),
+        ("Nevadas", "Nevadas Intensas"),
+        ("Transporte", "Accidente Vial"),
+    ]:
+        assert fenomeno_de(_props(nivel1=n1, nivel2=n2)) in conocidos
 
 
 # --------------------------------------------------------------------------

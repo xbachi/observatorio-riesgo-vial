@@ -2827,6 +2827,10 @@ def cmd_impactos_importar_siname(args) -> int:
           f"sin tramo={r['sin_tramo']} "
           f"duplicados={r['duplicados']} "
           f"colisión con fila existente={r['colision_indice_existente']}")
+    if r.get("por_causa"):
+        print("por causa declarada (nivel1 / nivel2 -> fenomeno / consecuencia):")
+        for clave, n in sorted(r["por_causa"].items(), key=lambda kv: -kv[1]):
+            print(f"  {n:5d}  {clave}")
     if not args.escribir:
         print("Para escribir: repetir con --escribir. Se escribe como "
               "origen='parte_oficial' (migración 133): lo atestigua un organismo, "
