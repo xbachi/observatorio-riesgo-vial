@@ -15,6 +15,7 @@ from pydantic import BaseModel, ValidationError
 
 # importar db carga el .env de la raíz (ANTHROPIC_API_KEY)
 from core import cuotas
+from core import llm_suscripcion
 from core import db as _db  # noqa: F401
 
 log = logging.getLogger(__name__)
@@ -279,23 +280,54 @@ class ClienteLLM:
         ultimo_error = ""
 
         for intento in (1, 2):
-            respuesta = self.cliente.messages.create(
-                model=modelo,
-                max_tokens=max_tokens,
-                # Automatic caching: parámetro TOP-LEVEL (no un `cache_control`
-                # anotado a mano en un bloque de `system`/`tools`). El SDK
-                # cachea el ÚLTIMO bloque cacheable del request, que acá es
-                # `system` (no se usan `tools`). Sólo tiene efecto real si ese
-                # prefijo supera ~1024 tokens: `extraer_evento` (~1.256)
-                # califica, `clasificar_nota` (~473) no — y no hace falta
-                # condicionarlo por prompt, el parámetro es inocuo cuando el
-                # prefijo es corto (no crea el breakpoint, no rompe nada). Si
-                # leés este código pensando que `clasificar_nota` también
-                # cachea: no, no aporta nada ahí.
-                cache_control={"type": "ephemeral"},
-                system=prompt_sistema,
-                messages=mensajes,
-            )
+            # RESPALDO POR SUSCRIPCION, sólo ante crédito agotado.
+            #
+            # Si la API rechaza por saldo, se reintenta lo MISMO por la CLI de
+            # Claude Code, que corre bajo la suscripción del usuario. Está
+            # apagado salvo `LLM_RESPALDO_SUSCRIPCION=1`, se dispara únicamente
+            # ante un error de SALDO (cualquier otro 400 sigue fallando como
+            # antes) y avisa por WARNING en cada uso, porque por ese camino el
+            # gasto deja de ser medible: no hay `usage`, así que
+            # `costo_llm_usd`, el presupuesto por corrida y el tope mensual
+            # quedan ciegos. Ver el encabezado de `core/llm_suscripcion.py`.
+            try:
+                respuesta = self.cliente.messages.create(
+                    model=modelo,
+                    max_tokens=max_tokens,
+                    # Automatic caching: parámetro TOP-LEVEL (no un `cache_control`
+                    # anotado a mano en un bloque de `system`/`tools`). El SDK
+                    # cachea el ÚLTIMO bloque cacheable del request, que acá es
+                    # `system` (no se usan `tools`). Sólo tiene efecto real si ese
+                    # prefijo supera ~1024 tokens: `extraer_evento` (~1.256)
+                    # califica, `clasificar_nota` (~473) no — y no hace falta
+                    # condicionarlo por prompt, el parámetro es inocuo cuando el
+                    # prefijo es corto (no crea el breakpoint, no rompe nada). Si
+                    # leés este código pensando que `clasificar_nota` también
+                    # cachea: no, no aporta nada ahí.
+                    cache_control={"type": "ephemeral"},
+                    system=prompt_sistema,
+                    messages=mensajes,
+                )
+            except Exception as exc:
+                if not (
+                    llm_suscripcion.habilitado()
+                    and llm_suscripcion.es_error_de_saldo(exc)
+                ):
+                    raise
+                log.warning(
+                    "LLM sin crédito de API: se extrae por la SUSCRIPCION (CLI). "
+                    "El gasto de esta llamada NO queda medido en costo_llm_usd ni "
+                    "cuenta para el presupuesto ni para el tope mensual.",
+                )
+                ultimo_texto = llm_suscripcion.llamar_json(prompt_sistema, texto)
+                try:
+                    objeto = esquema.model_validate(extraer_json(ultimo_texto))
+                except (json.JSONDecodeError, ValidationError) as exc_parse:
+                    raise ExtraccionFallida(ultimo_texto, str(exc_parse)) from None
+                # `uso` vacío y costo 0.0: por este camino NO hay contadores de
+                # tokens. El 0.0 no dice "salió gratis", dice "no se pudo
+                # medir" — y por eso el WARNING de arriba sale en cada llamada.
+                return objeto, {}, 0.0
             # `input_tokens` NO incluye lo que se escribió o se leyó del
             # caché: son contadores aparte, con precio aparte (ver
             # `costo_usd`). Van siempre en el `uso` que se devuelve y se

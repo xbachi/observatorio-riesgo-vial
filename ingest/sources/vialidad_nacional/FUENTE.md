@@ -284,3 +284,31 @@ pasos cordilleranos (RN7 Cristo Redentor, RN145 Pehuenche, RN150 Agua Negra) y l
 (RN40, RN1S40). En la corrida del 2026-08-15, **12 de los 14** tramos con novedad estaban fuera de
 las 4 provincias que se filtraban antes (Mendoza 6, San Juan 3, Buenos Aires 2, Río Negro 1,
 Santa Cruz 1, Santiago del Estero 1).
+
+## Respaldo por suscripción cuando se agota el crédito de API
+
+`LLM_RESPALDO_SUSCRIPCION=1` hace que, **sólo ante un error de saldo**, la extracción se reintente por la
+CLI de Claude Code (`claude -p`), que corre bajo la suscripción del usuario y no consume créditos de API.
+Implementación y advertencias en `core/llm_suscripcion.py`; 18 tests en
+`tests/test_llm_respaldo_suscripcion.py`.
+
+**Está apagado por defecto y conviene que siga así.** Una suscripción Claude Max es un producto de uso
+interactivo, no un reemplazo de la API para una tubería con scheduler: sus límites están pensados para una
+persona escribiendo, no para 48 corridas diarias, y cuando se topan degradan la sesión del usuario en vez
+de devolver un 429. Además **por ese camino el gasto deja de ser medible** —no hay `usage`, así que
+`costo_llm_usd`, `PRESUPUESTO_LLM_USD` y el tope mensual quedan ciegos—, y por eso cada llamada por
+respaldo emite un `WARNING`. El `0.0` que se registra no dice "salió gratis": dice "no se pudo medir".
+
+Las tres guardas que lo hacen aceptable como puente: apagado por defecto, se dispara **únicamente** ante
+`credit balance is too low` (un 429, un 401 o un esquema roto siguen fallando como antes), y es ruidoso.
+
+### Qué tan grande es el problema que resuelve, medido
+
+- El crédito agotado **degrada, no apaga**: el 2026-08-22, con la API rechazando, la fuente siguió
+  produciendo **160 observaciones y 34 eventos activos**, todas las corridas en `ok`. El estado del tramo
+  sale de un mapeo por reglas sobre una columna estructurada; el LLM sólo trabaja sobre el texto libre de
+  `observaciones` (km, fechas, y eventos escondidos en tramos declarados `HABILITADA`).
+- Hay además **caché en disco**: en un reproceso de ese día, 33 de 36 candidatos se resolvieron por caché
+  y el LLM no se llamó ni una vez.
+- Costo real (`ingestion_runs.costo_llm_usd`): **$6,22 en 6 días** esta fuente, **$2,06** `medios`. Del
+  orden de $35–40 al mes todo el sistema — más barato de recargar que de rodear.
