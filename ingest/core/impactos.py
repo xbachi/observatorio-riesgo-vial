@@ -414,14 +414,36 @@ def _tramos_de_hechos(cur, ids: list[int], cfg: dict | None = None) -> dict[int,
     """
     if not ids:
         return {}
-    radio = _radio_geom_m(cfg)
 
     cur.execute(
         """
-        SELECT e.id AS event_id, r.id AS tramo_id
-          FROM events e
-          JOIN red_vial r ON ST_DWithin(e.geom, r.geom, %(radio)s)
-         WHERE e.id = ANY(%(ids)s) AND e.geom IS NOT NULL AND r.geom IS NOT NULL
+        -- La rama geometrica sale de `evento_tramo` (migracion 074) y NO se
+        -- recalcula con `ST_DWithin`.
+        --
+        -- POR QUE ES MAS BARATO: recalcularla cruzaba `events` contra los 20.345
+        -- tramos de `red_vial` en CADA llamada, y con la base creciendo cruzo el
+        -- `statement_timeout` de 30 s. Medido el 2026-08-21: volteaba 3 tests de
+        -- `test_impactos.py` con `QueryCanceled`, y en produccion se lleva puesto
+        -- el catalogo de impactos — que es lo unico del sistema que NO se puede
+        -- reconstruir despues.
+        --
+        -- POR QUE ES MAS CORRECTO, que es la razon de fondo: el docstring de esta
+        -- funcion exige que el catalogo use el MISMO criterio de localizacion que
+        -- el motor al que va a calibrar, y el motor lee `evento_tramo`.
+        -- Recalcular a `radio_geom_m` pelado se perdia el recupero de frontera
+        -- (`radio_frontera_m`, migracion 077). Verificado sobre TODOS los eventos
+        -- con geometria el 2026-08-22: las dos formas dan los mismos pares
+        -- (61.636 calculados, 0 que la tabla no tenga) y `evento_tramo` agrega
+        -- exactamente 2 —los pasos recuperados a 5.000 m— que el motor SI ve y
+        -- este catalogo no veia. Es un superconjunto estricto, no un atajo.
+        --
+        -- La tabla la mantienen triggers en la misma transaccion que cambia la
+        -- geometria, y cubre los eventos CERRADOS igual que los activos, que es
+        -- lo que aca hace falta (por eso esta funcion no reusa
+        -- `probabilidad.matchear_eventos_tramos`, que filtra `estado = activo`).
+        SELECT et.event_id, et.tramo_id
+          FROM evento_tramo et
+         WHERE et.event_id = ANY(%(ids)s)
         UNION
         SELECT e.id AS event_id, r.id AS tramo_id
           FROM events e
@@ -432,7 +454,10 @@ def _tramos_de_hechos(cur, ids: list[int], cfg: dict | None = None) -> dict[int,
            AND e.km_desde < r.km_hasta
          WHERE e.id = ANY(%(ids)s) AND e.ruta IS NOT NULL AND e.km_desde IS NOT NULL
         """,
-        {"radio": radio, "ids": ids},
+        # Ya no viaja `radio`: el radio lo aplico el trigger al construir
+        # `evento_tramo`, y `match_geo_meta` guarda con cual. Dejarlo aca era
+        # tener el numero declarado en dos lugares que pueden divergir.
+        {"ids": ids},
     )
     indice: dict[int, list[int]] = {}
     for fila in cur.fetchall():
