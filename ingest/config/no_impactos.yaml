@@ -3,7 +3,15 @@
 # Lo que se toca aca decide si esas filas valen o son basura, asi que cada valor
 # viene con su justificacion. Lo lee `core/impactos.py`.
 
-version: 1
+# v2 (2026-08-22): se agregaron `vialidad_san_juan` y `dnv_obras`, que estaban
+# activas y produciendo eventos pero NO figuraban en `fuentes_viales`. Medido ese
+# dia: de 359 candidatos a negativo en toda la historia, 304 (el 85 %) se
+# descartaban por "sin fuente andando". No es la unica causa -- el mundo cruzo un
+# umbral oficial 29 veces en 102 dias y eso no se puede acelerar -- pero era la
+# unica que dependia de nosotros. `siname_eventos` NO se agrego a proposito: es
+# multi-fenomeno (sismos, incendios, hidromet), y contarla como "fuente vial
+# mirando este tramo" afirmaria algo que no es cierto.
+version: 2
 
 # ---------------------------------------------------------------------------
 # QUIEN MIRA LA CALZADA
@@ -39,6 +47,8 @@ fuentes_viales:
   # AGVP estuviera mirandolo todos los dias.
   - vialidad_neuquen
   - vialidad_santa_cruz_agvp
+  - vialidad_san_juan       # parte vial provincial, snapshot; 24 eventos activos al agregarla
+  - dnv_obras               # obras de la DNV sobre la red nacional; 82 activos al agregarla
 
 # ---------------------------------------------------------------------------
 # COBERTURA ESPACIAL
