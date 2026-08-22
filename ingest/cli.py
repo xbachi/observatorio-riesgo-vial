@@ -2784,6 +2784,56 @@ def cmd_impactos_no_impactos(args) -> int:
     return 0
 
 
+def cmd_impactos_importar_siname(args) -> int:
+    """Backfill de verdad de campo CORROBORADA desde el histórico del SINAME.
+
+    Es la única función del proyecto que produce etiquetas no circulares de
+    origen externo, y hasta hoy no tenía entrada de CLI: corrió una sola vez a
+    mano (2026-08-19, 140 filas) y por eso el catálogo quedó con 268.534 filas
+    `automatico` derivadas de nuestros propios eventos contra 142 de terceros.
+
+    NO ESCRIBE por default, y no es simetría con el resto del CLI: `impactos`
+    es la tabla que no se puede reconstruir si se ensucia, así que el modo
+    contable es el default y escribir se pide con `--escribir`.
+    """
+    from sources.siname_eventos.impactos import importar_impactos_siname
+
+    desde = datetime.combine(args.desde, time.min, tzinfo=timezone.utc)
+    hasta = datetime.combine(
+        args.hasta or datetime.now(timezone.utc).date(), time.max, tzinfo=timezone.utc
+    )
+    if hasta <= desde:
+        print("error: --hasta tiene que ser posterior a --desde")
+        return 2
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = importar_impactos_siname(cur, desde, hasta, dry_run=not args.escribir)
+        if args.escribir:
+            con.commit()
+        else:
+            con.rollback()
+    finally:
+        con.close()
+
+    print(f"ventana {args.desde.isoformat()} .. {hasta.date().isoformat()}"
+          + ("" if args.escribir else "  [sin --escribir: no escribe]"))
+    print(f"eventos cerrados vistos en el portal: {r['vistos']}")
+    print(f"filas de impacto: a_insertar={r['a_insertar']} insertadas={r['insertados']}")
+    print("descartes: "
+          f"sin geometría={r['sin_geometria']} "
+          f"fechas inválidas={r['fechas_invalidas']} "
+          f"sin tramo={r['sin_tramo']} "
+          f"duplicados={r['duplicados']} "
+          f"colisión con fila existente={r['colision_indice_existente']}")
+    if not args.escribir:
+        print("Para escribir: repetir con --escribir. Se escribe como "
+              "origen='parte_oficial' (migración 133): lo atestigua un organismo, "
+              "no lo firmó nadie del observatorio.")
+    return 0
+
+
 def _dist(d: dict, unidad: str) -> str:
     """Una distribución en una línea, o el n si está bloqueada."""
     o = d.get("observado") or {}
@@ -4267,6 +4317,23 @@ def construir_parser() -> argparse.ArgumentParser:
         help="recorrer y contar sin escribir: así se estima el volumen antes de llenar la tabla",
     )
     p_imp_ni.set_defaults(func=cmd_impactos_no_impactos)
+    p_imp_si = sub_imp.add_parser(
+        "importar-siname",
+        help="verdad de campo CORROBORADA: histórico del formulario SINAME (origen parte_oficial)",
+    )
+    p_imp_si.add_argument(
+        "--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD",
+        help="inicio de la ventana (acota `fhinicio` del evento en el portal)",
+    )
+    p_imp_si.add_argument(
+        "--hasta", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+        help="fin de la ventana (default: hoy)",
+    )
+    p_imp_si.add_argument(
+        "--escribir", action="store_true",
+        help="escribir de verdad; SIN esto sólo cuenta (el default es no escribir)",
+    )
+    p_imp_si.set_defaults(func=cmd_impactos_importar_siname)
 
     # ----------------------------------------------------------------------
     # itinerarios · ruta · fallos
