@@ -539,7 +539,11 @@ def test_importar_impactos_siname_matchea_inserta_y_no_duplica(cursor):
     fila = cursor.fetchone()
     assert fila["tramo_id"] == tramo_id
     assert fila["consecuencia"] == "corte_total"
-    assert fila["origen"] == "corroborado"
+    # `parte_oficial` desde la migración 133 (2026-08-22), NO `corroborado`: ese
+    # valor significa "un humano DEL OBSERVATORIO revisó una fila automática y la
+    # firmó", y esto lo atestigua un tercero. Son las dos únicas poblaciones de
+    # etiquetas no circulares que tiene el proyecto y no pueden ir mezcladas.
+    assert fila["origen"] == "parte_oficial"
     assert fila["hecho_id"] is None
     assert fila["magnitud_fuente"] == "siname_formulario"
     # `id_evento` esta siempre vacio en la practica: la clave de detalle cae a

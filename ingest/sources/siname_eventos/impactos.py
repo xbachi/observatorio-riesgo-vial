@@ -22,23 +22,36 @@ propósito (contar primero, escribir después con `dry_run=False`) porque
 `impactos` es, por diseño, la tabla que NO se puede reconstruir si se ensucia.
 
 ---------------------------------------------------------------------------
-DOS DECISIONES DE MODELADO QUE QUEDAN A CRITERIO DEL USUARIO (⚑)
+UNA DECISIÓN DE MODELADO QUE QUEDA A CRITERIO DEL USUARIO (⚑)
 ---------------------------------------------------------------------------
-1. `origen`. El enum `origen_impacto` (migración 043) es
-   `automatico | corroborado | manual`. Un parte de Defensa Civil / GNA /
-   Bomberos cargado A MANO en un formulario oficial no encaja con precisión
-   en ninguno de los tres: nadie DEL OBSERVATORIO lo "corroboró" (ese verbo
-   hoy significa "un humano de acá revisó una fila automática y la firmó"),
-   pero tampoco es una derivación automática de una medición nuestra.
-   **Se implementa con `corroborado`** (`verificado_por='siname_formulario'`,
+   (La otra, `origen`, se resolvió el 2026-08-22: ver abajo.)
+
+RESUELTO — `origen = 'parte_oficial'` (migración 133, 2026-08-22).
+   Un parte de Defensa Civil / GNA / Bomberos cargado A MANO en un formulario
+   oficial no encajaba en ninguno de los tres valores originales del enum
+   (`automatico | corroborado | manual`): nadie DEL OBSERVATORIO lo
+   "corroboró" -- ese verbo significa "un humano de acá revisó una fila
+   automática y la firmó" -- pero tampoco es una derivación automática de una
+   medición nuestra. Se implementaba con `corroborado` por instrucción
+   explícita de un handoff previo, como solución provisoria.
+   Hoy escribe **`parte_oficial`** (`verificado_por='siname_formulario'`,
    `verificado_en=fhinicio`, que satisface el CHECK
-   `impactos_corroborado_firmado`) porque es lo semánticamente más cercano:
-   un organismo oficial que atestigua el hecho, sin tocar el enum. La
-   alternativa más prolija -- sumar `'parte_oficial'` a `origen_impacto` --
-   está reservada como migración **092** y NO se hizo por default, según
-   instrucción explícita del handoff ("Implementá con `corroborado` por
-   ahora (sin migración 092)").
-2. `fenomeno = 'vial'`. La columna es `text` libre (no enum), pero el set
+   `impactos_corroborado_firmado`, extendido por la 133 para exigir firma
+   también a este valor).
+   POR QUÉ IMPORTA: son las dos únicas poblaciones de etiquetas NO circulares
+   que tiene el proyecto (medido el 2026-08-22: 4.636 de 4.843 "aciertos" del
+   backtest son circulares), y mezclarlas impide medir por separado cuánto
+   vale el testimonio de un tercero contra el de nuestra propia revisión.
+   ⚠️ Las filas escritas ANTES de esta migración siguen en `corroborado`: no se
+   reclasificaron, porque mover verdad de campo "porque tiene sentido" es justo
+   lo que esta tabla no tolera.
+   NOTA sobre el número: este docstring decía que la alternativa estaba
+   "reservada como migración 092". Era falso y contradecía a
+   `db/migrations/NUMEROS_RESERVADOS.md`, que declara el 092 libre (se había
+   reservado para `incidentes_drift`, resuelto como vista en la 084). Se hizo
+   en la **133** y el 092 sigue libre.
+
+1. `fenomeno = 'vial'`. La columna es `text` libre (no enum), pero el set
    documentado hasta hoy en `core/impactos.py` es meteorológico (`lluvia |
    rafaga | nieve | visibilidad | temperatura_min | sin_medicion`) porque
    TODA fila de `impactos` nacía de cruzar una MAGNITUD medida contra una
@@ -309,7 +322,7 @@ def importar_impactos_siname(
                 VALUES
                     (%(tramo)s, NULL, 'vial', %(desde)s, %(hasta)s,
                      NULL, NULL, 'siname_formulario',
-                     %(consecuencia)s::consecuencia_impacto, 'corroborado',
+                     %(consecuencia)s::consecuencia_impacto, 'parte_oficial',
                      'siname_formulario', %(verificado_en)s,
                      %(nota)s, %(detalle)s::jsonb)
                 ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL

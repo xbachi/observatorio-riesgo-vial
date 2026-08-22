@@ -20,7 +20,7 @@ nombres. O sea: números salteados al numerar, no migraciones borradas.
 | 033 | Se saltó al numerar. Nunca existió un archivo con ese prefijo. |
 | 044 | Se saltó al numerar. Nunca existió un archivo con ese prefijo. |
 | 068 | Se saltó al numerar. Nunca existió un archivo con ese prefijo. |
-| 092 | Reservado durante la Fase 1 del plan A→B para una migración que terminó no haciendo falta: `incidentes_drift` (084) resolvió el caso como vista y el número quedó libre. |
+| 092 | Reservado durante la Fase 1 del plan A→B para una migración que terminó no haciendo falta: `incidentes_drift` (084) resolvió el caso como vista y el número quedó libre. **Ojo:** el docstring de `sources/siname_eventos/impactos.py` afirmó durante un tiempo que el 092 estaba reservado para agregar `parte_oficial` al enum `origen_impacto` — dos documentos diciendo cosas distintas del mismo número. Eso se hizo en la **133** (2026-08-22) y el docstring se corrigió. El 092 sigue libre, y si alguien lo va a usar tiene que ser para algo nuevo. |
 
 ## Cómo agregar uno
 
