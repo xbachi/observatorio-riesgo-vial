@@ -2834,6 +2834,65 @@ def cmd_impactos_importar_siname(args) -> int:
     return 0
 
 
+def cmd_verificar_senales(args) -> int:
+    """¿La señal que emitió el motor se correspondió con lo que midió el instrumento?
+
+    Es el eslabón que SÍ se puede verificar de la cadena
+    `pronóstico -> fenómeno -> la ruta se corta`: el pluviómetro es un
+    instrumento de un tercero, no una salida nuestra, así que este número NO es
+    circular — al revés del backtest, donde 4.636 de 4.843 aciertos lo son.
+
+    ⚠️ Un par sólo existe si HABÍA un instrumento mirando. La ausencia de
+    estación no es "llovió 0 mm": con esa confusión la primera versión reportó
+    158 pares y falsas alarmas en todos, cuando los pares reales eran 8.
+    """
+    from core.verificacion_senales import RADIO_ESTACION_M, UMBRAL_MM, verificar
+
+    desde = datetime.combine(args.desde, time.min, tzinfo=timezone.utc)
+    hasta = datetime.combine(
+        args.hasta or datetime.now(timezone.utc).date(), time.max, tzinfo=timezone.utc
+    )
+    if hasta <= desde:
+        print("error: --hasta tiene que ser posterior a --desde")
+        return 2
+
+    r = verificar(
+        desde, hasta,
+        umbral_mm=args.umbral if args.umbral is not None else UMBRAL_MM,
+        ventana_horas=args.ventana,
+        radio_estacion_m=(
+            args.radio_estacion if args.radio_estacion is not None else RADIO_ESTACION_M
+        ),
+    )
+
+    print(f"{args.desde.isoformat()} .. {hasta.date().isoformat()} | ventana {args.ventana} h "
+          f"| umbral {r.umbral_mm} mm | radio estación "
+          f"{args.radio_estacion or RADIO_ESTACION_M} m")
+    print(f"pares CON instrumento mirando: {r.pares}   "
+          "(sin estación no hay par: una ausencia de medición no es un cero)")
+
+    for region, t in sorted(r.por_region.items()):
+        pod, far, csi = getattr(t, "pod", None), getattr(t, "far", None), getattr(t, "csi", None)
+        marca = "" if getattr(t, "suficiente", False) else f"  [n<{CASOS_MINIMOS_VS}: no publicable]"
+        print(f"  {region:20s} aciertos={getattr(t, 'aciertos', '?'):>4} "
+              f"falsas={getattr(t, 'falsas_alarmas', '?'):>4} "
+              f"fallos={getattr(t, 'fallos', '?'):>4} "
+              f"POD={_num(pod)} FAR={_num(far)} CSI={_num(csi)}{marca}")
+
+    if r.motivos:
+        print("NO CALCULABLE  motivos=" + ",".join(r.motivos))
+        print("  Los números de arriba están igual, y no se usan para decidir nada.")
+    return 0
+
+
+def _num(v) -> str:
+    """Un número con 2 decimales, o un guion si no hay."""
+    return "—" if v is None else f"{v:.2f}"
+
+
+CASOS_MINIMOS_VS = 30
+
+
 def _dist(d: dict, unidad: str) -> str:
     """Una distribución en una línea, o el n si está bloqueada."""
     o = d.get("observado") or {}
@@ -4334,6 +4393,32 @@ def construir_parser() -> argparse.ArgumentParser:
         help="escribir de verdad; SIN esto sólo cuenta (el default es no escribir)",
     )
     p_imp_si.set_defaults(func=cmd_impactos_importar_siname)
+
+    p_vs = sub.add_parser(
+        "verificar-senales",
+        help="¿acierta la señal del motor? POD/FAR/CSI contra pluviómetros, por región SMN",
+    )
+    p_vs.add_argument(
+        "--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD",
+        help="inicio del rango de amenazas a verificar",
+    )
+    p_vs.add_argument(
+        "--hasta", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+        help="fin del rango, exclusivo (default: hoy)",
+    )
+    p_vs.add_argument(
+        "--ventana", type=int, default=12, choices=[6, 12, 24, 72, 168],
+        help="ventana de la amenaza (default 12)",
+    )
+    p_vs.add_argument(
+        "--umbral", type=float, default=None, metavar="MM",
+        help="mm acumulados que cuentan como lluvia (default: el del módulo)",
+    )
+    p_vs.add_argument(
+        "--radio-estacion", type=int, default=None, metavar="M",
+        help="radio para buscar el pluviómetro que verifica (default 25000 m)",
+    )
+    p_vs.set_defaults(func=cmd_verificar_senales)
 
     # ----------------------------------------------------------------------
     # itinerarios · ruta · fallos
