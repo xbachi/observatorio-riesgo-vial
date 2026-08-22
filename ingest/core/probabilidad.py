@@ -18,6 +18,7 @@ es un negocio.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
@@ -64,6 +65,23 @@ _ORDEN_NIVEL = {nivel: i for i, nivel in enumerate(NIVELES)}
 def cargar_reglas(ruta: Path | str | None = None) -> dict:
     archivo = Path(ruta) if ruta else RUTA_REGLAS
     return yaml.safe_load(archivo.read_text(encoding="utf-8")) or {}
+
+
+def hash_reglas_contenido(cfg: dict) -> str:
+    """Hash SHA256 corto y estable del contenido de las reglas.
+
+    Serializa el dict parseado de forma determinista (JSON con claves
+    ordenadas, igual patrón que DocumentoCrudo.hash()) y devuelve los
+    primeros 16 caracteres hex del SHA256.
+
+    Sirve para distinguir dos corridas cuyo YAML tiene el mismo `version:`
+    pero contenido distinto. Sin esto, olvidar incrementar el numero a mano
+    es silencioso, y cambios reales de reglas quedan indistinguibles en la
+    base.
+    """
+    serializado = json.dumps(cfg, ensure_ascii=False, sort_keys=True)
+    sha = hashlib.sha256(serializado.encode("utf-8")).hexdigest()
+    return sha[:16]
 
 
 @lru_cache(maxsize=1)
@@ -6519,6 +6537,7 @@ def calcular_amenazas(
         "calculado_en": ahora,
         "ventanas": {},
         "version_reglas": str(cfg.get("version", "0")),
+        "hash_reglas": hash_reglas_contenido(cfg),
         # Version del vocabulario de procedencia. Va al lado de `version_reglas`
         # porque son dos cosas que cambian por separado: se puede recalibrar un
         # peso sin tocar el vocabulario, y al reves.
@@ -7120,6 +7139,7 @@ def calcular_amenazas(
                     amenazas + cierres,
                     ahora,
                     str(cfg.get("version", "0")),
+                    hash_reglas_contenido(cfg),
                     cfg,
                     ventana,
                 )
@@ -7350,6 +7370,7 @@ def _persistir(
     amenazas: list[Amenaza],
     calculado_en: datetime,
     version: str,
+    hash_reglas: str,
     cfg: dict,
     ventana: int,
 ) -> int:
@@ -7363,10 +7384,10 @@ def _persistir(
             """
             INSERT INTO amenazas (tramo_id, ventana_horas, calculado_en, desde, hasta,
                                   probabilidad, estado, forzada_por_cierre, senales,
-                                  version_reglas, composicion, procedencia,
+                                  version_reglas, hash_reglas, composicion, procedencia,
                                   cobertura_degradada,
                                   exposicion, vulnerabilidad, riesgo, riesgo_detalle)
-            VALUES (%s, %s, %s, %s, %s, %s, %s::estado_amenaza, %s, %s::jsonb, %s,
+            VALUES (%s, %s, %s, %s, %s, %s, %s::estado_amenaza, %s, %s::jsonb, %s, %s,
                     %s, %s::jsonb,
                     %s,
                     %s, %s, %s, %s::jsonb)
@@ -7384,6 +7405,7 @@ def _persistir(
                 a.forzada_por_cierre,
                 json.dumps(a.senales, default=str),
                 version,
+                hash_reglas,
                 # `version_reglas` dice QUE reglas corrieron; esto dice si esas
                 # reglas estan calibradas y por quien. Son dos preguntas y hasta
                 # hoy solo se respondia la primera.
