@@ -69,12 +69,40 @@ cuenta ni a favor ni en contra.
 —esas tres ya las hacen las reglas y el LLM es un fallback que nunca se dispara— pero **el 88,6 % de los
 sentidos se perdería**, más lo que aporte en confirmar tramos `HABILITADA`, que no se midió.
 
-Lo que sí conviene, y es barato:
-
-1. **Sacar los ejes temporales del prompt.** Devuelve `null` en las 1.585: es prompt que se paga y no
-   produce. Menos tokens de entrada y de salida por llamada.
-2. **Dejar el respaldo por suscripción** (`LLM_RESPALDO_SUSCRIPCION=1`, `core/llm_suscripcion.py`) como
-   puente para el próximo corte de saldo, que es lo que originó todo esto.
+Lo que sí conviene: **dejar el respaldo por suscripción** (`LLM_RESPALDO_SUSCRIPCION=1`,
+`core/llm_suscripcion.py`) como puente para el próximo corte de saldo, que es lo que originó todo esto.
 
 Contexto de escala: el gasto real de esta fuente fue **$6,22 en 6 días** (`ingestion_runs.costo_llm_usd`).
 El LLM no es el problema de costo que parecía; el problema era no tener puente cuando se corta.
+
+
+---
+
+## ⚠️ Corrección — la propuesta de sacar los ejes temporales del prompt era MALA
+
+En la primera versión de este documento propuse sacar los ejes temporales de `prompts/extraer_evento.md`,
+con el argumento de que devuelven `null` en las 1.585 observaciones de `vialidad_nacional`. **El argumento
+era correcto y la conclusión estaba mal**, por dos razones que aparecieron al verificar antes de editar:
+
+**1. El prompt es COMPARTIDO, y la otra fuente sí los usa.** `sources/medios/fuente.py:547` carga el mismo
+`extraer_evento`:
+
+| Fuente | Observaciones LLM | Con `ocurrido_desde` | Con `ocurrido_hasta` |
+|---|---|---|---|
+| `medios` | 136 | **51** (37,5 %) | 2 |
+| `vialidad_nacional` | 1.585 | **0** | 0 |
+
+Sacarlos habría roto justo la fuente donde más importan: `medios` reporta hechos de ruta desde noticias, y
+la fecha del hecho es lo que sostiene la **métrica de anticipación**, que es lo que el observatorio mide.
+
+**2. El propio prompt los declara centrales.** El encabezado de esa sección dice, textual:
+*"## Los tres ejes temporales (lo más importante de este prompt)"*.
+
+La alternativa —un prompt aparte para `vialidad_nacional`— se descarta por la razón de siempre: dos
+versiones del mismo prompt divergen y nadie se entera. Y el ahorro sería marginal: el prompt son 6.681
+caracteres (~1.670 tokens), por encima del mínimo cacheable, así que su costo de entrada ya viaja con el
+descuento de caché.
+
+**Que un campo venga vacío en una fuente no significa que el prompt esté de más: puede significar que ese
+texto no tiene fechas.** Que es exactamente el caso — un parte de estado de rutas dice qué pasa ahora, no
+desde cuándo.
