@@ -2897,6 +2897,54 @@ def _num(v) -> str:
 CASOS_MINIMOS_VS = 30
 
 
+def cmd_patrones(args) -> int:
+    """Qué condiciones había cuando el hecho pasó, contra la tasa base del lugar.
+
+    NO evalúa al motor —por eso no lo bloquea la historia de `amenazas`, que son
+    6,9 días—: estudia el fenómeno contra la historia del INSTRUMENTO, que en
+    `niveles_rio` son 711.583 filas desde 1996.
+    """
+    from core.patrones import MOTIVOS, estudiar_crecida
+
+    desde = datetime.combine(args.desde, time.min, tzinfo=timezone.utc)
+    hasta = datetime.combine(
+        args.hasta or datetime.now(timezone.utc).date(), time.max, tzinfo=timezone.utc
+    )
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = estudiar_crecida(cur, desde, hasta, radio_m=args.radio)
+    finally:
+        con.rollback()   # sólo tablas temporales y lecturas: nada que persistir
+        con.close()
+
+    print(f"crecida · {args.desde.isoformat()} .. {hasta.date().isoformat()} "
+          f"· estacion a {r.radio_m} m")
+    print(f"hechos: {r.casos} | con estacion cerca: {r.con_estacion} | "
+          f"CON LECTURA EN LA FECHA: {r.con_lectura} (en {r.estaciones} estaciones)")
+    if r.con_lectura:
+        print("\ndonde estaba el rio, contra la propia historia de esa estacion:")
+        print(f"  {'umbral':8} {'casos':>7} {'observado':>10} {'por azar':>9} {'veces':>7}")
+        for u in ("p99", "p95", "p90", "p50"):
+            n = r.sobre.get(u, 0)
+            obs = 100.0 * n / r.con_lectura
+            esp = 100.0 * r.ESPERADO[u]
+            veces = r.enriquecimiento(u)
+            print(f"  >= {u:5} {n:7} {obs:9.1f}% {esp:8.1f}% {veces:6.1f}x")
+        if r.por_subtipo:
+            print("\npor subtipo declarado en el parte:")
+            for sub, d in r.por_subtipo.items():
+                pct = 100.0 * d["sobre_p95"] / d["casos"] if d["casos"] else 0
+                print(f"  {sub:20} n={d['casos']:4} est={d['estaciones']:3} "
+                      f"sobre p95={d['sobre_p95']:4} ({pct:.1f}%) "
+                      f"bajo la mediana={d['bajo_mediana']}")
+    for m in r.motivos:
+        print(f"NO PUBLICABLE  {m}: {MOTIVOS[m]}")
+    if r.motivos:
+        print("  Los numeros de arriba estan igual, y no se usan para decidir nada.")
+    return 0
+
+
 def _dist(d: dict, unidad: str) -> str:
     """Una distribución en una línea, o el n si está bloqueada."""
     o = d.get("observado") or {}
@@ -4423,6 +4471,18 @@ def construir_parser() -> argparse.ArgumentParser:
         help="radio para buscar el pluviómetro que verifica (default 25000 m)",
     )
     p_vs.set_defaults(func=cmd_verificar_senales)
+
+    p_pat = sub.add_parser(
+        "patrones",
+        help="que condiciones habia cuando el hecho paso (caso-control contra la serie del lugar)",
+    )
+    p_pat.add_argument("--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD")
+    p_pat.add_argument("--hasta", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
+    p_pat.add_argument(
+        "--radio", type=int, default=25000, metavar="M",
+        help="radio para buscar la estacion que verifica (default 25000 m)",
+    )
+    p_pat.set_defaults(func=cmd_patrones)
 
     # ----------------------------------------------------------------------
     # itinerarios · ruta · fallos
