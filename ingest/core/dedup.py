@@ -46,6 +46,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import psycopg
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -59,6 +60,11 @@ from core.geo import (
 )
 
 log = logging.getLogger(__name__)
+
+#: Cota del lock de la reafirmacion. Corta a proposito: si otra corrida tiene el
+#: evento, no vale la pena esperar los 30 s del `statement_timeout` por adelantar
+#: una marca de bookkeeping. Ver `reafirmar_eventos_del_crudo`.
+LOCK_TIMEOUT_REAFIRMACION = "2s"
 
 CATEGORIA_OFICIAL = "oficial"
 
@@ -1851,13 +1857,58 @@ def reafirmar_eventos_del_crudo(cur, raw_document_id: int) -> int:
     que mata al foco extinguido— y las reglas 2 y 3, que miden cuánto hace que
     no sabemos nada, dejan de aplicar: acabamos de saber.
     """
-    cur.execute("""
-        UPDATE events e SET ultima_actualizacion = now()
-          FROM observations o
-         WHERE o.raw_document_id = %s AND o.event_id = e.id
-           AND e.estado IN ('activo', 'dudoso')
-    """, (raw_document_id,))
-    tocados = cur.rowcount or 0
+    # LOCK ACOTADO, PORQUE ESTO ES CONTABILIDAD Y NO EVIDENCIA.
+    #
+    # Este UPDATE dispara `tr_events_revision`, y esa funcion abre con
+    # `SELECT ... FOR UPDATE` sobre la revision abierta del evento
+    # (053_event_revisiones.sql:317) ANTES de saber si hay algo que escribir.
+    # O sea que un update que solo adelanta `ultima_actualizacion` —campo que el
+    # trigger excluye a proposito de los cambios significativos— igual pide el
+    # lock. Con dos fuentes corriendo a la vez sobre eventos compartidos (pasos_ar
+    # y pasos_gna sobre Cristo Redentor, rutas_ra y vialidad_nacional sobre las
+    # nacionales), una espera a la otra; y como la unica cota era el
+    # `statement_timeout` de 30 s, la corrida entera moria en `parcial`. Medido
+    # el 2026-08-21: **17 corridas degradadas en 24 h**, repartidas entre
+    # vialidad_nacional, rutas_ra, siname_eventos, pasos_ar, cordoba y
+    # santa_cruz. Y un `parcial` NO cierra por ausencia (guarda 1 de
+    # `cerrar_ausentes_del_snapshot`), asi que la espera se cobraba ademas el
+    # mecanismo que mantiene el tablero al dia.
+    #
+    # Que se hace: se le pone al lock una cota propia y CORTA. Si no se consigue
+    # en ese tiempo, se saltea la reafirmacion y se sigue. Es seguro porque lo
+    # que se pierde es una marca de bookkeeping —`ultima_actualizacion` queda
+    # atrasada un ciclo— y no un hecho: la evidencia ya esta en `raw_documents`,
+    # y el proximo documento repetido la adelanta igual. Perder eso es mucho
+    # mas barato que perder la corrida.
+    #
+    # Lo que esto NO hace: eliminar la contencion. La causa de fondo es que el
+    # trigger pide el lock antes de saber si va a escribir; arreglarlo ahi
+    # requiere tocar `event_revision_registrar`, y el latido depende de que el
+    # trigger dispare tambien cuando no cambio nada. Queda en
+    # `docs/salud-2026-08-21.md`.
+    cur.execute("SAVEPOINT reafirmacion")
+    # `SET LOCAL` no acepta parametros ligados: el valor se interpola, y por eso
+    # la constante es un literal fijo del modulo y no algo que venga de afuera.
+    cur.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT_REAFIRMACION}'")
+    try:
+        cur.execute("""
+            UPDATE events e SET ultima_actualizacion = now()
+              FROM observations o
+             WHERE o.raw_document_id = %s AND o.event_id = e.id
+               AND e.estado IN ('activo', 'dudoso')
+        """, (raw_document_id,))
+        tocados = cur.rowcount or 0
+        cur.execute("RELEASE SAVEPOINT reafirmacion")
+    except psycopg.errors.LockNotAvailable:
+        cur.execute("ROLLBACK TO SAVEPOINT reafirmacion")
+        cur.execute("RELEASE SAVEPOINT reafirmacion")
+        log.warning(
+            "crudo %s: otra corrida tiene tomados los eventos; se saltea la "
+            "reafirmacion de `ultima_actualizacion` (la evidencia no se pierde, "
+            "el proximo documento repetido la adelanta).",
+            raw_document_id,
+        )
+        tocados = 0
 
     ahora = datetime.now(timezone.utc)
     cur.execute("""

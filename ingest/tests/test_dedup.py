@@ -1396,3 +1396,102 @@ def test_dos_tramos_distintos_del_mismo_evento_conservan_el_mas_grave():
          "severidad": "alta", "creado_en": ahora},
     ]
     assert severidad_consolidada(_ultima_por_id_externo(filas)) == "alta"
+
+
+# ---------------------------------------------------------------------------
+# Contención de lock en la reafirmación (2026-08-21)
+# ---------------------------------------------------------------------------
+#
+# `tr_events_revision` abre con `SELECT ... FOR UPDATE` sobre la revisión
+# abierta del evento (053:317) ANTES de saber si hay algo que escribir, así que
+# hasta un update que sólo adelanta `ultima_actualizacion` pide el lock. Con dos
+# fuentes tocando eventos compartidos, una esperaba a la otra hasta el
+# `statement_timeout` de 30 s y la corrida moría en `parcial` — y un `parcial`
+# no cierra por ausencia. Medido: 17 corridas degradadas en 24 h.
+
+
+def test_la_reafirmacion_se_saltea_en_vez_de_colgarse(caplog):
+    """Con el lock tomado por otra transacción, corta en ~2 s y sigue."""
+    import logging
+    import time
+
+    import pytest
+
+    psycopg = pytest.importorskip("psycopg")
+    from core.db import obtener_conexion
+    from core.dedup import LOCK_TIMEOUT_REAFIRMACION, reafirmar_eventos_del_crudo
+
+    try:
+        con_a = obtener_conexion()
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"sin base de datos: {exc}")
+
+    try:
+        with con_a.cursor() as cur:
+            cur.execute(
+                """
+                SELECT o.raw_document_id, o.event_id
+                  FROM observations o JOIN events e ON e.id = o.event_id
+                 WHERE e.estado = 'activo'
+                   AND EXISTS (SELECT 1 FROM event_revisiones r
+                                WHERE r.event_id = e.id AND r.conocido_hasta IS NULL)
+                 LIMIT 1
+                """
+            )
+            fila = cur.fetchone()
+            if not fila:
+                pytest.skip("sin eventos activos con revisión abierta")
+            # A se queda con el lock de la revisión y NO commitea.
+            cur.execute(
+                "SELECT id FROM event_revisiones "
+                " WHERE event_id = %s AND conocido_hasta IS NULL FOR UPDATE",
+                (fila["event_id"],),
+            )
+
+        con_b = obtener_conexion()
+        try:
+            with con_b.cursor() as cur_b, caplog.at_level(logging.WARNING):
+                inicio = time.monotonic()
+                tocados = reafirmar_eventos_del_crudo(cur_b, fila["raw_document_id"])
+                transcurrido = time.monotonic() - inicio
+            # Se saltea, no se cuelga: la cota es de segundos, no los 30 del
+            # statement_timeout.
+            assert tocados == 0
+            assert transcurrido < 10, f"esperó {transcurrido:.1f}s"
+            assert "se saltea la reafirmacion" in caplog.text
+        finally:
+            con_b.rollback()
+            con_b.close()
+    finally:
+        con_a.rollback()
+        con_a.close()
+
+
+def test_sin_contencion_la_reafirmacion_hace_su_trabajo():
+    """La contracara: sin nadie compitiendo tiene que reafirmar de verdad."""
+    import pytest
+
+    psycopg = pytest.importorskip("psycopg")
+    from core.db import obtener_conexion
+    from core.dedup import reafirmar_eventos_del_crudo
+
+    try:
+        con = obtener_conexion()
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"sin base de datos: {exc}")
+    try:
+        with con.cursor() as cur:
+            cur.execute(
+                """
+                SELECT o.raw_document_id FROM observations o
+                  JOIN events e ON e.id = o.event_id
+                 WHERE e.estado = 'activo' LIMIT 1
+                """
+            )
+            fila = cur.fetchone()
+            if not fila:
+                pytest.skip("sin eventos activos")
+            assert reafirmar_eventos_del_crudo(cur, fila["raw_document_id"]) > 0
+    finally:
+        con.rollback()
+        con.close()
