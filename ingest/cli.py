@@ -2945,6 +2945,59 @@ def cmd_patrones(args) -> int:
     return 0
 
 
+def cmd_reanalisis_backfill(args) -> int:
+    """Gasta el SOBRANTE de cuota del día en bajar el pasado de ERA5.
+
+    Pensado para correr todos los días: retoma solo, nunca pide dos veces lo
+    mismo, y NUNCA toca la reserva del scheduler --- sus fuentes en vivo
+    publican datos que desaparecen, el reanálisis sigue estando mañana.
+    """
+    from sources.reanalisis.backfill import RESERVA_PARA_EL_SCHEDULER, backfill
+
+    # El default sale del modulo, no se repite aca: dos lugares donde declarar
+    # el mismo numero terminan diciendo cosas distintas.
+    reserva = args.reserva if args.reserva is not None else RESERVA_PARA_EL_SCHEDULER
+    hasta = args.hasta or datetime.now(timezone.utc).date()
+    desde = args.desde or (hasta - timedelta(days=int(365.25 * args.anios)))
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            p = backfill(cur, desde, hasta, reserva=reserva,
+                         dry_run=args.dry_run, con=None if args.dry_run else con)
+        if args.dry_run:
+            con.rollback()
+        else:
+            con.commit()
+    finally:
+        con.close()
+
+    print(f"ERA5 backfill {p.desde} .. {p.hasta}"
+          + ("  [dry-run: no escribe]" if p.dry_run else ""))
+    print(f"corpus: {p.celdas} celdas · {p.meses_totales:,} pares (celda, mes)")
+    print(f"cobertura: {p.meses_hechos:,} hechos ({p.pct:.1f}%) · "
+          f"faltan {p.meses_faltantes:,}")
+    print(f"cuota de hoy: disponible {p.unidades_disponibles:,} "
+          f"(reserva intocable del scheduler: {reserva:,}) · "
+          f"usada ahora {p.unidades_gastadas:,}")
+    if not p.dry_run:
+        print(f"filas escritas: {p.filas_escritas:,}")
+    # La estimacion va contra el presupuesto DIARIO completo, no contra lo que
+    # queda ahora: si hoy ya se gasto todo, `disponible` es 0 y dividir por eso
+    # da un numero absurdo ("faltan 14.477 corridas"). Lo que se quiere saber es
+    # cuantos dias mas a ritmo normal.
+    from core.cuotas import tope_diario as _tope
+    por_dia = max(1, (_tope("open_meteo", por_defecto=10_000) or 10_000) - reserva)
+    dias = p.dias_restantes(por_dia)
+    if dias:
+        print(f"a este ritmo faltan ~{dias:.0f} corridas diarias mas")
+    for linea in p.detalle:
+        print(f"  {linea}")
+    if p.meses_faltantes == 0:
+        print("COMPLETO: no falta nada en esa ventana")
+    return 0
+
+
 def _dist(d: dict, unidad: str) -> str:
     """Una distribución en una línea, o el n si está bloqueada."""
     o = d.get("observado") or {}
@@ -4484,6 +4537,7 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_pat.set_defaults(func=cmd_patrones)
 
+
     # ----------------------------------------------------------------------
     # itinerarios · ruta · fallos
     # ----------------------------------------------------------------------
@@ -4654,6 +4708,21 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_rea_car.add_argument("--dry-run", action="store_true")
     p_rea_car.set_defaults(func=cmd_reanalisis_cargar)
+
+    p_re_bf = sub_rea.add_parser(
+        "backfill",
+        help="bajar el pasado de ERA5 con el sobrante de cuota; retoma solo, corre todos los dias",
+    )
+    p_re_bf.add_argument("--anios", type=float, default=2.0,
+                         help="cuantos anios hacia atras (default 2)")
+    p_re_bf.add_argument("--desde", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
+    p_re_bf.add_argument("--hasta", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
+    p_re_bf.add_argument(
+        "--reserva", type=int, default=None, metavar="N",
+        help="llamadas que NUNCA se tocan, para el scheduler (default: 4000)",
+    )
+    p_re_bf.add_argument("--dry-run", action="store_true")
+    p_re_bf.set_defaults(func=cmd_reanalisis_backfill)
 
     p_ina = sub.add_parser(
         "ina",

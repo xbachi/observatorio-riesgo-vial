@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from core.config_frescura import aviso_de_config_vieja
@@ -623,6 +624,48 @@ def job_alertas() -> None:
         con.close()
 
 
+def job_reanalisis_backfill() -> None:
+    """Gasta el SOBRANTE de cuota del dia bajando el pasado de ERA5.
+
+    POR QUE EXISTE
+    La lluvia del pasado no esta: `weather_samples` tiene 7 filas anteriores a
+    2026. Sin eso, ninguno de los 738 hechos historicos del corpus se puede
+    explicar por el clima que habia. ERA5 la tiene, pero un anio de la grilla
+    entera cuesta 55.923 unidades --- 5,6 dias del tope diario. De una no entra;
+    de a poco, si.
+
+    ⛔ NUNCA le saca cuota al scheduler. Consume `tope - gastado - reserva` y ni
+    una llamada mas. La prioridad no es discutible: las fuentes en vivo publican
+    datos que DESAPARECEN (`tiepre` borra su archivo al dia siguiente y no
+    admite backfill), mientras que el reanalisis es el pasado --- determinista,
+    reproducible, y sigue estando maniana. Un dia que no entre no cuesta nada.
+
+    Corre UNA vez al dia y de madrugada: a esa hora el resto de las fuentes ya
+    hizo su ciclo y el sobrante es el mas grande del dia.
+
+    Nunca propaga: un backfill que falla no puede tirar el scheduler.
+    """
+    from sources.reanalisis.backfill import backfill
+
+    con = obtener_conexion()
+    try:
+        hasta = datetime.now(TZ).date()
+        with con.cursor() as cur:
+            p = backfill(cur, hasta - timedelta(days=730), hasta, con=con)
+        con.commit()
+        log.info(
+            "reanalisis backfill: %.1f%% (%d de %d pares celda-mes), "
+            "%d unidades usadas, %d filas",
+            p.pct, p.meses_hechos, p.meses_totales, p.unidades_gastadas,
+            p.filas_escritas,
+        )
+    except Exception:
+        con.rollback()
+        log.exception("Fallo el backfill de reanalisis")
+    finally:
+        con.close()
+
+
 def job_impactos() -> None:
     """Cataloga que consecuencia tuvo cada hecho de calzada que se cerro.
 
@@ -809,6 +852,18 @@ def main() -> None:
         max_instances=1,
         coalesce=True,
         misfire_grace_time=gracia_misfire(30),
+    )
+    scheduler.add_job(
+        job_reanalisis_backfill,
+        # Una vez al dia, 04:10 ART: a esa hora el resto de las fuentes ya hizo
+        # su ciclo y el sobrante de cuota es el mas grande del dia.
+        trigger=CronTrigger(hour=4, minute=10, timezone=TZ),
+        id="reanalisis_backfill",
+        max_instances=1,
+        coalesce=True,
+        # Si se lo saltea, que espere a maniana: la cuota es diaria y correrlo
+        # tarde le sacaria llamadas al ciclo que ya arranco.
+        misfire_grace_time=3600,
     )
     scheduler.add_job(
         job_alertas,

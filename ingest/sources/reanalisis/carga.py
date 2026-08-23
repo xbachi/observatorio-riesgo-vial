@@ -487,6 +487,7 @@ def cargar(
     permitir_solape: bool = False,
     cfg: dict | None = None,
     cliente=None,
+    celdas: list[dict] | None = None,
 ) -> Resultado:
     """Baja `[desde, hasta]` sobre las celdas elegidas y las escribe.
 
@@ -502,12 +503,13 @@ def cargar(
     if desde < PRIMER_DIA:
         raise ValueError(f"la API no tiene datos antes de {PRIMER_DIA.isoformat()}")
 
-    radio_geom = int((cfg or {}).get("matching", {}).get("radio_geom_m", 2000))
-    radio_clima = int((cfg or {}).get("matching", {}).get("radio_weather_m", 30000))
-    celdas = celdas_objetivo(
-        cur, desde, hasta, limite=limite_celdas, todas=todas,
-        radio_geom_m=radio_geom, radio_clima_m=radio_clima,
-    )
+    if celdas is None:
+        radio_geom = int((cfg or {}).get("matching", {}).get("radio_geom_m", 2000))
+        radio_clima = int((cfg or {}).get("matching", {}).get("radio_weather_m", 30000))
+        celdas = celdas_objetivo(
+            cur, desde, hasta, limite=limite_celdas, todas=todas,
+            radio_geom_m=radio_geom, radio_clima_m=radio_clima,
+        )
 
     # El guard va DESPUES de elegir las celdas, y no antes, porque la pregunta
     # que tiene que contestar es "¿ya medimos EN VIVO alguna de las celdas que

@@ -457,6 +457,43 @@ def reservar_llamada(cur, clave: str, tope: int | None = None,
     return True
 
 
+def sumar_llamadas(cur, clave: str, n: int, periodo: str | None = None) -> None:
+    """Registra que ya se gastaron `n` llamadas. NO reserva ni bloquea.
+
+    `reservar_llamada` pide UNA por adelantado y devuelve `False` al tope, que
+    es lo correcto para una fuente que hace un pedido por vez. Un backfill hace
+    cientos de pedidos por corrida y decide su presupuesto ANTES de arrancar
+    (`sources/reanalisis/backfill`), así que lo que necesita es lo contrario:
+    dejar asentado lo consumido para que la próxima corrida --- y cualquier otra
+    fuente que mire el contador --- vea la cuota real que queda.
+
+    POR QUÉ HIZO FALTA (2026-08-23): `sources/reanalisis/carga` pega contra
+    Open-Meteo con `httpx` crudo y **nunca tocaba `api_call_counters`**. Medido:
+    una corrida gastó ~4.098 unidades y el contador del día siguió marcando
+    1.633. O sea que el gasto del backfill era invisible, y cualquier cálculo de
+    "cuánto queda" lo subestimaba --- justo el error que en agosto agotó la
+    cuota y frenó la carga de elevación con un 429.
+
+    Se escribe en el período diario Y en el mensual, porque los dos topes
+    existen y el diario se agota primero (10.000 al día caben treinta veces en
+    300.000 al mes). Sin tope configurado igual se cuenta: acá no se está
+    pidiendo permiso, se está llevando la cuenta.
+    """
+    if n <= 0:
+        return
+    for p in (periodo or periodo_hoy(), periodo_actual()):
+        cur.execute(
+            """
+            INSERT INTO api_call_counters (source_clave, periodo, llamadas)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (source_clave, periodo) DO UPDATE
+               SET llamadas = api_call_counters.llamadas + EXCLUDED.llamadas,
+                   actualizado_en = now()
+            """,
+            (clave, p, int(n)),
+        )
+
+
 def reservar_llamada_persistida(clave: str, tope: int | None = None) -> bool:
     """`reservar_llamada` con conexión propia y commit.
 
