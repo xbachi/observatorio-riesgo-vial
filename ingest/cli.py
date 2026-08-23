@@ -2998,6 +2998,39 @@ def cmd_reanalisis_backfill(args) -> int:
     return 0
 
 
+def cmd_rios_propagacion(args) -> int:
+    """Mide cuanto tarda el agua entre estaciones y reescribe `propagacion_rio`.
+
+    Es el primer parametro del sistema ajustado contra datos en vez de elegido a
+    ojo: sale de correlacionar 30 anios de serie, no de un manual.
+    """
+    from core.rios import calcular
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = calcular(cur, maximo=args.maximo)
+        if args.dry_run:
+            con.rollback()
+        else:
+            con.commit()
+    finally:
+        con.close()
+
+    print(f"pares probados: {r['pares_probados']}"
+          + ("  [dry-run: no escribe]" if args.dry_run else ""))
+    print(f"con desfase identificable: {r['guardados']} "
+          f"(de esos, {r['con_anticipacion']} dan MAS de 0 dias de aviso)")
+    if r["dias_mediana"] is not None:
+        print(f"anticipacion: mediana {r['dias_mediana']} dias, maxima {r['dias_maximo']}")
+    print(f"sin dias en comun: {r['sin_dias_en_comun']}")
+    if r["descartes"]:
+        print("descartados (un desfase inventado es peor que ninguno):")
+        for motivo, n in sorted(r["descartes"].items(), key=lambda kv: -kv[1]):
+            print(f"  {n:5d}  {motivo}")
+    return 0
+
+
 def _dist(d: dict, unidad: str) -> str:
     """Una distribución en una línea, o el n si está bloqueada."""
     o = d.get("observado") or {}
@@ -4536,6 +4569,19 @@ def construir_parser() -> argparse.ArgumentParser:
         help="radio para buscar la estacion que verifica (default 25000 m)",
     )
     p_pat.set_defaults(func=cmd_patrones)
+
+    p_rios = sub.add_parser(
+        "rios", help="catalogos derivados de las series de altura de rio",
+    )
+    sub_rios = p_rios.add_subparsers(dest="sub", required=True)
+    p_rios_pr = sub_rios.add_parser(
+        "propagacion",
+        help="cuanto tarda el agua entre estaciones (correlacion cruzada, 30 anios)",
+    )
+    p_rios_pr.add_argument("--maximo", type=int, default=20, metavar="DIAS",
+                           help="hasta cuantos dias de desfase probar (default 20)")
+    p_rios_pr.add_argument("--dry-run", action="store_true")
+    p_rios_pr.set_defaults(func=cmd_rios_propagacion)
 
 
     # ----------------------------------------------------------------------
