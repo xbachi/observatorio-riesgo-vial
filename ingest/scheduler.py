@@ -361,6 +361,17 @@ MAX_LOTES_PURGA = 20
 DIAS_PRONOSTICO_WEATHER = 180
 
 
+#: Días de autonomía por debajo de los cuales se avisa aunque SOBRE espacio.
+#:
+#: Un umbral de nivel ("10 GB libres") no dice si eso son tres días o tres años.
+#: Medido el 2026-08-23: `amenazas` crece 150.000-215.000 filas por día, o sea
+#: 300-500 MB diarios, y por diseño NO se purga (es el insumo del backtest). Con
+#: 58 GB libres eso da ~150 días, pero entre el WARNING de 10 GB y el CRITICO de
+#: 3 GB hay apenas **18 días** --- muy poco para decidir e implementar una
+#: política de retención sobre la tabla que el proyecto declara intocable.
+#: Avisar por TENDENCIA convierte un nivel en una fecha, que es lo accionable.
+DIAS_DE_AUTONOMIA_AVISO = 60
+
 #: Umbrales de espacio libre en el volumen donde vive Postgres. El WARNING
 #: existe para enterarse ANTES: el 2026-08-21 el disco llego a 137 MB y nos
 #: enteramos porque `psql` no podia crear un archivo temporal — y con el disco
@@ -394,6 +405,42 @@ def job_espacio_en_disco() -> None:
         uso = shutil.disk_usage(directorio)
         libres_gb = uso.free / 1024**3
         base_gb = base_bytes / 1024**3
+
+        # Cuanto dura lo que queda. Se estima con el crecimiento REAL de los
+        # ultimos 7 dias de `amenazas`, que es lo que empuja la base, en vez de
+        # un numero fijo que envejece.
+        dias = None
+        try:
+            con = obtener_conexion()
+            try:
+                with con.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT count(*) AS filas,
+                               pg_total_relation_size('amenazas')::float
+                                 / NULLIF((SELECT count(*) FROM amenazas), 0) AS bytes_fila
+                          FROM amenazas
+                         WHERE calculado_en > now() - interval '7 days'
+                        """
+                    )
+                    f = cur.fetchone() or {}
+            finally:
+                con.close()
+            por_dia_gb = (f.get("filas") or 0) * (f.get("bytes_fila") or 0) / 7 / 1024**3
+            if por_dia_gb > 0:
+                dias = (libres_gb - GB_LIBRES_CRITICO) / por_dia_gb
+        except Exception:  # noqa: BLE001 - la proyeccion no puede tirar el aviso
+            log.debug("no se pudo proyectar el crecimiento del disco", exc_info=True)
+
+        if dias is not None and dias < DIAS_DE_AUTONOMIA_AVISO and libres_gb >= GB_LIBRES_AVISO:
+            log.warning(
+                "disco: quedan %.1f GB (base %.1f GB) y al ritmo de los ultimos 7 dias "
+                "eso son ~%.0f dias. `amenazas` no se purga por diseño (es el insumo "
+                "del backtest), asi que la retencion es una decision humana y conviene "
+                "tomarla ANTES de que el aviso por nivel deje 18 dias de margen.",
+                libres_gb, base_gb, dias,
+            )
+
         if libres_gb < GB_LIBRES_CRITICO:
             log.error(
                 "DISCO CRITICO: %.1f GB libres en %s (la base ocupa %.1f GB). Postgres "
@@ -406,7 +453,8 @@ def job_espacio_en_disco() -> None:
                 libres_gb, directorio, base_gb,
             )
         else:
-            log.debug("disco: %.1f GB libres, base %.1f GB", libres_gb, base_gb)
+            log.debug("disco: %.1f GB libres, base %.1f GB, ~%s dias de autonomia",
+                      libres_gb, base_gb, f"{dias:.0f}" if dias else "?")
     except Exception:
         log.exception("Falló el chequeo de espacio en disco")
 

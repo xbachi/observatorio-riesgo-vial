@@ -107,3 +107,33 @@ def test_el_mes_no_se_parte():
     fuente = inspect.getsource(modulo.backfill)
     assert "break" in fuente, "tiene que cortar, no seguir con el mes siguiente"
     assert "p.unidades_gastadas + costo > p.unidades_disponibles" in fuente
+
+
+# --------------------------------------------------------------------------
+# el vigilante de disco: avisar por TENDENCIA y no solo por nivel
+# --------------------------------------------------------------------------
+# Vive acá porque es la otra mitad del mismo problema: este backfill escribe
+# millones de filas y la pregunta "¿entra?" no se contesta con un nivel.
+
+
+def test_el_aviso_por_tendencia_llega_antes_que_el_de_nivel():
+    """Un umbral de nivel no dice si 10 GB son tres días o tres años.
+
+    Medido el 2026-08-23: `amenazas` crece 300-500 MB por día y NO se purga (es
+    el insumo del backtest). Entre el WARNING de 10 GB y el CRÍTICO de 3 GB hay
+    ~18 días a ese ritmo: muy poco para decidir e implementar una política de
+    retención sobre una tabla que el proyecto declara intocable.
+
+    El aviso por días tiene que dar bastante más margen que eso, o no sirve.
+    """
+    from scheduler import (
+        DIAS_DE_AUTONOMIA_AVISO,
+        GB_LIBRES_AVISO,
+        GB_LIBRES_CRITICO,
+    )
+
+    gb_por_dia_medido = 0.4   # 400 MB/día, el promedio de los 7 días medidos
+    dias_entre_umbrales = (GB_LIBRES_AVISO - GB_LIBRES_CRITICO) / gb_por_dia_medido
+
+    assert dias_entre_umbrales < 20, "si esto crece, revisar el número de abajo"
+    assert DIAS_DE_AUTONOMIA_AVISO > 2 * dias_entre_umbrales
