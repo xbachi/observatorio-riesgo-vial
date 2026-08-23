@@ -98,6 +98,10 @@ VARIABLES = (
     "wind_speed_10m",
     "snowfall",
     "temperature_2m",
+    # De donde VIENE el viento (migracion 138). ERA5 la publica y `archive-api`
+    # la devuelve --- verificado el 2026-08-23. Sin esto, los meses de backfill
+    # no sirven para el viento transversal.
+    "wind_direction_10m",
 )
 
 # variable de Open-Meteo -> columna de weather_samples. Mismas unidades que la
@@ -109,6 +113,7 @@ COLUMNAS = {
     "wind_speed_10m": "viento_kmh",
     "snowfall": "nieve_cm",
     "temperature_2m": "temperatura_c",
+    "wind_direction_10m": "direccion_viento_grados",
 }
 
 # Como cuenta Open-Meteo (https://open-meteo.com/en/pricing, verificado):
@@ -137,14 +142,15 @@ SQL_UPSERT = """
 INSERT INTO weather_samples (
     celda_id, lat, lon, medido_en, emitido_en,
     precipitacion_mm, rafaga_kmh, viento_kmh, nieve_cm, temperatura_c,
-    fuente, capturado_en
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'era5', now())
+    direccion_viento_grados, fuente, capturado_en
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'era5', now())
 ON CONFLICT (fuente, lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     precipitacion_mm = EXCLUDED.precipitacion_mm,
     rafaga_kmh       = EXCLUDED.rafaga_kmh,
     viento_kmh       = EXCLUDED.viento_kmh,
     nieve_cm         = EXCLUDED.nieve_cm,
     temperatura_c    = EXCLUDED.temperatura_c,
+    direccion_viento_grados = EXCLUDED.direccion_viento_grados,
     capturado_en     = now()
 """
 

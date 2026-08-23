@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -2138,6 +2139,38 @@ def aportes_clima(
                 ),
                 "escala_sostenido_kmh": _escala_umbral(
                     "viento", region, altitud, variable="sostenido_kmh"
+                ),
+            },
+        )
+
+    # --- VIENTO TRANSVERSAL (EN SOMBRA): lo que cruza la calzada ------------
+    # Se clasifica con la MISMA escala que `clima_rafaga` a proposito: sigue
+    # siendo una velocidad de viento en km/h, sólo que la componente que cruza.
+    # Usar otra escala haría incomparables las dos, y compararlas es justo para
+    # lo que existe una señal en sombra.
+    transversal = componente_transversal(
+        rafaga, clima.get("direccion_viento_grados"), clima.get("rumbo_tramo")
+    )
+    if transversal is not None:
+        try:
+            crudo_t = clasificar_viento(region, altitud, rafaga_kmh=transversal)
+        except SinUmbral:
+            crudo_t = VERDE
+        _agregar(
+            "viento_transversal",
+            "viento",
+            crudo_t,
+            clima.get("rafaga_pico"),
+            {
+                "transversal_kmh": round(transversal, 1),
+                "rafaga_kmh": round(float(rafaga), 1) if rafaga is not None else None,
+                "direccion_viento_grados": clima.get("direccion_viento_grados"),
+                "rumbo_tramo_grados": clima.get("rumbo_tramo"),
+                # Que fraccion de la rafaga cruza la calzada. 1,0 = perpendicular,
+                # 0,0 = el viento corre a lo largo de la ruta.
+                "fraccion_transversal": (
+                    round(transversal / float(rafaga), 3)
+                    if rafaga and float(rafaga) > 0 else None
                 ),
             },
         )
@@ -4400,7 +4433,7 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
             SELECT DISTINCT ON (celda_id, medido_en)
                    celda_id, medido_en, es_pronostico,
                    coalesce(precipitacion_mm, 0) AS precipitacion_mm,
-                   rafaga_kmh, viento_kmh,
+                   rafaga_kmh, viento_kmh, direccion_viento_grados,
                    coalesce(nieve_cm, 0)         AS nieve_cm,
                    -- SIN coalesce: una temperatura ausente NO es 0 grados, y
                    -- tratarla como 0 diria "esta helando" justo donde no sabemos.
@@ -4413,6 +4446,7 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
         ),
         movil AS (
             SELECT celda_id, medido_en, rafaga_kmh, viento_kmh, es_pronostico,
+                   direccion_viento_grados,
                    nieve_cm,
                    sum(precipitacion_mm) OVER w12 AS mm_12h,
                    sum(precipitacion_mm) OVER w24 AS mm_24h,
@@ -4440,6 +4474,14 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
                    max(rafaga_kmh)                                AS rafaga_kmh,
                    max(viento_kmh)                                AS viento_kmh,
                    (array_agg(medido_en ORDER BY rafaga_kmh DESC NULLS LAST))[1] AS rafaga_pico,
+                   -- La direccion EN LA HORA DE LA RAFAGA MAXIMA, no el promedio
+                   -- de la ventana. Mismo criterio que `temp_nevando_c`: lo que
+                   -- decide si el viento cruza la calzada es de donde soplaba en
+                   -- el momento del pico, y promediar angulos ademas es un error
+                   -- de por si (350 grados y 10 grados promedian 180, o sea el
+                   -- viento exactamente contrario).
+                   (array_agg(direccion_viento_grados ORDER BY rafaga_kmh DESC NULLS LAST))[1]
+                       AS direccion_viento_grados,
                    max(nieve_cm_24h)                                    AS nieve_cm_24h,
                    (array_agg(medido_en ORDER BY nieve_cm_24h DESC))[1] AS nieve_pico,
                    max(coalesce(eq_12h, 0))                       AS nieve_mm_eq_12h,
@@ -4461,7 +4503,10 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
                -- de elevacion es progresiva y a mitad de camino aplicarla a
                -- medias seria peor que no aplicarla.
                c.elevacion_m AS elev_celda_m,
-               r.elevacion_m AS elev_tramo_m
+               r.elevacion_m AS elev_tramo_m,
+               -- Orientacion del tramo, [0,180). Con la direccion del viento da
+               -- la componente transversal (migracion 139).
+               r.rumbo_grados AS rumbo_tramo
           FROM tramo_celda_clima t
           JOIN celdas_clima c ON c.id = t.celda_id
           JOIN agg a          ON a.celda_id = t.celda_id
@@ -4474,6 +4519,7 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
         "mm_12h", "mm_24h", "rafaga_kmh", "viento_kmh",
         "nieve_cm_24h", "nieve_mm_eq_12h", "nieve_mm_eq_24h",
         "temp_nevando_c", "elev_celda_m", "elev_tramo_m",
+        "direccion_viento_grados", "rumbo_tramo",
     )
     salida = {}
     for f in cur.fetchall():
@@ -4658,6 +4704,35 @@ def _leer_ensemble_por_tramo(
             "celda_id": f["celda_id"],
         }
     return salida
+
+
+def componente_transversal(rafaga_kmh, direccion_grados, rumbo_grados):
+    """Cuanto del viento cruza la calzada. `None` si falta cualquiera de los tres.
+
+    Lo que voltea un semirremolque con lona no es la velocidad de la rafaga: es
+    la componente PERPENDICULAR al eje de la ruta. Un tramo norte-sur con zonda
+    del oeste a 100 km/h es un problema; el mismo viento sobre un tramo
+    este-oeste es casi nada. Hasta el 2026-08-23 el motor los trataba igual,
+    porque `weather_samples` no guardaba direccion.
+
+        transversal = rafaga x |sin(direccion - rumbo)|
+
+    ⚠️ EL VALOR ABSOLUTO NO ES COSMETICO. Un tramo no tiene sentido, tiene
+    ORIENTACION: da lo mismo que la geometria se haya cargado de sur a norte o
+    al reves, y da lo mismo que el viento venga del este o del oeste. Sin el
+    `abs()`, la misma ruta con el mismo viento daria "peligroso" desde un lado y
+    "nada" desde el otro. Por eso `red_vial.rumbo_grados` ya viene normalizado a
+    [0,180) y el seno se toma en modulo.
+
+    Devuelve `None` --- y no 0 --- cuando falta un dato: sin direccion no
+    sabemos si el viento cruza o corre a lo largo, y un 0 afirmaria que no cruza.
+    La abstencion es la falla segura, mismo criterio que `factor_nieve_por_altura`
+    cuando no hay elevacion.
+    """
+    if rafaga_kmh is None or direccion_grados is None or rumbo_grados is None:
+        return None
+    angulo = math.radians(float(direccion_grados) - float(rumbo_grados))
+    return float(rafaga_kmh) * abs(math.sin(angulo))
 
 
 def aporte_ensemble(lectura: dict | None, cfg: dict) -> Aporte | None:

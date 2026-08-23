@@ -557,10 +557,18 @@ correlacion:
   # evidencia escrita (docs/validacion_ensemble_clima.md) y no de paso.
   senales_en_sombra:
     - clima_ensemble
+    # Comparte fenomeno y rol con `clima_rafaga`, asi que `combinar_aportes`
+    # tomaria el maximo entre las dos: encenderla NO seria agregar una señal,
+    # seria REEMPLAZAR la que hoy decide. Se compara primero sobre las mismas
+    # amenazas, con los 72 hechos de `rafaga` del corpus como verdad de campo.
+    - viento_transversal
 
   fenomeno_por_senal:
     clima_lluvia: lluvia
     clima_rafaga: viento
+    # La componente del viento PERPENDICULAR a la calzada, que es lo que voltea
+    # un camion --- no la velocidad. Ver `componente_transversal`.
+    viento_transversal: viento
     clima_nieve: nieve
     # Lluvia y no nieve: hoy el ensemble sólo pide `precipitation`, y llamarle
     # nieve a la lluvia sería inventar la fase.
@@ -617,6 +625,7 @@ correlacion:
   # ventanas que se evaluan (siempre hacia adelante) eso practicamente no pasa.
   rol_por_senal:
     clima_lluvia: pronostico
+    viento_transversal: pronostico
     clima_rafaga: pronostico
     clima_nieve: pronostico
     clima_visibilidad: observacion

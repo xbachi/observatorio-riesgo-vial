@@ -121,6 +121,9 @@ VARIABLES = (
     "visibility",
     "snowfall",
     "temperature_2m",
+    # De donde VIENE el viento. Habilita la componente transversal a la calzada,
+    # que es lo que voltea un camion --- no la velocidad. Ver migracion 138.
+    "wind_direction_10m",
 )
 
 # variable de Open-Meteo -> columna de weather_samples
@@ -131,6 +134,7 @@ COLUMNAS = {
     "visibility": "visibilidad_m",
     "snowfall": "nieve_cm",  # Open-Meteo ya devuelve snowfall en cm
     "temperature_2m": "temperatura_c",
+    "wind_direction_10m": "direccion_viento_grados",
 }
 
 # La clave es la FUENTE + la posicion real (lat_r/lon_r, generadas por
@@ -152,8 +156,8 @@ SQL_UPSERT = f"""
 INSERT INTO weather_samples (
     corredor, punto_idx, celda_id, lat, lon, medido_en, emitido_en,
     precipitacion_mm, rafaga_kmh, viento_kmh, visibilidad_m, nieve_cm,
-    temperatura_c, fuente, capturado_en
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', {SQL_CAPTURADO_EN})
+    temperatura_c, direccion_viento_grados, fuente, capturado_en
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', {SQL_CAPTURADO_EN})
 ON CONFLICT (fuente, lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     precipitacion_mm = EXCLUDED.precipitacion_mm,
     rafaga_kmh = EXCLUDED.rafaga_kmh,
@@ -161,6 +165,7 @@ ON CONFLICT (fuente, lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     visibilidad_m = EXCLUDED.visibilidad_m,
     nieve_cm = EXCLUDED.nieve_cm,
     temperatura_c = EXCLUDED.temperatura_c,
+    direccion_viento_grados = EXCLUDED.direccion_viento_grados,
     capturado_en = EXCLUDED.capturado_en
 RETURNING (xmax = 0) AS insertada
 """
