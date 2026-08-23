@@ -2323,6 +2323,16 @@ def cmd_amenazas_calcular(args) -> int:
             f"máx={datos['maxima']:.3f} "
             f"forzadas_por_cierre={datos['forzadas_por_cierre']} | {dist}"
         )
+        # El techo de la INFERENCIA, aparte del atajo de cierre confirmado. Sin
+        # esto, un CRITICAL se lee como "el modelo cree que se va a cortar"
+        # cuando en la practica significa "una autoridad ya lo cerro".
+        m = datos.get("modelo_solo") or {}
+        if m.get("n"):
+            techo = "—" if m["techo"] is None else f"{m['techo']:.3f}"
+            print(
+                f"  modelo solo (sin cierre forzado): techo {techo} | "
+                f"WARNING {m['warning']} | CRITICAL {m['critical']} de {m['n']:,}"
+            )
         if datos["cobertura_degradada"]:
             print(
                 f"  a ciegas: {datos['cobertura_degradada']} amenazas "

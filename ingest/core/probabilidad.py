@@ -556,6 +556,27 @@ def senales_en_sombra(cfg: dict) -> frozenset[str]:
     return _sombras_de(tuple(corr.get("senales_en_sombra") or ()))
 
 
+def _techo_del_modelo(amenazas: list, cfg: dict) -> dict:
+    """Hasta donde llego la INFERENCIA, sin contar los cierres forzados.
+
+    Un cierre confirmado por autoridad entra con probabilidad 1,0 saltando el
+    modelo: mezclarlo con lo inferido haria parecer que el motor llega a
+    CRITICAL cuando en realidad lo esta relayando. Por eso se cuenta aparte.
+    """
+    propias = [a for a in amenazas if not a.forzada_por_cierre]
+    if not propias:
+        return {"n": 0, "techo": None, "warning": 0, "critical": 0}
+    umbrales = (cfg or {}).get("umbrales", {})
+    warning = float(umbrales.get("warning", 0.65))
+    critical = float(umbrales.get("critical", 0.85))
+    return {
+        "n": len(propias),
+        "techo": round(max(a.probabilidad for a in propias), 3),
+        "warning": sum(1 for a in propias if a.probabilidad >= warning),
+        "critical": sum(1 for a in propias if a.probabilidad >= critical),
+    }
+
+
 def combinar_aportes(
     aportes: list[Aporte],
     cfg: dict,
@@ -6974,6 +6995,24 @@ def calcular_amenazas(
                 "tramos_evaluados": len(candidatos),
                 "distribucion": distribucion,
                 "forzadas_por_cierre": sum(1 for a in amenazas if a.forzada_por_cierre),
+                # HASTA DONDE LLEGA EL MODELO POR SU CUENTA.
+                #
+                # Medido el 2026-08-23 sobre 1.089.530 amenazas no forzadas con
+                # reglas v4: solo 1.687 (0,15 %) alcanzan WARNING y NUEVE en
+                # total alcanzan CRITICAL. El 97,5 % de lo que supera 0,40 vive
+                # entre 0,40 y 0,70.
+                #
+                # O sea que de los tres niveles del tablero el modelo alcanza
+                # practicamente el primero, y CRITICAL en la practica significa
+                # "una autoridad ya cerro la ruta" --- no "el modelo cree que se
+                # va a cortar". El 47 % de las alertas emitidas es ese relay.
+                #
+                # No se cambian los umbrales: bajarlos para que las tres bandas
+                # se usen seria calibrar contra la estetica del tablero, sin
+                # ninguna evidencia de que 0,60 signifique "probable". Lo que se
+                # hace es PUBLICARLO en cada corrida, para que quien lea el
+                # tablero sepa que banda esta mirando y quede en el historico.
+                "modelo_solo": _techo_del_modelo(amenazas, cfg),
                 # La otra mitad de la misma decision, y va al lado por eso
                 # (mismo criterio que `sin_continuidad_vial` vs
                 # `eventos_recuperados_por_frontera`): cuantos pares
