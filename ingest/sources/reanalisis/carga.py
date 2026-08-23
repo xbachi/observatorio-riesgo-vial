@@ -150,7 +150,10 @@ INSERT INTO weather_samples (
     celda_id, lat, lon, medido_en, emitido_en,
     precipitacion_mm, rafaga_kmh, viento_kmh, nieve_cm, temperatura_c,
     direccion_viento_grados, fuente, capturado_en
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'era5', now())
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+          -- Mismo motivo que en `sources/clima`: 360 = 0 = norte.
+          (%s::int %% 360)::smallint,
+          'era5', now())
 ON CONFLICT (fuente, lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     precipitacion_mm = EXCLUDED.precipitacion_mm,
     rafaga_kmh       = EXCLUDED.rafaga_kmh,

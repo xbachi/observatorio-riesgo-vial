@@ -157,7 +157,12 @@ INSERT INTO weather_samples (
     corredor, punto_idx, celda_id, lat, lon, medido_en, emitido_en,
     precipitacion_mm, rafaga_kmh, viento_kmh, visibilidad_m, nieve_cm,
     temperatura_c, direccion_viento_grados, fuente, capturado_en
-) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open-meteo', {SQL_CAPTURADO_EN})
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+          -- 360 y 0 son el MISMO rumbo (norte) y Open-Meteo publica los dos.
+          -- El CHECK de la 138 exige [0,359] a proposito: dos representaciones
+          -- del mismo angulo parten cualquier `GROUP BY direccion` en dos.
+          (%s::int %% 360)::smallint,
+          'open-meteo', {SQL_CAPTURADO_EN})
 ON CONFLICT (fuente, lat_r, lon_r, medido_en, emitido_en) DO UPDATE SET
     precipitacion_mm = EXCLUDED.precipitacion_mm,
     rafaga_kmh = EXCLUDED.rafaga_kmh,
