@@ -134,6 +134,75 @@ identificado, y **marzo concentra el 31 %** de los hechos, contra casi cero en
 agosto-septiembre. Las dos cosas acotan dónde y cuándo esto sirve: no es un
 patrón nacional, es del litoral y del otoño.
 
+## El backfill de ERA5, y las dos cosas que lo bloqueaban
+
+**De dónde sale la lluvia del pasado.** `weather_samples` tiene 7 filas
+anteriores a 2026, así que la lluvia vieja no está en la base. Sale del archivo
+de reanálisis **ERA5 de ECMWF, vía Open-Meteo** (gratis, 0,25° ≈ 28 km, 6 días
+de retraso de publicación), con `cli.py reanalisis cargar --desde --hasta
+--celdas N`, que prioriza las celdas que cubren más hechos.
+
+No se pedía la grilla entera y por eso es barato: **60 celdas × 365 días = 1.564
+unidades de cuota** contra **55.923 de las 2.145 celdas** (5,6 días del tope
+diario). Un factor de 36.
+
+Dos bloqueos, los dos arreglados acá:
+
+1. **La guarda de solapamiento era global y miraba filas que no son de la
+   grilla.** `primera_observacion_viva` hacía `min(medido_en)` sobre
+   `weather_samples` entera. `weather_samples` guarda dos cosas distintas: las
+   celdas de la grilla (`celda_id` puesto) y las estaciones de superficie
+   (`celda_id` en NULL). El borde lo fijaban **7 filas sueltas de estaciones
+   `ohmc`, una de 2019-03-07**, y eso bloqueaba la reconstrucción de siete años
+   sobre las 2.163 celdas. Ahora mira sólo filas de grilla y **sólo las celdas
+   que se van a escribir**.
+2. **El selector de celdas era ciego al corpus histórico.** Buscaba en `events`,
+   que arranca en 2026-05, así que pedir marzo de 2025 daba «0 celdas objetivo».
+   Ahora también mira `impactos` con `origen='parte_oficial'`, que ya traen
+   `tramo_id` resuelto.
+
+Cargado: **525.600 filas de ERA5 para 2025** en 60 celdas.
+
+## Lluvia: hay señal, y es la mitad de fuerte que la del río
+
+Mismo caso-control, con el acumulado de 24 h de la celda contra todas las
+ventanas de 24 h de esa misma celda en 2025. **102 hechos en 46 celdas.**
+
+| | crecida (río, 30 años) | lluvia (ERA5, 1 año) |
+|---|---|---|
+| n | 120 casos / 26 estaciones | 102 hechos / 46 celdas |
+| ≥ p95 | **60,0 % → 12,0×** | 30,4 % → 6,1× |
+| ≥ p99 | **29,2 % → 29,2×** | 13,7 % → 13,7× |
+
+**El río es aproximadamente el doble de indicativo que la lluvia local**, y tiene
+sentido físico: el río integra toda la cuenca durante días, mientras que la
+lluvia de una celda de 28 km es local y ruidosa. Para anticipar un hecho vial por
+agua, el limnímetro rinde más que el pluviómetro.
+
+## ⚠️ El mapeo `Tormenta Severa → lluvia` probablemente esté mal
+
+La mediana de lluvia acumulada en los casos es **6,8 mm/24 h**, que es poca agua
+para una «tormenta severa». Eso llevó a medir los MISMOS 102 hechos contra la
+ráfaga:
+
+| variable medida | ≥ p95 | ≥ p99 |
+|---|---|---|
+| lluvia | 30,4 % → 6,1× | 13,7 % → 13,7× |
+| **ráfaga** | **46,1 % → 9,2×** | **24,5 % → 24,5×** |
+
+**El viento aparea mejor que la lluvia**, y es una corrección a una decisión
+tomada esta misma mañana por intuición: `Tormenta Severa → lluvia`. Una tormenta
+que afecta una ruta lo hace sobre todo por viento —árboles y postes caídos,
+vuelcos— y no por milímetros acumulados.
+
+**No se cambió el mapeo todavía, y el motivo importa:** hay una explicación
+alternativa que no se puede descartar con estos datos. ERA5 a 0,25° promedia
+sobre 28 km, y **una celda convectiva de tormenta mide ~5 km**: el reanálisis
+subestima sistemáticamente los picos de lluvia convectiva mucho más de lo que
+suaviza las ráfagas. O sea que parte de la ventaja del viento puede ser
+**instrumental y no física**. Distinguirlas necesita comparar contra
+pluviómetros reales, no contra reanálisis. Queda como decisión abierta.
+
 ## Lo que este resultado NO dice
 
 - **No dice que la crecida haya cortado la ruta.** El parte declara la causa;

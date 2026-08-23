@@ -262,6 +262,18 @@ tramos AS (
        AND coalesce(h.km_hasta, h.km_desde) >= r.km_desde
        AND h.km_desde < r.km_hasta
      WHERE h.ruta IS NOT NULL AND h.km_desde IS NOT NULL
+    UNION
+    -- Los partes oficiales historicos (`origen='parte_oficial'`), que YA traen
+    -- `tramo_id` resuelto por el importador y no necesitan volver a matchearse.
+    --
+    -- Sin esto el selector era ciego al unico corpus que llega al pasado:
+    -- `events` arranca en 2026-05 (medido), asi que pedir marzo de 2025 daba
+    -- "0 celdas objetivo" y el backfill no tenia adonde apuntar. Justo la
+    -- ventana que el reanalisis existe para cubrir.
+    SELECT -i.id, i.tramo_id
+      FROM impactos i
+     WHERE i.origen = 'parte_oficial' AND i.tramo_id IS NOT NULL
+       AND i.hasta >= %(desde)s AND i.desde < %(hasta)s
 )
 SELECT c.id, c.lat, c.lon, count(DISTINCT t.hecho) AS hechos
   FROM tramos t
@@ -313,16 +325,40 @@ def celdas_objetivo(
     return celdas[:limite] if limite else celdas
 
 
-def primera_observacion_viva(cur) -> datetime | None:
-    """Hora mas vieja que ya tenemos medida en vivo (no reanalisis, no pronostico).
+def primera_observacion_viva(cur, celdas: list[int] | None = None) -> datetime | None:
+    """Hora mas vieja medida en vivo SOBRE LAS CELDAS QUE SE VAN A ESCRIBIR.
 
     Es el borde: el reanalisis existe para lo que esta ANTES. Ver el guard de
     `cargar` para por que solapar no es gratis.
+
+    DOS COSAS QUE ESTA CONSULTA APRENDIO A NO HACER (2026-08-22)
+    ===========================================================
+    1. **`celda_id IS NOT NULL`.** Antes miraba TODA la tabla, y
+       `weather_samples` guarda dos cosas distintas: las celdas de la grilla
+       (`celda_id` puesto) y las estaciones de superficie (`celda_id` en NULL,
+       migracion 042 lo dejo asi a proposito). Una lectura de estacion NO es
+       una medicion de la celda que este cargador va a escribir, asi que no
+       puede fijarle el borde.
+    2. **Por celda, no global.** Antes tomaba el minimo de la tabla entera: una
+       sola celda observada le ponia el borde a las 2.163.
+
+    Costo medido de no hacerlo: el borde global lo fijaban **7 filas sueltas de
+    estaciones `ohmc` con `celda_id` NULL** --- una de 2019-03-07 --- y eso
+    bloqueaba la reconstruccion de SIETE ANIOS sobre toda la grilla. El
+    diagnostico era ademas enganiador: el mensaje decia "la ventana pisa lo que
+    ya medimos en vivo" y no habia ninguna medicion de grilla en esa ventana.
     """
-    cur.execute(
+    sql = (
         "SELECT min(medido_en) AS m FROM weather_samples "
-        " WHERE NOT es_pronostico AND NOT es_reanalisis"
+        " WHERE NOT es_pronostico AND NOT es_reanalisis AND celda_id IS NOT NULL"
     )
+    params: dict = {}
+    if celdas is not None:
+        if not celdas:
+            return None
+        sql += " AND celda_id = ANY(%(celdas)s)"
+        params["celdas"] = list(celdas)
+    cur.execute(sql, params)
     fila = cur.fetchone()
     return fila["m"] if fila else None
 
@@ -466,24 +502,30 @@ def cargar(
     if desde < PRIMER_DIA:
         raise ValueError(f"la API no tiene datos antes de {PRIMER_DIA.isoformat()}")
 
-    borde = primera_observacion_viva(cur)
-    if borde is not None and not permitir_solape:
-        limite = borde.date() - timedelta(days=1)
-        if hasta > limite:
-            raise ValueError(
-                f"la ventana pisa lo que ya medimos en vivo (primera observacion "
-                f"{borde.isoformat()}). El reanalisis es para reconstruir el PASADO "
-                f"que no tenemos: donde hay observacion propia, esa es la buena. "
-                f"Usa --hasta {limite.isoformat()} o --permitir-solape si sabes lo "
-                f"que estas haciendo."
-            )
-
     radio_geom = int((cfg or {}).get("matching", {}).get("radio_geom_m", 2000))
     radio_clima = int((cfg or {}).get("matching", {}).get("radio_weather_m", 30000))
     celdas = celdas_objetivo(
         cur, desde, hasta, limite=limite_celdas, todas=todas,
         radio_geom_m=radio_geom, radio_clima_m=radio_clima,
     )
+
+    # El guard va DESPUES de elegir las celdas, y no antes, porque la pregunta
+    # que tiene que contestar es "¿ya medimos EN VIVO alguna de las celdas que
+    # estoy por escribir?". Preguntado antes, sobre la tabla entera, una celda
+    # observada le ponia el borde a las 2.163 y volvia imposible reconstruir el
+    # pasado de las otras 2.162.
+    borde = primera_observacion_viva(cur, [c["id"] for c in celdas] if celdas else None)
+    if borde is not None and not permitir_solape:
+        limite = borde.date() - timedelta(days=1)
+        if hasta > limite:
+            raise ValueError(
+                f"la ventana pisa lo que ya medimos en vivo en alguna de las "
+                f"{len(celdas)} celdas pedidas (primera observacion de grilla "
+                f"{borde.isoformat()}). El reanalisis es para reconstruir el PASADO "
+                f"que no tenemos: donde hay observacion propia, esa es la buena. "
+                f"Usa --hasta {limite.isoformat()} o --permitir-solape si sabes lo "
+                f"que estas haciendo."
+            )
     presupuesto = presupuestar(len(celdas), desde, hasta)
     resultado = Resultado(presupuesto=presupuesto, celdas=celdas, dry_run=dry_run)
     if not celdas:
