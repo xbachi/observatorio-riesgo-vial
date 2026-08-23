@@ -251,3 +251,39 @@ def test_las_seis_metricas_del_backtest_siguen_bloqueadas_y_por_que(cursor):
     if br["negativos_observados"] == 0:
         assert br["brier"] is None, "un Brier sin ceros observados no es calibración"
         assert br["sesgo"] == "optimista"
+
+
+def test_un_hecho_no_puede_terminar_antes_de_empezar(cursor):
+    """El CHECK de la migración 140, sobre la tabla viva.
+
+    Se encontró UNA fila así (evento 131192: fin diez minutos antes del inicio,
+    2026-08-17) y estuvo seis días sin que nada avisara. `impactos` tenía este
+    mismo CHECK desde la 043; `events`, que es de donde `impactos` deriva, no.
+
+    Con la ventana invertida la duración sale negativa, y con ella el lead time:
+    no es un dato feo, es un dato que envenena una métrica.
+    """
+    cursor.execute(
+        "SELECT count(*) AS invertidos FROM events "
+        " WHERE ocurrido_desde IS NOT NULL AND ocurrido_hasta IS NOT NULL "
+        "   AND ocurrido_hasta < ocurrido_desde"
+    )
+    assert cursor.fetchone()["invertidos"] == 0
+
+    # Y que no se pueda volver a escribir. Sin esto el test sólo diría que hoy
+    # no hay ninguna, que es lo que ya pasaba antes de la 140.
+    cursor.execute("SELECT id FROM events WHERE ocurrido_desde IS NOT NULL LIMIT 1")
+    fila = cursor.fetchone()
+    if fila is None:
+        pytest.skip("no hay eventos con `ocurrido_desde` para probar el CHECK")
+    evento_id = fila["id"]
+
+    cursor.execute("SAVEPOINT probar_check")
+    with pytest.raises(Exception) as exc:
+        cursor.execute(
+            "UPDATE events SET ocurrido_hasta = ocurrido_desde - interval '1 hour' "
+            " WHERE id = %s",
+            (evento_id,),
+        )
+    cursor.execute("ROLLBACK TO SAVEPOINT probar_check")
+    assert "events_ventana_ordenada" in str(exc.value)
