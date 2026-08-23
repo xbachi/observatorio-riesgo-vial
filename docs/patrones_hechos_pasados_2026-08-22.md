@@ -87,6 +87,53 @@ no el procedimiento.
 
 ---
 
+## Anticipación: ¿el río avisa antes?
+
+Es la pregunta que convierte un patrón en algo servible. Si el río cruza el
+umbral **antes** del reporte, hay margen; si cruza después, sólo confirma.
+
+**Primer intento, y estaba mal.** Medí «primer cruce de p95 dentro de los 20
+días previos» y dio *mediana 119 h ≈ 5 días de anticipación*. Al repetirlo con
+60 días, la mediana saltó a 313 h y el p75 de 395 a 950. **El número era un
+artefacto de mi propia ventana de búsqueda**: el río está sobre p95 semanas
+seguidas, así que «el primer cruce» retrocede tanto como uno lo deje. No estaba
+midiendo anticipación sino cuándo había empezado la creciente.
+
+Rehecho sobre el **último cruce de abajo hacia arriba** antes del reporte:
+
+| ventana de búsqueda | n | p10 | p25 | mediana | p75 | ≥ 24 h |
+|---|---|---|---|---|---|---|
+| 20 días | 51 | **26,7 h** | 42,4 h | 82,8 h | 242,5 h | 47 (92 %) |
+| 60 días | 63 | **26,7 h** | 54,0 h | 140,4 h | 407,6 h | 59 (94 %) |
+
+La mediana y el p75 **siguen moviéndose con la ventana**: hay casos donde el río
+cruzó una vez y se quedó arriba todo el período, así que la cola sigue
+censurada. **No se publican.**
+
+Lo que **sí** es estable en las dos mediciones, y es la conclusión:
+
+> **Cuando hay un cruce identificable, ocurre al menos ~27 horas antes del
+> reporte en 9 de cada 10 casos** (p10 = 26,7 h, idéntico con las dos ventanas).
+
+Un día de margen, no cinco. Es menos vistoso y es el que se puede defender.
+
+## Dónde y cuándo
+
+```
+río                casos  estaciones        mes  casos
+PARANAMED             23      6              03     97   <- 31 % del total
+PARANAINF             12      2              06     42
+Arroyo Las Piedras     6      1              05     38
+SALADOSANTAFE          4      1              11     36
+San Francisco          4      1              10     29
+IGUAZU                 3      1              08      3   <- casi nada
+```
+
+El sistema del **Paraná concentra la mayoría** de los casos con río
+identificado, y **marzo concentra el 31 %** de los hechos, contra casi cero en
+agosto-septiembre. Las dos cosas acotan dónde y cuándo esto sirve: no es un
+patrón nacional, es del litoral y del otoño.
+
 ## Lo que este resultado NO dice
 
 - **No dice que la crecida haya cortado la ruta.** El parte declara la causa;
