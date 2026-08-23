@@ -39,6 +39,7 @@ from core.probabilidad import (
     cobertura_de_aportes,
     fuentes_de_aporte,
     fuentes_degradadas,
+    hash_reglas_contenido,
 )
 
 AHORA = datetime(2026, 8, 17, 12, 0, tzinfo=timezone.utc)
@@ -538,7 +539,11 @@ def test_se_persiste_la_marca_y_el_detalle_en_procedencia(cursor, cfg):
     amenaza.ventana_horas = 999  # ventana inventada: no colisiona con las reales
     anotar_cobertura(amenaza, _atraso("vialidad_nacional", 12.0), cfg)
 
-    escritas = _persistir(cursor, [amenaza], AHORA, "test", cfg, 999)
+    # La 134 sumo `hash_reglas` a la firma. Va el hash REAL de `cfg`: lo que la
+    # columna tiene que poder contestar es con que reglas se calculo la fila.
+    escritas = _persistir(
+        cursor, [amenaza], AHORA, "test", hash_reglas_contenido(cfg), cfg, 999
+    )
     assert escritas == 1
 
     cursor.execute(

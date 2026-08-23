@@ -105,7 +105,9 @@ def test_prediccion_y_observacion_conviven_en_la_base(cursor):
     """
     hora = datetime(2035, 1, 1, 18, 0, tzinfo=UTC)  # futuro: no choca con datos reales
     lat, lon = -12.3456, -45.6789
-    fijos = (0.0, 0.0, 10000.0, 0.0, 20.0)
+    # (rafaga, viento, visibilidad, nieve, temperatura, direccion_viento).
+    # La direccion la sumo la migracion 138 y va ULTIMA, antes de `fuente`.
+    fijos = (0.0, 0.0, 10000.0, 0.0, 20.0, None)
 
     # la corrida de las 15:00 la pronostica...
     cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, hora, hora - timedelta(hours=3), 7.0, *fijos))
@@ -133,7 +135,9 @@ def test_la_misma_corrida_actualiza_en_vez_de_duplicar(cursor):
     hora = datetime(2035, 1, 2, 18, 0, tzinfo=UTC)
     emision = datetime(2035, 1, 2, 15, 0, tzinfo=UTC)
     lat, lon = -12.3456, -45.6789
-    fijos = (0.0, 0.0, 10000.0, 0.0, 20.0)
+    # (rafaga, viento, visibilidad, nieve, temperatura, direccion_viento).
+    # La direccion la sumo la migracion 138 y va ULTIMA, antes de `fuente`.
+    fijos = (0.0, 0.0, 10000.0, 0.0, 20.0, None)
 
     cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, hora, emision, 1.0, *fijos))
     assert cursor.fetchone()["insertada"] is True
@@ -153,7 +157,9 @@ def test_la_purga_no_toca_observaciones(cursor):
     """La retencion borra pronostico viejo y nunca la serie observada."""
     vieja = datetime.now(UTC) - timedelta(days=400)
     lat, lon = -12.3457, -45.6790
-    fijos = (0.0, 0.0, 10000.0, 0.0, 20.0)
+    # (rafaga, viento, visibilidad, nieve, temperatura, direccion_viento).
+    # La direccion la sumo la migracion 138 y va ULTIMA, antes de `fuente`.
+    fijos = (0.0, 0.0, 10000.0, 0.0, 20.0, None)
     # pronostico viejo (medido >= emitido) y observacion vieja (medido < emitido)
     cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, vieja + timedelta(hours=1), vieja, 1.0, *fijos))
     cursor.execute(SQL_UPSERT, ("c1", 0, None, lat, lon, vieja - timedelta(hours=1), vieja, 1.0, *fijos))
@@ -191,3 +197,33 @@ def test_la_ventana_cubre_el_hueco_entre_corridas():
     """Si `HORAS_PASADAS` no cubre la frecuencia, la serie observada tiene huecos
     y el acumulado de lluvia del motor subestima."""
     assert HORAS_PASADAS * 60 >= FRECUENCIA_MIN
+
+
+def test_los_placeholders_del_upsert_son_los_de_la_tupla_que_se_arma():
+    """El guardián que faltaba, y que se pagó el 2026-08-23.
+
+    La migración 138 le agregó `direccion_viento_grados` al INSERT y todo lo que
+    arma la tupla POSICIONALMENTE quedó con la forma vieja. El desfase no se ve
+    leyendo el código --- se ve recién cuando psycopg dice «14 placeholders pero
+    13 parámetros», o sea contra la base.
+
+    `test_reanalisis` ya tenía el equivalente para su propio `SQL_UPSERT`; esta
+    fuente no, y es la misma clase de acoplamiento implícito: las columnas se
+    listan a mano en un lado y la tupla se arma a mano en el otro.
+
+    No necesita DB: cuenta y compara, así que falla en el primer segundo de la
+    suite en vez de a los cinco minutos.
+    """
+    cabecera = SQL_UPSERT.split("INSERT INTO weather_samples (")[1].split(")")[0]
+    columnas = [c.strip() for c in cabecera.replace("\n", " ").split(",")]
+
+    valores = SQL_UPSERT.split("VALUES (")[1].split("\nON CONFLICT")[0]
+    placeholders = valores.count("%s")
+
+    # `fuente` y `capturado_en` van literales en el SQL, no como parámetro.
+    literales = {"fuente", "capturado_en"}
+    assert placeholders == len(columnas) - len(literales), (columnas, placeholders)
+
+    # Y que la columna de la 138 siga estando: si alguien la saca, el crosswind
+    # se apaga en silencio (sin dirección no se calcula, por diseño).
+    assert "direccion_viento_grados" in columnas

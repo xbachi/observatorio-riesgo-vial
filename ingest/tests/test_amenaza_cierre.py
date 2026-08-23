@@ -31,6 +31,7 @@ from core.probabilidad import (
     amenaza_de_cierre,
     cambio_significativo,
     cargar_reglas,
+    hash_reglas_contenido,
 )
 
 AHORA = datetime(2026, 8, 15, 12, 0, tzinfo=timezone.utc)
@@ -210,6 +211,10 @@ def test_la_fila_de_cierre_se_escribe_y_no_deja_evidencia(cursor, cfg):
         [amenaza_de_cierre(tramo, VENTANA_DE_PRUEBA, AHORA, previa)],
         AHORA,
         "test",
+        # La 134 sumo `hash_reglas` a la firma y este test quedo llamando con la
+        # vieja. Va el hash REAL de `cfg` y no un literal: lo que la columna tiene
+        # que poder contestar es con que reglas se calculo esta fila.
+        hash_reglas_contenido(cfg),
         cfg,
         VENTANA_DE_PRUEBA,
     )
