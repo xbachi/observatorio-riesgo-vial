@@ -346,3 +346,56 @@ def listar_incidentes(cur, *, solo_pendientes: bool = True, limite: int = 50) ->
         (limite,),
     )
     return list(cur.fetchall())
+
+
+# ---------------------------------------------------------------------------
+# El DLQ que nadie mira
+# ---------------------------------------------------------------------------
+# Un DLQ silencioso es una contradiccion: existe para que un parser roto no se
+# lleve el documento puesto, pero si nadie lo lee, "no se perdio el documento"
+# se convierte en "nadie noto que la fuente dejo de entrar".
+#
+# Medido el 2026-08-23: 23 fallos pendientes, y el mas nuevo era de hacia TRES
+# MINUTOS --- un `CheckViolation` de `clima` que estaba tirando al DLQ cada lote
+# con viento del norte. Se encontro de casualidad, buscando otra cosa. El unico
+# `log.warning` de este modulo hablaba de su propio YAML.
+#
+# Mismo detector, mismo enganche y mismo motivo que `core/config_frescura.py` y
+# `core/salud_alertas.py`: cuelga del latido, que es lo unico que corre siempre.
+
+HORAS_AVISO_DLQ = 24
+
+
+def aviso_de_fallos_pendientes(cur, horas: int = HORAS_AVISO_DLQ) -> str | None:
+    """Una frase accionable si el DLQ crecio, o `None` si esta quieto.
+
+    Avisa por lo NUEVO y no por el total acumulado: un pendiente viejo que ya se
+    miro y se decidio no arreglar no puede seguir gritando todos los dias, o el
+    aviso se vuelve ruido y se ignora justo cuando aparece uno de verdad.
+    """
+    cur.execute(
+        """
+        SELECT s.clave, pf.tipo_error, count(*) AS n, max(pf.ultima_vez_visto) AS ultimo
+          FROM parse_failures pf
+          JOIN sources s ON s.id = pf.source_id
+         WHERE pf.estado = 'pendiente'
+           AND pf.ultima_vez_visto >= now() - make_interval(hours => %s)
+         GROUP BY 1, 2
+         ORDER BY n DESC, ultimo DESC
+        """,
+        (horas,),
+    )
+    filas = list(cur.fetchall())
+    if not filas:
+        return None
+
+    total = sum(f["n"] for f in filas)
+    detalle = "; ".join(f"{f['clave']} {f['tipo_error']} x{f['n']}" for f in filas[:4])
+    resto = f" (+{len(filas) - 4} formas mas)" if len(filas) > 4 else ""
+    return (
+        f"DLQ CON FALLOS NUEVOS: {total} documentos no se pudieron parsear en las "
+        f"ultimas {horas} h --- {detalle}{resto}. El crudo esta a salvo en "
+        f"`raw_documents`, pero esos documentos NO produjeron observaciones: la "
+        f"fuente parece corriendo y no esta entrando. Ver `cli.py fallos incidentes` "
+        f"y reprocesar con `cli.py reprocess --raw-document <id>` despues del fix."
+    )

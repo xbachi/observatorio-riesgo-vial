@@ -20,9 +20,11 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from core.config_frescura import aviso_de_config_vieja
 from core.db import obtener_conexion
+from core.dlq import aviso_de_fallos_pendientes
 from core.dedup import marcar_vencidos
 from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
 from core.runner import ejecutar_fuente
+from core.salud_alertas import aviso_de_canal_mudo
 from core.salud_fuentes import esta_pausada, registrar_resultado
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
@@ -607,6 +609,29 @@ def job_heartbeat(componente: str = COMPONENTE_HEARTBEAT) -> None:
                     json.dumps({"intervalo_min": MINUTOS_HEARTBEAT}),
                 ),
             )
+            # ¿Le está llegando a alguien lo que emitimos? Va acá, con el
+            # cursor del latido ya abierto, por la misma razón que el chequeo
+            # de config: el latido es lo único que corre SIEMPRE. Medido el
+            # 2026-08-23: 391 alertas en ocho días, CERO entregadas, y ni una
+            # línea lo decía. Un canal mudo se ve igual que uno sano.
+            try:
+                aviso = aviso_de_canal_mudo(cur)
+                if aviso:
+                    log.warning("%s", aviso)
+            except Exception:  # noqa: BLE001 — un detector no puede tirar el latido
+                log.exception("Falló el chequeo del canal de alertas")
+
+            # Y el otro silencio de la misma clase: un parser que revienta deja
+            # el documento a salvo en `raw_documents` y la corrida sigue en `ok`,
+            # así que la fuente parece andando mientras no entra nada. Se
+            # descubrió el 2026-08-23 mirando otra cosa, con un fallo de tres
+            # minutos de antigüedad.
+            try:
+                aviso = aviso_de_fallos_pendientes(cur)
+                if aviso:
+                    log.warning("%s", aviso)
+            except Exception:  # noqa: BLE001 — un detector no puede tirar el latido
+                log.exception("Falló el chequeo del DLQ")
         con.commit()
         log.debug("latido de %s (pid %s)", componente, os.getpid())
     except Exception:
