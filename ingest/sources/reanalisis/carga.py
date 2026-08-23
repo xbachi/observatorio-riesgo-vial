@@ -47,6 +47,13 @@ from datetime import date, datetime, timedelta, timezone
 
 import httpx
 
+from core.cuotas import sumar_llamadas
+
+#: Clave del contador de `api_call_counters`. Es la del PROVEEDOR y no la de
+#: esta fuente: el tope de 10.000/dia es de Open-Meteo y lo comparten las siete
+#: fuentes que le pegan, asi que contar por separado las subestimaria a todas.
+CLAVE_CUOTA = "open_meteo"
+
 log = logging.getLogger(__name__)
 
 URL_BASE = "https://archive-api.open-meteo.com/v1/archive"
@@ -561,6 +568,19 @@ def cargar(
             time.sleep(espera)
         listo_en = time.monotonic() + len(lote) * peso_por_celda(presupuesto.dias) * SEGUNDOS_POR_UNIDAD
         puntos = [(float(c["lat"]), float(c["lon"])) for c in lote]
+        # La cuota se asienta ANTES de mirar si el lote salio bien: la llamada a
+        # la API ya se hizo y ya se conto del lado del proveedor. Registrarla
+        # solo en el camino feliz haria que un lote fallido gastara invisible,
+        # que es justo el bug que este registro vino a tapar.
+        #
+        # Va ACA, en `cargar()`, y no en quien la llama: `carga.py` pega con
+        # `httpx` crudo --- es la unica de las siete fuentes de Open-Meteo que no
+        # pasa por `reservar_llamada_persistida` --- y hasta el 2026-08-23 su
+        # gasto era INVISIBLE. Se arreglo primero solo en `backfill.py`, con lo
+        # cual `cli.py reanalisis cargar` llamado directo seguia sin contar. Un
+        # solo lugar donde se cuenta, y es este.
+        if cur is not None and not dry_run:
+            sumar_llamadas(cur, CLAVE_CUOTA, round(peso_por_celda(presupuesto.dias) * len(lote)))
         try:
             crudo = pedir_archivo(puntos, desde, hasta, cliente=cliente)
         except ErrorReanalisis as exc:

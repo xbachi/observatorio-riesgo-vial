@@ -55,12 +55,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
-from core.cuotas import (
-    llamadas_del_mes,
-    periodo_hoy,
-    sumar_llamadas,
-    tope_diario,
-)
+from core.cuotas import llamadas_del_mes, periodo_hoy, tope_diario
 
 from .carga import (
     TOPE_POR_DIA,
@@ -238,10 +233,10 @@ def backfill(
         p.meses_pedidos_hoy += len(faltan)
         p.filas_escritas += r.filas_nuevas
         p.meses_hechos += len(faltan)
-        # Dejar asentado lo consumido. `carga.py` pega con httpx crudo y no
-        # toca `api_call_counters`, asi que sin esto el gasto del backfill es
-        # invisible y la proxima corrida cree que hay mas cuota de la que hay.
-        sumar_llamadas(cur, "open_meteo", costo)
+        # El gasto lo asienta `cargar()`, no este bucle: ahi es donde se hace la
+        # llamada HTTP. Estuvo aca un rato y era un lugar equivocado --- dejaba
+        # sin contar a `cli.py reanalisis cargar` llamado directo, y si se
+        # arreglaba `cargar()` sin sacar esto, el backfill contaba DOBLE.
         # Confirmar ACA y no al final: ver el docstring del modulo. Un mes
         # bajado y no confirmado es cuota gastada que hay que volver a gastar.
         if con is not None:
