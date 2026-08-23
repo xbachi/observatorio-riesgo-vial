@@ -184,6 +184,41 @@ log = logging.getLogger(__name__)
 # `restriccion`: por debajo (`precaucion`) el camion pasa igual, y contar eso
 # como acierto inflaria la precision con hechos que no cambian ninguna decision.
 CONSECUENCIA_MINIMA = "restriccion"
+
+# LAS CONSECUENCIAS EN LAS QUE LA RUTA QUEDO NO TRANSITABLE.
+#
+# `amenazas.probabilidad` significa **P(TRAMO NO TRANSITABLE)** --- esta escrito
+# en mayusculas en `config/reglas_probabilidad.yaml` y es lo unico del sistema
+# que algun dia se puede verificar contra la realidad. Pero el corpus de verdad
+# de campo corta en `restriccion`, y una `restriccion` es, por definicion, una
+# ruta que SI se puede transitar (con tonelaje, con cadenas, por un carril).
+#
+# Medido el 2026-08-23: de 2.979 episodios, 1.169 (39 %) son `obra`, y las obras
+# son 100 % `restriccion` --- 84 episodios en 30 dias, ninguno `corte_*`. El
+# motor les da `obra: 0.10` A PROPOSITO ("casi toda obra deja un carril"), asi
+# que nunca llegan a WATCH. O sea que el recall global mete en el denominador
+# 1.169 episodios que el motor esta DISENADO para no marcar, y lo castiga por
+# tener razon: anticipa 35 de 1.169 obras (3 %) contra 125 de 746 cortes totales
+# (16,8 %).
+#
+# El umbral en `restriccion` NO esta mal para la PRECISION --- una restriccion
+# le cambia la decision al operador y contarla como acierto es correcto ---, y
+# por eso no se toca. Lo que estaba mal era publicar UN solo recall sobre una
+# mezcla de dos preguntas. Ahora van los dos, con nombre.
+#
+# ⚠️ SOLO `corte_total`, Y ESTO ES FACIL DE ESCRIBIR MAL.
+# La primera version de esta constante decia `(corte_parcial, corte_total)`, que
+# suena razonable y es incorrecto: la migracion 043 define la escala palabra por
+# palabra y solo `corte_total` es **"no se pasa"**. `corte_parcial` es "una parte
+# de la calzada esta cortada" --- la ruta sigue siendo transitable, igual que
+# `restriccion`. Meterlo aca habria repetido el mismo error de categoria que esta
+# constante existe para arreglar, y con el agravante de quedar documentado como
+# si fuera la correccion.
+#
+# El desglose por consecuencia lo muestra solo: `corte_total` 171/895 (19,1 %)
+# contra `corte_parcial` 10/901 (1,1 %). Son diecisiete veces, y no son la misma
+# pregunta.
+CONSECUENCIA_NO_TRANSITABLE = ("corte_total",)
 ORDEN_CONSECUENCIA = {
     "sin_impacto": 0,
     "precaucion": 1,
@@ -1439,6 +1474,11 @@ def correr(
         avisos_por_tramo.setdefault(a["tramo_id"], []).append(a)
 
     pred_ventana, pred_region, pred_tipo = _Contador(), _Contador(), _Contador()
+    pred_consecuencia = _Contador()
+    # El recall sobre lo que `probabilidad` DE VERDAD afirma. Ver
+    # `CONSECUENCIA_NO_TRANSITABLE`.
+    no_transitables = 0
+    no_transitables_anticipados = 0
     anticipados = 0
     cubiertos_sin_anticipar = 0
     for i in reales:
@@ -1464,6 +1504,14 @@ def correr(
         # existir cuando la mitad negativa tenga volumen, porque ahi si la fila
         # nace de un fenomeno concreto que cruzo su umbral.
         pred_tipo.sumar(i["tipo_hecho"], anticipo)
+        # Por CONSECUENCIA, que es el eje que el desglose por tipo no cubre:
+        # `obra` y `nieve` pueden dar los dos una `restriccion`, y lo que
+        # decide si el motor deberia haberla marcado no es el tipo del hecho
+        # sino si la ruta quedo transitable o no.
+        pred_consecuencia.sumar(i["consecuencia"], anticipo)
+        if i["consecuencia"] in CONSECUENCIA_NO_TRANSITABLE:
+            no_transitables += 1
+            no_transitables_anticipados += bool(anticipo)
         # Por ventana: para CADA horizonte que emitio algo sobre este tramo, si
         # alguna de sus amenazas lo anticipo. Sumar una vez por amenaza (como
         # hacia la primera version) daba el mismo numero en todos los
@@ -1674,7 +1722,23 @@ def correr(
             "cubiertos_sin_anticipar": cubiertos_sin_anticipar,
             "por_ventana": pred_ventana.resultado(bool(m_prediccion)),
             "por_tipo_de_hecho": pred_tipo.resultado(bool(m_prediccion)),
+            "por_consecuencia": pred_consecuencia.resultado(bool(m_prediccion)),
             "por_region": pred_region.resultado(bool(m_prediccion)),
+            # EL RECALL SOBRE LO QUE `probabilidad` AFIRMA, que no es el de arriba.
+            # Ver `CONSECUENCIA_NO_TRANSITABLE`: el de arriba mete en el
+            # denominador episodios donde la ruta quedo TRANSITABLE, que el motor
+            # esta disenado para NO marcar. Los dos se publican; ninguno reemplaza
+            # al otro.
+            "no_transitable": {
+                "definicion": "de los episodios donde NO SE PASABA (`corte_total`), "
+                              "cuantos se anticiparon. `corte_parcial` y "
+                              "`restriccion` NO entran: la ruta seguia transitable",
+                "anticipados": no_transitables_anticipados,
+                "total": no_transitables,
+                "recall": (None if m_prediccion or not no_transitables
+                           else _tasa(no_transitables_anticipados, no_transitables)),
+                "recall_cota_superior": _tasa(no_transitables_anticipados, no_transitables),
+            },
         },
         "deteccion": {
             "definicion": "de los impactos con hecho detras, cuantos ya tenian una "

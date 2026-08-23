@@ -3434,7 +3434,20 @@ def cmd_backtest_correr(args) -> int:
               + (f"{valor:.3f}" if valor is not None
                  else ("no calculable (sin denominador)" if not bloque[den]
                        else "no calculable (ver motivos abajo)")))
-        for eje in ("por_ventana", "por_fenomeno", "por_tipo_de_hecho", "por_region"):
+        # El recall sobre lo que `probabilidad` de verdad afirma va PEGADO al
+        # global y no en un desglose: si queda abajo entre los ejes, se lee como
+        # un corte más y no como lo que es —la mitad de la pregunta que el
+        # número de arriba mezcla—. Ver `backtest.CONSECUENCIA_NO_TRANSITABLE`.
+        nt = bloque.get("no_transitable") or {}
+        if nt.get("total"):
+            v_nt = nt["recall"]
+            print(
+                f"    └─ sobre lo que NO SE PASABA (`corte_total`), que es lo "
+                f"que `probabilidad` afirma: {nt['anticipados']}/{nt['total']} = "
+                + (f"{v_nt:.3f}" if v_nt is not None else "no calculable")
+            )
+        for eje in ("por_ventana", "por_fenomeno", "por_tipo_de_hecho",
+                    "por_consecuencia", "por_region"):
             datos = bloque.get(eje) or {}
             if datos:
                 detalle = " ".join(
