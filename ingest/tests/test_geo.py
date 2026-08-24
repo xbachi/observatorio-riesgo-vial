@@ -1,6 +1,7 @@
 import pytest
 from shapely.geometry import LineString, Point
 
+from core import geo
 from core.geo import (
     UMBRAL_MOJON_KM,
     bbox_contiene,
@@ -434,3 +435,51 @@ def test_la_grilla_rechaza_un_paso_no_positivo():
         celda_de_punto(-34.6, -58.4, 0)
     with pytest.raises(ValueError):
         centro_de_celda(0, 0, -1)
+
+
+# --------------------------------------------------------------------------
+# Jurisdiccion de una ruta
+# --------------------------------------------------------------------------
+def test_jurisdiccion_por_prefijo():
+    assert geo.jurisdiccion_de_ruta("RN9") == "nacional"
+    assert geo.jurisdiccion_de_ruta("RN 9") == "nacional"
+    assert geo.jurisdiccion_de_ruta("rn9") == "nacional"
+    assert geo.jurisdiccion_de_ruta("RN-A001") == "nacional"
+    assert geo.jurisdiccion_de_ruta("RP11") == "provincial"
+    assert geo.jurisdiccion_de_ruta("RPS12") == "provincial"
+    assert geo.jurisdiccion_de_ruta("RPA5") == "provincial"
+
+
+def test_jurisdiccion_se_abstiene_en_autopistas():
+    """Una AU puede ser nacional, provincial o concesionada. No se elige."""
+    for ruta in ("AU9", "AU BS.AS.-LA PLATA", "AU158"):
+        assert geo.jurisdiccion_de_ruta(ruta) is None
+
+
+def test_jurisdiccion_se_abstiene_sin_prefijo_conocido():
+    for ruta in (None, "", "115", "V1", "Camino General Belgrano"):
+        assert geo.jurisdiccion_de_ruta(ruta) is None
+
+
+def test_limpiar_jurisdiccion_conserva_lo_valido():
+    assert geo.limpiar_jurisdiccion("nacional", "RN9") == "nacional"
+    assert geo.limpiar_jurisdiccion("provincial", "RP11") == "provincial"
+    assert geo.limpiar_jurisdiccion("internacional", "RN7") == "internacional"
+
+
+def test_limpiar_jurisdiccion_reemplaza_la_basura_por_el_prefijo():
+    """Los 9 casos reales medidos el 2026-08-24 en `events`."""
+    assert geo.limpiar_jurisdiccion("Vialidad Nacional", "RN151") == "nacional"
+    assert geo.limpiar_jurisdiccion("Departamento Aguirre", "RN34") == "nacional"
+    assert geo.limpiar_jurisdiccion("Rada Tilly", "RN3") == "nacional"
+    assert geo.limpiar_jurisdiccion("General Güemes", "RN9") == "nacional"
+
+
+def test_limpiar_jurisdiccion_no_lee_prosa_para_adivinar():
+    """'Vialidad Nacional' PARECE decir nacional; no se lee el valor sucio.
+
+    Si el prefijo no resuelve, se devuelve None aunque el texto sucio sugiera
+    algo. Leer prosa para adivinar jurisdicción es el problema, no el arreglo.
+    """
+    assert geo.limpiar_jurisdiccion("Vialidad Nacional", "AU9") is None
+    assert geo.limpiar_jurisdiccion("Vialidad Provincial", None) is None

@@ -245,6 +245,75 @@ def normalizar_ruta(texto: str | None) -> str | None:
 
 
 # --------------------------------------------------------------------------
+# Jurisdiccion de una ruta
+# --------------------------------------------------------------------------
+
+# `events.jurisdiccion` / `observations.jurisdiccion` son TEXTO LIBRE sin CHECK,
+# y se nota: medido el 2026-08-24 habia 9 filas con una localidad o un organismo
+# adentro ('General Guemes', 'Rada Tilly', 'El Galpon', 'Vialidad Nacional',
+# 'Departamento Aguirre'), y 331 de 725 eventos con ruta la tenian en NULL.
+#
+# El prefijo de la ruta YA lo dice, y no hace falta inferir nada: `RN9` es
+# nacional por definicion del nombre. Verificado antes de escribir esto: sobre
+# los 385 eventos donde existen a la vez el prefijo y una jurisdiccion declarada
+# valida, hay **CERO contradicciones**. O sea que el prefijo no compite con lo
+# declarado: lo completa.
+#
+# Lo que NO se hace, y es el punto: **`red_vial` no se usa para REFUTAR.** La
+# tentacion es preguntarle si la ruta existe y, si no esta, concluir que no es
+# nacional. No sirve: `red_vial` tiene 1.071 rutas pero **ninguna autopista** y
+# solo 85 RN distintas, asi que la ausencia no prueba nada (`RN27`, `RN288` y
+# todas las `AU*` no estan). Sirve para CONFIRMAR una nacional en una provincia
+# concreta -- que es como se resolvieron 4 errores del set gold historico, ver
+# `docs/auditoria_2026-08-24.md` 1.2 -- y para eso hay que ir a la base, asi que
+# vive en `jurisdiccion_confirmada_por_red_vial`, no aca.
+_PREFIJO_JURISDICCION = (
+    # El orden importa: `RPA`/`RPS` empiezan con `RP`, y `RP` con `R`.
+    ("RN", "nacional"),
+    ("RP", "provincial"),
+)
+
+
+def jurisdiccion_de_ruta(ruta: str | None) -> str | None:
+    """`'RN9'` -> `'nacional'`, `'RPS12'` -> `'provincial'`. `None` si no se sabe.
+
+    Devuelve `None` -- y no un valor por defecto -- para las autopistas (`AU*`,
+    61 eventos medidos) y para todo lo demas: una `AU` puede ser nacional,
+    provincial o concesionada, y elegir una seria exactamente la clase de
+    inferencia que este proyecto no hace. La abstencion es la falla segura.
+    """
+    if not ruta:
+        return None
+    limpio = re.sub(r"[^A-Z0-9]", "", str(ruta).upper())
+    for prefijo, jurisdiccion in _PREFIJO_JURISDICCION:
+        if limpio.startswith(prefijo):
+            return jurisdiccion
+    return None
+
+
+# Vocabulario cerrado. Lo que no esta aca no es una jurisdiccion: es una
+# localidad, un organismo o prosa que se colo por ser columna de texto libre.
+JURISDICCIONES = ("nacional", "provincial", "municipal", "internacional")
+
+
+def jurisdiccion_valida(valor: str | None) -> bool:
+    return valor in JURISDICCIONES
+
+
+def limpiar_jurisdiccion(valor: str | None, ruta: str | None = None) -> str | None:
+    """Deja pasar lo valido; lo demas lo reemplaza por lo que dice el prefijo.
+
+    No intenta interpretar el valor sucio. 'Vialidad Nacional' PARECE decir
+    nacional, pero 'Departamento Aguirre' y 'Rada Tilly' no dicen nada, y una
+    regla que lea prosa para adivinar jurisdiccion es el problema, no el
+    arreglo. Si el prefijo tampoco resuelve, devuelve `None`.
+    """
+    if jurisdiccion_valida(valor):
+        return valor
+    return jurisdiccion_de_ruta(ruta)
+
+
+# --------------------------------------------------------------------------
 # Mojones kilometricos (tabla `mojones_km`, ver db/migrations/014)
 # --------------------------------------------------------------------------
 

@@ -17,6 +17,7 @@ from core.dedup import (
     consolidar_observacion,
     reafirmar_eventos_del_crudo,
 )
+from core import geo
 from core.dlq import (
     alcanzo_tope_reintentos,
     fingerprint_forma_payload,
@@ -300,7 +301,17 @@ def _insertar_observacion(
         RETURNING id
         """,
         (
-            raw_id, source_id, str(obs.tipo), obs.ruta, obs.jurisdiccion,
+            raw_id, source_id, str(obs.tipo), obs.ruta,
+            # Pasada CENTRAL, no en cada fuente: `jurisdiccion` es texto libre
+            # sin CHECK y por ahi entraron localidades y organismos
+            # ('Rada Tilly', 'Vialidad Nacional'). Hay una fuente por parser y
+            # ponerlo en cada una garantiza que la proxima se olvide -- mismo
+            # criterio que `anotar_procedencias`. Lo invalido se reemplaza por
+            # lo que dice el PREFIJO de la ruta, que no es una inferencia:
+            # `RN9` es nacional por definicion del nombre, y sobre los 385
+            # eventos donde coexisten prefijo y jurisdiccion declarada valida
+            # se midieron CERO contradicciones. Sin prefijo resoluble -> NULL.
+            geo.limpiar_jurisdiccion(obs.jurisdiccion, obs.ruta),
             obs.km_desde, obs.km_hasta,
             str(obs.sentido) if obs.sentido else None,
             obs.localidad, obs.provincia, obs.causa,
