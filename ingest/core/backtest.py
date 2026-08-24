@@ -1280,6 +1280,11 @@ def calcular_brier(
     circulares = 0
     forzados = 0
     mismo_hecho = 0
+    # Los mismos pares, sacando los unos que el pipeline se regalo a si mismo.
+    # Es el unico Brier que dice algo sobre la CALIBRACION: con 7.244 de 7.459
+    # unos circulares (97 %, medido el 2026-08-23), el puntaje global mide
+    # cuanto coincide el sistema consigo mismo.
+    pares_no_circulares: list[tuple[float, int]] = []
     bins: dict[str, dict] = {}
     por_estado: dict[str, dict] = {}
     eventos_por_amenaza = eventos_por_amenaza or {}
@@ -1294,6 +1299,7 @@ def calcular_brier(
             continue
         p = float(a["probabilidad"])
         pares.append((p, y))
+        es_circular = False
         if y == 1:
             ini, fin = a["desde"] - gracia, a["hasta"] + gracia
             propios = eventos_por_amenaza.get(a["id"]) or set()
@@ -1303,7 +1309,14 @@ def calcular_brier(
             )
             mismo_hecho += bool(del_mismo_hecho)
             forzados += bool(a.get("forzada_por_cierre"))
-            circulares += bool(del_mismo_hecho or a.get("forzada_por_cierre"))
+            es_circular = bool(del_mismo_hecho or a.get("forzada_por_cierre"))
+            circulares += es_circular
+        # El MISMO par, sin los unos que el pipeline se regalo a si mismo. Los
+        # ceros entran todos: un negativo observado nunca es circular --- lo
+        # escribio una fuente vial que estaba mirando y no vio nada (migracion
+        # 057), no una amenaza confirmandose sola.
+        if not es_circular:
+            pares_no_circulares.append((p, y))
         for clave, tabla in (
             (bin_de_probabilidad(p), bins),
             (a["estado"], por_estado),
@@ -1363,6 +1376,32 @@ def calcular_brier(
             "total": circulares,
             "forzados_por_cierre": forzados,
             "del_mismo_hecho": mismo_hecho,
+        },
+        # EL BRIER QUE MIDE CALIBRACION, sacando los unos circulares.
+        #
+        # Con 7.244 de 7.459 unos circulares (97 %, medido el 2026-08-23), el
+        # puntaje global mide cuanto coincide el sistema consigo mismo. Este mide
+        # lo otro. Se publica SIEMPRE al lado del global y con su propio conteo,
+        # porque un Brier sobre 269 pares y uno sobre 7.513 no son comparables
+        # aunque los dos sean numeros entre 0 y 1.
+        #
+        # Los ceros entran todos: un negativo observado nunca es circular ---
+        # lo escribio una fuente vial que estaba mirando y no vio nada
+        # (migracion 057), no una amenaza confirmandose sola.
+        "no_circular": {
+            "que_mide": "Brier sobre los pares que NO son el pipeline "
+                        "coincidiendo consigo mismo. Es el unico que dice algo "
+                        "sobre si la probabilidad esta calibrada",
+            "pares": len(pares_no_circulares),
+            "unos": sum(1 for _, y in pares_no_circulares if y == 1),
+            "ceros": sum(1 for _, y in pares_no_circulares if y == 0),
+            "brier": (
+                None
+                if len(pares_no_circulares) < pares_minimos
+                or sum(1 for _, y in pares_no_circulares if y == 0) < negativos_minimos
+                else puntaje_brier(pares_no_circulares)
+            ),
+            "brier_sobre_pares_resueltos": puntaje_brier(pares_no_circulares),
         },
         "brier": None if bloqueado else puntaje,
         "motivos": motivos,

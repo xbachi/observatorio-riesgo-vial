@@ -81,3 +81,62 @@ def test_los_dos_recalls_salen_y_el_acotado_no_es_mayor_que_su_corpus(cursor):
     por_c = pred["por_consecuencia"]
     assert sum(d["total"] for d in por_c.values()) == pred["total"]
     assert por_c.get("corte_total", {}).get("total", 0) == nt["total"]
+
+
+# ---------------------------------------------------------------------------
+# El Brier que mide calibración
+# ---------------------------------------------------------------------------
+# Medido el 2026-08-23: el Brier global da 0,1172 y parece bueno. Sacando los
+# unos circulares da **0,3243** --- casi 3× peor, y peor que 0,25, que es lo que
+# saca un modelo que dice siempre 0,5. La calibración que se veía era el pipeline
+# coincidiendo consigo mismo: 7.244 de 7.459 unos (97 %) son una amenaza forzada
+# por un cierre confirmado o un impacto derivado del MISMO hecho de su evidencia.
+
+
+@pytest.mark.auditoria
+def test_el_brier_no_circular_es_un_subconjunto_y_conserva_todos_los_ceros(cursor):
+    """Los ceros NO se filtran: un negativo observado nunca es circular.
+
+    Lo escribió una fuente vial que estaba mirando y no vio nada (migración 057),
+    no una amenaza confirmándose sola. Filtrarlos dejaría el sub-Brier sobre
+    puros positivos, que es exactamente el sesgo que el bloque ya declara.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from core.backtest import correr
+
+    hasta = datetime.now(timezone.utc)
+    br = correr(cursor, hasta - timedelta(days=22), hasta)["brier"]
+    nc = br["no_circular"]
+
+    assert nc["pares"] <= br["pares_resueltos"]
+    assert nc["ceros"] == br["negativos_observados"]
+    assert nc["unos"] == br["positivos"] - br["circulares"]["total"]
+    assert nc["pares"] == nc["unos"] + nc["ceros"]
+
+
+@pytest.mark.auditoria
+def test_el_brier_no_circular_no_se_publica_sobre_una_muestra_chica(cursor):
+    """Mismo piso que el global (`PARES_MINIMOS_BRIER`, `NEGATIVOS_MINIMOS_BRIER`).
+
+    Sin esto, sacar los circulares podría dejar 3 pares y el número saldría igual
+    --- un Brier sobre 3 pares es un dato de opinión.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from core.backtest import (
+        NEGATIVOS_MINIMOS_BRIER,
+        PARES_MINIMOS_BRIER,
+        correr,
+    )
+
+    hasta = datetime.now(timezone.utc)
+    nc = correr(cursor, hasta - timedelta(days=22), hasta)["brier"]["no_circular"]
+
+    hay_muestra = (
+        nc["pares"] >= PARES_MINIMOS_BRIER and nc["ceros"] >= NEGATIVOS_MINIMOS_BRIER
+    )
+    assert (nc["brier"] is not None) == hay_muestra
+    # El crudo se publica siempre, con ese nombre: es el mismo criterio que
+    # `brier_sobre_pares_resueltos` del bloque global.
+    assert nc["brier_sobre_pares_resueltos"] is not None

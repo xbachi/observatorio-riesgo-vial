@@ -3106,6 +3106,17 @@ def _imprimir_metricas_de_calidad(r: dict) -> None:
     print(f"    de los unos, circulares: {circ.get('total')} "
           f"(forzados por cierre {circ.get('forzados_por_cierre')}, "
           f"del mismo hecho de su evidencia {circ.get('del_mismo_hecho')})")
+    # Y el Brier de lo que NO es circular, que es el único que dice algo sobre
+    # calibración. Va pegado al de arriba y con su propio conteo: un Brier sobre
+    # 269 pares y uno sobre 7.513 no son comparables aunque los dos sean números
+    # entre 0 y 1.
+    nc = br.get("no_circular") or {}
+    if nc.get("pares"):
+        v_nc = nc.get("brier")
+        print(f"    └─ Brier NO CIRCULAR (lo único que habla de calibración): "
+              + (f"{v_nc:.4f}" if v_nc is not None
+                 else f"no calculable ({nc.get('brier_sobre_pares_resueltos'):.4f} crudo)")
+              + f" sobre {nc['pares']} pares ({nc['unos']} unos, {nc['ceros']} ceros)")
     bins = br.get("por_bin") or {}
     if bins:
         print("    por bin de probabilidad: " + " ".join(
