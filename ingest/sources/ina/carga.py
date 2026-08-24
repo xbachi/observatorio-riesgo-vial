@@ -231,7 +231,11 @@ def pedir_serie(serie_id: int, desde: date, hasta: date) -> str:
             with httpx.Client(timeout=TIMEOUT_S) as cliente:
                 respuesta = cliente.get(ruta, params=parametros)
             if respuesta.status_code >= 500:
-                ultimo = ErrorIna(f"INA respondió {respuesta.status_code} en serie {serie_id}")
+                # Ver `sources/ina/fuente.py`: un 5xx es PROVIDER, no UNKNOWN.
+                ultimo = ErrorIna(
+                    f"INA respondió {respuesta.status_code} en serie {serie_id}",
+                    clase_fallo="PROVIDER",
+                )
                 continue
             if respuesta.status_code >= 400:
                 raise ErrorIna(
@@ -243,7 +247,10 @@ def pedir_serie(serie_id: int, desde: date, hasta: date) -> str:
             ultimo = exc
             log.warning("INA sin respuesta en serie %s (intento %d): %s",
                         serie_id, intento + 1, exc)
-    raise ErrorIna(f"INA falló en la serie {serie_id}: {ultimo}")
+    # Ver la nota de `wfs.py`: la causa viaja como `__cause__`, no como texto.
+    raise ErrorIna(
+        f"INA falló en la serie {serie_id}: {ultimo}"
+    ) from (ultimo if isinstance(ultimo, BaseException) else None)
 
 
 def tramos(desde: date, hasta: date, anios: int = ANIOS_POR_PEDIDO) -> list[tuple[date, date]]:

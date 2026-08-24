@@ -346,6 +346,8 @@ class FuenteInaPluviometros(FuenteBase):
         self.capas = tuple(capas)
         self.resumen: dict[str, dict] = {}
         self.fallos: dict[str, str] = {}
+        #: La última excepción real, para poder encadenarla. Ver `descargar`.
+        self._ultimo_error: BaseException | None = None
 
     # ---------------------------------------------------------------- descarga
 
@@ -360,6 +362,11 @@ class FuenteInaPluviometros(FuenteBase):
                 # Una vista caída no tiene por qué perder las otras dos: la
                 # horaria se borra a las 24 h y no admite backfill.
                 self.fallos[capa.etiqueta] = str(exc)
+                # El OBJETO, no sólo su texto: si al final no bajó ninguna vista,
+                # el `raise` de resumen lo encadena y `clasificar_fallo` puede
+                # seguir `__cause__`. Guardando sólo `str(exc)` la causa quedaba
+                # dentro del mensaje y la corrida se registraba como UNKNOWN.
+                self._ultimo_error = exc
                 log.warning("ina_pluviometros: %s no disponible: %s", capa.nombre, exc)
                 continue
             bajadas += 1
@@ -383,7 +390,7 @@ class FuenteInaPluviometros(FuenteBase):
             raise ErrorIna(
                 "ninguna de las vistas de precipitación del INA respondió: "
                 + "; ".join(f"{k}: {v}" for k, v in self.fallos.items())
-            )
+            ) from getattr(self, "_ultimo_error", None)
 
     # -------------------------------------------------------------- extracción
 

@@ -167,7 +167,11 @@ def pedir_capa(capa: str, campos: str | None = None) -> dict:
             with httpx.Client(timeout=TIMEOUT_S) as cliente:
                 respuesta = cliente.get(URL_WFS, params=parametros)
             if respuesta.status_code >= 500:
-                ultimo = ErrorIna(f"WFS del INA respondió {respuesta.status_code}")
+                # Ver `fuente.py`: un 5xx es PROVIDER, no UNKNOWN.
+                ultimo = ErrorIna(
+                    f"WFS del INA respondió {respuesta.status_code}",
+                    clase_fallo="PROVIDER",
+                )
                 log.warning("INA WFS %s en %s (intento %d)",
                             respuesta.status_code, capa, intento + 1)
                 continue
@@ -175,16 +179,26 @@ def pedir_capa(capa: str, campos: str | None = None) -> dict:
                 # GeoServer contesta los errores en XML aunque se le pida JSON,
                 # y el texto del error es la única documentación de los nombres
                 # de campo válidos: se propaga entero.
+                # SCHEMA y no PROVIDER: GeoServer devuelve 400 cuando los
+                # nombres de campo pedidos no existen en la capa, que es drift
+                # de esquema y NO se arregla reintentando. `SCHEMA` ademas no
+                # pausa la fuente (es del DLQ), que es el trato correcto.
                 raise ErrorIna(
                     f"WFS del INA respondió {respuesta.status_code} en {capa}: "
-                    f"{(respuesta.text or '')[:400]}"
+                    f"{(respuesta.text or '')[:400]}",
+                    clase_fallo="SCHEMA" if respuesta.status_code == 400 else "PROVIDER",
                 )
             return respuesta.json()
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             ultimo = exc
             log.warning("INA WFS sin respuesta en %s (intento %d): %s",
                         capa, intento + 1, exc)
-    raise ErrorIna(f"WFS del INA falló en {capa} tras {REINTENTOS + 1} intentos: {ultimo}")
+    # `from ultimo` y no solo el texto: `clasificar_fallo` sabe seguir
+    # `__cause__`, asi que un timeout llega como TIMEOUT en vez de UNKNOWN. Meter
+    # la excepcion en el mensaje la descarta como objeto y rompe esa cadena.
+    raise ErrorIna(
+        f"WFS del INA falló en {capa} tras {REINTENTOS + 1} intentos: {ultimo}"
+    ) from (ultimo if isinstance(ultimo, BaseException) else None)
 
 
 def url_capa(capa: str, campos: str | None = None) -> str:

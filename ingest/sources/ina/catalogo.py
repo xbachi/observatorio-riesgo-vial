@@ -105,7 +105,31 @@ _PROVINCIAS = {
 
 
 class ErrorIna(RuntimeError):
-    """Error no recuperable de la API del INA."""
+    """Error no recuperable de la API del INA.
+
+    `clase_fallo` implementa el protocolo de `core.http.clasificar_fallo`
+    (`getattr(exc, "clase_fallo", None)`): la excepcion DECLARA que clase de
+    fallo es, porque `core` no puede importar de `sources` sin invertir las
+    capas. Es la misma solucion que ya tiene `ErrorSiname`, y esta aca por el
+    mismo motivo, medido el 2026-08-23:
+
+        ina_pluviometros  4 errores / 15 corridas (27 %)  clase_fallo UNKNOWN
+        ina_wfs           2 errores /  7 corridas (29 %)  clase_fallo UNKNOWN
+
+    `clasificar_fallo` SI sabe seguir `__cause__`; lo que no habia era cadena
+    que seguir. Los `raise` de resumen ---"tras N intentos: {ultimo}"--- metian
+    la excepcion en el TEXTO del mensaje y la descartaban como objeto, asi que
+    el timeout original se perdia y todo caia a `UNKNOWN`.
+
+    Y `UNKNOWN` no es neutro: esta en `CLASES_TRANSITORIAS`
+    (`core/salud_fuentes.py`), o sea que el cortacircuito lo trata como algo
+    pasajero y REINTENTA PARA SIEMPRE en vez de pausar. Un 400 de GeoServer
+    diciendo que los nombres de campo no existen no se arregla reintentando.
+    """
+
+    def __init__(self, mensaje: str, clase_fallo: str | None = None):
+        super().__init__(mensaje)
+        self.clase_fallo = clase_fallo
 
 
 def normalizar_provincia(texto: str | None) -> str | None:
@@ -135,7 +159,11 @@ def _get(ruta: str, parametros: dict | None = None) -> httpx.Response:
             with httpx.Client(timeout=TIMEOUT_S) as cliente:
                 respuesta = cliente.get(f"{URL_BASE}{ruta}", params=parametros)
             if respuesta.status_code >= 500:
-                ultimo = ErrorIna(f"INA respondió {respuesta.status_code} en {ruta}")
+                # Ver `fuente.py`: un 5xx es PROVIDER, no UNKNOWN.
+                ultimo = ErrorIna(
+                    f"INA respondió {respuesta.status_code} en {ruta}",
+                    clase_fallo="PROVIDER",
+                )
                 log.warning("INA %s en %s (intento %d)", respuesta.status_code, ruta, intento + 1)
                 continue
             if respuesta.status_code >= 400:
@@ -147,7 +175,10 @@ def _get(ruta: str, parametros: dict | None = None) -> httpx.Response:
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             ultimo = exc
             log.warning("INA sin respuesta en %s (intento %d): %s", ruta, intento + 1, exc)
-    raise ErrorIna(f"INA falló en {ruta} tras {REINTENTOS + 1} intentos: {ultimo}")
+    # Ver la nota de `wfs.py`: la causa viaja como `__cause__`, no como texto.
+    raise ErrorIna(
+        f"INA falló en {ruta} tras {REINTENTOS + 1} intentos: {ultimo}"
+    ) from (ultimo if isinstance(ultimo, BaseException) else None)
 
 
 def pedir_catalogo(var_id: int | None = VAR_ALTURA, limite: int = LIMITE_PAGINA) -> list[dict]:

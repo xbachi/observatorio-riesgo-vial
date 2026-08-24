@@ -167,7 +167,11 @@ def pedir_observaciones(
             with httpx.Client(timeout=TIMEOUT_S) as cliente:
                 respuesta = cliente.get(ruta, params=parametros)
             if respuesta.status_code >= 500:
-                ultimo = ErrorIna(f"INA respondió {respuesta.status_code}")
+                # 5xx del proveedor: transitorio y reintentable, pero hay que
+                # DECIRLO --- sin `clase_fallo` esto llega como UNKNOWN.
+                ultimo = ErrorIna(
+                    f"INA respondió {respuesta.status_code}", clase_fallo="PROVIDER"
+                )
                 log.warning("INA %s en observaciones (intento %d)",
                             respuesta.status_code, intento + 1)
                 continue
@@ -181,7 +185,10 @@ def pedir_observaciones(
             ultimo = exc
             log.warning("INA sin respuesta en observaciones (intento %d): %s",
                         intento + 1, exc)
-    raise ErrorIna(f"INA falló en observaciones tras {REINTENTOS + 1} intentos: {ultimo}")
+    # Ver la nota de `wfs.py`: la causa viaja como `__cause__`, no como texto.
+    raise ErrorIna(
+        f"INA falló en observaciones tras {REINTENTOS + 1} intentos: {ultimo}"
+    ) from (ultimo if isinstance(ultimo, BaseException) else None)
 
 
 # -------------------------------------------------------------------- parseo

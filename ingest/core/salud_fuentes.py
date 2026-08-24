@@ -216,3 +216,87 @@ def registrar_resultado(
     )
     _pausar(cur, clave, minutos, motivo)
     return motivo
+
+
+# ---------------------------------------------------------------------------
+# La fuente que falla seguido pero nunca seguido de corrido
+# ---------------------------------------------------------------------------
+# El cortacircuito de arriba dispara con N errores CONSECUTIVOS. Es la regla
+# correcta para "el upstream se cayo": pausar, esperar, medio abrir. Pero deja
+# un hueco entero, y no es teorico.
+#
+# Medido el 2026-08-23 sobre las ultimas 24 h:
+#
+#     ina_wfs           7 corridas, 2 errores  -> 28,6 % NO pausada
+#     ina_pluviometros 15 corridas, 4 errores  -> 26,7 % NO pausada
+#     pasos_gna        22 corridas, 2 errores  ->  9,1 % pausada (el breaker si)
+#
+# Una fuente que falla una de cada cuatro corridas pierde una de cada cuatro
+# ventanas de datos --- y en `tiepre`, cuyo archivo se borra al dia siguiente,
+# una ventana perdida no se recupera NUNCA. Pero como nunca falla dos veces
+# seguidas, el breaker no la toca, `sources list` la muestra activa, y la unica
+# huella son lineas de ERROR sueltas en un log que nadie lee entero.
+#
+# Este detector no pausa ni reintenta nada: mide la TASA y la dice. Misma
+# familia que `core/salud_alertas` y `core/dlq.aviso_de_fallos_pendientes`, y
+# cuelga del mismo latido por el mismo motivo.
+
+HORAS_INTERMITENCIA = 24
+CORRIDAS_MINIMAS = 5
+# 20 %: una de cada cinco. Por debajo hay que convivir con el ruido de red de
+# cualquier upstream publico; por arriba la fuente esta perdiendo datos de forma
+# sistematica aunque nunca falle dos veces seguidas.
+UMBRAL_NO_OK = 0.20
+
+
+def aviso_de_fuentes_intermitentes(
+    cur,
+    horas: int = HORAS_INTERMITENCIA,
+    umbral: float = UMBRAL_NO_OK,
+    corridas_minimas: int = CORRIDAS_MINIMAS,
+) -> str | None:
+    """Las fuentes que fallan seguido sin llegar a que el breaker las pause.
+
+    Excluye a las que YA estan pausadas: de esas el cortacircuito ya avisa
+    (`scheduler.py`), y repetirlo seria contar el mismo problema dos veces.
+
+    Cuenta `error` y NO `parcial`. Un `parcial` es una corrida que trajo parte
+    del dominio y en varias fuentes es lo esperado --- `tomtom` va por bbox, asi
+    que una corrida SIEMPRE cubre un pedazo ---, de modo que meterlo en la tasa
+    convertiria un diseno en una alarma permanente. Va aparte, sin alarmar.
+    """
+    cur.execute(
+        """
+        SELECT s.clave,
+               count(*)                                        AS corridas,
+               count(*) FILTER (WHERE ir.estado = 'error')      AS errores,
+               count(*) FILTER (WHERE ir.estado = 'parcial')    AS parciales
+          FROM sources s
+          JOIN ingestion_runs ir ON ir.source_id = s.id
+         WHERE s.activa
+           AND (s.pausada_hasta IS NULL OR s.pausada_hasta <= now())
+           AND ir.iniciada_en > now() - make_interval(hours => %s)
+         GROUP BY 1
+        HAVING count(*) >= %s
+           AND count(*) FILTER (WHERE ir.estado = 'error') > 0
+         ORDER BY (count(*) FILTER (WHERE ir.estado = 'error'))::numeric / count(*) DESC
+        """,
+        (horas, corridas_minimas),
+    )
+    filas = [f for f in cur.fetchall() if f["errores"] / f["corridas"] >= umbral]
+    if not filas:
+        return None
+
+    detalle = "; ".join(
+        f"{f['clave']} {f['errores']}/{f['corridas']} "
+        f"({100 * f['errores'] / f['corridas']:.0f} %)"
+        for f in filas[:5]
+    )
+    resto = f" (+{len(filas) - 5} mas)" if len(filas) > 5 else ""
+    return (
+        f"FUENTES QUE FALLAN SEGUIDO SIN PAUSARSE: {detalle}{resto} en las ultimas "
+        f"{horas} h. El cortacircuito dispara con errores CONSECUTIVOS, asi que "
+        f"una falla intermitente no lo activa nunca: la fuente figura activa y "
+        f"pierde una de cada pocas ventanas en silencio. Revisar contra su portal "
+        f"(`cli.py fallos listar`, `sources list`) antes de dar el dato por completo."
+    )

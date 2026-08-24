@@ -25,7 +25,11 @@ from core.dedup import marcar_vencidos
 from core.registro import FuenteNoImplementada, fuentes_implementadas, obtener_fuente
 from core.runner import ejecutar_fuente
 from core.salud_alertas import aviso_de_canal_mudo
-from core.salud_fuentes import esta_pausada, registrar_resultado
+from core.salud_fuentes import (
+    aviso_de_fuentes_intermitentes,
+    esta_pausada,
+    registrar_resultado,
+)
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
 
@@ -667,6 +671,17 @@ def job_heartbeat(componente: str = COMPONENTE_HEARTBEAT) -> None:
                     log.warning("%s", aviso)
             except Exception:  # noqa: BLE001 — un detector no puede tirar el latido
                 log.exception("Falló el chequeo del DLQ")
+
+            # Y el tercero: el cortacircuito dispara con errores CONSECUTIVOS,
+            # así que una fuente que falla el 27 % de las veces —pero nunca dos
+            # seguidas— figura activa para siempre mientras pierde una de cada
+            # cuatro ventanas. En `tiepre` eso no se recupera nunca.
+            try:
+                aviso = aviso_de_fuentes_intermitentes(cur)
+                if aviso:
+                    log.warning("%s", aviso)
+            except Exception:  # noqa: BLE001 — un detector no puede tirar el latido
+                log.exception("Falló el chequeo de intermitencia de fuentes")
         con.commit()
         log.debug("latido de %s (pid %s)", componente, os.getpid())
     except Exception:
