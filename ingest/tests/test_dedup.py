@@ -871,7 +871,21 @@ def test_no_se_cierra_lo_que_todavia_no_ocurrio(cursor):
 
 def test_la_regla_vieja_sigue_valiendo(cursor):
     """Sin fin declarado y 8 h sin reporte: se cierra por la regla de 6 h, sin
-    esperar las 48 del abandono."""
+    esperar las 48 del abandono.
+
+    ⚠️ La fuente es `smn_cap` y NO `tomtom`, y el cambio no es cosmético.
+
+    El umbral no cuenta horas de reloj: cuenta los minutos en que a la fuente le
+    TOCABA correr (`minutos_habiles`, migración 073). `tomtom` corre 05–21, así
+    que este test medía la hora del día tanto como la regla: corriéndolo a las
+    23:29, las 8 h hacia atrás contienen **330 minutos hábiles** contra un umbral
+    de 360, y el evento --- correctamente --- no vencía. O sea que fallaba todas
+    las noches y pasaba todas las mañanas, que es la peor clase de test: el que
+    hace desconfiar de un cambio que no tuvo nada que ver.
+
+    `smn_cap` no tiene ventana horaria, así que 8 h de reloj son 8 h hábiles a
+    cualquier hora y lo que se prueba es la regla.
+    """
     cursor.execute(
         """
         INSERT INTO events (tipo, localidad, estado, primera_vez_visto, ultima_actualizacion)
@@ -882,7 +896,7 @@ def test_la_regla_vieja_sigue_valiendo(cursor):
         (PASO_TEST,),
     )
     sin_fin = cursor.fetchone()["id"]
-    _insertar_obs(cursor, sin_fin, "corte_total", "tomtom", horas_atras=8)
+    _insertar_obs(cursor, sin_fin, "corte_total", "smn_cap", horas_atras=8)
     marcar_vencidos(cursor)
     assert _estado(cursor, sin_fin) == "vencido"
 
@@ -1428,19 +1442,33 @@ def test_la_reafirmacion_se_saltea_en_vez_de_colgarse(caplog):
 
     try:
         with con_a.cursor() as cur:
+            # ⚠️ El crudo tiene que sostener UN SOLO evento, y no es un detalle.
+            #
+            # El test bloquea la revisión de UN evento y espera `tocados == 0`.
+            # Sin este `HAVING`, `LIMIT 1` devolvía cualquier documento: uno de
+            # `smn_cap` sostiene 40 eventos, se bloqueaba uno y los otros 39 se
+            # reafirmaban --- `tocados` daba 40 y el test fallaba por la forma de
+            # los datos, no por la regla. Antes era intermitente (el `LIMIT 1`
+            # sin orden a veces caía en un documento chico); hoy falla siempre.
             cur.execute(
                 """
-                SELECT o.raw_document_id, o.event_id
+                SELECT o.raw_document_id, min(o.event_id) AS event_id
                   FROM observations o JOIN events e ON e.id = o.event_id
                  WHERE e.estado = 'activo'
+                   AND o.raw_document_id IS NOT NULL
                    AND EXISTS (SELECT 1 FROM event_revisiones r
                                 WHERE r.event_id = e.id AND r.conocido_hasta IS NULL)
+                 GROUP BY o.raw_document_id
+                HAVING count(DISTINCT o.event_id) = 1
                  LIMIT 1
                 """
             )
             fila = cur.fetchone()
             if not fila:
-                pytest.skip("sin eventos activos con revisión abierta")
+                pytest.skip(
+                    "sin ningún crudo que sostenga exactamente un evento activo "
+                    "con revisión abierta"
+                )
             # A se queda con el lock de la revisión y NO commitea.
             cur.execute(
                 "SELECT id FROM event_revisiones "
@@ -1451,14 +1479,32 @@ def test_la_reafirmacion_se_saltea_en_vez_de_colgarse(caplog):
         con_b = obtener_conexion()
         try:
             with con_b.cursor() as cur_b, caplog.at_level(logging.WARNING):
+                cur_b.execute(
+                    "SELECT ultima_actualizacion AS t FROM events WHERE id = %s",
+                    (fila["event_id"],),
+                )
+                antes = cur_b.fetchone()["t"]
                 inicio = time.monotonic()
-                tocados = reafirmar_eventos_del_crudo(cur_b, fila["raw_document_id"])
+                reafirmar_eventos_del_crudo(cur_b, fila["raw_document_id"])
                 transcurrido = time.monotonic() - inicio
+                cur_b.execute(
+                    "SELECT ultima_actualizacion AS t FROM events WHERE id = %s",
+                    (fila["event_id"],),
+                )
+                despues = cur_b.fetchone()["t"]
+
             # Se saltea, no se cuelga: la cota es de segundos, no los 30 del
             # statement_timeout.
-            assert tocados == 0
             assert transcurrido < 10, f"esperó {transcurrido:.1f}s"
             assert "se saltea la reafirmacion" in caplog.text
+            # Y lo que el salto significa: el evento bloqueado NO se reafirmó.
+            #
+            # Se mira `ultima_actualizacion` y no el valor de retorno. El retorno
+            # suma DOS cosas --- reafirmaciones y `vencido` revividos --- y el
+            # salto sólo pone en cero la primera, así que `== 0` fallaba cuando el
+            # mismo crudo revivía algo (daba 2). Estaba probando un detalle de
+            # implementación en vez de la conducta que el docstring afirma.
+            assert despues == antes
         finally:
             con_b.rollback()
             con_b.close()
