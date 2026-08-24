@@ -1258,6 +1258,186 @@ def cmd_catalogos_listar(_args) -> int:
     return 0
 
 
+def cmd_departamentos_cargar(args) -> int:
+    """Los 529 departamentos del WFS público del IGN (`ign:departamento`).
+
+    Mismo servidor y mismo patrón que `provincias cargar` (migración 095). Hacen
+    falta porque la fuente C de las bases históricas no tiene coordenada: su
+    unidad espacial ES el departamento.
+    """
+    from adapters.departamentos import cargar, descargar
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = cargar(cur, descargar(), dry_run=args.dry_run)
+        if not args.dry_run:
+            con.commit()
+        print(f"departamentos: {r['escritas']} escritos, {r['descartadas']} descartados "
+              f"de {r['recibidas']} recibidos; en la tabla: {r['en_tabla']}")
+        if r["motivos"]:
+            print(f"  descartes por motivo: {r['motivos']}")
+        return 0
+    finally:
+        con.close()
+
+
+def cmd_historicos_cargar(args) -> int:
+    """ETL de las bases históricas de protección civil (fuentes A/B/C).
+
+    Escribe `eventos_historicos`/`observaciones_historicas`, NO `events`: son un
+    corpus de calibración, no hechos operativos. Ver la cabecera de la migración
+    142 y `docs/dedupe_fuentes.md`.
+
+    Necesita `uv sync --extra historicos` (pandas/openpyxl/xlrd).
+    """
+    from pathlib import Path
+
+    from adapters.eventos_historicos import cargar
+
+    directorio = Path(args.dir).expanduser()
+    if not directorio.is_dir():
+        print(f"no existe el directorio {directorio}")
+        return 1
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = cargar(cur, directorio, dry_run=args.dry_run)
+        if not args.dry_run:
+            con.commit()
+        print(f"leídas: A={r['leidas']['A']} B={r['leidas']['B']} C={r['leidas']['C']}")
+        print(f"mojibake de departamento reparado: {r['mojibake_reparado']} filas")
+        print(f"duplicados internos colapsados: {r['duplicados_colapsados']}")
+        print(f"observaciones: {r['observaciones']} -> eventos: {r['eventos']}")
+        print(f"nivel2 recuperado del KMZ temático: {r['nivel2_recuperado']} "
+              f"(NO se usa para calibrar, ver docs/dedupe_fuentes.md 9.1)")
+        if r["sin_mapeo"]:
+            print(f"  ⚠ etiquetas SIN MAPEO en el YAML: {r['sin_mapeo']}")
+        if not args.dry_run:
+            print(f"cola de revisión humana: {r['cola_revision']}")
+        return 0
+    finally:
+        con.close()
+
+
+def cmd_historicos_corpus(args) -> int:
+    """Entregable 2a: corpus de texto libre. Sin LLM."""
+    from adapters.cortes_gold import escribir_corpus
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = escribir_corpus(cur)
+        print(f"{r['total']} fragmentos -> {r['archivo']}")
+        por_fuente = {}
+        for (f, campo), n in r["por_fuente_campo"].items():
+            por_fuente[f] = por_fuente.get(f, 0) + n
+        print(f"  por fuente: {por_fuente}")
+        return 0
+    finally:
+        con.close()
+
+
+def cmd_historicos_gold(args) -> int:
+    """Entregable 2b: set gold de cortes, extraído con Sonnet.
+
+    Es para EVALUAR, no para entrenar: una vez validado a mano se congela.
+    """
+    from adapters.cortes_gold import escribir_gold
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = escribir_gold(cur, limite=args.limite, dry_run=args.dry_run,
+                               rehacer=args.rehacer)
+        print(f"candidatos: {r['candidatos']} | ya estaban: {r['ya_estaban']} "
+              f"| pendientes: {r['pendientes']}")
+        if r.get("dry_run"):
+            print("  --dry-run: no se llamó al LLM y NO se escribió el .jsonl "
+                  "(un gold lleno de null parece un entregable y no lo es)")
+            return 0
+        print(f"  extraídos: {r['extraidos']} | sin corte real: {r['sin_corte']} "
+              f"| fallidos: {r['fallidos']}")
+        print(f"  costo: US$ {r['costo_usd']:.3f}")
+        if r.get("interrumpido"):
+            print(f"  ⚠ INTERRUMPIDO por el proveedor: {r['interrumpido']}")
+            print("    lo extraído quedó en disco; volvé a correr el comando "
+                  "para retomar donde quedó")
+        return 0
+    finally:
+        con.close()
+
+
+def cmd_historicos_revision(args) -> int:
+    """Lo que quedó sin resolver y espera a un humano."""
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            cur.execute("""
+                SELECT motivo, count(*) FILTER (WHERE NOT resuelto) AS pendientes,
+                       count(*) FILTER (WHERE resuelto) AS resueltos
+                FROM historicos_revision GROUP BY motivo ORDER BY 2 DESC
+            """)
+            filas = cur.fetchall()
+            if not filas:
+                print("cola vacía (¿corriste `historicos cargar`?)")
+                return 0
+            for f in filas:
+                print(f"  {f['motivo']:20s} pendientes={f['pendientes']:5d} "
+                      f"resueltos={f['resueltos']}")
+            if args.motivo:
+                cur.execute("""
+                    SELECT id, detalle FROM historicos_revision
+                    WHERE motivo = %s AND NOT resuelto ORDER BY id LIMIT %s
+                """, (args.motivo, args.limite))
+                print()
+                for f in cur.fetchall():
+                    print(f"  #{f['id']} {json.dumps(f['detalle'], ensure_ascii=False)}")
+        return 0
+    finally:
+        con.close()
+
+
+def cmd_calibracion_era5(args) -> int:
+    """Calibración contra ERA5 de eventos históricos.
+
+    Descarga reanálisis ERA5 para puntos con eventos, extrae ventanas
+    antecedentes (T-10 a T+2) y grupo de control (mismo mes sin evento),
+    calcula umbrales candidatos por sensibilidad/especificidad/PPV.
+
+    Genera CSV de eventos y controles, y documento de calibración.
+    """
+    from pathlib import Path
+
+    from adapters.calibracion_era5 import correr_piloto
+
+    configurar_logging(args.verboso)
+
+    puntos_json = Path(
+        "data/calibracion/puntos_piloto.json"
+    )
+
+    if not puntos_json.exists():
+        print(f"ERROR: {puntos_json} no existe. Ejecutar primero el muestreo.")
+        return 1
+
+    out_dir = correr_piloto(
+        puntos_json,
+        fecha_desde=args.fecha_desde,
+        fecha_hasta=args.fecha_hasta,
+        dry_run=args.dry_run,
+    )
+
+    if out_dir:
+        print(f"\n✓ Calibración completada")
+        print(f"  CSV: {out_dir}/eventos_ventanas.csv")
+        print(f"  CSV: {out_dir}/controles_dias.csv")
+        print(f"  CSV: {out_dir}/umbrales_candidatos.csv")
+        return 0
+
+    return 1
+
+
 def cmd_provincias_cargar(args) -> int:
     """Las 24 provincias del WFS público del IGN (migración 095). Sin credencial.
 
@@ -4468,6 +4648,59 @@ def construir_parser() -> argparse.ArgumentParser:
              "no dónde está, y 14 tramos medidos difieren",
     )
     p_prov_car.set_defaults(func=cmd_provincias_cargar)
+
+    p_dep = sub.add_parser("departamentos", help="los 529 departamentos del IGN (dato estático)")
+    sub_dep = p_dep.add_subparsers(dest="sub", required=True)
+    p_dep_car = sub_dep.add_parser("cargar", help="bajar `ign:departamento` del WFS público")
+    p_dep_car.add_argument("--dry-run", action="store_true", help="no escribe en la DB")
+    p_dep_car.set_defaults(func=cmd_departamentos_cargar)
+
+    p_hist = sub.add_parser(
+        "historicos",
+        help="bases históricas de protección civil (corpus de calibración, NO entra al motor)",
+    )
+    sub_hist = p_hist.add_subparsers(dest="sub", required=True)
+    p_hist_car = sub_hist.add_parser("cargar", help="ETL de las fuentes A/B/C")
+    p_hist_car.add_argument(
+        "--dir", required=True,
+        help="directorio con los 5 archivos (los 3 de datos, parse_kmz.py y "
+             "taxonomia_nivel2.csv)",
+    )
+    p_hist_car.add_argument("--dry-run", action="store_true", help="no escribe en la DB")
+    p_hist_car.set_defaults(func=cmd_historicos_cargar)
+    p_hist_cor = sub_hist.add_parser("corpus", help="Entregable 2a: corpus de texto libre (sin LLM)")
+    p_hist_cor.set_defaults(func=cmd_historicos_corpus)
+    p_hist_gold = sub_hist.add_parser("gold", help="Entregable 2b: set gold de cortes (con LLM)")
+    p_hist_gold.add_argument("--limite", type=int, help="extraer sólo las primeras N")
+    p_hist_gold.add_argument("--dry-run", action="store_true",
+                             help="cuenta candidatos y no llama al LLM")
+    p_hist_gold.add_argument("--rehacer", action="store_true",
+                             help="reextrae TODO desde cero en vez de retomar. "
+                                  "Usar sólo si cambió el prompt o el esquema")
+    p_hist_gold.set_defaults(func=cmd_historicos_gold)
+
+    p_hist_rev = sub_hist.add_parser("revision", help="cola de casos sin resolver")
+    p_hist_rev.add_argument("--motivo", choices=["desfase_temporal", "gemelo_sin_codigo",
+                                                 "nivel2_ambiguo"])
+    p_hist_rev.add_argument("--limite", type=int, default=20)
+    p_hist_rev.set_defaults(func=cmd_historicos_revision)
+
+    p_cal = sub.add_parser("calibracion", help="calibración contra ERA5 (corpus histórico)")
+    sub_cal = p_cal.add_subparsers(dest="sub", required=True)
+    p_cal_era5 = sub_cal.add_parser(
+        "era5",
+        help="descargar reanálisis, extraer ventanas y grupo de control, calibrar umbrales"
+    )
+    p_cal_era5.add_argument(
+        "--fecha-desde", default="2005-01-01", metavar="YYYY-MM-DD",
+        help="inicio de la serie ERA5 a descargar"
+    )
+    p_cal_era5.add_argument(
+        "--fecha-hasta", default="2015-12-31", metavar="YYYY-MM-DD",
+        help="fin de la serie ERA5"
+    )
+    p_cal_era5.add_argument("--dry-run", action="store_true", help="no descarga ERA5")
+    p_cal_era5.set_defaults(func=cmd_calibracion_era5)
 
     p_pue = sub.add_parser("puentes", help="puentes limitados de la red nacional (dato estático)")
     sub_pue = p_pue.add_subparsers(dest="sub", required=True)
