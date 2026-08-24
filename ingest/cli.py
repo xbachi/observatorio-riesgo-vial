@@ -3583,6 +3583,60 @@ def cmd_completitud_afirmar(args) -> int:
     return 0
 
 
+def cmd_licencias(args) -> int:
+    """Qué permite cada fuente, y cuánto de lo que publicamos depende de eso.
+
+    NO bloquea nada. Hoy el observatorio es interno, y mirar datos públicos para
+    uso interno no es lo mismo que redistribuirlos: la línea se cruza el día que
+    algo de esto se publique o se venda, y para entonces hay que poder contestar
+    «de dónde salió cada dato y qué permite su fuente» sin reconstruirlo a mano.
+
+    Es un reporte y no una alarma a propósito: es una condición estando, no un
+    evento. Un WARNING por corrida sobre algo que no cambia tapa a los que sí son
+    novedad.
+    """
+    from core.licencias import postura, sin_relevar
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            filas = postura(cur, dias=args.dias)
+            faltan = sin_relevar(cur)
+    finally:
+        con.close()
+
+    total_ev = sum(f["eventos"] for f in filas)
+    print(f"EXPOSICIÓN POR LICENCIA — eventos de los últimos {args.dias} días\n")
+    _tabla(
+        "reuso comercial × redistribución",
+        [
+            {
+                "reuso_comercial": f["reuso"],
+                "redistribucion": f["redistribucion"],
+                "fuentes": f["fuentes"],
+                "eventos": f["eventos"],
+                "%": f"{100 * f['eventos'] / total_ev:.1f}" if total_ev else "—",
+            }
+            for f in filas
+        ],
+    )
+    permitido = sum(f["eventos"] for f in filas if f["reuso"] == "permitido")
+    prohibido = sum(f["eventos"] for f in filas if f["reuso"] == "prohibido")
+    if total_ev:
+        print(
+            f"\nDe {total_ev} eventos, {permitido} ({100 * permitido / total_ev:.0f} %) "
+            f"vienen de una fuente con reuso comercial PERMITIDO y {prohibido} "
+            f"({100 * prohibido / total_ev:.0f} %) de una donde está PROHIBIDO."
+        )
+    print(
+        f"\n`desconocido` NO es `permitido`: es el default de la columna "
+        f"(migración 085).\nSin relevar hoy: {len(faltan)} fuentes activas — "
+        f"{', '.join(faltan)}.\nEl relevamiento vive en `docs/licencias_fuentes.md`; "
+        f"la auditoría (`pytest -m auditoria`) falla si aparece una nueva."
+    )
+    return 0
+
+
 def cmd_completitud_evidencia(args) -> int:
     """Qué mirar antes de firmar que el corpus está completo.
 
@@ -4756,6 +4810,13 @@ def construir_parser() -> argparse.ArgumentParser:
         "backtest", help="precisión y recall del motor contra el catálogo de impactos"
     )
     sub_bt = p_bt.add_subparsers(dest="sub", required=True)
+    p_lic = sub.add_parser(
+        "licencias",
+        help="qué permite cada fuente y cuánto de lo que publicamos depende de eso",
+    )
+    p_lic.add_argument("--dias", type=int, default=14)
+    p_lic.set_defaults(func=cmd_licencias)
+
     p_bt_cor = sub_bt.add_parser("correr", help="correr el backtest sobre una ventana")
     p_bt_cor.add_argument(
         "--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD"

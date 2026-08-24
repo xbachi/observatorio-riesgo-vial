@@ -59,21 +59,75 @@ def test_las_reglas_reales_declaran_fuentes_que_no_aportan(cursor):
 # --- reuso comercial (migración 085) ----------------------------------------
 
 
-def test_fuentes_activas_con_reuso_comercial_desconocido(cursor):
-    """No es una prueba de código: es la lista de qué falta relevar antes de
-    vender. `desconocido` es el DEFAULT de la columna (migración 085) y NO
-    significa "permitido" -- ver `docs/licencias_fuentes.md`, sección "Hay que
-    resolver antes de vender". Este test nunca falla: informa por log cuáles
-    de las fuentes que hoy están `activa` todavía no tienen `reuso_comercial`
-    relevado, para que la lista se pueda mirar sin tener que escribir el SQL
-    cada vez. Que la lista tenga filas HOY es esperado (32 fuentes relevadas
-    de 33 en el momento de escribir esta migración) y no es una regresión."""
-    cursor.execute(
-        "SELECT clave FROM sources WHERE activa AND reuso_comercial = 'desconocido' ORDER BY clave"
+#: Las fuentes activas cuyo reuso comercial no está relevado, al 2026-08-23.
+#:
+#: Está escrita a mano A PROPÓSITO. `desconocido` es el DEFAULT de la columna
+#: (migración 085), así que toda fuente nueva se suma a la lista sin que nadie lo
+#: decida --- y el test que sólo la imprimía "nunca falla: informa por log", o
+#: sea que la lista podía crecer para siempre sin que nada lo notara.
+#:
+#: Que estas 24 estén acá NO es una regresión: es deuda conocida, relevada en
+#: `docs/licencias_fuentes.md`. Lo que sí es una regresión es que aparezca una
+#: que no está en la lista.
+SIN_RELEVAR_CONOCIDAS = frozenset({
+    "ana", "dmh_py", "dnv_obras", "dvba", "fadeeac", "focos_viirs", "ina",
+    "ina_pluviometros", "ina_pma", "ina_pronostico", "ina_wfs", "inpres", "ohmc",
+    "pasos_ar", "pasos_cl", "pna_web", "sernageomin_alertas", "shn", "tiepre",
+    "vialidad_cordoba", "vialidad_nacional", "vialidad_neuquen",
+    "vialidad_san_juan", "vialidad_santa_cruz_agvp",
+})
+
+
+def test_ninguna_fuente_nueva_entra_sin_relevar_su_licencia(cursor):
+    """`desconocido` NO es `permitido`, y es el default: se cuela solo.
+
+    Este test falla cuando aparece una fuente activa sin licencia relevada que
+    no esté en `SIN_RELEVAR_CONOCIDAS`. El arreglo NO es agregarla a la lista sin
+    mirar: es relevar sus términos y poner el valor real; agregarla a la lista es
+    la salida para cuando el relevamiento se pospone a conciencia.
+    """
+    from core.licencias import sin_relevar
+
+    nuevas = set(sin_relevar(cursor)) - SIN_RELEVAR_CONOCIDAS
+    assert not nuevas, (
+        f"fuentes activas con licencia sin relevar que no estaban declaradas: "
+        f"{sorted(nuevas)}. Relevá sus términos (`docs/licencias_fuentes.md`) y "
+        f"poné `reuso_comercial`/`redistribucion`, o agregalas explícitamente a "
+        f"`SIN_RELEVAR_CONOCIDAS` si la deuda se asume a conciencia."
     )
-    claves = [f["clave"] for f in cursor.fetchall()]
-    print(f"\nfuentes activas con reuso_comercial='desconocido' ({len(claves)}): {claves}")
-    assert isinstance(claves, list)
+
+
+def test_la_lista_de_deuda_de_licencias_no_queda_desactualizada(cursor):
+    """El espejo del anterior: una fuente que YA se relevó tiene que salir.
+
+    Sin esto la lista sólo crece, y una lista que sólo crece deja de decir nada
+    --- es el mismo problema que tenía el test que sólo imprimía.
+    """
+    from core.licencias import sin_relevar
+
+    resueltas = SIN_RELEVAR_CONOCIDAS - set(sin_relevar(cursor))
+    assert not resueltas, (
+        f"estas fuentes ya tienen licencia relevada (o dejaron de estar activas) "
+        f"y siguen en `SIN_RELEVAR_CONOCIDAS`: {sorted(resueltas)}. Sacalas."
+    )
+
+
+def test_la_exposicion_por_licencia_se_puede_medir(cursor):
+    """Lo que convierte una tabla de cumplimiento en una medida de riesgo.
+
+    Veinte fuentes prohibidas que no traen nada pesan menos que una que trae la
+    mitad del corpus. Medido el 2026-08-23 sobre 14 días: sólo 317 de 1.613
+    eventos (20 %) vienen de una fuente con reuso comercial permitido, y 252 de
+    una donde está explícitamente prohibido.
+    """
+    from core.licencias import VOCABULARIO, postura
+
+    filas = postura(cursor)
+    assert filas
+    for f in filas:
+        assert f["reuso"] in VOCABULARIO, f["reuso"]
+        assert f["redistribucion"] in VOCABULARIO, f["redistribucion"]
+        assert f["fuentes"] > 0
 
 
 # --- cobertura -------------------------------------------------------------
