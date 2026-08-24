@@ -565,7 +565,9 @@ def agrupar_en_episodios(filas: list[dict]) -> list[dict]:
     return list(grupos.values())
 
 
-def completitud_afirmada(cur, desde: datetime, hasta: datetime) -> dict:
+def completitud_afirmada(
+    cur, desde: datetime, hasta: datetime, alcance: str = "global"
+) -> dict:
     """¿Firmo alguien que el corpus de verdad esta completo en `[desde, hasta)`?
 
     Devuelve `{afirmada: bool, completo: bool|None, ...}`. NUNCA infiere: si no
@@ -576,6 +578,12 @@ def completitud_afirmada(cur, desde: datetime, hasta: datetime) -> dict:
     solape: una afirmacion sobre la primera semana no dice nada sobre la
     tercera, y aceptar el solape convertiria una firma chica en una licencia
     grande. Es la lectura conservadora y es la unica que no se puede abusar.
+
+    `alcance` se compara EXACTO y no se hereda en ninguna direccion. Una firma
+    `global` no habilita a `provincia:San Juan` --- suena obvio ---, pero tampoco
+    al reves, que es lo que uno estaria tentado de hacer: tres provincias
+    firmadas no son el pais. Si algun dia se quiere componer alcances, eso es una
+    decision aparte y con su propia evidencia, no un `OR` en esta consulta.
 
     Si la tabla no existe (base sin migrar) la respuesta es la misma que si
     estuviera vacia: no afirmada. Que falte la infraestructura no puede
@@ -593,19 +601,22 @@ def completitud_afirmada(cur, desde: datetime, hasta: datetime) -> dict:
         SELECT id, desde, hasta, alcance, completo, afirmado_por, afirmado_en,
                metodo, nota
           FROM afirmaciones_completitud
-         WHERE alcance = 'global'
+         WHERE alcance = %(alcance)s
            AND desde <= %(desde)s AND hasta >= %(hasta)s
          ORDER BY afirmado_en DESC
          LIMIT 1
         """,
-        {"desde": desde, "hasta": hasta},
+        {"desde": desde, "hasta": hasta, "alcance": alcance},
     )
     fila = cur.fetchone()
     if fila is None:
         return {
             "afirmada": False,
             "completo": None,
-            "motivo": "no hay ninguna afirmacion humana que cubra la ventana entera",
+            "motivo": (
+                f"no hay ninguna afirmacion humana de alcance {alcance!r} que "
+                "cubra la ventana entera"
+            ),
         }
     return {
         "afirmada": True,
@@ -1423,6 +1434,7 @@ def correr(
     gracia_horas: float = GRACIA_HORAS,
     dias_minimos: int = DIAS_MINIMOS,
     impactos_minimos: int = IMPACTOS_MINIMOS,
+    alcance: str = "global",
 ) -> dict:
     """Corre el backtest sobre `[desde, hasta)`. No escribe nada.
 
@@ -1438,6 +1450,24 @@ def correr(
     amenazas = _leer_amenazas(cur, desde, hasta)
     evidencia = _auditar_evidencia(cur, desde, hasta)
     filas_impacto = _leer_impactos(cur, desde, hasta)
+
+    # ACOTAR EL CORPUS AL ALCANCE FIRMADO.
+    #
+    # Se filtran las DOS mitades con el mismo conjunto de tramos, y eso no es
+    # cosmetico: acotar solo los impactos dejaria avisos de todo el pais contra
+    # una verdad de campo de una provincia, o sea una precision inventada.
+    #
+    # `None` es "sin filtro" y `[]` es "ningun tramo": son opuestos y hay que
+    # ramificar sobre `is None`. Ver `completitud.tramos_del_alcance`.
+    from .completitud import tramos_del_alcance
+
+    tramos = tramos_del_alcance(cur, alcance)
+    if tramos is not None:
+        del_alcance = set(tramos)
+        amenazas = [a for a in amenazas if a["tramo_id"] in del_alcance]
+        filas_impacto = [i for i in filas_impacto if i["tramo_id"] in del_alcance]
+        evidencia = {a["id"]: ev for a in amenazas if (ev := evidencia.get(a["id"]))}
+
     impactos = agrupar_en_episodios(filas_impacto)
 
     # Las filas de verdad que NO entran al denominador salen con su motivo. Un
@@ -1446,7 +1476,7 @@ def correr(
     negativos = [i for i in impactos if i["consecuencia"] == "sin_impacto"]
 
     # ¿Firmo alguien que el corpus esta completo? No se infiere de nada.
-    completitud = completitud_afirmada(cur, desde, hasta)
+    completitud = completitud_afirmada(cur, desde, hasta, alcance)
 
     regiones = _regiones_de_tramos(cur, sorted({a["tramo_id"] for a in amenazas}))
 
@@ -1703,6 +1733,10 @@ def correr(
         # `afirmada: false` es un dato, no un hueco.
         "completitud_corpus": completitud,
         "parametros": {
+            # Va en `parametros` y no suelto: se guarda en `backtest_corridas` y
+            # sin el, dos corridas con numeros distintos serian indistinguibles.
+            "alcance": alcance,
+            "tramos_del_alcance": None if tramos is None else len(tramos),
             "estados_aviso": list(ESTADOS_AVISO),
             "consecuencia_minima": CONSECUENCIA_MINIMA,
             "gracia_horas": gracia_horas,

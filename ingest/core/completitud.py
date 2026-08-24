@@ -104,6 +104,23 @@ from datetime import datetime, timezone
 ALCANCE_GLOBAL = "global"
 _RE_ALCANCE_CORREDOR = re.compile(r"^corredor:([a-z0-9_]+)$")
 _RE_ALCANCE_TRAMO = re.compile(r"^tramo:(\d+)$")
+# `provincia:<nombre>` se suma el 2026-08-23, y no es una comodidad: es lo que
+# hace FIRMABLE una afirmacion de completitud.
+#
+# La tabla nacio vacia y seguia vacia ocho meses despues, porque las dos opciones
+# eran igual de inutiles: nadie puede afirmar honestamente que el catalogo
+# NACIONAL de impactos este completo, y afirmar sobre `c1` no desbloqueaba nada
+# (el backtest solo leia `global`, y ademas el 80 % de lo que se ingiere cae
+# fuera de los tres corredores).
+#
+# Donde SI se puede afirmar es donde una fuente `es_snapshot` publica el estado
+# COMPLETO de un dominio acotado --- que es exactamente lo que significa
+# `es_snapshot` ---, y tres de las nueve cubren una provincia cada una:
+# `vialidad_neuquen`, `vialidad_san_juan`, `vialidad_santa_cruz_agvp`. Con sus
+# corridas en `ok` y sin huecos, "si una ruta de esta provincia hubiera estado
+# cortada, esta fuente lo habria dicho" es una afirmacion verificable, no un acto
+# de fe.
+_RE_ALCANCE_PROVINCIA = re.compile(r"^provincia:(.+)$")
 
 # Mismo vocabulario que el CHECK `afirmaciones_firmante_humano` de la
 # migracion 061 (`db/migrations/061_procedencia_y_completitud.sql:173-176`).
@@ -196,10 +213,24 @@ def validar_alcance(cur, alcance: str) -> None:
         if cur.fetchone() is None:
             raise CompletitudError(f"no existe el tramo {m.group(1)} en `red_vial`")
         return
+    m = _RE_ALCANCE_PROVINCIA.match(alcance)
+    if m:
+        # Contra `provincias` (las 24 del WFS del IGN, migracion 095) y no contra
+        # los valores distintos de `red_vial.provincia`: ese campo se resuelve por
+        # geometria y puede quedar NULL, asi que usarlo como catalogo dejaria
+        # pasar un nombre mal escrito con solo que un tramo lo tenga mal.
+        cur.execute("SELECT 1 FROM provincias WHERE nombre = %s", (m.group(1),))
+        if cur.fetchone() is None:
+            raise CompletitudError(
+                f"no existe la provincia {m.group(1)!r} en `provincias` "
+                "(el nombre va tal cual lo publica el IGN, con tildes: "
+                "`cli.py completitud provincias` las lista)"
+            )
+        return
     raise CompletitudError(
         f"alcance invalido: {alcance!r}. Tiene que ser 'global', "
-        "'corredor:<clave>' o 'tramo:<id>' -- ese es TODO el vocabulario que "
-        "la tabla admite (migracion 061). No hay alcance por tipo de "
+        "'corredor:<clave>', 'provincia:<nombre>' o 'tramo:<id>' -- ese es TODO "
+        "el vocabulario que se admite. No hay alcance por tipo de "
         "fenomeno: si solo revisaste cortes de ruta y no pasos fronterizos, "
         "no hay forma de acotar eso aca. Afirmá completo=False, o restringí "
         "el alcance geografico a donde de verdad miraste y dejá el resto "
@@ -424,3 +455,152 @@ def corregir(
         metodo=metodo,
         nota=nota_final,
     )
+
+
+def tramos_del_alcance(cur, alcance: str) -> list[int] | None:
+    """Los `red_vial.id` que cubre `alcance`, o `None` si es global.
+
+    `None` significa "sin filtro" y NO "ningun tramo": son cosas opuestas y
+    confundirlas dejaria el backtest midiendo sobre un corpus vacio en vez de
+    sobre todo. El que llama tiene que ramificar sobre `is None`.
+
+    Un alcance valido que hoy no cubre ningun tramo devuelve `[]`, y eso SI es
+    "ningun tramo" --- una provincia sin red cargada, por ejemplo.
+    """
+    validar_alcance(cur, alcance)
+    if alcance == ALCANCE_GLOBAL:
+        return None
+
+    m = _RE_ALCANCE_TRAMO.match(alcance)
+    if m:
+        return [int(m.group(1))]
+
+    m = _RE_ALCANCE_PROVINCIA.match(alcance)
+    if m:
+        cur.execute(
+            "SELECT id FROM red_vial WHERE provincia = %s ORDER BY id", (m.group(1),)
+        )
+        return [f["id"] for f in cur.fetchall()]
+
+    m = _RE_ALCANCE_CORREDOR.match(alcance)
+    if m:
+        # Contra la TRAZA del corredor y no contra sus bboxes: una caja
+        # rectangular sobre la RN9 se lleva puesta media provincia de Santa Fe, y
+        # el backtest estaria midiendo sobre tramos que nadie reviso. Mismo radio
+        # que el match geografico de eventos.
+        cur.execute(
+            """
+            SELECT rv.id
+              FROM red_vial rv
+              JOIN corredores c ON c.id = %s
+             WHERE c.traza IS NOT NULL
+               AND ST_DWithin(rv.geom, c.traza, 2000)
+             ORDER BY rv.id
+            """,
+            (m.group(1),),
+        )
+        return [f["id"] for f in cur.fetchall()]
+
+    return None  # inalcanzable: `validar_alcance` ya tiro
+
+
+def evidencia_para_firmar(cur, alcance: str, desde, hasta) -> dict:
+    """Lo que hay que mirar ANTES de firmar que el corpus esta completo.
+
+    No firma nada ni recomienda firmar: junta la evidencia y la deja a la vista.
+    La decision es humana por diseno (`afirmaciones_firmante_humano` prohibe que
+    el firmante sea 'sistema', 'motor' o 'scheduler').
+
+    QUE PREGUNTA CONTESTA
+    "Si una ruta de este alcance hubiera estado cortada en esta ventana,
+    ¿alguna fuente lo habria dicho?" --- que es lo unico que hace verificable una
+    afirmacion de completitud, y no una declaracion de fe.
+
+    La contesta con lo que el proyecto ya tiene:
+
+      * `es_snapshot` significa exactamente eso: la fuente publica el ESTADO
+        COMPLETO del mundo que cubre, asi que lo que no esta, no esta pasando.
+        Tres de las nueve cubren una provincia cada una.
+      * `paridad` (el chequeo local) TIENE que dar 0 en una fuente de snapshot;
+        si no da 0, seguimos afirmando algo que la fuente ya dejo de publicar.
+      * Un hueco de corridas es un hueco del corpus: durante esa ventana no
+        estabamos mirando, y "no paso nada" y "no lo vimos" son indistinguibles.
+
+    Devuelve numeros, no un veredicto.
+    """
+    tramos = tramos_del_alcance(cur, alcance)
+
+    cur.execute(
+        """
+        SELECT s.clave,
+               count(DISTINCT ir.id)                                   AS corridas,
+               count(DISTINCT ir.id) FILTER (WHERE ir.estado = 'ok')   AS ok,
+               count(DISTINCT ir.id) FILTER (WHERE ir.estado <> 'ok')  AS no_ok,
+               min(ir.iniciada_en)                                     AS primera,
+               max(ir.iniciada_en)                                     AS ultima,
+               -- El hueco mas grande entre dos corridas consecutivas. Es la
+               -- ventana durante la cual, si algo se corto y se arreglo, no nos
+               -- ibamos a enterar nunca.
+               max(ir.hueco)                                           AS hueco_max_horas
+          FROM (
+              SELECT ir.*, EXTRACT(EPOCH FROM (
+                        ir.iniciada_en
+                        - lag(ir.iniciada_en) OVER (PARTITION BY ir.source_id
+                                                    ORDER BY ir.iniciada_en)
+                     )) / 3600 AS hueco
+                FROM ingestion_runs ir
+               WHERE ir.iniciada_en >= %(desde)s AND ir.iniciada_en < %(hasta)s
+          ) ir
+          JOIN sources s ON s.id = ir.source_id
+         WHERE s.activa
+         GROUP BY 1
+         ORDER BY 1
+        """,
+        {"desde": desde, "hasta": hasta},
+    )
+    corridas = {f["clave"]: f for f in cur.fetchall()}
+
+    # Que fuentes efectivamente TOCARON este alcance en la ventana. Se mide
+    # contra los datos y no contra un mapa fuente->provincia escrito a mano: un
+    # mapa se desactualiza y nadie se entera.
+    if tramos is None:
+        cur.execute(
+            """
+            SELECT DISTINCT s.clave
+              FROM observations o JOIN sources s ON s.id = o.source_id
+             WHERE o.creado_en >= %(desde)s AND o.creado_en < %(hasta)s
+            """,
+            {"desde": desde, "hasta": hasta},
+        )
+    else:
+        cur.execute(
+            """
+            SELECT DISTINCT s.clave
+              FROM observations o
+              JOIN sources s ON s.id = o.source_id
+              JOIN events e ON e.id = o.event_id
+              JOIN evento_tramo et ON et.event_id = e.id
+             WHERE o.creado_en >= %(desde)s AND o.creado_en < %(hasta)s
+               AND et.tramo_id = ANY(%(tramos)s)
+            """,
+            {"desde": desde, "hasta": hasta, "tramos": tramos},
+        )
+    tocaron = sorted(f["clave"] for f in cur.fetchall())
+
+    from .registro import FUENTES
+
+    snapshot = sorted(
+        c for c in tocaron
+        if getattr(FUENTES.get(c), "es_snapshot", False)
+    )
+    return {
+        "alcance": alcance,
+        "tramos": None if tramos is None else len(tramos),
+        "ventana": [desde, hasta],
+        "fuentes_que_tocaron_el_alcance": tocaron,
+        # Las unicas que pueden sostener un "no paso nada": una fuente que
+        # publica solo lo que hay no dice nada por omision.
+        "fuentes_snapshot": snapshot,
+        "corridas": {c: corridas.get(c) for c in tocaron},
+        "sin_snapshot": not snapshot,
+    }

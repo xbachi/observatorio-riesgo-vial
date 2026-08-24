@@ -3410,7 +3410,8 @@ def cmd_backtest_correr(args) -> int:
     try:
         with con.cursor() as cur:
             r = correr(cur, desde=desde, hasta=hasta,
-                       incluir_backfill=args.incluir_backfill)
+                       incluir_backfill=args.incluir_backfill,
+                       alcance=args.alcance)
             if not args.no_guardar:
                 r["id_corrida"] = guardar(cur, r)
         con.commit()
@@ -3538,6 +3539,60 @@ def cmd_completitud_afirmar(args) -> int:
     finally:
         con.close()
     _imprimir_afirmacion(fila)
+    return 0
+
+
+def cmd_completitud_evidencia(args) -> int:
+    """Qué mirar antes de firmar que el corpus está completo.
+
+    NO firma ni recomienda firmar: junta la evidencia. La pregunta que contesta
+    es «si una ruta de este alcance hubiera estado cortada en esta ventana,
+    ¿alguna fuente lo habría dicho?», que es lo único que hace verificable una
+    afirmación de completitud en vez de un acto de fe.
+    """
+    from core.completitud import evidencia_para_firmar
+
+    desde = datetime.combine(args.desde, time.min, tzinfo=timezone.utc)
+    hasta = (
+        datetime.combine(args.hasta, time.min, tzinfo=timezone.utc)
+        if args.hasta else datetime.now(timezone.utc)
+    )
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            r = evidencia_para_firmar(cur, args.alcance, desde, hasta)
+    finally:
+        con.close()
+
+    tramos = "toda la red" if r["tramos"] is None else f"{r['tramos']} tramos"
+    print(f"alcance {r['alcance']} ({tramos})")
+    print(f"ventana {desde.date()} → {hasta.date()}")
+    print(f"fuentes que tocaron el alcance: {', '.join(r['fuentes_que_tocaron_el_alcance']) or '—'}")
+    print()
+    if r["sin_snapshot"]:
+        print("⛔ NINGUNA fuente de snapshot cubrió este alcance en esta ventana.")
+        print("   Una fuente que publica sólo lo que hay no dice NADA por omisión,")
+        print("   así que no hay con qué sostener un «no pasó nada». No firmes")
+        print("   `completo=True` acá; si querés dejar constancia, firmá")
+        print("   `completo=False` con el motivo en --nota.")
+        return 0
+
+    print("fuentes de SNAPSHOT (las únicas que pueden sostener un «no pasó nada»,")
+    print("porque publican el estado COMPLETO del dominio que cubren):")
+    for clave in r["fuentes_snapshot"]:
+        f = r["corridas"].get(clave) or {}
+        hueco = f.get("hueco_max_horas")
+        print(
+            f"  {clave:28} {f.get('ok', 0)}/{f.get('corridas', 0)} corridas ok"
+            + (f"  ·  hueco máximo {hueco:.1f} h" if hueco is not None else "")
+        )
+    print()
+    print("Qué falta que mires vos, y que esto NO puede contestar:")
+    print("  · `cli.py paridad` — en una fuente de snapshot tiene que dar 0.")
+    print("  · Si el hueco máximo es más largo que un corte típico, durante ese")
+    print("    hueco «no pasó nada» y «no lo vimos» son indistinguibles.")
+    print("  · Que la fuente cubra de verdad TODO el alcance y no una parte")
+    print("    (una vialidad provincial no publica las rutas nacionales).")
     return 0
 
 
@@ -4674,6 +4729,13 @@ def construir_parser() -> argparse.ArgumentParser:
              "hoy proyectado hacia atrás). Sirve para medir cuánto mentiría el backtest, "
              "no para sacar conclusiones",
     )
+    p_bt_cor.add_argument(
+        "--alcance", default="global", metavar="ALCANCE",
+        help="acota el corpus: 'global' (default), 'provincia:<nombre>', "
+             "'corredor:<clave>' o 'tramo:<id>'. Tiene que coincidir EXACTO con "
+             "el de la afirmación de completitud: una firma global no habilita "
+             "una provincia ni al revés",
+    )
     p_bt_cor.add_argument("--json", action="store_true", help="salida cruda")
     p_bt_cor.add_argument(
         "--no-guardar", action="store_true", help="no persistir en backtest_corridas"
@@ -4711,11 +4773,28 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_com_af.add_argument(
         "--alcance", required=True,
-        help="'global' (el único que hoy lee el backtest), 'corredor:<clave>' o "
-             "'tramo:<id>' — geográfico; no hay alcance por tipo de fenómeno",
+        help="'global', 'provincia:<nombre>', 'corredor:<clave>' o 'tramo:<id>' — "
+             "geográfico; no hay alcance por tipo de fenómeno. El backtest lo "
+             "respeta con `--alcance` y compara EXACTO: una firma global no "
+             "habilita una provincia ni al revés",
     )
     p_com_af.add_argument("--nota")
     p_com_af.set_defaults(func=cmd_completitud_afirmar)
+
+    p_com_ev = sub_com.add_parser(
+        "evidencia",
+        help="qué mirar ANTES de firmar: qué fuentes de snapshot cubrieron el "
+             "alcance y con qué continuidad",
+    )
+    p_com_ev.add_argument("--alcance", default="global")
+    p_com_ev.add_argument(
+        "--desde", type=date.fromisoformat, required=True, metavar="YYYY-MM-DD"
+    )
+    p_com_ev.add_argument(
+        "--hasta", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+        help="default: ahora",
+    )
+    p_com_ev.set_defaults(func=cmd_completitud_evidencia)
 
     p_com_ls = sub_com.add_parser("listar", help="todas las afirmaciones (nunca se borran)")
     p_com_ls.add_argument("--alcance", default=None, help="default: todas")
