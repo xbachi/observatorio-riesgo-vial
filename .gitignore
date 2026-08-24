@@ -33,3 +33,12 @@ Riesgo_Logistico_SINAME_Master_Bundle_v3.zip
 # Planes de trabajo y scratch del navegador: artefactos de sesión, no del repo.
 .plans/
 .playwright-mcp/
+
+# Corpus de texto libre de las bases históricas (18 MB). Es DERIVADO: se
+# reconstruye entero desde la base con `uv run cli.py historicos corpus`, y la
+# base se reconstruye desde los archivos originales con `historicos cargar`.
+# Un blob de 18 MB entra a git en un commit y no sale nunca más de la historia;
+# agregarlo después, si hiciera falta, es trivial. La asimetría manda.
+# `data/eval/` (el set gold) SÍ se versiona: NO es regenerable sin volver a
+# pagar la extracción, y está auditado a mano.
+ingest/data/corpus/
