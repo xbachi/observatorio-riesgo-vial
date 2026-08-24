@@ -1591,11 +1591,18 @@ const ESTADO_DESDE_SI_SE_MUESTRA = sql`
 /**
  * Nombres de las señales que aportaron, sin traerse el jsonb entero.
  *
- * Es una COLUMNA (`amenazas.senales_nombres`, generada, migración 116) y no
+ * Es una COLUMNA (`amenazas.senales_nombres`, migración 116) y no
  * `jsonb_object_keys(v.senales)`: expandir las claves al leer costaba 2 de los
  * 3,2 s de `listarAmenazas` —un SubPlan por fila, 15.024 veces, cada una
  * rematerializando un jsonb de 1,5 kB para sacarle una clave—. Ver la nota
  * larga de la migración.
+ *
+ * ⚠️ Desde la migración 141 ya NO es una columna generada: la mantiene el
+ * trigger `tr_amenazas_derivadas`. El cambio no es cosmético —es lo que
+ * permite vaciar `senales` de los INFO viejos sin perder los nombres—, y tiene
+ * una consecuencia visible acá: una fila puede tener nombres de señal y el
+ * jsonb `senales` VACÍO. Eso NO significa "no hubo señales", significa "la
+ * explicación se purgó". `/amenazas/[id]` lo dice con esas palabras.
  */
 const NOMBRES_SENALES = sql`v.senales_nombres`;
 

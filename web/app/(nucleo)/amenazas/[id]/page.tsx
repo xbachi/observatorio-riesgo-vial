@@ -109,6 +109,14 @@ export default async function PaginaAmenaza({
     ...new Set([...Object.keys(desglose), ...evidencia.map(claveDeEvidencia)]),
   ].sort((a, b) => (desglose[b]?.aporte ?? 0) - (desglose[a]?.aporte ?? 0));
 
+  // Una amenaza INFO vieja puede tener los NOMBRES de sus señales y el jsonb
+  // explicativo vacío: desde la migración 141 ese párrafo se purga a los 14 días
+  // (`retencion.dias_senales_info`) porque eran 2,36 GB explicando tramos donde
+  // no pasaba nada. No es lo mismo que "no hubo señales", y la pantalla no puede
+  // decir las dos cosas igual.
+  const explicacionPurgada =
+    grupos.length === 0 && (amenaza.senales?.length ?? 0) > 0;
+
   const hayHidrologia = grupos.some(esGrupoHidrico);
   const corroborados = grupos.filter((g) => desglose[g]?.corroborada);
 
@@ -250,7 +258,21 @@ export default async function PaginaAmenaza({
               dice de qué está hecho el número, la otra qué no se pudo ver
               mientras se lo calculaba. Ninguna de las dos cambia el estado. */}
           <CoberturaAmenazaBloque cobertura={cobertura} />
-          {grupos.length === 0 ? (
+          {explicacionPurgada ? (
+            <p className="text-xs leading-relaxed text-neutral-500">
+              El desglose de esta amenaza se <strong>purgó</strong>. Sostenida
+              por{" "}
+              {amenaza.senales.map((s) => etiquetaSenal(s)).join(" · ")}, pero el
+              detalle de cada aporte ya no está: la explicación de una amenaza
+              que quedó en INFO se purga por retención. La predicción en sí
+              —probabilidad, estado y ventana— queda entera, y es la que lee el
+              backtest.
+              {/* El plazo NO se escribe acá: vive en
+                  `retencion.dias_senales_info` del YAML y repetirlo en el JSX
+                  daría dos fuentes de verdad que se desincronizan --- el mismo
+                  problema que ya tuvo el «82,7 %» hardcodeado. */}
+            </p>
+          ) : grupos.length === 0 ? (
             <p className="text-xs text-neutral-500">
               La amenaza no registró señales. No debería pasar: el motor solo
               persiste tramos con al menos una.

@@ -2125,6 +2125,18 @@ retencion:
   delta_minimo: 0.05
   heartbeat_horas: 12
   dias_evidencia_info: 30
+  # 3. PURGA DEL JSONB EXPLICATIVO DE LOS INFO (migracion 141). Mismo argumento
+  #    que el punto 2, una tabla mas arriba. Medido el 2026-08-23: de los
+  #    3.412 MB de `amenazas`, 2,36 GB eran `senales` + `composicion` +
+  #    `procedencia` de filas INFO --- el 69 % de la tabla explicando tramos
+  #    donde no pasaba nada ---, escribiendose 206.433 INFO por dia y
+  #    acelerando (108k -> 155k -> 206k en tres dias).
+  #    Mas corto que la evidencia a proposito: `senales` pesa ~1,4 kB por fila
+  #    contra los ~180 bytes que la pantalla realmente lee (`web/lib/consultas.ts`
+  #    enumera columnas justamente para no traerlo), asi que es lo que mas rapido
+  #    crece y lo que menos se mira.
+  #    NO borra filas: la prediccion, `senales_nombres` y `solo_medicion` quedan.
+  dias_senales_info: 14
 
 # ===========================================================================
 # RIESGO = AMENAZA x EXPOSICION x VULNERABILIDAD  (doctrina OMM, WMO-No. 1150)

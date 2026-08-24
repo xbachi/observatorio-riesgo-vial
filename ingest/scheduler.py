@@ -484,7 +484,12 @@ def job_purgar_evidencia() -> None:
     """
     from core.probabilidad import cargar_reglas
 
-    dias = int((cargar_reglas().get("retencion") or {}).get("dias_evidencia_info", 30))
+    _ret = cargar_reglas().get("retencion") or {}
+    dias = int(_ret.get("dias_evidencia_info", 30))
+    # Más corto que la evidencia (30 d) a propósito: `senales` pesa ~1,4 kB por
+    # fila INFO contra los ~180 bytes de lo que la pantalla realmente usa, así
+    # que es lo que más rápido crece y lo que menos se mira.
+    dias_senales = int(_ret.get("dias_senales_info", 14))
     borradas = 0
     con = obtener_conexion()
     try:
@@ -533,6 +538,36 @@ def job_purgar_evidencia() -> None:
             log.info(
                 "purga de pronostico: %d filas de weather_samples de mas de %d dias",
                 pronosticos, DIAS_PRONOSTICO_WEATHER,
+            )
+
+        # TERCER BLOQUE: el jsonb explicativo de los INFO viejos (migración 141).
+        #
+        # Mismo argumento que el primero, aplicado una tabla más arriba. Medido
+        # el 2026-08-23: de los 3.412 MB de `amenazas`, 2,36 GB eran `senales` +
+        # `composicion` + `procedencia` de filas INFO --- el 69 % de la tabla
+        # explicando tramos donde no pasaba nada --- y se escribían 206.433 INFO
+        # por día, acelerando.
+        #
+        # NO borra filas: la serie de predicciones que lee el backtest queda
+        # entera, y `senales_nombres` / `solo_medicion` sobreviven porque desde
+        # la 141 las mantiene un trigger en vez de ser columnas generadas.
+        senales_purgadas = 0
+        for _ in range(MAX_LOTES_PURGA):
+            with con.cursor() as cur:
+                cur.execute(
+                    "SELECT purgar_senales_info(%s, %s) AS n",
+                    (dias_senales, LOTE_PURGA_EVIDENCIA),
+                )
+                en_el_lote = int((cur.fetchone() or {}).get("n") or 0)
+            con.commit()
+            senales_purgadas += en_el_lote
+            if en_el_lote < LOTE_PURGA_EVIDENCIA:
+                break
+        if senales_purgadas:
+            log.info(
+                "purga de senales: %d amenazas INFO de mas de %d dias perdieron su "
+                "jsonb explicativo (la prediccion queda intacta)",
+                senales_purgadas, dias_senales,
             )
     except Exception:
         con.rollback()
