@@ -29,6 +29,19 @@ spike = [
     "numpy>=1.26",
 ]
 
+# ETL de las bases historicas de proteccion civil (fuentes A/B/C, tres archivos
+# que alguien mando una vez). Corre a mano y despues no vuelve a correr, igual
+# que `spike`, y por eso queda fuera de las deps base: `pandas` con sus binarios
+# son ~60 MB que la maquina de la ingesta no tiene por que instalar para una
+# corrida. `parse_kmz.py` importa pandas y no se reescribe (esta probado contra
+# los dos formatos de KMZ); `.xls` legacy necesita `xlrd` y `.xlsx` `openpyxl`.
+# Se instalan con `uv sync --extra historicos`.
+historicos = [
+    "pandas>=2.2",
+    "openpyxl>=3.1",
+    "xlrd>=2.0",
+]
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
