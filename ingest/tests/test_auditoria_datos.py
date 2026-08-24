@@ -287,3 +287,43 @@ def test_un_hecho_no_puede_terminar_antes_de_empezar(cursor):
         )
     cursor.execute("ROLLBACK TO SAVEPOINT probar_check")
     assert "events_ventana_ordenada" in str(exc.value)
+
+
+def test_la_definicion_de_autoridad_vial_es_UNA_SOLA(cursor):
+    """`cobertura_por_autoridad_vial` NO puede tener su propia lista.
+
+    La lista que decide si un corte fuerza CRITICAL es
+    `cierre_confirmado.autoridades_viales`. Si el reporte de cobertura tuviera
+    una copia, el día que alguien agregue una vialidad provincial al motor el
+    reporte seguiría diciendo que esa región está ciega --- o al revés, y sería
+    peor: diría que está cubierta por una fuente que no fuerza nada.
+    """
+    import inspect
+
+    from core.probabilidad import cobertura_por_autoridad_vial
+
+    fuente = inspect.getsource(cobertura_por_autoridad_vial)
+    assert '"cierre_confirmado"' in fuente and '"autoridades_viales"' in fuente
+    # Y que no haya una lista literal de claves de fuente adentro.
+    assert "vialidad_nacional" not in fuente.split('"""')[2], (
+        "hay claves de fuente hardcodeadas fuera del docstring"
+    )
+
+
+def test_la_cobertura_por_autoridad_vial_cierra_contra_la_red(cursor):
+    """Los tramos por región tienen que sumar los que tienen zona SMN asignada.
+
+    Si no cierran, hay tramos que el reporte no está mirando y la región saldría
+    con mejor cobertura de la que tiene --- el denominador achicado es la forma
+    más silenciosa de inflar un porcentaje.
+    """
+    from core.probabilidad import cobertura_por_autoridad_vial
+
+    filas = cobertura_por_autoridad_vial(cursor)
+    cursor.execute(
+        "SELECT count(*) AS n FROM red_vial rv "
+        "  JOIN tramo_zona_smn tz ON tz.tramo_id = rv.id AND tz.principal"
+    )
+    assert sum(f["tramos"] for f in filas) == cursor.fetchone()["n"]
+    for f in filas:
+        assert 0 <= f["con_autoridad"] <= f["tramos"], f["region"]

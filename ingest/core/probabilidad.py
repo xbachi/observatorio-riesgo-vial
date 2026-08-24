@@ -7585,3 +7585,76 @@ def _persistir(
                 ),
             )
     return escritas
+
+
+# ---------------------------------------------------------------------------
+# Quien mira la calzada, region por region
+# ---------------------------------------------------------------------------
+
+def cobertura_por_autoridad_vial(cur, dias: int = 14) -> list[dict]:
+    """Por region: cuantos tramos tuvieron a una AUTORIDAD VIAL mirandolos.
+
+    POR QUE ESTE NUMERO Y NO "CUANTAS FUENTES DISTINTAS"
+    Contar fuentes distintas por region da una respuesta tranquilizadora y
+    falsa. Medido el 2026-08-23:
+
+        centro_buenos_aires  12 fuentes distintas  ->  deteccion 19 %
+        patagonia_sur         8 fuentes distintas  ->  deteccion 94 %
+
+    Mas fuentes, peor deteccion. La asimetria NO es cantidad de fuentes, y
+    creerse esa historia habria mandado a buscar fuentes nuevas donde no era el
+    problema.
+
+    Lo que si la explica es QUIEN mira. `pampeana_sur` tiene 1.528 tramos
+    cubiertos por alertas del SMN y siete por una autoridad vial: una alerta
+    meteorologica nunca produce un `cierre_confirmado` --- no tiene potestad
+    sobre la calzada, y con razon ---, asi que la region puede estar
+    perfectamente cubierta de pronosticos y ciega a los cortes.
+
+    LO MEDIDO, y es el numero mas duro que dio esta pasada:
+
+        patagonia_sur        821/1060 tramos  77,5 %
+        patagonia_norte      144/2619         5,5 %
+        cuyo                 140/3519         4,0 %
+        litoral_misiones     119/3149         3,8 %
+        cordillera            17/615          2,8 %
+        nea                   58/3455         1,7 %
+        centro_buenos_aires   38/4003         0,9 %
+        pampeana_sur           7/1862         0,4 %
+
+    O sea que la capacidad del sistema de saber que una ruta esta cortada es,
+    esencialmente, UNA provincia: Santa Cruz, donde la AGVP publica la traza por
+    tramo. El resto del pais esta entre 0,4 % y 5,5 %.
+
+    La definicion de "autoridad vial" NO se inventa aca: es la misma lista
+    `cierre_confirmado.autoridades_viales` que decide si un corte fuerza
+    CRITICAL. Dos definiciones de lo mismo terminan diciendo cosas distintas.
+    """
+    autoridades = (
+        (cargar_reglas().get("cierre_confirmado") or {}).get("autoridades_viales") or []
+    )
+    cur.execute(
+        """
+        WITH t AS (
+            SELECT z.region, rv.id AS tramo_id
+              FROM red_vial rv
+              JOIN tramo_zona_smn tz ON tz.tramo_id = rv.id AND tz.principal
+              JOIN zonas_smn z ON z.id_smn = tz.zona_id
+        ), v AS (
+            SELECT DISTINCT et.tramo_id
+              FROM evento_tramo et
+              JOIN observations o ON o.event_id = et.event_id
+              JOIN sources s ON s.id = o.source_id
+             WHERE s.clave = ANY(%(autoridades)s)
+               AND o.creado_en > now() - make_interval(days => %(dias)s)
+        )
+        SELECT t.region,
+               count(*)                                              AS tramos,
+               count(*) FILTER (WHERE v.tramo_id IS NOT NULL)         AS con_autoridad
+          FROM t LEFT JOIN v ON v.tramo_id = t.tramo_id
+         GROUP BY 1
+         ORDER BY (count(*) FILTER (WHERE v.tramo_id IS NOT NULL))::numeric / count(*)
+        """,
+        {"autoridades": autoridades, "dias": dias},
+    )
+    return list(cur.fetchall())

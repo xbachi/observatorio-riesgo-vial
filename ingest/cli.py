@@ -923,6 +923,47 @@ def cmd_cobertura(args) -> int:
                         "sino abstención declarada: el motivo está en `notas`)"
                     )
                 _tabla("por operador (a quién hay que ir a verificarle el endpoint)", por_operador)
+
+            # ------------------------------------------------------------
+            # QUIÉN MIRA LA CALZADA, región por región
+            # ------------------------------------------------------------
+            # Va acá y no en un comando aparte porque es exactamente la pregunta
+            # de `cobertura`: sobre qué no sabemos nada. Y contesta algo que
+            # «cuántas fuentes distintas por región» contestaba mal —
+            # `centro_buenos_aires` tiene 12 fuentes y 19 % de detección;
+            # `patagonia_sur` tiene 8 y 94 %.
+            from core.probabilidad import cobertura_por_autoridad_vial
+
+            print()
+            print(
+                "AUTORIDAD VIAL POR REGIÓN — qué parte de la red tuvo a alguien "
+                "CON POTESTAD SOBRE LA CALZADA mirándola (últimos 14 días).\n"
+                "Una alerta del SMN no produce un cierre confirmado: una región "
+                "puede estar llena de pronósticos y ciega a los cortes."
+            )
+            filas_aut = cobertura_por_autoridad_vial(cur)
+            _tabla(
+                "cobertura por autoridad vial",
+                [
+                    {
+                        "region": f["region"],
+                        "tramos": f["tramos"],
+                        "con_autoridad": f["con_autoridad"],
+                        "%": f"{100 * f['con_autoridad'] / f['tramos']:.1f}",
+                    }
+                    for f in filas_aut
+                ],
+            )
+            tot = sum(f["tramos"] for f in filas_aut)
+            cub = sum(f["con_autoridad"] for f in filas_aut)
+            if tot:
+                print(
+                    f"total: {cub}/{tot} tramos ({100 * cub / tot:.1f} %). "
+                    "La capacidad del sistema de saber que una ruta está cortada "
+                    "es, esencialmente, las provincias con vialidad propia "
+                    "publicando estado; el resto del país depende de que un "
+                    "medio o un pronóstico lo insinúe."
+                )
     finally:
         con.close()
     return 0
