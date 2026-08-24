@@ -381,3 +381,42 @@ def test_la_cobertura_por_autoridad_vial_cierra_contra_la_red(cursor):
     assert sum(f["tramos"] for f in filas) == cursor.fetchone()["n"]
     for f in filas:
         assert 0 <= f["con_autoridad"] <= f["tramos"], f["region"]
+
+
+def test_el_techo_por_senal_distingue_participar_de_decidir(cursor):
+    """Dos columnas y no una, porque el techo solo engaña.
+
+    Una señal que aparece un millón de veces y nunca en un aviso no está
+    decidiendo nada, y eso no se ve mirando el máximo. `alerta_smn` aparece
+    1.270.329 veces con techo 0,346 y participa en 12.371 avisos; `indice_fuego`
+    aparece 364.289 con techo 0,108 y participa en 2.502.
+    """
+    from core.probabilidad import techo_por_senal
+
+    filas = techo_por_senal(cursor, dias=3)
+    assert filas
+    for f in filas:
+        assert f["en_aviso"] <= f["veces"], f["senal"]
+        assert 0 <= float(f["techo"]) <= 1.0, f["senal"]
+    # Y viene ordenado por techo descendente: el orden es parte de la lectura.
+    techos = [float(f["techo"]) for f in filas]
+    assert techos == sorted(techos, reverse=True)
+
+
+def test_el_cierre_confirmado_es_la_unica_senal_que_llega_a_uno(cursor):
+    """Lo que hace que CRITICAL signifique «una autoridad ya lo cerró».
+
+    Medido el 2026-08-23 sobre 7 días: la señal propia más fuerte es
+    `evento_corte_total` con 0,630; `cierre_confirmado` entra con 1,000 saltando
+    el modelo. Si algún día otra señal llega a 1,0 por su cuenta, este test lo
+    frena --- una probabilidad de 1 es una certeza, y el motor no tiene ninguna.
+    """
+    from core.probabilidad import techo_por_senal
+
+    for f in techo_por_senal(cursor, dias=3):
+        if f["senal"] == "cierre_confirmado":
+            continue
+        assert float(f["techo"]) < 1.0, (
+            f"{f['senal']} llegó a {f['techo']}: ninguna señal inferida puede "
+            f"afirmar certeza"
+        )

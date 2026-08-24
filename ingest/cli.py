@@ -3583,6 +3583,60 @@ def cmd_completitud_afirmar(args) -> int:
     return 0
 
 
+def cmd_senales(args) -> int:
+    """Cuánto llegó a aportar cada señal, y en cuántos avisos participó.
+
+    Existe porque me equivoqué sin él: midiendo a mano sobre 48 h concluí que
+    `alerta_smn` era «prácticamente inerte» (techo 0,073). Sobre 7 días su techo
+    es 0,346 y participó en 12.371 avisos. Esas 48 h no tenían ni una alerta
+    naranja, y el 99,3 % de las del SMN son amarillas.
+
+    El techo de una señal es una propiedad de LA VENTANA tanto como de la señal.
+    """
+    from core.probabilidad import cargar_reglas, senales_en_sombra, techo_por_senal
+
+    con = obtener_conexion()
+    try:
+        with con.cursor() as cur:
+            filas = techo_por_senal(cur, dias=args.dias)
+    finally:
+        con.close()
+
+    cfg = cargar_reglas()
+    sombra = senales_en_sombra(cfg)
+    umb = cfg.get("umbrales") or {}
+    watch = float(umb.get("watch", 0.40))
+
+    print(f"TECHO POR SEÑAL — ventana de {args.dias} días\n")
+    _tabla(
+        "aporte máximo y participación",
+        [
+            {
+                "senal": f["senal"] + (" (sombra)" if f["senal"] in sombra else ""),
+                "veces": f["veces"],
+                "techo": f"{float(f['techo']):.3f}",
+                "en_aviso": f["en_aviso"],
+            }
+            for f in filas
+        ],
+    )
+    mudas = [f["senal"] for f in filas
+             if f["en_aviso"] == 0 and f["senal"] not in sombra]
+    if mudas:
+        print(
+            f"\nNunca participaron de un aviso en esta ventana: {', '.join(mudas)}.\n"
+            f"Eso NO prueba que estén rotas: puede ser que el fenómeno no haya "
+            f"ocurrido.\nAntes de tocarles el peso, ampliá `--dias` y fijate si "
+            f"siguen en cero."
+        )
+    print(
+        f"\nUmbral WATCH: {watch:.2f}. Una señal cuyo techo no lo alcanza no puede "
+        f"disparar un aviso por sí sola\n(la combinación dentro del fenómeno es el "
+        f"MÁXIMO), pero sí puede sumar por corroboración entre roles."
+    )
+    return 0
+
+
 def cmd_licencias(args) -> int:
     """Qué permite cada fuente, y cuánto de lo que publicamos depende de eso.
 
@@ -4810,6 +4864,17 @@ def construir_parser() -> argparse.ArgumentParser:
         "backtest", help="precisión y recall del motor contra el catálogo de impactos"
     )
     sub_bt = p_bt.add_subparsers(dest="sub", required=True)
+    p_sen = sub.add_parser(
+        "senales",
+        help="techo de aporte de cada señal y en cuántos avisos participó",
+    )
+    p_sen.add_argument(
+        "--dias", type=int, default=7,
+        help="OJO: pedir más días que `retencion.dias_senales_info` subestima "
+             "`veces`, porque el jsonb de los INFO viejos se purga (migración 141)",
+    )
+    p_sen.set_defaults(func=cmd_senales)
+
     p_lic = sub.add_parser(
         "licencias",
         help="qué permite cada fuente y cuánto de lo que publicamos depende de eso",

@@ -7658,3 +7658,61 @@ def cobertura_por_autoridad_vial(cur, dias: int = 14) -> list[dict]:
         {"autoridades": autoridades, "dias": dias},
     )
     return list(cur.fetchall())
+
+
+def techo_por_senal(cur, dias: int = 7) -> list[dict]:
+    """Por sub-senal: cuanto llego a aportar y en cuantos avisos participo.
+
+    POR QUE EXISTE ESTE COMANDO
+    Lo escribi despues de equivocarme con el, y el error es instructivo. Midiendo
+    sobre una ventana de 48 h concluí que `alerta_smn` tenia un techo de 0,073 y
+    era "practicamente inerte", y que `clima_visibilidad` (0,219) y `clima_nieve`
+    (0,200) estaban muertas. Sobre 7 dias:
+
+        alerta_smn          techo 0,346   participo en 12.371 avisos
+        clima_nieve         techo 0,800   participo en  1.856 avisos
+        clima_visibilidad   techo 0,228   participo en    381 avisos
+
+    Las tres estaban vivas. Lo que pasaba es que esas 48 h no tenian ni una
+    alerta naranja ni roja --- el 99,3 % de las alertas del SMN son amarillas
+    (7.435 contra 50 altas en 14 dias), y amarillo pesa 0,08-0,10 A PROPOSITO.
+
+    O sea que el techo de una senal es una propiedad de LA VENTANA tanto como de
+    la senal, y una ventana corta sobre un fenomeno episodico devuelve el peso
+    del caso tranquilo. Sin un comando, cada vez que alguien quiera saber si una
+    senal sirve va a escribir el SQL a mano, elegir una ventana por comodidad, y
+    tener una chance alta de concluir lo contrario de lo que pasa.
+
+    `veces` cuenta apariciones en el desglose y `en_aviso` cuantas de esas
+    estaban en una amenaza que NO era INFO. Las dos juntas: una senal que aparece
+    un millon de veces y nunca en un aviso no esta decidiendo nada, y eso no se
+    ve mirando solo el techo.
+
+    ⚠️ Se lee de `amenazas.senales`, que la migracion 141 purga en los INFO mas
+    viejos que `retencion.dias_senales_info`. Pedir mas dias que eso subestima
+    `veces` sin avisar --- por eso el default es 7 y el comando publica la
+    ventana que uso.
+    """
+    cur.execute("SET LOCAL statement_timeout = '10min'")
+    cur.execute(
+        """
+        WITH d AS (
+            SELECT det->>'senal'            AS senal,
+                   (det->>'aporte')::numeric AS aporte,
+                   a.estado
+              FROM amenazas a,
+                   jsonb_each(a.senales) g,
+                   jsonb_array_elements(g.value->'detalles') det
+             WHERE a.calculado_en > now() - make_interval(days => %(dias)s)
+        )
+        SELECT senal,
+               count(*)                                   AS veces,
+               max(aporte)                                AS techo,
+               count(*) FILTER (WHERE estado <> 'INFO')   AS en_aviso
+          FROM d
+         GROUP BY 1
+         ORDER BY max(aporte) DESC
+        """,
+        {"dias": dias},
+    )
+    return list(cur.fetchall())
