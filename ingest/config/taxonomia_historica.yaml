@@ -1,0 +1,602 @@
+# Mapeo de taxonomias de las bases historicas de proteccion civil (fuentes A/B/C)
+# al par canonico (nivel1, nivel2) y al enum `tipo_evento` del nucleo.
+#
+# ==========================================================================
+# POR QUE EL `tipo` NO ES EL FENOMENO
+# ==========================================================================
+# `tipo_evento` (db/migrations/002_enums.sql) describe el EFECTO VIAL, no el
+# fenomeno: no existen `sismo`, `incendio`, `volcan` ni `remocion_masa` y NO se
+# agregan (migracion 050 documenta por que: `web/` y `config/confianza.yaml`
+# tambien leen ese enum). Un fenomeno sin efecto vial declarado entra como
+# `otro` con `causa` = la etiqueta original, que es lo que ya hace
+# `sources/snmf` con los incendios y `sources/siname_eventos` con todo lo demas.
+#
+# Se replica el precedente exacto de `ingest/sources/siname_eventos/fuente.py`
+# (MAPEO_NIVEL2_TIPO y MAPEO_NIVEL2_TIPO_CON_DANIO_VIAL), que parte el mapeo en
+# dos tablas:
+#
+#   - INCONDICIONAL (sin `condicion`): solo la etiqueta cuyo nombre YA nombra el
+#     efecto sobre la calzada. Una "Nevada" es nieve sobre la ruta.
+#   - CONDICIONADO (`condicion: dano_vial`): el fenomeno puede ocurrir sin tocar
+#     ninguna ruta. Una crecida del Parana y un zonda en Jachal son hechos
+#     reales que pueden no cortar nada, asi que afirmar `agua_sobre_calzada` por
+#     el nombre del fenomeno seria inventar el efecto vial, que es justamente lo
+#     que falta. Sin la condicion satisfecha, la fila entra `otro` + `causa`.
+#
+# ==========================================================================
+# `condicion` y `condicion_origen`  (resuelto 2026-08-24)
+# ==========================================================================
+# En `siname_eventos` la condicion es el campo ESTRUCTURADO `danio_transporte`,
+# elegido por encima del texto libre a proposito: "obstruccion total" dentro de
+# una prosa es lectura de prosa, no un dato declarado.
+#
+# Las bases historicas NO tienen ese campo. Ninguna de las tres. La condicion se
+# puebla igual, con la deteccion de corte en TEXTO LIBRE (`Observ` / `Efdanos` /
+# `SitiosAfec` en B y C; `Situacion` en A), y la diferencia queda registrada en
+# un CAMPO CONSULTABLE, no en un comentario:
+#
+#   condicion_origen: campo_estructurado | extraccion_texto
+#
+# Es campo y no comentario porque la pregunta "de donde salio este tipo" se hace
+# meses despues y desde SQL. Un comentario en un YAML no se puede filtrar.
+# Toda entrada de `fuente_a/b/c` de este archivo lleva
+# `condicion_origen: extraccion_texto`; `campo_estructurado` existe en el
+# vocabulario para las fuentes vivas (siname_eventos) que si lo tienen.
+#
+# ------------------------------------------------------------------
+# REGLA OBLIGATORIA, va tambien en `docs/ingesta_eventos_historicos.md`:
+# una fila con `condicion_origen = extraccion_texto` NUNCA cuenta como
+# NEGATIVO OBSERVADO.
+# ------------------------------------------------------------------
+# Sobre ~16.500 eventos hay 283 con corte detectado en la prosa. Que solo el
+# 1,7 % de las inundaciones y tormentas de la Argentina haya cortado una ruta es
+# implausible. Lo que mide ese 1,7 % es cuantas veces el redactor de proteccion
+# civil ESCRIBIO la palabra, no cuantas veces la ruta se corto. La ausencia de
+# la palabra no es la ausencia del hecho.
+#
+# Consecuencia dura para el Brier del backtest (`core/backtest.py`, que ya tiene
+# esta invariante: "la ausencia de una fila de impacto NO es un 0"): estas filas
+# solo pueden aportar POSITIVOS. Los ceros se siguen escribiendo unicamente
+# donde una fuente vial estaba mirando (migracion 057), y estas bases son
+# proteccion civil, no vialidad: no estaban mirando la calzada.
+
+# ==========================================================================
+# INVENTARIOS MEDIDOS (2026-08-24, scripts efimeros sobre los 4 archivos)
+# ==========================================================================
+# Los conteos `n:` de este archivo salieron de `value_counts()` sobre cada
+# fuente, no del prompt. Dos deltas contra lo que el prompt afirmaba, los dos
+# en la fuente A:
+#   - "Cenizas/Act. Volcanica 8" son DOS etiquetas distintas de 4 cada una
+#     ('Cenizas Volcanicas' y 'Actividad Volcanica'), no una de 8.
+#   - 43 de las 1.331 filas de A tienen `Tipo de Evento` VACIO. El prompt no lo
+#     menciona y 587+462+156+25+21+12+10+7+8 = 1.288, no 1.331. Tienen entrada
+#     propia (`__sin_clasificar__`): no caen a ningun default silencioso.
+# B y C dieron exactamente lo esperado. D: 37 filas, sin delta.
+
+version: 1
+
+# --------------------------------------------------------------------------
+# CANONICO -- la taxonomia (nivel1, nivel2) a la que se normaliza todo.
+# --------------------------------------------------------------------------
+# El nivel1 sale de las etiquetas de A/B/C y de `taxonomia_nivel2.csv` (fuente
+# D). El nivel2 sale SOLO de D.
+#
+# ATENCION: ninguna fila de A, B ni C trae nivel2. El bloque `nivel2` de aca
+# abajo es TABLA DE REFERENCIA (el `taxonomia_nivel2` del Entregable 1), no algo
+# que el adapter pueda asignarle a una fila historica. Un evento de B con
+# `Clasificac: Incendio` es un incendio de subtipo DESCONOCIDO, y escribirle
+# "Incendio Forestal" porque es el subtipo mas frecuente seria inventarlo.
+# Por eso todas las entradas de `fuente_a/b/c` llevan `nivel2: null`.
+canonico:
+
+  Inundación:
+    n_a: 587
+    n_b: 5372
+    n_c: 5572
+    nivel2:
+      Crecida Fluvial:
+        n_placemarks: 2445
+        tipo: agua_sobre_calzada
+        condicion: dano_vial
+        # Cuelga de DOS nivel1 distintos en D: 2.445 bajo Inundacion y 1 suelto
+        # bajo Fenomeno Hidrometeorologico. Canonico: Inundacion. El caso
+        # huerfano NO se pierde -- ver `Fenómeno Hidrometeorológico.nivel2`.
+      Urbana:
+        n_placemarks: 1487
+        tipo: agua_sobre_calzada
+        condicion: dano_vial
+      Rural:
+        n_placemarks: 488
+        tipo: agua_sobre_calzada
+        condicion: dano_vial
+
+  Incendio:
+    n_a: 156
+    n_b: 3701
+    n_c: 4201
+    # Todos los subtipos -> `otro` + causa. Identico a `sources/snmf`
+    # (migracion 050): el fuego no es un efecto vial. El humo sobre la calzada
+    # si lo seria, pero ninguna de estas bases lo declara.
+    nivel2:
+      Incendio Forestal:   {n_placemarks: 4603, tipo: otro, causa: Incendio Forestal}
+      Incendio Urbano:     {n_placemarks: 468,  tipo: otro, causa: Incendio Urbano}
+      Incendio Rural:      {n_placemarks: 455,  tipo: otro, causa: Incendio Rural}
+      Incendio Industrial: {n_placemarks: 342,  tipo: otro, causa: Incendio Industrial}
+      Incendio de Interfase: {n_placemarks: 20, tipo: otro, causa: Incendio de Interfase}
+      # `Indencio Rural` (2 casos) es un typo de `Incendio Rural` (455). Es la
+      # UNICA correccion ortografica de este archivo: se corrige porque el par
+      # (typo, correcto) no deja ninguna duda y los dos cuelgan del mismo
+      # nivel1 en el mismo archivo de origen. No se generaliza a fuzzy matching.
+      Indencio Rural:
+        n_placemarks: 2
+        alias_de: Incendio Rural
+        tipo: otro
+        causa: Incendio Rural
+
+  Fenómeno Hidrometeorológico:
+    n_b: 1361
+    n_c: 1344
+    # Como ETIQUETA DE FILA (`Clasificac` de B y C) es un contenedor: adentro
+    # puede haber una nevada, un granizo, un zonda o una tormenta, y cada uno
+    # tiene un efecto vial distinto.
+    #
+    # NO va a `otro`. `otro` significa "no sabemos que fue" y se queda ahi para
+    # siempre; esto es "todavia no sabemos que fue", que es una cola de trabajo.
+    # Va a `pendiente_clasificacion` (valor propio, ver `enum_pendiente`) y a la
+    # cola `fh_sin_subtipo`. Ver `recuperacion_nivel2` para la tasa medida.
+    # Como NIVEL1 de la taxonomia si tiene subtipos, y son estos:
+    nivel2:
+      Tormenta Severa:
+        n_placemarks: 3220
+        tipo: viento_fuerte
+        condicion: dano_vial
+        # Precedente literal de siname_eventos (`tormenta severa` esta en la
+        # tabla condicionada).
+      Nevadas Intensas:
+        n_placemarks: 451
+        tipo: nieve_hielo
+        # INCONDICIONAL: `nevadas intensas` esta en MAPEO_NIVEL2_TIPO de
+        # siname_eventos. La nieve sobre la calzada ES el efecto vial.
+      Vientos Intensos:
+        n_placemarks: 247
+        tipo: viento_fuerte
+        condicion: dano_vial
+      Tornado:
+        n_placemarks: 31
+        tipo: tornado
+        insuficiente_para_calibrar: true
+        # Valor PROPIO del enum (ver `enum_pendiente`), ni `viento_fuerte` ni
+        # `otro`. El criterio de mapeo no es consistencia taxonomica sino
+        # EQUIVALENCIA DE CONSECUENCIA OPERATIVA, y no la hay: un tornado es
+        # puntual y de minutos, el viento sostenido es lineal y de horas.
+        # Mezclarlos contamina la calibracion de crosswind -- el peso de
+        # `viento_fuerte` (0.15 en `reglas_probabilidad.yaml: peso_por_tipo`)
+        # es P(no transitable | viento sostenido sobre el tramo), y meterle
+        # tornados adentro le mete otra distribucion.
+        # `insuficiente_para_calibrar`: N=6 en B, 31 en el KMZ tematico, 0 en A
+        # y 0 en C. No alcanza para estimar nada. El valor existe para no
+        # contaminar, no para usarse todavia.
+      Viento Zonda:
+        n_placemarks: 26
+        tipo: viento_fuerte
+        condicion: dano_vial
+      Caída de Granizo:
+        n_placemarks: 14
+        tipo: otro
+        causa: Caída de Granizo
+        # NO se mapea a `visibilidad_reducida` ni a nada: el enum no tiene
+        # granizo y siname_eventos tampoco lo mapea. Elegir un efecto seria
+        # inventarlo.
+      Crecida Fluvial:
+        n_placemarks: 1
+        canonico_en: Inundación
+        tipo: agua_sobre_calzada
+        condicion: dano_vial
+        # El caso huerfano del punto 8. Se anota aca para que quede el rastro de
+        # que existio; su nivel1 canonico es `Inundación`.
+
+  Remoción en Masa:
+    n_a: 25
+    n_b: 183   # etiquetado 'Fenómeno de Remoción en Masa' en B y C
+    n_c: 193
+    # Un deslizamiento sobre la ruta es un corte, pero tambien hay
+    # deslizamientos que no tocan ninguna calzada, y el enum no tiene
+    # `remocion_masa`. Regla dura: sin tipos nuevos -> `otro` + causa.
+    nivel2:
+      Deslizamiento:    {n_placemarks: 33, tipo: otro, causa: Deslizamiento}
+      Avalancha:        {n_placemarks: 24, tipo: otro, causa: Avalancha}
+      Caída en Bloques: {n_placemarks: 17, tipo: otro, causa: Caída en Bloques}
+
+  Sismo:
+    n_a: 7
+    n_b: 384   # etiquetado 'Actividad Sísmica' en B y C
+    n_c: 406
+    nivel2:
+      Sismo: {n_placemarks: 403, tipo: otro, causa: Sismo}
+
+  Actividad Volcánica:
+    n_a: 4
+    n_b: 33
+    n_c: 47
+    nivel2:
+      Cenizas Volcánicas:
+        n_placemarks: 9
+        tipo: visibilidad_reducida
+        condicion: visibilidad_declarada
+        condicion_origen: extraccion_texto
+        causa: Cenizas Volcánicas
+        # CORREGIDO 2026-08-24. La version anterior de este archivo lo mandaba a
+        # `otro` diciendo que "el enum no tiene ceniza". Eso confundia el
+        # FENOMENO con la CONDICION DE CALZADA, que es justo lo que el enum
+        # modela. Medido en el codigo:
+        #   - `core/impactos.py:120` pone `visibilidad_reducida` en la
+        #     consecuencia `precaucion`, el mismo balde que `agua_sobre_calzada`,
+        #     `nieve_hielo` y `viento_fuerte`: cosas que estan SOBRE el camino.
+        #   - `reglas_probabilidad.yaml: peso_por_tipo` le da 0.15, y ese peso
+        #     esta definido como "cuanto le impide pasar a un camion".
+        #   - `sources/provincias/cordoba/fuente.py:107` y
+        #     `sources/rutas_ra/fuente.py:64` ya mapean HUMO ->
+        #     `visibilidad_reducida`. Un aerosol que tapa la vista ya produce
+        #     este tipo cuando lo reporta una autoridad vial.
+        # O sea: es condicion de calzada, y la ceniza la produce.
+        #
+        # Pero NO es incondicional, y por una razon que no es la misma que
+        # antes: en Cordoba y rutas_ra la palabra "humo" la escribe un parte
+        # VIAL sobre la calzada. Aca la etiqueta es el fenomeno volcanico, que
+        # tambien existe sin que nadie deje de ver la ruta. La condicion es
+        # `visibilidad_declarada` (el texto libre menciona ceniza/humo sobre la
+        # calzada o visibilidad reducida), no `dano_vial` (que es corte).
+        # Sin condicion satisfecha -> `otro` + causa.
+
+  Antrópico:
+    # No aparece como `Clasificac` en A/B/C: es nivel1 solo en la taxonomia D.
+    # Ojo con `Material Peligroso` (etiqueta de B/C): NO se fusiona con
+    # `Accidente con Sustancias Peligrosas` de aca -- ver su propia entrada.
+    nivel2:
+      Colapso de Estructuras:
+        n_placemarks: 106
+        tipo: otro
+        causa: Colapso de Estructuras
+        # Uno de los TRES colapsos que el punto 8 prohibe unificar. Este es un
+        # edificio, no una ruta.
+      Accidente con Sustancias Peligrosas: {n_placemarks: 94, tipo: otro, causa: Accidente con Sustancias Peligrosas}
+      Explosión:                    {n_placemarks: 79, tipo: otro, causa: Explosión}
+      Escape de Gas:                {n_placemarks: 72, tipo: otro, causa: Escape de Gas}
+      Colapso Sistema Energético:   {n_placemarks: 55, tipo: otro, causa: Colapso Sistema Energético}
+      Colapso de Servicios Básicos: {n_placemarks: 31, tipo: otro, causa: Colapso de Servicios Básicos}
+
+  Transporte:
+    # Nivel1 solo de D. Es el unico nivel1 donde el nombre del subtipo YA nombra
+    # el efecto vial, asi que es el unico con mapeos incondicionales.
+    nivel2:
+      Accidente Vial:
+        n_placemarks: 102
+        tipo: accidente
+        # INCONDICIONAL. Precedente literal: `accidente vial` en
+        # MAPEO_NIVEL2_TIPO de siname_eventos.
+      Colapso Sistema Vial:
+        n_placemarks: 2
+        tipo: corte_total
+        # INCONDICIONAL. Precedente literal: `colapso sistema vial` en
+        # MAPEO_NIVEL2_TIPO. El tercero de los tres colapsos: este SI es la
+        # calzada, y por eso es el unico que llega a `corte_total`.
+      Accidente Ferroviario:   {n_placemarks: 14, tipo: otro, causa: Accidente Ferroviario}
+      Accidente Fluvial:       {n_placemarks: 12, tipo: otro, causa: Accidente Fluvial}
+      Accidente Aéreo:         {n_placemarks: 9,  tipo: otro, causa: Accidente Aéreo}
+      Colapso Sistema Aéreo:   {n_placemarks: 4,  tipo: otro, causa: Colapso Sistema Aéreo}
+      Colapso Sistema Fluvial: {n_placemarks: 1,  tipo: otro, causa: Colapso Sistema Fluvial}
+
+  Ecológico:
+    nivel2:
+      Contaminación Ambiental: {n_placemarks: 193, tipo: otro, causa: Contaminación Ambiental}
+
+  Colapso:
+    n_b: 600
+    n_c: 607
+    # SEGUNDO de los tres colapsos del punto 8, y el mas ambiguo: es una
+    # `Clasificac` de fila en B/C sin ningun subtipo, asi que adentro puede
+    # haber un edificio caido (Antrópico/Colapso de Estructuras), una red
+    # electrica (Colapso Sistema Energético) o un puente (Colapso Sistema
+    # Vial). 600 filas donde una de las tres lecturas daria `corte_total` y las
+    # otras dos `otro`. NO se unifica con ninguna: nivel1 propio, tipo `otro`,
+    # causa `Colapso`. Desambiguarlo sale del texto libre, no de la etiqueta.
+    nivel2: {}
+
+  Material Peligroso:
+    n_b: 425
+    n_c: 410
+    # `Clasificac` de fila en B/C. Se parece a `Antrópico / Accidente con
+    # Sustancias Peligrosas` (94 placemarks en D) pero NO se fusiona: son dos
+    # universos de tamano incompatible (425 contra 94) y nada en los datos
+    # prueba que sean la misma cosa. Mismo criterio que con `Colapso`.
+    nivel2: {}
+
+  Sanitario:
+    n_c: 3
+    fuera_de_alcance: true
+    # nivel1 inventado por nosotros -- no existe en D ni en B -- para no dejar
+    # `Epidemia` colgando de la nada. 3 filas, solo en la fuente C.
+    #
+    # `fuera_de_alcance` NO es lo mismo que `no_es_amenaza` (Simulacro,
+    # Búsqueda de Personas) y por eso son dos flags y no uno:
+    #   - `no_es_amenaza`: el hecho no amenaza a nada -- un simulacro ni
+    #     siquiera ocurrio.
+    #   - `fuera_de_alcance`: el hecho OCURRIO y es real, pero su eje de dano no
+    #     es el camino. Una epidemia es un evento de proteccion civil legitimo y
+    #     no una fila sucia; simplemente no es una amenaza vial.
+    # Los dos comparten la consecuencia operativa: no suman a ninguna tasa base
+    # ni entran al motor. Se ingieren igual (no se borran).
+    nivel2:
+      Epidemia: {n_c: 3, tipo: otro, causa: Epidemia, fuera_de_alcance: true}
+
+  Búsqueda de Personas:
+    no_es_amenaza: true
+    # Nivel1 solo de D (no aparece como `Clasificac` en A/B/C). Es una operacion
+    # de respuesta, no una amenaza al camino. Se ingiere CON EL FLAG, no se
+    # borra: la regla del proyecto es no borrar filas sucias, y en el 20 % de
+    # los casos el texto libre de una busqueda menciona el estado del camino por
+    # el que se llego. `no_es_amenaza` es lo que impide que sume a una tasa
+    # base.
+    nivel2:
+      Búsqueda de Personas: {n_placemarks: 137, tipo: otro, causa: Búsqueda de Personas}
+
+  Simulacro:
+    no_es_amenaza: true
+    # Idem: un simulacro es un evento que NO OCURRIO. Meterlo en una tasa base
+    # es contar un hecho falso. Se ingiere con el flag.
+    nivel2:
+      Simulacro: {n_placemarks: 60, tipo: otro, causa: Simulacro}
+
+  __sin_clasificar__:
+    n_a: 43
+    # Las 43 filas de A con `Tipo de Evento` vacio. No es una etiqueta: es la
+    # ausencia de etiqueta, y tiene entrada propia para que ninguna fila caiga a
+    # un default silencioso. `causa: null` porque no hay etiqueta original que
+    # copiar -- escribir "sin clasificar" ahi seria fabricar un dato.
+    nivel2: {}
+
+# --------------------------------------------------------------------------
+# FUENTE A -- columna `Tipo de Evento` (1.331 filas; 1.288 con valor)
+# --------------------------------------------------------------------------
+# Toda entrada lleva `nivel2: null`: A no publica subtipo (ver la nota del
+# bloque `canonico`).
+fuente_a:
+  "Inundación":         {n: 587, nivel1: Inundación,           nivel2: null, tipo: agua_sobre_calzada, condicion: dano_vial, condicion_origen: extraccion_texto, causa: Inundación}
+  "Tormentas Severas":  {n: 462, nivel1: Fenómeno Hidrometeorológico, nivel2: Tormenta Severa, tipo: viento_fuerte, condicion: dano_vial, condicion_origen: extraccion_texto, causa: Tormentas Severas}
+  # ^ unica entrada de A/B/C con nivel2 no nulo: el plural "Tormentas Severas"
+  #   nombra el subtipo, no el contenedor. La etiqueta original se conserva en
+  #   `causa` tal cual, en plural.
+  "Incendio":           {n: 156, nivel1: Incendio,             nivel2: null, tipo: otro, causa: Incendio}
+  "Remoción en Masa":   {n: 25,  nivel1: Remoción en Masa,     nivel2: null, tipo: otro, causa: Remoción en Masa}
+  "Nevadas":            {n: 21,  nivel1: Fenómeno Hidrometeorológico, nivel2: Nevadas Intensas, tipo: nieve_hielo, causa: Nevadas}
+  # ^ INCONDICIONAL: `nevadas` esta literal en MAPEO_NIVEL2_TIPO de
+  #   siname_eventos. Es el unico tipo que estas bases producen sin depender de
+  #   la decision abierta de `dano_vial`.
+  "Granizadas":         {n: 12,  nivel1: Fenómeno Hidrometeorológico, nivel2: Caída de Granizo, tipo: otro, causa: Granizadas}
+  "Vientos Intensos":   {n: 10,  nivel1: Fenómeno Hidrometeorológico, nivel2: Vientos Intensos, tipo: viento_fuerte, condicion: dano_vial, condicion_origen: extraccion_texto, causa: Vientos Intensos}
+  "Sismo":              {n: 7,   nivel1: Sismo,                nivel2: null, tipo: otro, causa: Sismo}
+  "Cenizas Volcánicas": {n: 4,   nivel1: Actividad Volcánica,  nivel2: Cenizas Volcánicas, tipo: visibilidad_reducida, condicion: visibilidad_declarada, condicion_origen: extraccion_texto, causa: Cenizas Volcánicas}
+  "Actividad Volcánica": {n: 4,  nivel1: Actividad Volcánica,  nivel2: null, tipo: otro, causa: Actividad Volcánica}
+  # ^ El prompt afirmaba "Cenizas/Act. Volcanica 8". Medido: son dos etiquetas
+  #   de 4 y 4. Se mantienen separadas porque la fuente las separo.
+  "__sin_clasificar__": {n: 43,  nivel1: __sin_clasificar__,   nivel2: null, tipo: otro, causa: null}
+
+# --------------------------------------------------------------------------
+# FUENTE B -- columna `Clasificac` (15.174 filas, 0 vacias)
+# --------------------------------------------------------------------------
+fuente_b:
+  "Inundación":                   {n: 5372, nivel1: Inundación,          nivel2: null, tipo: agua_sobre_calzada, condicion: dano_vial, condicion_origen: extraccion_texto, causa: Inundación}
+  "Incendio":                     {n: 3701, nivel1: Incendio,            nivel2: null, tipo: otro, causa: Incendio}
+  "Tormenta Severa":              {n: 3108, nivel1: Fenómeno Hidrometeorológico, nivel2: Tormenta Severa, tipo: viento_fuerte, condicion: dano_vial, condicion_origen: extraccion_texto, causa: Tormenta Severa}
+  "Fenómeno Hidrometeorológico":  {n: 1361, nivel1: Fenómeno Hidrometeorológico, nivel2: null, tipo: pendiente_clasificacion, cola_resolucion: fh_sin_subtipo, causa: Fenómeno Hidrometeorológico}
+  # ^ Contenedor sin subtipo. NO es `otro`: es cola de trabajo. 573 de estas
+  #   1.361 filas (42,1 %) recuperan su nivel2 contra el KMZ tematico -- ver
+  #   `recuperacion_nivel2`.
+  "Colapso":                      {n: 600,  nivel1: Colapso,             nivel2: null, tipo: pendiente_clasificacion, cola_resolucion: colapso_sin_subtipo, causa: Colapso}
+  "Material Peligroso":           {n: 425,  nivel1: Material Peligroso,  nivel2: null, tipo: otro, causa: Material Peligroso}
+  "Actividad Sísmica":            {n: 384,  nivel1: Sismo,               nivel2: Sismo, tipo: otro, causa: Actividad Sísmica}
+  "Fenómeno de Remoción en Masa": {n: 183,  nivel1: Remoción en Masa,    nivel2: null, tipo: otro, causa: Fenómeno de Remoción en Masa}
+  "Actividad Volcánica":          {n: 33,   nivel1: Actividad Volcánica, nivel2: null, tipo: otro, causa: Actividad Volcánica}
+  "Tornado":                      {n: 6,    nivel1: Fenómeno Hidrometeorológico, nivel2: Tornado, tipo: tornado, insuficiente_para_calibrar: true, causa: Tornado}
+  "Viento Zonda":                 {n: 1,    nivel1: Fenómeno Hidrometeorológico, nivel2: Viento Zonda, tipo: viento_fuerte, condicion: dano_vial, condicion_origen: extraccion_texto, causa: Viento Zonda}
+
+# --------------------------------------------------------------------------
+# FUENTE C -- columna `Clasificac` (16.052 filas, 0 vacias)
+# --------------------------------------------------------------------------
+# Mismo vocabulario que B menos `Tornado` y `Viento Zonda` (que C no usa), mas
+# `Epidemia`. NO se hereda de `fuente_b` con un anchor de YAML: son dos archivos
+# distintos y el dia que uno agregue una etiqueta, un anchor compartido la
+# ocultaria.
+fuente_c:
+  "Inundación":                   {n: 5572, nivel1: Inundación,          nivel2: null, tipo: agua_sobre_calzada, condicion: dano_vial, condicion_origen: extraccion_texto, causa: Inundación}
+  "Incendio":                     {n: 4201, nivel1: Incendio,            nivel2: null, tipo: otro, causa: Incendio}
+  "Tormenta Severa":              {n: 3269, nivel1: Fenómeno Hidrometeorológico, nivel2: Tormenta Severa, tipo: viento_fuerte, condicion: dano_vial, condicion_origen: extraccion_texto, causa: Tormenta Severa}
+  "Fenómeno Hidrometeorológico":  {n: 1344, nivel1: Fenómeno Hidrometeorológico, nivel2: null, tipo: pendiente_clasificacion, cola_resolucion: fh_sin_subtipo, causa: Fenómeno Hidrometeorológico}
+  # ^ C no tiene coordenada, asi que su recuperacion es por departamento y da
+  #   28,1 % contra el 42,1 % de B. Ver `recuperacion_nivel2`.
+  "Colapso":                      {n: 607,  nivel1: Colapso,             nivel2: null, tipo: pendiente_clasificacion, cola_resolucion: colapso_sin_subtipo, causa: Colapso}
+  "Material Peligroso":           {n: 410,  nivel1: Material Peligroso,  nivel2: null, tipo: otro, causa: Material Peligroso}
+  "Actividad Sísmica":            {n: 406,  nivel1: Sismo,               nivel2: Sismo, tipo: otro, causa: Actividad Sísmica}
+  "Fenómeno de Remoción en Masa": {n: 193,  nivel1: Remoción en Masa,    nivel2: null, tipo: otro, causa: Fenómeno de Remoción en Masa}
+  "Actividad Volcánica":          {n: 47,   nivel1: Actividad Volcánica, nivel2: null, tipo: otro, causa: Actividad Volcánica}
+  "Epidemia":                     {n: 3,    nivel1: Sanitario,           nivel2: Epidemia, tipo: otro, fuera_de_alcance: true, causa: Epidemia}
+  # ^ 3 casos, solo en C. No existe en B ni en D.
+
+# --------------------------------------------------------------------------
+# FUENTE D -- `taxonomia_nivel2.csv`
+# --------------------------------------------------------------------------
+# 37 filas. NO produce eventos (no tiene fechas): entra como tabla de
+# referencia. Su contenido esta desplegado en el bloque `canonico.<nivel1>.nivel2`
+# de arriba, que es exactamente el mismo par (nivel1, nivel2) mas el `tipo`.
+# Las 37 filas estan cubiertas; la unica que aparece dos veces en el CSV es
+# `Crecida Fluvial` (bajo dos nivel1), y las dos apariciones estan escritas.
+fuente_d:
+  archivo: taxonomia_nivel2.csv
+  filas: 37
+  produce_eventos: false
+
+# --------------------------------------------------------------------------
+# ENUM_PENDIENTE -- los dos valores nuevos de `tipo_evento` y lo que cuestan
+# --------------------------------------------------------------------------
+# `tornado` y `pendiente_clasificacion` NO EXISTEN todavia en el enum
+# (`db/migrations/002_enums.sql`, 14 valores). Este archivo ya los usa, asi que
+# el YAML esta por delante del esquema a proposito: la decision taxonomica se
+# toma ahora y la migracion va con el Entregable 1, que es cuando algo escribe
+# en `events` por primera vez.
+#
+# ADVERTENCIA que hay que leer antes de correr la migracion: agregar un valor a
+# `tipo_evento` no es una linea de SQL. El proyecto tiene la regla de no
+# agregarlos (migracion 050) justamente por esto. Barrido hecho por simbolo
+# sobre todo el arbol -- son 10 lugares que enumeran el enum entero:
+#
+#   ingest/core/modelos.py:19              enum TipoEvento
+#   ingest/core/impactos.py:109            CONSECUENCIA_POR_TIPO -- rompe
+#                                          RUIDOSAMENTE si falta un tipo, y esta
+#                                          hecho asi a proposito. Decidir:
+#                                          `tornado` -> "precaucion";
+#                                          `pendiente_clasificacion` -> None,
+#                                          por el mismo motivo que `otro`.
+#   ingest/config/reglas_probabilidad.yaml:386   peso_por_tipo
+#   ingest/config/reglas_probabilidad.yaml:652   fenomeno_por_tipo_evento
+#   ingest/config/reglas_probabilidad.yaml:1045  (segunda tabla de fenomeno)
+#   ingest/prompts/extraer_evento.md:66     lista cerrada que ve el LLM
+#   web/data/tipos.ts:11                    TIPOS_EVENTO
+#   web/lib/formato.ts:160,180              orden y etiqueta en castellano
+#   web/data/taxonomia.ts:14                categoria/subcategoria/fenomeno
+#   web/components/nucleo/mapa/capas.ts:345 pintado del mapa
+#
+# `config/confianza.yaml: tipos_incompatibles` NO enumera el enum (solo lista
+# pares incompatibles), pero hay que decidir igual si `pendiente_clasificacion`
+# contradice a algo: la respuesta propuesta es NO. Es ausencia de lectura, no
+# una lectura rival, y hacerlo contradecir bajaria la confianza de eventos
+# ciertos por el solo hecho de que no supimos clasificar a su hermano.
+#
+# Y el peso de `reglas_probabilidad.yaml` obliga a subir `version` de ese
+# archivo (regla del CLAUDE.md: un cambio de comportamiento sube la version, o
+# `amenazas.version_reglas` deja de poder reconstruir con que reglas salio cada
+# amenaza) y a reiniciar el scheduler.
+enum_pendiente:
+  tornado:
+    consecuencia_propuesta: precaucion
+    peso_propuesto: null        # sin estimar: N insuficiente, ver abajo
+    insuficiente_para_calibrar: true
+    n_total: 37                 # 6 en B + 31 en el KMZ tematico; 0 en A y 0 en C
+    motivo: >-
+      No es viento_fuerte porque no hay equivalencia de consecuencia operativa:
+      puntual y de minutos contra lineal y de horas. Mezclarlos contamina la
+      calibracion de crosswind. No es `otro` porque `otro` es "no sabemos que
+      fue" y aca sabemos exactamente que fue.
+  pendiente_clasificacion:
+    consecuencia_propuesta: null
+    peso_propuesto: null
+    motivo: >-
+      Distinto de `otro`. `otro` es un destino final ("no sabemos que fue");
+      esto es una cola de trabajo ("todavia no sabemos"). Tenerlos como el mismo
+      valor hace imposible preguntar cuanto falta clasificar, que es
+      exactamente la pregunta que las colas `fh_sin_subtipo` y
+      `colapso_sin_subtipo` existen para poder contestar.
+  colas:
+    fh_sin_subtipo:
+      filas: 2705            # 1.361 en B + 1.344 en C
+      via_1: KMZ tematico por localidad (medido, ver `recuperacion_nivel2`)
+      via_2: prosa (`Observ`, `Efdaños`) para el remanente
+    colapso_sin_subtipo:
+      filas: 1207            # 600 en B + 607 en C
+      via_1: prosa -- no hay KMZ tematico de `Colapso` (es Clasificac de fila,
+             no nivel1 de la taxonomia D)
+      prioridad: alta
+      motivo_prioridad: >-
+        Algunos son puentes. Un puente caido es el evento vial de mayor impacto
+        que existe y hoy esta indistinguible de un poste de luz.
+
+# --------------------------------------------------------------------------
+# RECUPERACION_NIVEL2 -- medido el 2026-08-24, no estimado
+# --------------------------------------------------------------------------
+# Antes de dar por perdido el subtipo de `Fenómeno Hidrometeorológico` se
+# intento recuperarlo contra `Fenomeno Hidrometeorologico.kmz` (3.990
+# placemarks, sin fecha, columnas nivel1/nivel2/provincia/departamen/lon/lat).
+# El KMZ tematico entra SOLO como referencia de subtipo; no produce eventos.
+#
+# Trampa encontrada y corregida: unir por coordenada con 9 decimales da 20
+# coincidencias de 1.010 (2 %) y se lee como "no hay solape". Es ruido de punto
+# flotante. A 6 decimales son 853 de 1.010 (84 %). Mismo mecanismo que la nota
+# de Open-Meteo en el CLAUDE.md: unir por coordenada cruda devuelve cero filas y
+# cero se lee igual que "no funciona".
+recuperacion_nivel2:
+  medido_en: 2026-08-24
+  referencia: Fenomeno Hidrometeorologico.kmz
+  clave: coordenada redondeada a 6 decimales (en B la coord ES el centroide de localidad)
+  criterio: >-
+    RESIDUAL, no literal. En una localidad, los nivel2 que B ya nombra con
+    Clasificac propia (Tormenta Severa, Tornado, Viento Zonda) estan explicados
+    por esas filas; solo el residuo puede pertenecer a las filas FH. Se asigna
+    solo si el residuo deja UN unico nivel2.
+  control: >-
+    El criterio literal (sin descontar) asigna 444 y el residual 573; las 261
+    filas que ambos asignan coinciden en el nivel2 el 100 % de las veces. El
+    residual no contradice al literal, lo extiende.
+  fuente_b:
+    filas_fh: 1361
+    asignadas: 573          # 42,1 %
+    pendientes_por_ambiguedad: 418   # 30,7 %
+    sin_residuo: 183        # 13,4 % -- la localidad SI esta en el KMZ tematico,
+                            # pero todo su contenido ya lo explican las filas de
+                            # B con Clasificac propia. No queda nada que asignar.
+    sin_contraparte: 187    # 13,7 % -- la localidad no esta en el KMZ tematico.
+    # CORREGIDO: una version previa reportaba "sin_contraparte: 370", que sumaba
+    # estas dos categorias. No son lo mismo: una es "miramos y no sobro nada" y
+    # la otra es "no habia donde mirar".
+    reparto: {Nevadas Intensas: 437, Vientos Intensos: 95, Tormenta Severa: 32,
+              Viento Zonda: 4, Caída de Granizo: 3, Crecida Fluvial: 2}
+  fuente_c:
+    filas_fh: 1344
+    asignadas: 378          # 28,1 % -- C no tiene coordenada, la clave cae a
+    pendientes_por_ambiguedad: 768   # (provincia, departamento), que es mas grueso
+  cobertura_por_nivel2:     # recuperadas en B / total en el KMZ tematico
+    Nevadas Intensas: [437, 451]     # 96,9 %
+    Vientos Intensos: [95, 247]      # 38,5 %
+    Caída de Granizo: [3, 14]        # 21,4 %
+    Viento Zonda: [4, 26]            # 15,4 %
+    Tormenta Severa: [32, 3220]      # 1,0 %
+    Tornado: [0, 31]                 # 0,0 %
+  evidencia: >-
+    La UNICA evidencia real es el control de concordancia: las 261 filas que el
+    criterio literal y el residual asignan los dos coinciden en el nivel2 el
+    100 % de las veces. Son dos caminos independientes al mismo resultado.
+  observacion_consistente: >-
+    NO ES PRUEBA, y una version previa de este archivo la presentaba como si lo
+    fuera. Que `Nevadas Intensas` recupere 96,9 % y `Tormenta Severa` 1,0 % es
+    consistente con lo esperado, pero es en buena medida TAUTOLOGICO: el
+    criterio residual descuenta por construccion lo que B ya nombra con
+    Clasificac propia, y `Tormenta Severa` es justamente eso, asi que tenia que
+    dar ~0 % pase lo que pase. Vale como control de que el metodo no hace
+    cualquier cosa; no vale como validacion de las etiquetas asignadas.
+  limitacion: >-
+    Es PROPAGACION DE ETIQUETA POR LOCALIDAD, no un match 1:1 de filas. El KMZ
+    tematico no tiene fecha ni Codigo, asi que no hay con que aparear fila
+    contra fila. Se le asigna a TODAS las filas FH de esa localidad el unico
+    subtipo compatible. Sintoma visible: `Crecida Fluvial` se asigna a 2 filas
+    y en el KMZ hay 1 sola. Por eso el campo derivado no es `nivel2` a secas
+    sino `nivel2_inferido` + `nivel2_origen: propagacion_localidad`, mismo
+    principio que `condicion_origen`: la forma en que se supo viaja con el dato.
+  sesgo: >-
+    EL 42,1 % RECUPERADO NO ES MUESTRA ALEATORIA. Medido por provincia, la
+    fraccion sin contraparte va de 0 % (CABA, Tierra del Fuego) y 2,3 %
+    (Neuquen) hasta 100 % (Misiones, 6 filas), 58,8 % (Jujuy), 41,7 %
+    (La Pampa) y 27,1 % (Buenos Aires). El KMZ tematico cubre 853 de las 1.010
+    localidades de la familia FH de B (84,5 %), y lo que falta no esta
+    repartido parejo. No hay sesgo temporal comparable (el reparto por decada
+    es plano). Dentro de una provincia el faltante SI esta disperso: las 187
+    filas caen en 123 localidades y el top-10 concentra apenas el 20,3 %.
+    Consecuencia: cualquier tasa calculada sobre `nivel2_inferido` esta
+    sobre-representando Neuquen, Chubut, Santa Cruz y CABA y
+    sub-representando Misiones, Jujuy, La Pampa y Buenos Aires.
+  no_calibrar: >-
+    `nivel2_inferido` NO SE USA PARA CALIBRAR. Se propago por localidad, asi
+    que un modelo calibrado por localidad sobre estas etiquetas aprende la
+    propagacion y no el fenomeno. El Entregable 3 los segrega o los reporta
+    aparte, nunca mezclados con el nivel2 declarado por la fuente.
+  remanente: >-
+    788 filas de B (418 ambiguas + 183 sin residuo + 187 sin contraparte) y 966
+    de C siguen en `pendiente_clasificacion`. La segunda via es la prosa
+    (`Observ`, `Efdaños`), y no se ejecuta aca: es Entregable 2.
