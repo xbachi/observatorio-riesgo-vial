@@ -1,0 +1,77 @@
+{
+  "puntos": [
+    {
+      "dept": "LAS HERAS",
+      "prov": "MENDOZA",
+      "lat": -32.8137,
+      "lon": -70.0534,
+      "eventos": 12
+    },
+    {
+      "dept": "BARILOCHE",
+      "prov": "RIO NEGRO",
+      "lat": -41.1505,
+      "lon": -71.2932,
+      "eventos": 12
+    },
+    {
+      "dept": "CAPITAL",
+      "prov": "CORDOBA",
+      "lat": -31.3988,
+      "lon": -64.2074,
+      "eventos": 7
+    },
+    {
+      "dept": "LAS HERAS",
+      "prov": "MENDOZA",
+      "lat": -32.8236,
+      "lon": -69.9127,
+      "eventos": 7
+    },
+    {
+      "dept": "CAPITAL",
+      "prov": "MENDOZA",
+      "lat": -32.8753,
+      "lon": -68.8448,
+      "eventos": 6
+    },
+    {
+      "dept": "SAN RAFAEL",
+      "prov": "MENDOZA",
+      "lat": -34.6076,
+      "lon": -68.328,
+      "eventos": 5
+    },
+    {
+      "dept": "LUJAN DE CUYO",
+      "prov": "MENDOZA",
+      "lat": -33.0328,
+      "lon": -68.8748,
+      "eventos": 4
+    },
+    {
+      "dept": "BAHIA BLANCA",
+      "prov": "BUENOS AIRES",
+      "lat": -38.7147,
+      "lon": -62.279,
+      "eventos": 3
+    },
+    {
+      "dept": "CAPITAL",
+      "prov": "MISIONES",
+      "lat": -27.3796,
+      "lon": -55.8989,
+      "eventos": 2
+    },
+    {
+      "dept": "CAPITAL",
+      "prov": "CORRIENTES",
+      "lat": -27.47,
+      "lon": -58.8271,
+      "eventos": 2
+    }
+  ],
+  "periodo": "2005-2015",
+  "total_eventos": 60,
+  "cuota_estimada": 2870
+}
