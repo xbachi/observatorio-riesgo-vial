@@ -4456,6 +4456,50 @@ def cmd_fallos_incidentes(args) -> int:
 
 
 # --------------------------------------------------------------------------
+# martin: elicitación de reglas de tránsito
+# --------------------------------------------------------------------------
+
+
+def cmd_martin_iniciar(args) -> int:
+    """Inicia una conversación interactiva para capturar una regla."""
+    from core.elicitacion_martin import ElicitadorRegla, marcar_confirmacion
+
+    tramo_id = args.tramo_martin_id
+    elicitador = ElicitadorRegla(tramo_martin_id=tramo_id)
+
+    print(elicitador.primer_turno())
+    while True:
+        respuesta = input("\nMartin: ").strip()
+        if not respuesta:
+            continue
+        if respuesta.lower() in ("salir", "exit", "q"):
+            print("Cancelado.")
+            return 0
+
+        pregunta_siguiente, fin = elicitador.procesar_turno(respuesta)
+        print(f"\nSistema: {pregunta_siguiente}")
+        if fin:
+            break
+
+        # Confirmación especial
+        if "¿Eso es" in pregunta_siguiente or "¿Eso es correcto?" in pregunta_siguiente:
+            confirmacion = input("\nMartin: ").strip().lower()
+            if confirmacion in ("sí", "si", "s", "yes", "y"):
+                marcar_confirmacion(elicitador)
+                if elicitador.confirmar_y_persistir():
+                    print("Regla guardada exitosamente.")
+                    return 0
+                else:
+                    print("Error al guardar la regla.")
+                    return 1
+            else:
+                print("Volvamos a empezar.")
+                return 0
+
+    return 0
+
+
+# --------------------------------------------------------------------------
 
 
 def construir_parser() -> argparse.ArgumentParser:
@@ -5385,6 +5429,12 @@ def construir_parser() -> argparse.ArgumentParser:
         "--todos", action="store_true", help="incluir también los incidentes ya resueltos"
     )
     p_fal_inc.set_defaults(func=cmd_fallos_incidentes)
+
+    p_martin = sub.add_parser("martin", help="elicitación de reglas de tránsito")
+    sub_martin = p_martin.add_subparsers(dest="sub", required=True)
+    p_martin_ini = sub_martin.add_parser("iniciar", help="inicia conversación para capturar regla")
+    p_martin_ini.add_argument("--tramo-martin-id", type=int, required=True, dest="tramo_martin_id")
+    p_martin_ini.set_defaults(func=cmd_martin_iniciar)
 
     return parser
 

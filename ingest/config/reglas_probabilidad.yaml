@@ -77,7 +77,7 @@
 #      precipitacion antecedente (CONAE) y el humo/polvo observado. Un
 #      modulador no aporta probabilidad: multiplica la de un fenomeno, con tope,
 #      y deja rastro en `amenazas.senales`.
-version: "5"
+version: "6"
 
 # Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
 # y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.
@@ -567,9 +567,14 @@ correlacion:
     # `rio_umbral`, que es la unica señal ABSOLUTA de crecida: encenderla seria
     # competir con ella, no sumarse. Ver el bloque `rio_relativo`.
     - rio_relativo
+    # El conocimiento de Martin. Arranca sin decidir: primero se mide cuantas
+    # amenazas cambiarian de estado si decidiera, sobre las MISMAS amenazas.
+    - regla_martin
 
   fenomeno_por_senal:
     rio_relativo: crecida
+    # El fenomeno real sale de `causa`; `crecida` es el default del bloque.
+    regla_martin: crecida
     clima_lluvia: lluvia
     clima_rafaga: viento
     # La componente del viento PERPENDICULAR a la calzada, que es lo que voltea
@@ -632,6 +637,7 @@ correlacion:
   rol_por_senal:
     # Es una MEDICION aguas arriba, igual que `rio`: no es pronostico.
     rio_relativo: observacion
+    regla_martin: observacion
     clima_lluvia: pronostico
     viento_transversal: pronostico
     clima_rafaga: pronostico
@@ -1501,6 +1507,39 @@ rio_relativo:
   # Igual que `rio_umbral`: una crecida no afecta un tramo de 10 km sino todo lo
   # que tiene alrededor, por eso es radio y no `estaciones_hidro.tramo_id`.
   radio_km: 15.0
+
+# ---------------------------------------------------------------------------
+# CONOCIMIENTO DE MARTIN  (EN SOMBRA)
+# ---------------------------------------------------------------------------
+# `regla_martin` guarda lo que un experto con 30 anos sabe y que NINGUN organismo
+# publica: a que nivel de ESTE rio se tapa ESTA ruta.
+#
+# Medido el 2026-08-26: de 458 estaciones hidrometricas activas, 92 tienen umbral
+# oficial y 366 NO --ninguno lo publica--, de las cuales 307 estan a <=15 km de
+# una ruta. El motor YA SABE hacer "nivel sobre umbral => sube la probabilidad de
+# los tramos cercanos" (`rio_umbral`, migracion 047). Lo unico que le falta es el
+# umbral, y es exactamente lo que Martin aporta.
+#
+# Y su umbral es MEJOR que el oficial para este uso: el nivel al que el agua tapa
+# una ruta no es el nivel al que Defensa Civil evacua. Son dos numeros distintos.
+#
+# UNA REGLA CON UNA CONDICION `sin_fuente` NO DISPARA. No podemos verificar que se
+# cumpla y dispararla igual seria afirmar algo que no chequeamos. Se cuentan
+# aparte porque esa cuenta es el backlog de que datos salir a buscar.
+#
+# ARRANCA EN SOMBRA: comparte fenomeno con las senales que ya deciden sobre el
+# mismo tramo, asi que `combinar_aportes` tomaria el maximo. Encenderla no es
+# agregar, es competir con lo que hoy decide. Se compara primero.
+regla_martin:
+  # `base_rate` declarado x este peso. Una regla que Martin dice que pasa 7 de
+  # cada 10 veces aporta mas que una de 2 de cada 10.
+  peso_max: 0.45
+  # Menor a proposito: una regla SIN tasa base declarada afirma menos. Sin esta
+  # distincion todas pesarian igual y el sistema terminaria gritando.
+  peso_sin_base_rate: 0.20
+  # Antiguedad maxima de la lectura que evalua una condicion. Mas vieja que esto
+  # no dice nada del ahora.
+  frescura_max_h: 24
 
 # ---------------------------------------------------------------------------
 # NIVEL DE RIO CONTRA SU UMBRAL OFICIAL (niveles_rio + tabla estaciones_hidro)

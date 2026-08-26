@@ -3320,6 +3320,8 @@ def evaluar_tramo(
     humo: dict | None = None,
     # Estaciones sin umbral oficial, asociadas por geometria. EN SOMBRA.
     subida_rio_tramo: dict | None = None,
+    # Regla que Martin declaro sobre este lugar. EN SOMBRA.
+    regla_martin: dict | None = None,
 ) -> Amenaza | None:
     """Evalua un tramo para una ventana. `None` si no hay ninguna senal.
 
@@ -3456,6 +3458,12 @@ def evaluar_tramo(
         aportes.append(ap_rio)
     if ap_rio_rel is not None:
         aportes.append(ap_rio_rel)
+    # EN SOMBRA: el conocimiento de Martin todavia no decide. Se calcula, se
+    # persiste en `amenazas.senales` y `combinar_aportes` lo manda a su propio
+    # grupo hasta tener la comparacion escrita.
+    ap_martin = aporte_regla_martin(regla_martin, cfg)
+    if ap_martin is not None:
+        aportes.append(ap_martin)
     ap_umbral = aporte_rio_umbral(nivel_umbral, cfg)
     if ap_umbral is not None:
         aportes.append(ap_umbral)
@@ -5578,6 +5586,156 @@ def _codigos_usables(prior: dict[str, dict], cfg: dict) -> list[str]:
     return sorted(c for c, p in prior.items() if not p["umbral_sospechoso"])
 
 
+def _leer_reglas_martin_cumplidas(cur, cfg: dict) -> dict[int, dict]:
+    """Reglas de Martin cuyas condiciones se cumplen AHORA, por tramo de `red_vial`.
+
+    Devuelve `{tramo_id -> {regla_id, causa, nombre_lugar, condiciones, ...}}`.
+
+    QUE ES ESTO. `regla_martin` guarda lo que un experto con 30 años sabe y que
+    ningun organismo publica: a que nivel de ESTE rio se tapa ESTA ruta. Medido
+    el 2026-08-26: de 458 estaciones hidrometricas activas, 92 tienen umbral
+    oficial publicado y 366 NO --ninguno lo publica-- y 307 de esas estan a
+    <=15 km de una ruta. El motor ya sabe hacer "nivel sobre umbral => sube la
+    probabilidad de los tramos cercanos" (`rio_umbral`, migracion 047): lo unico
+    que le falta es el umbral, y es exactamente lo que Martin aporta.
+
+    Y su umbral es MEJOR que el oficial para este uso: el nivel al que el agua
+    tapa una ruta NO es el nivel al que Defensa Civil evacua. Son dos numeros
+    distintos y necesitamos el primero, que nadie publica porque a nadie le
+    importa salvo a quien manda camiones.
+
+    UNA REGLA CON UNA CONDICION QUE NO SE PUEDE MEDIR NO DISPARA.
+
+    Si la regla tiene aunque sea una condicion `sin_fuente` ("el suelo ya viene
+    cargado"), NO se evalua y NO aporta: no podemos verificar que se cumpla, y
+    dispararla igual seria afirmar algo que no chequeamos. La abstencion es la
+    falla segura, el mismo criterio que `sin_umbral` y `cobertura_degradada`.
+
+    Pero se CUENTAN aparte y se publican, porque esa cuenta es el backlog de que
+    datos salir a buscar --- es informacion que no se consigue de ninguna otra
+    forma, y perderla en un `WHERE` silencioso seria tirarla.
+    """
+    cur.execute("SELECT to_regclass('public.regla_martin') AS t")
+    if cur.fetchone()["t"] is None:
+        return {}
+
+    horas_max = int(cfg.get("regla_martin", {}).get("frescura_max_h", 24))
+    cur.execute(
+        """
+        WITH vigentes AS (
+            SELECT r.id, r.causa, r.tramo_martin_id, r.base_rate_num, r.base_rate_den,
+                   r.estado, tm.nombre AS nombre_lugar
+              FROM regla_martin r
+              JOIN tramo_martin tm ON tm.id = r.tramo_martin_id
+             WHERE r.vigente_hasta IS NULL
+               AND r.estado <> 'jubilada'
+               AND tm.activo
+        ),
+        -- Una condicion que no se puede medir invalida la regla ENTERA.
+        con_sin_fuente AS (
+            SELECT DISTINCT regla_id FROM regla_martin_condicion
+             WHERE fuente_tipo = 'sin_fuente'
+        ),
+        -- Estado actual de cada condicion medible.
+        evaluadas AS (
+            SELECT c.regla_id, c.id AS condicion_id, c.fuente_tipo, c.variable,
+                   c.operador, c.umbral, c.unidad, c.ventana_h,
+                   CASE c.fuente_tipo
+                     WHEN 'estacion_hidro' THEN (
+                        SELECT n.nivel_cm FROM niveles_rio n
+                          JOIN estaciones_hidro e ON e.id = c.fuente_id
+                         WHERE n.codigo_estacion = e.operador || ':' || e.codigo
+                           AND NOT n.es_historico
+                           AND n.nivel_cm IS NOT NULL
+                           AND n.medido_en >= now() - make_interval(hours => %(horas)s)
+                         ORDER BY n.medido_en DESC LIMIT 1)
+                     WHEN 'celda_clima' THEN (
+                        SELECT sum(w.precipitacion_mm) FROM weather_samples w
+                         WHERE w.celda_id = c.fuente_id
+                           AND NOT w.es_pronostico
+                           AND w.medido_en >= now()
+                               - make_interval(hours => COALESCE(c.ventana_h, 24)))
+                     ELSE NULL
+                   END AS valor
+              FROM regla_martin_condicion c
+             WHERE c.fuente_tipo <> 'sin_fuente'
+        ),
+        cumplidas AS (
+            SELECT regla_id,
+                   count(*) AS total,
+                   count(*) FILTER (WHERE valor IS NOT NULL AND (
+                        (operador = '>=' AND valor >= umbral) OR
+                        (operador = '>'  AND valor >  umbral) OR
+                        (operador = '<=' AND valor <= umbral) OR
+                        (operador = '<'  AND valor <  umbral))) AS ok,
+                   jsonb_agg(jsonb_build_object(
+                        'variable', variable, 'operador', operador,
+                        'umbral', umbral, 'unidad', unidad,
+                        'ventana_h', ventana_h, 'valor', valor)) AS detalle
+              FROM evaluadas GROUP BY regla_id
+        )
+        SELECT rv.tramo_id, v.id AS regla_id, v.causa, v.nombre_lugar, v.estado,
+               v.base_rate_num, v.base_rate_den, cu.total, cu.ok, cu.detalle
+          FROM vigentes v
+          JOIN cumplidas cu ON cu.regla_id = v.id
+          JOIN tramo_martin_red_vial rv ON rv.tramo_martin_id = v.tramo_martin_id
+         WHERE v.id NOT IN (SELECT regla_id FROM con_sin_fuente)
+           AND cu.total > 0
+           AND cu.ok = cu.total
+        """,
+        {"horas": horas_max},
+    )
+    por_tramo: dict[int, dict] = {}
+    for f in cur.fetchall():
+        # Si dos reglas caen sobre el mismo tramo gana la de mayor base rate
+        # declarado. No se suman: son dos afirmaciones sobre el mismo hecho.
+        br = (float(f["base_rate_num"]) / float(f["base_rate_den"])
+              if f["base_rate_num"] and f["base_rate_den"] else None)
+        actual = por_tramo.get(f["tramo_id"])
+        if actual is not None and (actual.get("base_rate") or 0) >= (br or 0):
+            continue
+        por_tramo[f["tramo_id"]] = {
+            "regla_id": f["regla_id"],
+            "causa": f["causa"],
+            "lugar": f["nombre_lugar"],
+            "estado_regla": f["estado"],
+            "base_rate": br,
+            "condiciones": f["detalle"],
+        }
+    return por_tramo
+
+
+def aporte_regla_martin(regla: dict | None, cfg: dict) -> Aporte | None:
+    """Aporte de una regla de Martin cuyas condiciones se cumplen.
+
+    El valor sale del `base_rate` que el declaro ("7 de cada 10"), acotado por
+    `peso_max`. Si no lo declaro se usa `peso_sin_base_rate`, que es MENOR a
+    proposito: una regla sin tasa base declarada afirma menos, y sin esa
+    distincion todas las reglas pesarian igual y el sistema terminaria gritando.
+
+    NO se mezcla con la senal `tasa_base` del motor, que son eventos historicos
+    YA CERRADOS por tramo. Una es la estimacion de un experto y la otra una
+    medicion nuestra: se publican por separado y no se promedian.
+    """
+    if not regla:
+        return None
+    r = cfg.get("regla_martin", {})
+    base = regla.get("base_rate")
+    if base is None:
+        valor = float(r.get("peso_sin_base_rate", 0.20))
+    else:
+        valor = min(float(base), 1.0) * float(r.get("peso_max", 0.45))
+    if valor <= 0:
+        return None
+    return Aporte(
+        "regla_martin",
+        valor,
+        dict(regla),
+        fenomeno=fenomeno_de_senal("regla_martin", cfg),
+        rol=rol_de_senal("regla_martin", cfg, "observacion"),
+    )
+
+
 def _leer_subidas_rio_por_tramo(cur, cfg: dict) -> dict[int, dict]:
     """Subida reciente de las estaciones SIN umbral oficial, por tramo.
 
@@ -6833,6 +6991,9 @@ def calcular_amenazas(
         # Las estaciones SIN umbral oficial, por geometria. En sombra.
         subidas_por_tramo = _leer_subidas_rio_por_tramo(cur, cfg)
         resumen["tramos_con_subida_relativa"] = len(subidas_por_tramo)
+        # Reglas de Martin cuyas condiciones se cumplen ahora. En sombra.
+        reglas_martin = _leer_reglas_martin_cumplidas(cur, cfg)
+        resumen["tramos_con_regla_martin"] = len(reglas_martin)
         # Las dos señales del umbral oficial del INA. El prior por estacion se
         # lee UNA vez y se le pasa a las dos lecturas: es un agregado sobre
         # 711.583 filas historicas y calcularlo dos veces no cambia el resultado
@@ -6961,7 +7122,7 @@ def calcular_amenazas(
             candidatos = (
                 set(indice) | set(clima) | set(base_por_tramo) | set(crecidas)
                 | set(niveles_umbral) | set(prior_por_tramo) | set(pronosticos_nivel)
-                | set(subidas_por_tramo)
+                | set(subidas_por_tramo) | set(reglas_martin)
                 | set(indices_fuego) | set(focos)
                 # v4: una observacion de viento fuerte o de lluvia intensa
                 # tiene que poder crear la amenaza aunque el modelo no la haya
@@ -7026,6 +7187,7 @@ def calcular_amenazas(
                     visibilidad=visibilidad.get(tramo_id),
                     nivel_umbral=niveles_umbral.get(tramo_id),
                     subida_rio_tramo=subidas_por_tramo.get(tramo_id),
+                    regla_martin=reglas_martin.get(tramo_id),
                     nivel_pna=niveles_pna.get(tramo_id),
                     prior_crecida=prior_por_tramo.get(tramo_id),
                     pronostico_nivel=pronosticos_nivel.get(tramo_id),
