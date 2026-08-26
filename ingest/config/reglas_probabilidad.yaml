@@ -77,7 +77,7 @@
 #      precipitacion antecedente (CONAE) y el humo/polvo observado. Un
 #      modulador no aporta probabilidad: multiplica la de un fenomeno, con tope,
 #      y deja rastro en `amenazas.senales`.
-version: "4"
+version: "5"
 
 # Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
 # y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.
@@ -562,8 +562,14 @@ correlacion:
     # seria REEMPLAZAR la que hoy decide. Se compara primero sobre las mismas
     # amenazas, con los 72 hechos de `rafaga` del corpus como verdad de campo.
     - viento_transversal
+    # Las estaciones hidrometricas sin umbral oficial (288 reportando en vivo,
+    # hoy alimentando nada). Comparte fenomeno `crecida` y rol `observacion` con
+    # `rio_umbral`, que es la unica señal ABSOLUTA de crecida: encenderla seria
+    # competir con ella, no sumarse. Ver el bloque `rio_relativo`.
+    - rio_relativo
 
   fenomeno_por_senal:
+    rio_relativo: crecida
     clima_lluvia: lluvia
     clima_rafaga: viento
     # La componente del viento PERPENDICULAR a la calzada, que es lo que voltea
@@ -624,6 +630,8 @@ correlacion:
   # migracion 025); en ese caso el motor los marca `observacion` solo. Con las
   # ventanas que se evaluan (siempre hacia adelante) eso practicamente no pasa.
   rol_por_senal:
+    # Es una MEDICION aguas arriba, igual que `rio`: no es pronostico.
+    rio_relativo: observacion
     clima_lluvia: pronostico
     viento_transversal: pronostico
     clima_rafaga: pronostico
@@ -1458,6 +1466,41 @@ rio:
   subida_cm_min: 50.0
   subida_cm_max: 300.0
   peso_max: 0.35
+
+# ---------------------------------------------------------------------------
+# SUBIDA RELATIVA DE LAS ESTACIONES SIN UMBRAL OFICIAL  (EN SOMBRA)
+# ---------------------------------------------------------------------------
+# Misma pregunta que `rio` y misma rampa, pero sobre otras estaciones y con otra
+# forma de llegar al tramo.
+#
+# Medido el 2026-08-25 sobre `estaciones_hidro`: de 473 estaciones, 96 tienen
+# umbral oficial publicado y alimentan `rio_umbral`; las otras 377 NO lo tienen
+# --ningun organismo lo publica-- y de esas 288 reportaron en las ultimas 48 h
+# sin alimentar ninguna señal. 264 ya tienen un tramo asignado.
+#
+# `rio` no las puede cubrir: devuelve `{ruta -> ...}` porque las 8 estaciones de
+# ANA declaran `rutas_afectadas` a mano en `config/estaciones_hidro.yaml`. Estas
+# tienen ese campo vacio y en cambio tienen geometria, asi que van por
+# `ST_DWithin` (ver `_leer_subidas_rio_por_tramo`).
+#
+# NO INVENTA NINGUN UMBRAL: compara la serie contra su propio pasado, que es lo
+# unico afirmable sin el numero del organismo. Derivar un umbral de percentiles
+# esta prohibido y hay un precedente medido de por que (una estacion con el
+# umbral mal referido daba 94,8 % de los dias "en alerta").
+#
+# ARRANCA EN SOMBRA (`correlacion.senales_en_sombra`): comparte fenomeno
+# `crecida` y rol `observacion` con `rio_umbral`, asi que `combinar_aportes`
+# tomaria el MAXIMO entre las dos. Encenderla no seria agregar una señal, seria
+# competir con la unica señal ABSOLUTA de crecida que tiene el sistema. Se
+# compara primero sobre las mismas amenazas.
+rio_relativo:
+  horas_tendencia: 48
+  subida_cm_min: 50.0
+  subida_cm_max: 300.0
+  peso_max: 0.35
+  # Igual que `rio_umbral`: una crecida no afecta un tramo de 10 km sino todo lo
+  # que tiene alrededor, por eso es radio y no `estaciones_hidro.tramo_id`.
+  radio_km: 15.0
 
 # ---------------------------------------------------------------------------
 # NIVEL DE RIO CONTRA SU UMBRAL OFICIAL (niveles_rio + tabla estaciones_hidro)

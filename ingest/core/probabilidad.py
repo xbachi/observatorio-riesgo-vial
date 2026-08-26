@@ -2746,14 +2746,25 @@ def aporte_foco_calor(foco: dict | None, cfg: dict, ahora: datetime) -> Aporte |
     )
 
 
-def aporte_rio(subida: dict | None, ventana_horas: int, cfg: dict) -> Aporte | None:
+def aporte_rio(
+    subida: dict | None,
+    ventana_horas: int,
+    cfg: dict,
+    senal: str = "rio",
+) -> Aporte | None:
     """Subida del rio aguas arriba, si la onda puede llegar dentro de la ventana.
 
     `subida` viene de `_leer_subidas_rio`: {estacion, subida_cm, propagacion_dias_min}.
+
+    `senal` existe para que la MISMA rampa sirva a las dos lecturas relativas sin
+    que compartan nombre: `rio` son las 8 estaciones de ANA que declaran sus
+    rutas a mano en el YAML y hoy DECIDEN, y `rio_relativo` son las estaciones
+    sin umbral oficial, asociadas por geometria, que arrancan EN SOMBRA. Si
+    compartieran nombre, poner una en sombra apagaria la otra.
     """
     if not subida:
         return None
-    r = cfg.get("rio", {})
+    r = cfg.get(senal, {}) or cfg.get("rio", {})
     dias_min = float(subida.get("propagacion_dias_min") or 0)
     if dias_min * 24.0 > ventana_horas:
         # La onda no llega dentro de la ventana: la senal no aplica todavia.
@@ -2770,11 +2781,11 @@ def aporte_rio(subida: dict | None, ventana_horas: int, cfg: dict) -> Aporte | N
     # fenomeno `crecida` con roles distintos. Si algun dia disparan las dos, es
     # el caso de corroboracion mas limpio que tiene el sistema.
     return Aporte(
-        "rio",
+        senal,
         valor,
         dict(subida),
-        fenomeno=fenomeno_de_senal("rio", cfg),
-        rol=rol_de_senal("rio", cfg, "observacion"),
+        fenomeno=fenomeno_de_senal(senal, cfg),
+        rol=rol_de_senal(senal, cfg, "observacion"),
     )
 
 
@@ -3307,6 +3318,8 @@ def evaluar_tramo(
     lluvia_obs: dict | None = None,
     antecedente: dict | None = None,
     humo: dict | None = None,
+    # Estaciones sin umbral oficial, asociadas por geometria. EN SOMBRA.
+    subida_rio_tramo: dict | None = None,
 ) -> Amenaza | None:
     """Evalua un tramo para una ventana. `None` si no hay ninguna senal.
 
@@ -3434,8 +3447,15 @@ def evaluar_tramo(
     if verde_lluvia is not None:
         lecturas.append(verde_lluvia)
     ap_rio = aporte_rio(subida_rio, ventana_horas, cfg)
+    # EN SOMBRA (`correlacion.senales_en_sombra`): misma rampa que `rio` pero
+    # sobre las estaciones sin umbral oficial, asociadas por geometria. Se
+    # calcula y se persiste; `combinar_aportes` la manda a `crecida_sombra` y no
+    # la deja decidir hasta tener la comparacion escrita.
+    ap_rio_rel = aporte_rio(subida_rio_tramo, ventana_horas, cfg, senal="rio_relativo")
     if ap_rio is not None:
         aportes.append(ap_rio)
+    if ap_rio_rel is not None:
+        aportes.append(ap_rio_rel)
     ap_umbral = aporte_rio_umbral(nivel_umbral, cfg)
     if ap_umbral is not None:
         aportes.append(ap_umbral)
@@ -5558,6 +5578,97 @@ def _codigos_usables(prior: dict[str, dict], cfg: dict) -> list[str]:
     return sorted(c for c, p in prior.items() if not p["umbral_sospechoso"])
 
 
+def _leer_subidas_rio_por_tramo(cur, cfg: dict) -> dict[int, dict]:
+    """Subida reciente de las estaciones SIN umbral oficial, por tramo.
+
+    Devuelve `{tramo_id -> {estacion, subida_cm, medido_en, dist_ruta_km, ...}}`
+    quedandose con la mayor subida cuando hay varias estaciones cerca del mismo
+    tramo.
+
+    POR QUE EXISTE, y por que no es un parche de `_leer_subidas_rio`:
+
+    `_leer_subidas_rio` devuelve `{ruta -> ...}` porque las 8 estaciones de ANA
+    declaran `rutas_afectadas` A MANO en `config/estaciones_hidro.yaml`. Las del
+    INA salen de un catalogo remoto: medido el 2026-08-25, de **473** estaciones
+    **96** tienen umbral oficial (y alimentan `rio_umbral`), **377** no lo tienen
+    —**ningun organismo lo publica**— y de esas **288 reportaron en las ultimas
+    48 h** sin alimentar NADA. Tienen `rutas_afectadas` vacio y en cambio tienen
+    geometria, asi que la asociacion correcta es geometrica.
+
+    Y es `ST_DWithin` sobre `geography` y NO `estaciones_hidro.tramo_id`, por la
+    misma razon que ya documenta `_leer_niveles_sobre_umbral`: ese campo guarda
+    UN tramo de 10 km, el mas cercano, y una crecida no afecta un tramo sino todo
+    lo que tiene alrededor.
+
+    LO QUE ESTA SEÑAL NO HACE: no inventa un umbral. Compara la serie contra SU
+    PROPIO PASADO, que es lo unico que se puede afirmar sin el numero del
+    organismo. Derivar un umbral de percentiles y guardarlo en `nivel_alerta_cm`
+    esta explicitamente prohibido y hay un precedente medido de por que
+    (`sources/ina/catalogo.py::SQL_UMBRAL_SOSPECHOSO`: una estacion con el umbral
+    mal referido daba 94,8 % de los dias "en alerta").
+
+    `NOT es_historico` no es opcional: la carga historica del INA son 30 años de
+    serie validada a posteriori, y usarla como lectura de hoy seria fuga
+    retrospectiva pura.
+    """
+    r = cfg.get("rio_relativo", {})
+    horas = int(r.get("horas_tendencia", cfg.get("rio", {}).get("horas_tendencia", 48)))
+    radio_km = float(r.get("radio_km", 15.0))
+    cur.execute(
+        """
+        WITH serie AS (
+            SELECT e.id AS estacion_id, e.codigo, e.nombre, e.rio, e.geom,
+                   e.propagacion_dias_min, e.propagacion_dias_max,
+                   first_value(n.nivel_cm) OVER w AS nivel_viejo,
+                   last_value(n.nivel_cm)  OVER w AS nivel_nuevo,
+                   max(n.medido_en)        OVER w AS medido_en
+              FROM estaciones_hidro e
+              JOIN niveles_rio n
+                ON n.codigo_estacion = e.operador || ':' || e.codigo
+             WHERE e.activa
+               -- SIN umbral oficial: las que lo tienen ya alimentan `rio_umbral`
+               -- y meterlas aca las contaria dos veces.
+               AND e.nivel_alerta_cm IS NULL
+               AND e.geom IS NOT NULL
+               AND NOT n.es_historico
+               AND n.nivel_cm IS NOT NULL
+               AND n.medido_en >= now() - make_interval(hours => %(horas)s)
+            WINDOW w AS (PARTITION BY e.id ORDER BY n.medido_en
+                         ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+        ), subida AS (
+            SELECT DISTINCT ON (estacion_id)
+                   estacion_id, codigo, nombre, rio, geom, medido_en,
+                   propagacion_dias_min, propagacion_dias_max,
+                   (nivel_nuevo - nivel_viejo) AS subida_cm
+              FROM serie
+        )
+        SELECT DISTINCT ON (rv.id)
+               rv.id AS tramo_id, s.codigo, s.nombre, s.rio, s.subida_cm,
+               s.medido_en, s.propagacion_dias_min, s.propagacion_dias_max,
+               round((ST_Distance(rv.geom, s.geom) / 1000.0)::numeric, 2) AS dist_ruta_km
+          FROM subida s
+          JOIN red_vial rv
+            ON ST_DWithin(rv.geom, s.geom, %(radio_m)s)
+         WHERE s.subida_cm > 0
+         ORDER BY rv.id, s.subida_cm DESC
+        """,
+        {"horas": horas, "radio_m": radio_km * 1000.0},
+    )
+    return {
+        f["tramo_id"]: {
+            "estacion": f["codigo"],
+            "nombre": f["nombre"],
+            "rio": f["rio"],
+            "subida_cm": float(f["subida_cm"]),
+            "medido_en": f["medido_en"],
+            "dist_ruta_km": float(f["dist_ruta_km"]) if f["dist_ruta_km"] is not None else None,
+            "propagacion_dias_min": f["propagacion_dias_min"],
+            "propagacion_dias_max": f["propagacion_dias_max"],
+        }
+        for f in cur.fetchall()
+    }
+
+
 def _leer_niveles_sobre_umbral(cur, cfg: dict, prior: dict | None = None) -> dict[int, dict]:
     """Tramos con una estacion del INA EN O POR ENCIMA de su nivel de alerta.
 
@@ -6719,6 +6830,9 @@ def calcular_amenazas(
         resumen["dias_historia"] = round(dias_historia, 2)
         subidas_por_ruta = _leer_subidas_rio(cur, cfg)
         resumen["estaciones_con_subida"] = len(subidas_por_ruta)
+        # Las estaciones SIN umbral oficial, por geometria. En sombra.
+        subidas_por_tramo = _leer_subidas_rio_por_tramo(cur, cfg)
+        resumen["tramos_con_subida_relativa"] = len(subidas_por_tramo)
         # Las dos señales del umbral oficial del INA. El prior por estacion se
         # lee UNA vez y se le pasa a las dos lecturas: es un agregado sobre
         # 711.583 filas historicas y calcularlo dos veces no cambia el resultado
@@ -6847,6 +6961,7 @@ def calcular_amenazas(
             candidatos = (
                 set(indice) | set(clima) | set(base_por_tramo) | set(crecidas)
                 | set(niveles_umbral) | set(prior_por_tramo) | set(pronosticos_nivel)
+                | set(subidas_por_tramo)
                 | set(indices_fuego) | set(focos)
                 # v4: una observacion de viento fuerte o de lluvia intensa
                 # tiene que poder crear la amenaza aunque el modelo no la haya
@@ -6910,6 +7025,7 @@ def calcular_amenazas(
                     zona=zonas.get(tramo_id),
                     visibilidad=visibilidad.get(tramo_id),
                     nivel_umbral=niveles_umbral.get(tramo_id),
+                    subida_rio_tramo=subidas_por_tramo.get(tramo_id),
                     nivel_pna=niveles_pna.get(tramo_id),
                     prior_crecida=prior_por_tramo.get(tramo_id),
                     pronostico_nivel=pronosticos_nivel.get(tramo_id),
