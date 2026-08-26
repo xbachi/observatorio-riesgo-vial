@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from core.db import conexion
 from core.http import cliente
+from core.cuotas import sumar_llamadas
 
 
 class EventoVentana(BaseModel):
@@ -92,7 +93,11 @@ def descargar_era5_multipunto(
     # Llamada con reintento
     c = cliente("era5")
     resp = c.get(url, params=params, timeout=30.0)
-    # TODO: contar en cuota_diaria via core.cuotas.sumar_llamadas(cursor, "open_meteo", 1)
+    # La cuota es del PROVEEDOR, no de esta corrida: la clave es `open_meteo`,
+    # la misma que gasta el scheduler. Se cuenta SIEMPRE, haya salido bien o
+    # mal, porque la llamada ya se hizo y el proveedor ya la cobro.
+    with conexion() as _cn, _cn.cursor() as _cur:
+        sumar_llamadas(_cur, "open_meteo", 1)
 
     if resp.status_code != 200:
         raise RuntimeError(f"ERA5 error {resp.status_code}: {resp.text[:200]}")
@@ -141,7 +146,15 @@ def descargar_era5_multipunto(
                 "nieve": nieve[j] if j < len(nieve) else None,
             }
 
-        series_por_punto[(lat, lon)] = serie
+        # Las DOS coordenadas: la pedida (clave, para aparear) y la devuelta por
+        # el modelo. Regla del proyecto, no una preferencia -- ver CLAUDE.md.
+        series_por_punto[(lat, lon)] = {
+            "lat_pedida": lat,
+            "lon_pedida": lon,
+            "lat_devuelta": result.get("latitude"),
+            "lon_devuelta": result.get("longitude"),
+            "serie": serie,
+        }
 
     return series_por_punto
 
@@ -312,13 +325,21 @@ def evaluar_umbral_candidato(
     Evalúa un umbral candidato.
     Retorna TP, FP, FN, TN, sensibilidad, especificidad, AUC.
     """
-    # Eventos: 1 si var >= umbral
-    tp = sum(1 for e in eventos if e.get(variable) and e[variable] >= umbral)
-    fn = len(eventos) - tp
+    # UNA FILA SIN MEDICION NO ES UN 0. Se excluye del denominador y se cuenta
+    # aparte: contarla como fallo del umbral convierte "no lo medimos" en "no lo
+    # detecto", que es exactamente lo que invalido el piloto del 2026-08-24.
+    def _medidos(filas: list[dict]) -> list[dict]:
+        return [f for f in filas if f.get(variable) is not None]
 
-    # Controles: 0 si var < umbral
-    tn = sum(1 for c in controles if not c.get(variable) or c[variable] < umbral)
-    fp = len(controles) - tn
+    ev = _medidos(eventos)
+    ct = _medidos(controles)
+    excluidos_ev = len(eventos) - len(ev)
+    excluidos_ct = len(controles) - len(ct)
+
+    tp = sum(1 for e in ev if e[variable] >= umbral)
+    fn = len(ev) - tp
+    tn = sum(1 for c in ct if c[variable] < umbral)
+    fp = len(ct) - tn
 
     sens = tp / (tp + fn) if (tp + fn) > 0 else 0
     spec = tn / (tn + fp) if (tn + fp) > 0 else 0
@@ -333,8 +354,12 @@ def evaluar_umbral_candidato(
         "sensibilidad": sens,
         "especificidad": spec,
         "ppv": ppv,
-        "n_eventos": len(eventos),
-        "n_controles": len(controles),
+        # `n_*` son los denominadores REALES (filas con medicion), no el total
+        # de filas. `excluidos_*` dice cuantas quedaron afuera y por que.
+        "n_eventos": len(ev),
+        "n_controles": len(ct),
+        "excluidos_eventos_sin_medicion": excluidos_ev,
+        "excluidos_controles_sin_medicion": excluidos_ct,
     }
 
 
@@ -385,10 +410,10 @@ def correr_piloto(
         WHERE condicion_origen IS NULL
           AND nivel2_origen IS NULL
           AND nivel1 IN ('Inundación', 'Fenómeno Hidrometeorológico')
-          AND EXTRACT(YEAR FROM ocurrido_desde) BETWEEN 2005 AND 2015
+          AND ocurrido_desde::date BETWEEN %(desde)s AND %(hasta)s
           AND departamento IS NOT NULL
         ORDER BY ocurrido_desde
-        """).fetchall()
+        """, {"desde": fecha_desde, "hasta": fecha_hasta}).fetchall()
 
         for evento in eventos:
             # Encontrar punto más cercano
@@ -406,7 +431,7 @@ def correr_piloto(
             if punto_key not in series_por_punto:
                 continue
 
-            serie = series_por_punto[punto_key]
+            serie = series_por_punto[punto_key]["serie"]
             fecha_str = evento["fecha"].strftime("%Y-%m-%d")
 
             # Extraer ventana
@@ -438,7 +463,7 @@ def correr_piloto(
             if punto_key not in series_por_punto:
                 continue
 
-            serie = series_por_punto[punto_key]
+            serie = series_por_punto[punto_key]["serie"]
 
             # Días sin evento del mismo mes
             control_dates = extraer_grupo_control(
@@ -513,6 +538,9 @@ def correr_piloto(
             r = evaluar_umbral_candidato(
                 eventos_con_ventanas, controles, var, umbral
             )
+            # Sin esto el CSV mezclaba las tres variables en una sola tabla sin
+            # decir a cual pertenecia cada fila.
+            r["variable"] = var
             resultados_umbral.append(r)
             print(
                 f"    {umbral:6.1f}: sens={r['sensibilidad']:.2f}, "
@@ -524,10 +552,17 @@ def correr_piloto(
         w = csv.DictWriter(
             f,
             fieldnames=[
+                "variable",
                 "umbral", "tp", "fn", "tn", "fp",
                 "sensibilidad", "especificidad", "ppv",
-                "n_eventos", "n_controles"
+                # Denominadores REALES (filas con medicion) y cuantas quedaron
+                # afuera por no tenerla: sin esto no se puede distinguir
+                # "el umbral no lo detecto" de "no lo medimos".
+                "n_eventos", "n_controles",
+                "excluidos_eventos_sin_medicion",
+                "excluidos_controles_sin_medicion",
             ],
+            extrasaction="ignore",
         )
         w.writeheader()
         for r in resultados_umbral:
@@ -546,4 +581,18 @@ if __name__ == "__main__":
     )
 
     dry_run = "--dry-run" in sys.argv
-    correr_piloto(puntos_file, dry_run=dry_run)
+
+    def _arg(nombre: str, por_defecto: str) -> str:
+        for a in sys.argv:
+            if a.startswith(nombre + "="):
+                return a.split("=", 1)[1]
+        return por_defecto
+
+    # La ventana de EVENTOS y la de DESCARGA tienen que ser LA MISMA. En la
+    # corrida del 2026-08-24 no lo eran (eventos 2005-2015, descarga 2010-2015)
+    # y las 106 filas fuera de la ventana entraron al denominador como falsos
+    # negativos. Ver docs/calibracion_era5_eventos.md §2.
+    desde = _arg("--desde", "2010-01-01")
+    hasta = _arg("--hasta", "2015-12-31")
+    print(f"ventana unica (eventos = descarga): {desde} .. {hasta}")
+    correr_piloto(puntos_file, fecha_desde=desde, fecha_hasta=hasta, dry_run=dry_run)
