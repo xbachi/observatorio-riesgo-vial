@@ -6,6 +6,42 @@ Otra sesión trabaja en paralelo en el worktree `capa-de-decision` (Fase 2: `con
 
 ---
 
+## 0. Vigencia — verificado contra el código el 2026-08-25
+
+Este archivo se escribió el **2026-08-17**. Se reconcilió ítem por ítem el **2026-08-25**
+porque iba a citarse en un documento externo, y **había envejecido en las dos direcciones**:
+cosas dadas por pendientes ya estaban hechas, y una estaba peor de lo declarado. Lo medido:
+
+| Ítem | Decía | Está el 25/08 | Cómo se verificó |
+|---|---|---|---|
+| R1 | "~25 fuentes" sin `core/http.cliente` | **36** — peor, no mejor | `grep -rn "httpx.Client(" ingest/sources` |
+| R2 | pendiente | **HECHO** | `alcanzo_tope_reintentos` cableado en `core/runner.py` |
+| R3 / D6 | `rio_pronostico` apagada | **HECHO** — `habilitada: true`, encendida el 20/08 | `reglas_probabilidad.yaml:1740`; rótulo presente en `web/lib/amenazas.ts` |
+| R4 | pendiente | pendiente | `open_meteo` no aparece en `web/app/fuentes` ni `web/lib` |
+| R5 | pendiente | pendiente | `docs/licencias_fuentes.md` no menciona `ina_pronostico`, `inpres`, `pna` ni `siname_eventos` |
+| R6 | pendiente | pendiente | `config/pasos_fronterizos.yaml` sigue con 16 entradas; el diff no se aplicó |
+| R7 | suite como gate | **medido**: la suite entera pasa, pero **flakea por contención** con el scheduler | 3 corridas simultáneas dieron 1, 8 y 12 fallos; en serie, 0 reales |
+| 2.1 | "probablemente lo cubre 081" | confirmado: `db/migrations/081_itinerarios.sql` existe | `ls db/migrations/081*` |
+| 2.2 / 2.3 | en curso, 688 / 703 líneas | en curso, **688 / 844** — `decision.py` avanzó | `wc -l` |
+| 2.4 – 2.9 | no empezadas | confirmado sin empezar | no existen `/viajes`, `estado_evidencia`, `traza_amenaza`, tabla `contradicciones`, `config/fenomenos.yaml` |
+| 3.1 | hecha | confirmado | `ingest/core/config_guard.py` |
+| 3.2 | **"no empezada"** | **EXISTE, 230 líneas** | `ops/release-check.sh` |
+| 3.3 / 3.4 | no empezadas | confirmado sin empezar | no existe `web/app/api/mapa/amenazas` |
+
+**Trabajo del 2026-08-25 que este archivo todavía no refleja:**
+
+| Qué | Estado |
+|---|---|
+| §5 de `PROXIMOS-PASOS.md` (las estaciones que no llegaban al motor) | **Resuelto en sombra**: señal `rio_relativo`, `docs/validacion_rio_relativo.md` |
+| Calibración ERA5 (`docs/calibracion_era5_eventos.md`) | **Corrida válida**: 4 defectos del código arreglados, 102 eventos, separabilidad real en precipitación |
+| `reglas_probabilidad.yaml` | `version` 4 → 5 |
+
+**Lección operativa:** una lista de faltantes es un dato con fecha de vencimiento. Citarla sin
+reconciliar es afirmar sin verificar, y hacia afuera cuesta doble — o se paga de nuevo algo ya
+hecho, o se promete como hecho algo que no lo está.
+
+---
+
 ## 1. Residuos de la Fase 1 (chicos, sin decisión pendiente)
 
 | # | Qué falta | Qué hace / por qué importa | Esfuerzo |

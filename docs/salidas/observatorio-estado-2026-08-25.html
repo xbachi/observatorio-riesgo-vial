@@ -1,0 +1,666 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8">
+<title>Observatorio de Riesgo Vial — estado, alcance y lo que falta</title>
+<style>
+  @page { size: A4; margin: 15mm 14mm 14mm; }
+  body { font: 10.2pt/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; color:#1a1a1a; }
+  h1 { font-size: 21pt; margin:0 0 2mm; letter-spacing:-.4px; line-height:1.1; }
+  .sub { color:#555; font-size:9.5pt; margin:0 0 5mm; }
+  h2 { font-size: 13pt; margin:7mm 0 2.5mm; padding-bottom:1mm; border-bottom:2px solid #1a1a1a; }
+  h3 { font-size: 10.6pt; margin:4.5mm 0 1.2mm; }
+  h4 { font-size: 9.8pt; margin:3mm 0 1mm; color:#333; }
+  p { margin:0 0 2.2mm; }
+  table { width:100%; border-collapse:collapse; font-size:8.5pt; margin:2mm 0 4mm;
+          page-break-inside:avoid; }
+  table.larga { page-break-inside:auto; }
+  tr { page-break-inside:avoid; }
+  th { background:#1a1a1a; color:#fff; text-align:left; padding:1.8mm 2mm; font-weight:600; }
+  td { padding:1.6mm 2mm; border-bottom:1px solid #ddd; vertical-align:top; }
+  tr:nth-child(even) td { background:#f7f7f7; }
+  .n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  code { font:8.2pt "SF Mono",Menlo,monospace; background:#eee; padding:.4mm 1mm; border-radius:2px; }
+  .tag { display:inline-block; padding:.5mm 1.6mm; border-radius:2.5px; font-size:7.4pt;
+         font-weight:700; letter-spacing:.2px; color:#fff; white-space:nowrap; }
+  .t-si{background:#15803d;} .t-parc{background:#b45309;} .t-no{background:#b91c1c;}
+  .t-dec{background:#6d28d9;} .t-hecho{background:#0f766e;}
+  .caja { border-left:3px solid #1a1a1a; background:#f4f4f4; padding:2.5mm 3mm; margin:3mm 0; font-size:9pt; }
+  .caja-alerta { border-left-color:#b91c1c; background:#fdf2f2; }
+  .caja-ok { border-left-color:#15803d; background:#f2f9f4; }
+  .pie { margin-top:5mm; padding-top:2mm; border-top:1px solid #ccc; color:#666; font-size:7.8pt; }
+  ul,ol { margin:1mm 0 2.5mm; padding-left:5mm; } li { margin-bottom:1.2mm; }
+  figure { margin:3mm 0 4mm; page-break-inside:avoid; }
+  figcaption { font-size:7.9pt; color:#555; margin-top:1.2mm; }
+  .kpis { display:flex; gap:2mm; margin:3mm 0 4mm; }
+  .kpi { flex:1; border:1px solid #ccc; border-radius:3px; padding:2mm 2.5mm; }
+  .kpi b { display:block; font-size:15pt; letter-spacing:-.5px; font-variant-numeric:tabular-nums; }
+  .kpi span { font-size:7.6pt; color:#555; line-height:1.25; display:block; margin-top:.5mm; }
+  .salto { page-break-before: always; }
+  .nowrap { white-space:nowrap; }
+  svg { display:block; }
+  .leyenda { font-size:7.8pt; color:#444; margin-top:1mm; }
+  .sw { display:inline-block; width:2.6mm; height:2.6mm; border-radius:1px; vertical-align:-.2mm; margin-right:.8mm; }
+</style></head><body>
+
+<h1>Observatorio de Riesgo Vial Argentina</h1>
+<p class="sub"><b>Estado, alcance y lo que falta</b> · documento para la reunión con la empresa de software ·
+medido contra la base el <b>25/08/2026</b> · todos los números salen de
+<code>docs/salidas/medir_estado.py</code> y de comandos reproducibles, ninguno está escrito a mano</p>
+
+<div class="caja">
+<b>Qué es.</b> Un observatorio interno de alcance nacional que ingiere fuentes públicas sobre el estado
+de las rutas de todo el país, las normaliza a un modelo común, e <b>infiere probabilidad de disrupción
+por tramo de 10 km</b>. La pregunta que quiere contestar no es "¿qué pasó?" sino
+<b>"¿qué va a pasar, dónde, y con cuánta anticipación lo supimos?"</b>.
+<br><br>
+<b>En qué estado está.</b> El repositorio arranca el <b>15/08/2026</b>. Hoy es el <b>25/08/2026</b>:
+<b>diez días de operación en vivo</b> y 273 commits. La cañería de datos está construida y corriendo;
+lo que falta es casi todo lo que convierte esos datos en una afirmación que alguien pueda usar
+para decidir.
+<br><br>
+<b>Qué les pedimos.</b> Dos cosas: <b>(a)</b> que resuelvan la ingeniería de datos que falta —está
+enumerada y medida en este documento— y <b>(b)</b> que nos digan qué más falta que nosotros no vemos.
+</div>
+
+<h2>Resumen ejecutivo</h2>
+
+<div class="kpis">
+  <div class="kpi"><b>48</b><span>fuentes públicas conectadas<br>44 activas</span></div>
+  <div class="kpi"><b>36.087</b><span>documentos crudos<br>en 10 días</span></div>
+  <div class="kpi"><b>1.757.200</b><span>inferencias de amenaza<br>por tramo y ventana</span></div>
+  <div class="kpi"><b>0</b><span>alertas entregadas<br>de 572 emitidas</span></div>
+</div>
+
+<p><b>Lo que está hecho y funciona.</b> 48 fuentes de organismos distintos —vialidades nacional y
+provinciales, meteorología, hidrología, pasos fronterizos, incendios, prensa— entran por un pipeline
+único, con reintentos, cuotas, cortacircuito y cola de fallos. <b>El 92 % de las observaciones se
+extrae con reglas deterministas y no con modelos de lenguaje</b>, así que el costo por documento es
+casi cero. Sobre eso corre un motor que combina ~18 señales y publica una probabilidad por tramo, y
+un dashboard de 18 pantallas.</p>
+
+<p><b>Lo que no está.</b> El sistema todavía <b>no puede medir si acierta</b>. No por falta de código
+—el backtest está escrito y corre— sino porque necesita 42 días de historia y tiene 10. Las alertas
+se calculan pero <b>no llegan a nadie</b>. Dos de los seis huecos que enumera este documento se cerraron el mismo 25/08 y quedan acá con el estado en
+que están, no para adornar.</p>
+
+<div class="caja caja-ok">
+<b>Por qué creemos que este documento es confiable.</b> El sistema corrió su propio backtest el
+25/08, calculó las seis métricas… y <b>se negó a publicarlas</b>: <code>NO CALCULABLE</code>, con la
+línea final <i>"los números de arriba están igual, y están mal: no los uses para decidir nada"</i>.
+Un sistema que bloquea sus propios números favorables es la mejor garantía que podemos ofrecer sobre
+el resto de lo que dice acá.
+</div>
+
+<h2>El problema</h2>
+
+<p>El estado de las rutas argentinas <b>ya se publica</b>. El problema es que se publica en decenas de
+lugares distintos, en formatos que no hablan entre sí, y que <b>nadie lo cruza con lo que lo va a
+causar</b>.</p>
+
+<table>
+<tr><th style="width:23%">Quién publica</th><th>Qué publica</th><th style="width:34%">Por qué no alcanza</th></tr>
+<tr><td>Vialidad Nacional y 20+ vialidades provinciales</td><td>Partes de transitabilidad, cada una con su vocabulario</td><td>PDF, imágenes, planillas. Sin coordenadas ni progresivas en la mayoría. No se comparan entre sí</td></tr>
+<tr><td>SMN, INA, Prefectura, ORSEP</td><td>Alertas, niveles de río, pronósticos, presas</td><td>Dicen que va a llover o que el río sube; <b>ninguno dice sobre qué ruta</b></td></tr>
+<tr><td>Gendarmería, Aduana, MOP de Chile</td><td>Estado de pasos fronterizos</td><td>Tres fuentes que a veces se contradicen sobre el mismo paso</td></tr>
+<tr><td>Prensa</td><td>Cortes, manifestaciones, accidentes</td><td>Texto libre, sin ubicación estructurada, y llega tarde</td></tr>
+</table>
+
+<p>La pregunta operativa —<b>¿puedo mandar un camión por esta ruta en las próximas 24 horas?</b>— exige
+juntar todo eso <b>sobre la misma geometría</b> y sobre el mismo eje de tiempo. Eso es lo que el
+sistema hace hoy. Lo que todavía no hace es <b>demostrar que la respuesta es buena</b>.</p>
+
+<h2 class="salto">Qué hace hoy: el recorrido de un dato</h2>
+
+<figure>
+<svg viewBox="0 0 700 168" width="100%" role="img" aria-label="Pipeline: 48 fuentes producen 36.087 documentos crudos, 33.693 observaciones, 1.998 eventos y 1.757.200 amenazas">
+  <defs>
+    <marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+  </defs>
+  <g font-family="-apple-system,Helvetica,Arial" font-size="9">
+    <!-- cajas -->
+    <g>
+      <rect x="2" y="34" width="112" height="56" rx="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.4"/>
+      <text x="58" y="52" text-anchor="middle" font-size="17" font-weight="700">48</text>
+      <text x="58" y="66" text-anchor="middle" font-size="8.2" fill="#444">fuentes públicas</text>
+      <text x="58" y="78" text-anchor="middle" font-size="7.6" fill="#777">44 activas</text>
+    </g>
+    <g>
+      <rect x="146" y="34" width="112" height="56" rx="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.4"/>
+      <text x="202" y="52" text-anchor="middle" font-size="17" font-weight="700">36.087</text>
+      <text x="202" y="66" text-anchor="middle" font-size="8.2" fill="#444">documentos crudos</text>
+      <text x="202" y="78" text-anchor="middle" font-size="7.6" fill="#777">nunca se borran</text>
+    </g>
+    <g>
+      <rect x="290" y="34" width="112" height="56" rx="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.4"/>
+      <text x="346" y="52" text-anchor="middle" font-size="17" font-weight="700">33.693</text>
+      <text x="346" y="66" text-anchor="middle" font-size="8.2" fill="#444">observaciones</text>
+      <text x="346" y="78" text-anchor="middle" font-size="7.6" fill="#777">92 % por regla</text>
+    </g>
+    <g>
+      <rect x="434" y="34" width="112" height="56" rx="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.4"/>
+      <text x="490" y="52" text-anchor="middle" font-size="17" font-weight="700">1.998</text>
+      <text x="490" y="66" text-anchor="middle" font-size="8.2" fill="#444">eventos</text>
+      <text x="490" y="78" text-anchor="middle" font-size="7.6" fill="#777">788 activos</text>
+    </g>
+    <g>
+      <rect x="578" y="34" width="120" height="56" rx="4" fill="#1a1a1a"/>
+      <text x="638" y="52" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">1.757.200</text>
+      <text x="638" y="66" text-anchor="middle" font-size="8.2" fill="#eee">amenazas</text>
+      <text x="638" y="78" text-anchor="middle" font-size="7.6" fill="#bbb">inferencia propia</text>
+    </g>
+    <!-- flechas -->
+    <g stroke="#555" stroke-width="1.2" marker-end="url(#fl)" fill="none">
+      <path d="M116,62 L142,62"/><path d="M260,62 L286,62"/>
+      <path d="M404,62 L430,62"/><path d="M548,62 L574,62"/>
+    </g>
+    <!-- rotulos de paso -->
+    <g font-size="7.2" fill="#666" text-anchor="middle">
+      <text x="130" y="28">bajar</text>
+      <text x="273" y="28">parsear</text>
+      <text x="417" y="28">deduplicar</text>
+      <text x="561" y="28">inferir</text>
+    </g>
+    <!-- notas -->
+    <g font-size="7.4" fill="#444">
+      <text x="2" y="112">21 de las 48 producen hechos;</text>
+      <text x="2" y="122">27 sólo dejan series de medición</text>
+      <text x="146" y="112">crudo íntegro + hash único:</text>
+      <text x="146" y="122">un documento repetido no duplica</text>
+      <text x="290" y="112">lo que UNA fuente dice</text>
+      <text x="290" y="122">de UN hecho</text>
+      <text x="434" y="112">el hecho consolidado,</text>
+      <text x="434" y="122">con su historial de versiones</text>
+      <text x="578" y="112">por tramo × ventana</text>
+      <text x="578" y="122">(6/12/24/72/168 h)</text>
+    </g>
+    <line x1="2" y1="140" x2="698" y2="140" stroke="#ddd"/>
+    <text x="2" y="154" font-size="7.6" fill="#666">33.693 observaciones colapsan en 1.998 eventos: la deduplicación es donde se paga el hecho de que cinco fuentes reporten lo mismo.</text>
+  </g>
+</svg>
+<figcaption><b>Gráfico 1.</b> El pipeline con su volumen real al 25/08/2026. Fuente: <code>medir_estado.py</code>.</figcaption>
+</figure>
+
+<p>Cada etapa es una tabla que no se pisa con la siguiente. Un documento crudo <b>nunca se borra ni se
+modifica</b>: si mañana mejoramos el parser, se reprocesa el mismo documento y se puede comparar qué
+entendíamos antes y qué entendemos ahora. Un evento <b>nunca se borra</b> tampoco; cambia de estado y
+guarda cada versión.</p>
+
+<h2>Cómo lo hace: tres capas que no se mezclan</h2>
+
+<figure>
+<svg viewBox="0 0 700 200" width="100%" role="img" aria-label="Las tres capas: medición, hecho reportado e inferencia propia">
+  <g font-family="-apple-system,Helvetica,Arial" font-size="9">
+    <g>
+      <rect x="2" y="4" width="696" height="56" rx="4" fill="#f4f4f4" stroke="#bbb"/>
+      <rect x="2" y="4" width="5" height="56" rx="2" fill="#2a78d6"/>
+      <text x="16" y="20" font-size="10" font-weight="700">1 · MEDICIÓN</text>
+      <text x="16" y="34" font-size="8.2" fill="#444">Un número que un instrumento o un modelo produjo. No es un hecho ni una afirmación nuestra.</text>
+      <text x="16" y="48" font-size="7.8" fill="#666">weather_samples (6.745.334) · niveles_rio · pronostico_caudal · alturas_pna · calidad_aire · sismos</text>
+    </g>
+    <g>
+      <rect x="2" y="70" width="696" height="56" rx="4" fill="#f4f4f4" stroke="#bbb"/>
+      <rect x="2" y="70" width="5" height="56" rx="2" fill="#eb6834"/>
+      <text x="16" y="86" font-size="10" font-weight="700">2 · HECHO REPORTADO</text>
+      <text x="16" y="100" font-size="8.2" fill="#444">Algo que un tercero publicó. Bitemporal: separa cuándo pasó de cuándo lo supimos nosotros.</text>
+      <text x="16" y="114" font-size="7.8" fill="#666">observations (33.693) → events (1.998) → event_revisiones (historial por trigger)</text>
+    </g>
+    <g>
+      <rect x="2" y="136" width="696" height="56" rx="4" fill="#1a1a1a"/>
+      <rect x="2" y="136" width="5" height="56" rx="2" fill="#1baf7a"/>
+      <text x="16" y="152" font-size="10" font-weight="700" fill="#fff">3 · INFERENCIA PROPIA</text>
+      <text x="16" y="166" font-size="8.2" fill="#ddd">Lo único que afirmamos nosotros. Guarda QUÉ VERSIÓN del evento usó, no sólo cuál evento.</text>
+      <text x="16" y="180" font-size="7.8" fill="#aaa">amenazas (1.757.200) × red_vial (20.345 tramos) × ventana · con amenaza_evidencia y su procedencia</text>
+    </g>
+  </g>
+</svg>
+<figcaption><b>Gráfico 2.</b> Las tres capas. La separación es la condición para poder medir anticipación: si una medición se cuenta como hecho, o una inferencia nuestra como reporte de un tercero, la métrica queda inflada y no hay forma de notarlo después.</figcaption>
+</figure>
+
+<p><b>Por qué esto importa para quien vaya a trabajar sobre el sistema.</b> La tentación natural es
+guardar todo junto —"un evento es un evento"—. Si se hace eso, la pregunta <i>"¿lo anticipamos?"</i>
+deja de tener respuesta: no se puede distinguir haber predicho una crecida de haber copiado el aviso
+que ya había publicado el organismo. El sistema separa las tres capas <b>por diseño</b> y lo hace
+cumplir con <i>triggers</i> de base de datos, no con disciplina del programador.</p>
+
+<h3>El motor, en una línea</h3>
+<p>Para cada uno de los <b>20.345 tramos</b> de 10 km y cada una de las <b>5 ventanas</b> temporales,
+el motor combina alrededor de <b>18 señales</b> —alertas del SMN, lluvia y nieve pronosticadas contra
+umbrales oficiales regionalizados, niveles de río contra umbral, focos de calor, cierres confirmados
+por autoridad vial, frecuencia histórica del tramo— y publica un estado
+(<code>INFO / WATCH / WARNING / CRITICAL</code>) con su probabilidad y su evidencia trazable. Dos
+señales más se calculan pero <b>no deciden</b>: existen para poder compararlas contra la que sí decide,
+antes de encenderlas.</p>
+
+<h2 class="salto">Dónde estamos parados</h2>
+
+<figure>
+<svg viewBox="0 0 700 246" width="100%" role="img" aria-label="Documentos crudos y eventos nuevos por dia, del 15 al 25 de agosto de 2026">
+  <g font-family="-apple-system,Helvetica,Arial">
+    <text x="0" y="9" font-size="8.6" font-weight="700">Documentos crudos por día</text>
+    <text x="0" y="20" font-size="7.2" fill="#666">máximo 4.296 · el escalón del día 1 es el arranque, no una caída posterior</text>
+      <rect x="24" y="109.4" width="26" height="8.6" rx="3" fill="#2a78d6"/>
+      <rect x="86" y="56.4" width="26" height="61.6" rx="3" fill="#2a78d6"/>
+      <rect x="148" y="62.2" width="26" height="55.8" rx="3" fill="#2a78d6"/>
+      <rect x="210" y="47.2" width="26" height="70.8" rx="3" fill="#2a78d6"/>
+      <rect x="272" y="46.0" width="26" height="72.0" rx="3" fill="#2a78d6"/>
+      <rect x="334" y="65.5" width="26" height="52.5" rx="3" fill="#2a78d6"/>
+      <rect x="396" y="52.9" width="26" height="65.1" rx="3" fill="#2a78d6"/>
+      <rect x="458" y="63.5" width="26" height="54.5" rx="3" fill="#2a78d6"/>
+      <rect x="520" y="69.9" width="26" height="48.1" rx="3" fill="#2a78d6"/>
+      <rect x="582" y="47.7" width="26" height="70.3" rx="3" fill="#2a78d6"/>
+      <rect x="644" y="72.5" width="26" height="45.5" rx="3" fill="#2a78d6"/>
+    <g fill="#333" font-size="7" text-anchor="middle">
+      <text x="37" y="105.9">514</text>
+      <text x="99" y="52.9">3.677</text>
+      <text x="161" y="58.7">3.331</text>
+      <text x="223" y="43.7">4.224</text>
+      <text x="285" y="42.5">4.296</text>
+      <text x="347" y="62.0">3.134</text>
+      <text x="409" y="49.4">3.886</text>
+      <text x="471" y="60.0">3.249</text>
+      <text x="533" y="66.4">2.870</text>
+      <text x="595" y="44.2">4.194</text>
+      <text x="657" y="69.0">2.712</text>
+    </g>
+    <line x1="0" y1="118" x2="700" y2="118" stroke="#999"/>
+
+    <text x="0" y="137" font-size="8.6" font-weight="700">Eventos nuevos por día</text>
+    <text x="0" y="147" font-size="7.2" fill="#666">máximo 289 · otra escala, por eso son dos gráficos y no un eje doble</text>
+      <rect x="24" y="174.0" width="26" height="56.0" rx="3" fill="#eb6834"/>
+      <rect x="86" y="173.8" width="26" height="50.2" rx="3" fill="#eb6834"/>
+      <rect x="148" y="189.1" width="26" height="34.9" rx="3" fill="#eb6834"/>
+      <rect x="210" y="181.4" width="26" height="42.6" rx="3" fill="#eb6834"/>
+      <rect x="272" y="187.8" width="26" height="36.2" rx="3" fill="#eb6834"/>
+      <rect x="334" y="213.0" width="26" height="11.0" rx="3" fill="#eb6834"/>
+      <rect x="396" y="183.5" width="26" height="40.5" rx="3" fill="#eb6834"/>
+      <rect x="458" y="209.1" width="26" height="14.9" rx="3" fill="#eb6834"/>
+      <rect x="520" y="199.2" width="26" height="24.8" rx="3" fill="#eb6834"/>
+      <rect x="582" y="172.7" width="26" height="51.3" rx="3" fill="#eb6834"/>
+      <rect x="644" y="199.4" width="26" height="24.6" rx="3" fill="#eb6834"/>
+    <g fill="#333" font-size="7" text-anchor="middle">
+      <text x="37" y="164.5">289</text>
+      <text x="99" y="170.3">259</text>
+      <text x="161" y="185.6">180</text>
+      <text x="223" y="177.9">220</text>
+      <text x="285" y="184.3">187</text>
+      <text x="347" y="209.5">57</text>
+      <text x="409" y="180.0">209</text>
+      <text x="471" y="205.6">77</text>
+      <text x="533" y="195.7">128</text>
+      <text x="595" y="169.2">265</text>
+      <text x="657" y="195.9">127</text>
+    </g>
+    <line x1="0" y1="224" x2="700" y2="224" stroke="#999"/>
+    <g fill="#555" font-size="7" text-anchor="middle">
+      <text x="37" y="234">15/8</text>
+      <text x="99" y="234">16</text>
+      <text x="161" y="234">17</text>
+      <text x="223" y="234">18</text>
+      <text x="285" y="234">19</text>
+      <text x="347" y="234">20</text>
+      <text x="409" y="234">21</text>
+      <text x="471" y="234">22</text>
+      <text x="533" y="234">23</text>
+      <text x="595" y="234">24</text>
+      <text x="657" y="234">25</text>
+    </g>
+    <text x="0" y="245" font-size="7.2" fill="#666">La ingesta es estable desde el día 2. Lo que falta no es volumen de datos: es tiempo de calendario.</text>
+  </g>
+</svg>
+<figcaption><b>Gráfico 3.</b> Diez días de operación. Dos escalas muy distintas ⇒ dos gráficos apilados y no un eje doble, que induciría a leer una correlación inexistente.</figcaption>
+</figure>
+
+<table class="larga">
+<tr><th>Qué</th><th class="n">Cuánto</th><th>Qué significa</th></tr>
+<tr><td>Fuentes conectadas / activas</td><td class="n">48 / 44</td><td>21 producen hechos; 27 sólo dejan series de medición</td></tr>
+<tr><td>Corridas de ingesta / en <code>ok</code></td><td class="n">5.881 / 5.618</td><td>95,5 % de éxito, con reintentos y cortacircuito por fuente</td></tr>
+<tr><td>Observaciones — por regla / por LLM</td><td class="n">30.856 / 2.837</td><td><b>91,6 % determinista.</b> El costo por documento es casi cero</td></tr>
+<tr><td>Eventos / activos / activos sin geometría</td><td class="n">1.998 / 788 / 100</td><td>Los 100 sin geometría no se pueden ubicar en un tramo</td></tr>
+<tr><td>Tramos de red vial</td><td class="n">20.345</td><td>Unidad espacial fija de 10 km, anclada al km 0 de cada ruta</td></tr>
+<tr><td>Muestras de clima</td><td class="n">6.745.334</td><td>Grilla nacional + estaciones; pronóstico y observación conviven</td></tr>
+<tr><td>Inferencias de amenaza</td><td class="n">1.757.200</td><td>De ellas, vigentes: 1.165 CRITICAL, 2.315 WATCH</td></tr>
+<tr><td>Eventos históricos de calibración</td><td class="n">24.679</td><td>Protección civil 1970-2022. Corpus, <b>no</b> entran al motor</td></tr>
+<tr><td>Migraciones SQL / archivos de test / pantallas web</td><td class="n">137 / 133 / 18</td><td>Esquema versionado, suite propia, dashboard construido</td></tr>
+</table>
+
+<h2>Un caso real, de punta a punta</h2>
+
+<p>El 24/08 se incorporó la vialidad de Mendoza como fuente. Su parte declara la <b>RP226</b>
+(Malargüe, cordillera) <code>Intransitable por nevadas</code>. Seguir ese único hecho hacia atrás
+muestra en una página lo que el sistema hace bien y lo que todavía no puede hacer.</p>
+
+<table class="larga">
+<tr><th style="width:26%">Pregunta</th><th>Lo que el sistema contesta</th><th style="width:20%">Veredicto</th></tr>
+<tr><td>¿Sabíamos que ese tramo estaba cortado?</td><td><b>Sí, desde el 15/08</b> — diez días antes de que la vialidad provincial lo publicara. El tramo figuraba <code>CRITICAL</code> con probabilidad 1,00</td><td><span class="tag t-si">BIEN</span></td></tr>
+<tr><td>¿Lo anticipamos nosotros?</td><td><b>No.</b> <code>forzada_por_cierre = true</code>, señal única <code>cierre_confirmado</code>: es el relay del cierre del Paso Pehuenche, que otro organismo ya había declarado</td><td><span class="tag t-parc">NO ES PREDICCIÓN</span></td></tr>
+<tr><td>¿Qué condición meteorológica lo causó?</td><td><b>No se puede reconstruir.</b> El clima observado sobre esas celdas arranca el 15/08 y el parte es del 10/08: hay <b>cinco días de agujero</b> justo donde estaba el hecho</td><td><span class="tag t-no">HUECO</span></td></tr>
+<tr><td>¿Cuánta anticipación dimos?</td><td><b>No se puede calcular.</b> El parte dice el estado de hoy, no cuándo empezó: <code>ocurrido_desde</code> es nulo</td><td><span class="tag t-no">HUECO</span></td></tr>
+<tr><td>¿El evento nuevo entra al motor?</td><td><b>No.</b> La observación no trae km ni coordenadas, así que no matchea ningún tramo: mejora el tablero, no la inferencia</td><td><span class="tag t-no">HUECO</span></td></tr>
+</table>
+
+<div class="caja">
+<b>Y una prueba de que el hueco se puede cerrar.</b> De las cinco vialidades provinciales conectadas,
+<b>una sí funciona</b>: Santa Cruz publica la <i>traza</i> del tramo, y <b>2.409 de sus 2.427
+observaciones caen sobre un tramo de la red</b>. Las otras cuatro suman <b>1.917 observaciones y
+ninguna</b> llega a un tramo. La diferencia no es el motor ni el parser: es que una publica geometría
+y las otras describen el lugar en prosa. <b>Eso convierte "las fuentes provinciales no sirven" en un
+problema concreto y acotado de geolocalización.</b>
+</div>
+
+<p>Este caso es, en miniatura, el pedido entero: <b>la cañería está; lo que falta es la medición
+debajo y la ubicación encima.</b></p>
+
+<h2 class="salto">Lo que ya está resuelto y no hace falta volver a pagar</h2>
+
+<p>Esta sección existe para <b>restar</b> del alcance de una propuesta. Cada fila es un problema que
+cualquier equipo que rehiciera esto se iba a encontrar, con la decisión que se tomó y —lo más
+importante— <b>qué se rompe si se toca</b>.</p>
+
+<table class="larga">
+<tr><th style="width:22%">El problema</th><th style="width:30%">Qué se decidió</th><th style="width:24%">Cómo está garantizado</th><th style="width:24%">Qué pasa si lo tocan</th></tr>
+
+<tr><td><b>Identidad de un evento</b> entre corridas y reprocesos</td>
+<td>Clave estable propia; reprocesar <b>re-vincula</b> en vez de destruir y recrear</td>
+<td><code>events.clave_estable</code> (mig. 038)</td>
+<td>Sin identidad estable no hay backtest, ni calibración, ni auditoría</td></tr>
+
+<tr><td><b>"¿Qué sabía el sistema el martes?"</b> — <code>events</code> se actualiza en su lugar</td>
+<td>Historial bitemporal completo, escrito por la base y no por el código</td>
+<td>Trigger <code>tr_events_revision</code> (mig. 053) + funciones <code>evento_como_se_veia()</code></td>
+<td><b>Sin esto un backtest es imposible</b>: se juzgaría la inferencia con datos que en su momento no existían</td></tr>
+
+<tr><td><b>Cruce geométrico caro</b> en cada lectura de pantalla</td>
+<td>El match evento y tramo se persiste y lo mantienen triggers, en la misma transacción</td>
+<td><code>evento_tramo</code>, <code>evento_match</code> (mig. 074)</td>
+<td>La pantalla de cobertura pasó de <b>41 s</b> a instantánea. Sin trigger, vuelve la ventana en que se muestra un match viejo como si fuera de ahora</td></tr>
+
+<tr><td><b>Una fuente deja de reportar:</b> ¿terminó el corte o se rompió el feed?</td>
+<td>Ausencia en un snapshot = fin del hecho, con tres guardas (sólo con corrida <code>ok</code>, nunca con snapshot vacío, nunca si otra fuente lo sostiene)</td>
+<td><code>FuenteBase.es_snapshot</code> + <code>cerrar_ausentes_del_snapshot</code></td>
+<td>Sin las guardas, un feed roto borra el tablero entero de un saque</td></tr>
+
+<tr><td><b>Un portal se cae o cambia de formato</b></td>
+<td>Cortacircuito por datos + cola de fallos de parseo + clasificación de la causa</td>
+<td><code>salud_fuentes.py</code>, <code>dlq.py</code> (mig. 079/082/084), avisos accionables en el latido</td>
+<td>El documento nunca se pierde: se reprocesa cuando se arregla el parser</td></tr>
+
+<tr><td><b>Agotar la cuota de un proveedor</b></td>
+<td>Topes diario y mensual por proveedor, no por fuente</td>
+<td><code>cuotas.py</code> + <code>api_call_counters</code></td>
+<td>Se aprendió agotando el plan gratuito de Open-Meteo: el tope mensual solo no lo habría evitado</td></tr>
+
+<tr><td><b>Costo de interpretar texto</b></td>
+<td>Reglas deterministas primero; modelo de lenguaje sólo donde no hay estructura</td>
+<td><b>30.856 de 33.693 observaciones (91,6 %) sin LLM</b></td>
+<td>Es la razón de que el costo marginal por documento sea despreciable</td></tr>
+
+<tr><td><b>Unidad espacial</b> a la que acumular frecuencias históricas</td>
+<td>Tramos fijos de 10 km anclados al km 0 de cada ruta</td>
+<td><code>red_vial</code>, 20.345 tramos (mig. 024)</td>
+<td><b>Cambiar el largo del tramo destruye todo el histórico por tramo.</b> No es reversible</td></tr>
+
+<tr><td><b>Historia larga para calibrar</b>, sin ensuciar el operativo</td>
+<td>24.679 eventos de protección civil (1970-2022) en tablas propias, con la decisión escrita de <b>por qué no entran</b> a <code>events</code></td>
+<td><code>eventos_historicos</code> (mig. 142) + <code>docs/dedupe_fuentes.md</code></td>
+<td>Meterlos en <code>events</code> multiplicaría la tabla por 20 y los verían el motor, las alertas y las estadísticas</td></tr>
+
+<tr><td><b>Numeración del esquema</b></td>
+<td>137 migraciones SQL puras, numeradas hasta 143, con los huecos declarados por escrito</td>
+<td><code>db/migrations/NUMEROS_RESERVADOS.md</code></td>
+<td>Renumerar o reusar un número rompe <code>schema_migrations</code> y la reproducibilidad</td></tr>
+
+<tr><td><b>Configuración cacheada</b> en un proceso largo</td>
+<td>Detector de staleness colgado del latido: compara la fecha del archivo contra el arranque del proceso</td>
+<td><code>config_frescura.py</code></td>
+<td><b>Todo cambio a un YAML de configuración exige reiniciar el planificador</b>, o conviven dos respuestas distintas sin que nada avise</td></tr>
+</table>
+
+<div class="caja">
+<b>Bonus para quien cotice: la lista de lo descartado a propósito.</b> El archivo
+<code>FALTANTES.md</code> §5 enumera <b>~20 caminos que ya se evaluaron y se cerraron</b>, con el
+motivo — ruteo propio sobre grafo, notificaciones por correo y WhatsApp, multi-tenant, perfiles de
+vehículo, contenedores, y varios más. No hace falta volver a evaluarlos; hace falta saber que la
+decisión ya se tomó y por qué.
+</div>
+
+<h2 class="salto">Lo que falta</h2>
+
+<figure>
+<svg viewBox="0 0 700 220" width="100%" role="img" aria-label="Seis huecos medidos, con numeros absolutos">
+  <g font-family="-apple-system,Helvetica,Arial">
+    <text x="0" y="12" font-size="7.4" fill="#666">Cada barra: lo que está resuelto (oscuro) sobre el total necesario. Números absolutos, no porcentajes.</text>
+    <g>
+      <text x="0" y="39" font-size="8.4">Alertas que llegan a alguien</text>
+      <rect x="232" y="30" width="290" height="12" rx="3" fill="#e9e9e9"/>
+      <rect x="232" y="30" width="2" height="12" rx="1" fill="#b91c1c"/>
+      <text x="530" y="39.5" font-size="8.2" font-weight="700">0 de 572</text>
+    </g>
+    <g>
+      <text x="0" y="68" font-size="8.4">Días de historia para el backtest</text>
+      <rect x="232" y="59" width="290" height="12" rx="3" fill="#e9e9e9"/>
+      <rect x="232" y="59" width="67.7" height="12" rx="3" fill="#1a1a1a"/>
+      <text x="530" y="68.5" font-size="8.2" font-weight="700">9,8 de 42</text>
+    </g>
+    <g>
+      <text x="0" y="97" font-size="8.4">Estaciones hidrométricas que llegan al motor</text>
+      <rect x="232" y="88" width="290" height="12" rx="3" fill="#e9e9e9"/>
+      <rect x="232" y="88" width="75.9" height="12" rx="3" fill="#1a1a1a"/>
+      <text x="530" y="97.5" font-size="8.2" font-weight="700">96 de 473</text>
+    </g>
+    <g>
+      <text x="0" y="126" font-size="8.4">Tramos con altura cargada</text>
+      <rect x="232" y="117" width="290" height="12" rx="3" fill="#e9e9e9"/>
+      <rect x="232" y="117" width="77.0" height="12" rx="3" fill="#1a1a1a"/>
+      <text x="530" y="126.5" font-size="8.2" font-weight="700">5.400 de 20.345</text>
+    </g>
+    <g>
+      <text x="0" y="155" font-size="8.4">Tramos con mojones de kilómetro</text>
+      <rect x="232" y="146" width="290" height="12" rx="3" fill="#e9e9e9"/>
+      <rect x="232" y="146" width="45.2" height="12" rx="3" fill="#1a1a1a"/>
+      <text x="530" y="155.5" font-size="8.2" font-weight="700">3.171 de 20.345</text>
+    </g>
+    <g>
+      <text x="0" y="184" font-size="8.4">Observaciones viales provinciales</text>
+      <text x="0" y="193" font-size="7.2" fill="#666">que caen sobre un tramo</text>
+      <rect x="232" y="175" width="290" height="12" rx="3" fill="#e9e9e9"/>
+      <rect x="232" y="175" width="160.8" height="12" rx="3" fill="#1a1a1a"/>
+      <text x="530" y="184.5" font-size="8.2" font-weight="700">2.409 de 4.344</text>
+    </g>
+    <text x="0" y="212" font-size="7.2" fill="#666">Las 2.409 son todas de Santa Cruz, la única que publica la traza del tramo. Las otras cuatro vialidades aportan 1.917 observaciones y cero matches.</text>
+  </g>
+</svg>
+<figcaption><b>Gráfico 4.</b> Los seis huecos, medidos el 25/08/2026. Fuentes: <code>medir_estado.py</code>, <code>cli.py cobertura</code>, <code>cli.py backtest correr</code> y <code>docs/PROXIMOS-PASOS.md</code> §5.</figcaption>
+</figure>
+
+<h3>1. El sistema todavía no puede medir si acierta <span class="tag t-parc">CALENDARIO, NO CÓDIGO</span></h3>
+<p>El backtest está escrito, corre, y calcula <b>seis métricas que no se mezclan</b>: detección,
+predicción, acierto, tiempo de anticipación, error espacial y calibración. El 25/08 devolvió
+<code>NO CALCULABLE</code> por dos motivos de un vocabulario cerrado:
+<code>historia_insuficiente</code> (9,8 días de los 42 que exige) y
+<code>completitud_del_corpus_no_afirmada</code> (nadie firmó que el catálogo de impactos esté completo,
+así que no se puede distinguir <i>"no pasó"</i> de <i>"no lo registramos"</i>).</p>
+<p>Los números que igual imprime son elocuentes sobre <b>por qué</b> no se publican: de 7.855 aciertos
+contados, <b>7.526 son circulares</b> —forzados por un cierre ya confirmado, o resueltos por el mismo
+hecho que figura en su propia evidencia—. La calibración baja de 0,1263 a <b>0,3174</b> cuando se
+excluyen. <b>Primera medición honesta posible: alrededor del 26/09/2026.</b></p>
+
+<h3>2. 572 alertas emitidas, 0 entregadas <span class="tag t-no">HUECO</span></h3>
+<p>Todas quedan en <code>entrega = 'sin_canal'</code>. El código de envío existe, con lista blanca de
+destinos y cuerpo redactado; faltan la URL de destino <b>y</b> el alta del host en esa lista —las dos
+cosas, o toda alerta sale fallida—. Una alerta emitida no es una alerta recibida, y hoy alguien se
+entera sólo si mira la pantalla.</p>
+
+<h3>3. 288 estaciones hidrométricas que no llegaban al motor <span class="tag t-parc">RESUELTO EN SOMBRA</span></h3>
+<p>De las <b>473</b> estaciones del catálogo, <b>96</b> tienen umbral oficial publicado y alimentan la
+señal absoluta. Las otras <b>377</b> no lo tienen —<b>ningún organismo lo publica</b>— y por eso no
+alimentan nada. De ésas, <b>288 reportaron en las últimas 48 h</b> y <b>264 ya tienen un tramo de la
+red asignado</b>: el dato está, la geometría está, y no se usa.</p>
+<p><b>Se implementó el 25/08.</b> La señal <code>rio_relativo</code> las asocia por geometría y compara la
+serie contra su propio pasado, <b>sin inventar ningún umbral</b>. Alcanza <b>1.036 tramos desde 83
+estaciones</b>. <b>Arranca en sombra</b> —se calcula y se guarda, no decide—, que es el patrón propio del
+proyecto para una señal nueva. Medido con la señal dentro y fuera de sombra: encenderla agregaría
+<b>entre 35 y 52 WATCH</b> y <b>ni un WARNING ni un CRITICAL</b>.</p>
+<p><b>Lo que la sombra todavía no contesta</b> —y es lo que queda para ustedes— es si esos WATCH nuevos son
+aciertos. Eso necesita verdad de campo sobre crecidas, que es lo mismo que bloquea el backtest.</p>
+
+<h3>4. Cuatro de cinco vialidades provinciales no ubican sus hechos <span class="tag t-no">HUECO</span></h3>
+<p>1.917 observaciones sin km ni coordenadas ⇒ cero tramos ⇒ no entran al motor. Santa Cruz demuestra
+que con geometría el problema desaparece. Es el hueco <b>más acotado y de mayor retorno</b> de la
+lista.</p>
+
+<h3>5. La calibración contra clima histórico <span class="tag t-parc">CORRIDA VÁLIDA, PERO CHICA</span></h3>
+<p>Estuvo declarada <b>no hecha</b> hasta el 25/08, cuando se encontró por qué había fallado el piloto —y no
+era lo que su propio documento suponía—. La consulta de eventos fijaba un rango de fechas a mano e ignoraba
+el de la descarga, así que <b>106 de 134 filas quedaban fuera del reanálisis</b> y entraban igual al
+denominador como falsos negativos. Se arreglaron <b>cuatro defectos del código</b> —ése, el denominador, el
+conteo de cuota y las columnas del CSV— y se corrió de nuevo.</p>
+<p>Sobre <b>102 eventos y 306 controles</b> hay separabilidad real en precipitación (<code>72 h ≥ 20 mm</code>:
+sensibilidad 0,59, especificidad 0,80) y <b>ninguna en viento</b> (0,02). <b>No reemplaza los umbrales del
+SMN</b>: son 102 eventos en 10 departamentos, y el 95,2 % del corpus tiene precisión de centroide de
+departamento contra celdas de 28×28 km. Es evidencia de que el método separa, no una calibración de
+producción. Fuera de la Patagonia los umbrales <b>siguen siendo percentil climatológico, no impacto real</b>.</p>
+
+<h3>6. Operación de una sola máquina <span class="tag t-parc">RIESGO</span></h3>
+<p>Todo corre en una Mac con el planificador del sistema operativo. No hay integración continua ni
+respaldo automatizado. Una de las fuentes publica un archivo que se borra al día siguiente:
+<b>cada hora que el proceso no corre se pierde para siempre</b>. La carga de altura de los tramos
+quedó al 26 % porque se agotó la cuota diaria del proveedor y nunca se retomó.</p>
+
+<h3>Y el inventario detallado, ya reconciliado</h3>
+<p>El archivo <code>FALTANTES.md</code> tiene el desglose ítem por ítem: 7 residuos técnicos, 6
+decisiones que dependen de ustedes o de nosotros (licencias, plan pago de un proveedor), 9 tareas de
+producto y 4 de operación. <b>Se reconcilió contra el código el 25/08</b> antes de citarlo acá, y
+había envejecido en las dos direcciones: dos ítems dados por pendientes ya estaban hechos, y uno
+estaba peor de lo declarado (36 fuentes con cliente HTTP propio, no ~25).</p>
+
+<h2 class="salto">Lo que les pedimos</h2>
+
+<h3>A. Lo que sí sabemos definir</h3>
+<table>
+<tr><th style="width:6%">#</th><th style="width:34%">Trabajo</th><th>Por qué es el orden correcto</th></tr>
+<tr><td>1</td><td><b>Geolocalizar las fuentes viales provinciales</b> — que sus observaciones caigan sobre un tramo</td><td>Es el de mayor retorno y menor riesgo: los tramos ya existen, hay una implementación que funciona (Santa Cruz) y no toca el motor. Convierte 1.917 observaciones muertas en insumo de inferencia</td></tr>
+<tr><td>2</td><td><b>Cerrar el canal de alertas</b> y probar entrega punta a punta</td><td>Es lo único que separa "el sistema sabe" de "alguien se entera". Días, no semanas</td></tr>
+<tr><td>3</td><td><b>Cablear las 271 estaciones</b> a la señal relativa</td><td>Es la mayor fuente de datos ya ingeridos que no se usa. <b>Sin inventar umbrales</b>: la regla es explícita y hay un precedente medido de por qué un percentil no es un umbral</td></tr>
+<tr><td>4</td><td><b>Completar la medición debajo</b>: altura de los tramos, reanálisis histórico y pronóstico pasado sobre las zonas donde hoy hay agujeros</td><td>Sin esto no se puede reconstruir la condición que causó un corte, que es la pregunta que el caso de la RP226 dejó sin responder</td></tr>
+<tr><td>5</td><td><b>Cerrar el corpus de impactos</b> para poder afirmar completitud en una ventana</td><td>Es uno de los dos motivos que bloquean el backtest. El otro —los días— lo resuelve el calendario solo</td></tr>
+</table>
+
+<h3>B. Lo que les pedimos que diagnostiquen ustedes</h3>
+<ul>
+<li><b>¿Qué falta que nosotros no vemos?</b> El sistema lo construyó un equipo muy chico en diez días. Es esperable que haya supuestos que sólo se ven de afuera.</li>
+<li><b>¿Aguanta lo que viene?</b> La tabla de inferencias creció entre <b>112.914 y 235.841 filas por día</b> (mediana 188.379 sobre los nueve días completos). El diseño ya tiene tablas de estado vigente mantenidas por trigger para no escanear historia, pero nadie lo evaluó a un año.</li>
+<li><b>¿Cómo se sale de una sola máquina</b> sin romper las garantías que hoy dan los triggers de base de datos?</li>
+<li><b>¿Qué haría falta para que esto se pueda vender?</b> Hay decisiones abiertas de licencia: varias fuentes están en <i>requiere autorización</i> y una rama entera depende de un proveedor cuyo plan gratuito prohíbe el uso comercial.</li>
+</ul>
+
+<div class="caja caja-alerta">
+<b>Lo que NO les pedimos todavía.</b> No pedimos rehacer la ingesta, ni el modelo de datos, ni el
+dashboard. Están hechos, corriendo y documentados. Si una propuesta los incluye, es señal de que esta
+sección no se leyó — y con gusto mostramos el código de cualquiera de las piezas de la tabla anterior.
+</div>
+
+<h2 class="salto">Anexo A · Las 48 fuentes</h2>
+
+<figure>
+<svg viewBox="0 0 700 228" width="100%" role="img" aria-label="Fuentes por familia, separando las que producen hechos de las que solo dejan series">
+  <g font-family="-apple-system,Helvetica,Arial">
+    <g>
+      <text x="0" y="22.5" font-size="8.4">Vial</text>
+      <rect x="118" y="14" width="300.0" height="11" rx="3" fill="#c9c9c9"/>
+      <rect x="118" y="14" width="230.8" height="11" rx="3" fill="#1a1a1a"/>
+      <text x="428" y="22.5" font-size="7.8" fill="#333"><tspan font-weight="700">13</tspan> fuentes · 10 producen hechos</text>
+    </g>
+    <g>
+      <text x="0" y="44.5" font-size="8.4">Hidrológica</text>
+      <rect x="118" y="36" width="300.0" height="11" rx="3" fill="#c9c9c9"/>
+      <rect x="118" y="36" width="23.1" height="11" rx="3" fill="#1a1a1a"/>
+      <text x="428" y="44.5" font-size="7.8" fill="#333"><tspan font-weight="700">13</tspan> fuentes · 1 produce hechos</text>
+    </g>
+    <g>
+      <text x="0" y="66.5" font-size="8.4">Meteorológica</text>
+      <rect x="118" y="58" width="207.7" height="11" rx="3" fill="#c9c9c9"/>
+      <rect x="118" y="58" width="69.2" height="11" rx="3" fill="#1a1a1a"/>
+      <text x="428" y="66.5" font-size="7.8" fill="#333"><tspan font-weight="700">9</tspan> fuentes · 3 producen hechos</text>
+    </g>
+    <g>
+      <text x="0" y="88.5" font-size="8.4">Frontera</text>
+      <rect x="118" y="80" width="69.2" height="11" rx="3" fill="#c9c9c9"/>
+      <rect x="118" y="80" width="69.2" height="11" rx="3" fill="#1a1a1a"/>
+      <text x="428" y="88.5" font-size="7.8" fill="#333"><tspan font-weight="700">3</tspan> fuentes · 3 producen hechos</text>
+    </g>
+    <g>
+      <text x="0" y="110.5" font-size="8.4">Fuego</text>
+      <rect x="118" y="102" width="69.2" height="11" rx="3" fill="#c9c9c9"/>
+      <rect x="118" y="102" width="23.1" height="11" rx="3" fill="#1a1a1a"/>
+      <text x="428" y="110.5" font-size="7.8" fill="#333"><tspan font-weight="700">3</tspan> fuentes · 1 produce hechos</text>
+    </g>
+    <g>
+      <text x="0" y="132.5" font-size="8.4">Catálogo</text>
+      <rect x="118" y="124" width="69.2" height="11" rx="3" fill="#c9c9c9"/>
+      <rect x="118" y="124" width="23.1" height="11" rx="3" fill="#1a1a1a"/>
+      <text x="428" y="132.5" font-size="7.8" fill="#333"><tspan font-weight="700">3</tspan> fuentes · 1 produce hechos</text>
+    </g>
+    <g>
+      <text x="0" y="154.5" font-size="8.4">Medios</text>
+      <rect x="118" y="146" width="46.2" height="11" rx="3" fill="#c9c9c9"/>
+      <rect x="118" y="146" width="46.2" height="11" rx="3" fill="#1a1a1a"/>
+      <text x="428" y="154.5" font-size="7.8" fill="#333"><tspan font-weight="700">2</tspan> fuentes · 2 producen hechos</text>
+    </g>
+    <g>
+      <text x="0" y="176.5" font-size="8.4">Geológica</text>
+      <rect x="118" y="168" width="46.2" height="11" rx="3" fill="#c9c9c9"/>
+      <text x="428" y="176.5" font-size="7.8" fill="#333"><tspan font-weight="700">2</tspan> fuentes · ninguna produce hechos</text>
+    </g>
+    <rect x="0" y="196" width="9" height="9" rx="2" fill="#1a1a1a"/>
+    <text x="13" y="204" font-size="7.6" fill="#444">producen hechos (observaciones que se consolidan en eventos)</text>
+    <rect x="300" y="196" width="9" height="9" rx="2" fill="#c9c9c9"/>
+    <text x="313" y="204" font-size="7.6" fill="#444">sólo dejan series de medición</text>
+    <text x="0" y="218" font-size="7.6" fill="#444" font-weight="700">21 de las 48 producen hechos; las otras 27 alimentan la inferencia sin reportar nada por sí solas.</text>
+  </g>
+</svg>
+<figcaption><b>Gráfico 5.</b> Familia de cada fuente. La agrupación es curada y está declarada en <code>medir_estado.py</code>, porque la base no tiene columna de familia.</figcaption>
+</figure>
+
+<table class="larga">
+<tr><th style="width:14%">Familia</th><th>Fuentes</th></tr>
+<tr><td><b>Vial</b> (13)</td><td><code>vialidad_nacional</code>, <code>vialidad_cordoba</code>, <code>vialidad_mendoza</code>, <code>vialidad_neuquen</code>, <code>vialidad_san_juan</code>, <code>vialidad_santa_cruz_agvp</code>, <code>vialidad_buenos_aires</code>, <code>vialidad_santa_fe</code>, <code>dvba</code>, <code>rutas_ra</code>, <code>ruta0</code>, <code>tomtom</code>, <code>dnv_obras</code></td></tr>
+<tr><td><b>Hidrológica</b> (13)</td><td><code>ana</code> (Brasil), <code>dmh_py</code> (Paraguay), <code>ina</code>, <code>ina_wfs</code>, <code>ina_pluviometros</code>, <code>ina_pma</code>, <code>ina_pronostico</code>, <code>inundacion</code> (GloFAS), <code>pna</code>, <code>pna_web</code>, <code>orsep</code>, <code>shn</code>, <code>conae</code></td></tr>
+<tr><td><b>Meteorológica</b> (9)</td><td><code>smn_alertas</code>, <code>smn_acp</code>, <code>smn_cap</code>, <code>clima</code>, <code>clima_ensemble</code>, <code>calidad_aire</code>, <code>tiepre</code>, <code>ohmc</code>, <code>reanalisis</code></td></tr>
+<tr><td><b>Frontera</b> (3)</td><td><code>pasos_ar</code>, <code>pasos_cl</code>, <code>pasos_gna</code></td></tr>
+<tr><td><b>Fuego</b> (3)</td><td><code>snmf</code>, <code>focos_viirs</code>, <code>fwi</code></td></tr>
+<tr><td><b>Catálogo</b> (3)</td><td><code>aparcaderos</code>, <code>siname_eventos</code>, <code>manual</code></td></tr>
+<tr><td><b>Medios</b> (2)</td><td><code>medios</code> (única con LLM), <code>fadeeac</code></td></tr>
+<tr><td><b>Geológica</b> (2)</td><td><code>inpres</code> (sismos), <code>sernageomin_alertas</code> (volcanes, Chile)</td></tr>
+</table>
+
+<h2>Anexo B · Dashboard y stack</h2>
+
+<h4 style="page-break-after:avoid">Las 18 pantallas ya construidas</h4>
+<p><code>/</code> resumen · <code>/mapa</code> eventos sobre la red · <code>/cobertura</code> qué datos
+faltan por tramo y por fuente · <code>/amenazas</code> y <code>/amenazas/[id]</code> con su composición
+y evidencia · <code>/eventos/[id]</code> · <code>/fuentes</code> y <code>/fuentes/[id]</code> con
+latencia, cuota y salud · <code>/carga</code> monitor de ingesta en vivo · <code>/metricas</code> ·
+<code>/resumen</code> · <code>/revision</code> cola humana · <code>/laboratorio</code> ajuste de
+parámetros del motor · <code>/explorador-3d</code> · <code>/aparcaderos</code> ·
+<code>/documentos/[id]</code> · <code>/raw/[id]</code> · <code>/login</code>.</p>
+
+<h4 style="page-break-after:avoid">Stack</h4>
+<table>
+<tr><th style="width:20%">Capa</th><th>Qué es</th><th style="width:32%">Nota para quien lo tome</th></tr>
+<tr><td>Ingesta</td><td>Python 3.12 con <code>uv</code>; SQL directo con <code>psycopg</code>, <b>sin ORM</b>; CLI propia; planificador APScheduler</td><td>Sin Docker, sin Redis, sin cola de tareas. La simplicidad es deliberada y está documentada</td></tr>
+<tr><td>Base</td><td>PostgreSQL 17 + PostGIS; 137 migraciones SQL puras</td><td>Portable a un Postgres gestionado sin reescribir nada</td></tr>
+<tr><td>Web</td><td>Next.js 15 App Router + TypeScript + Tailwind + MapLibre; lee Postgres directo desde Server Components</td><td><b>No hay API intermedia.</b> Es lo primero a discutir si se quiere exponer datos a terceros</td></tr>
+<tr><td>LLM</td><td>Sólo para prensa. Prompts versionados en archivos, precios en configuración</td><td>Es el único punto de dependencia de un proveedor de modelos, y es reemplazable</td></tr>
+</table>
+
+<div class="pie">
+<b>Cómo se regenera este documento.</b> El HTML es la fuente y el PDF el derivado
+(<code>docs/salidas/LEEME.md</code>). Los números salen de
+<code>uv run python docs/salidas/medir_estado.py</code>, de <code>cli.py cobertura</code> y de
+<code>cli.py backtest correr --no-guardar</code>. <b>Ninguna cifra de este documento está escrita a
+mano</b>; si alguna se desactualiza se vuelve a medir, no se ajusta el texto.
+<br>
+Observatorio de Riesgo Vial Argentina · estado al 25/08/2026 · uso interno.
+</div>
+
+</body></html>

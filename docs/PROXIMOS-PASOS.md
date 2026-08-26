@@ -235,7 +235,22 @@ jitter, las corridas fallan, o hay un lock? Esa es la pregunta previa.
 
 ---
 
-## 5. El hallazgo grande, sin resolver
+## 5. El hallazgo grande — RESUELTO EN SOMBRA el 2026-08-25
+
+> **Actualización 2026-08-25.** Esto ya no está sin resolver. Se implementó
+> `rio_relativo`, la señal geométrica sobre las estaciones sin umbral oficial, y
+> **arranca en sombra**: se calcula y se persiste, no decide. Alcanza 1.036 tramos
+> desde 83 estaciones. Medido: encenderla agregaría **+35 a +52 WATCH** y **ni un
+> WARNING ni un CRITICAL**. Ver `docs/validacion_rio_relativo.md`.
+>
+> Dos correcciones a lo que dice abajo: (a) el catálogo tiene hoy **473**
+> estaciones, **96** con umbral y **377** sin, no 367/271 — se re-midió; (b) la
+> recomendación de abajo (engancharlas a la señal relativa) era la correcta y es
+> la que se siguió, pero **no** se pudo hacer extendiendo `_leer_subidas_rio`:
+> ésa devuelve `{ruta → …}` y las del INA no tienen `rutas_afectadas`, así que
+> hizo falta un lector nuevo por geometría.
+
+### Lo que decía originalmente (19/08)
 
 **271 estaciones hidrométricas del INA miden en vivo y su dato NO llega al motor
 por ningún camino.** Medido:
