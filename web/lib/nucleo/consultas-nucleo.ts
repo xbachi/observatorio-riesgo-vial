@@ -816,3 +816,8 @@ export async function crearCargaManual(
     evento: ids.eventoId === null ? null : await eventoNucleo(ids.eventoId),
   };
 }
+
+export async function eventosComoSeVeian(instante: Date): Promise<EventoRevision[]> {
+  const rows = await sql`SELECT * FROM eventos_como_se_veian(${instante})`;
+  return filas<EventoRevision>(rows);
+}
