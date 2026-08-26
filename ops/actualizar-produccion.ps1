@@ -5,6 +5,11 @@ Actualiza el observatorio en la PC de producción de Windows.
 Aborta en el primer error.
 #>
 
+param(
+    # Permite correrlo fuera de `main`. Es deliberado y hay que escribirlo.
+    [switch]$Forzar
+)
+
 $ErrorActionPreference = 'Stop'
 $repo = 'C:\observatorio\observatorio-riesgo-vial'
 $node20 = 'C:\observatorio\tools\node20\node.exe'
@@ -38,6 +43,25 @@ try {
         exit 1
     }
     Write-Success 'Sin cambios locales'
+
+    # 1bis. Este script actualiza PRODUCCION, y produccion vive en `main`.
+    #
+    # Reconstruye la web y reinicia los servicios: correrlo sobre una rama de
+    # desarrollo publica trabajo sin probar en la maquina que sirve el sistema.
+    # Para desarrollar contra los datos vivos SIN tocar produccion, cloná la rama
+    # en otro directorio (por ejemplo C:\observatorio\dev): apunta a la misma
+    # base, asi que se trabaja con datos reales y este directorio queda intacto.
+    Write-Header 'Verificando la rama'
+    $rama = (& git rev-parse --abbrev-ref HEAD).Trim()
+    if ($rama -ne 'main' -and -not $Forzar) {
+        Write-Error-Custom @"
+Estas en la rama '$rama' y este script solo actualiza produccion desde 'main'.
+Si de verdad querias esto, volvé a correrlo con -Forzar.
+Si querias desarrollar con datos vivos sin tocar produccion:
+  git clone -b $rama https://github.com/xbachi/observatorio-riesgo-vial.git C:\observatorio\dev
+"@
+    }
+    Write-Success "Rama: $rama"
 
     # 2. Git pull
     Write-Header 'Descargando cambios (git pull)'
