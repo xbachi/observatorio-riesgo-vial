@@ -162,3 +162,10 @@ vialidad_santa_cruz_agvp:
 vialidad_san_juan:
   timeout_s: 45
   intervalo_min_s: 1.0
+
+# Mendoza: dos GET por corrida (la pagina del reporte y el PDF, que pesa ~450 kB).
+# El UA de navegador NO va aca: `core/http` no toma cabeceras del YAML, se pasan
+# como `headers=` en la llamada a `cliente()` (ver sources/provincias/mendoza/fuente.py).
+vialidad_mendoza:
+  timeout_s: 60
+  intervalo_min_s: 0.5

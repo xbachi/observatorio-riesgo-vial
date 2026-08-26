@@ -243,8 +243,16 @@ había marcado en el buscador de Mendoza: "es de conservación, NO de clima".)
 - **Tierra del Fuego** y **La Rioja**: las URLs que probé eran el portal general del gobierno y el sitio de
   minería. Sus vialidades no se encontraron; queda pendiente con la URL correcta.
 - **Tucumán** (`dpvtucuman.gob.ar`): es el sistema de **recibos de sueldo** de la DPV. 0 menciones de ruta.
-- **Corrientes, Misiones, San Luis, Santiago del Estero, Mendoza**: no resuelven por DNS en las URLs
+- **Corrientes, Misiones, San Luis, Santiago del Estero**: no resuelven por DNS en las URLs
   probadas. **No verificado**, que no es lo mismo que "no existe" — la lección de Chubut aplicada.
+- ~~**Mendoza**: no resuelve por DNS.~~ **CORREGIDO el 2026-08-25: era falso**, y es el cuarto caso de
+  la misma clase que Chubut y San Juan — una URL probada que no anduvo se escribió como si fuera la
+  provincia. La DPV **sí publica**, en `https://www.mendoza.gob.ar/vialidad/reporte/`: un PDF de una
+  página con nombre fechado (`.../100826Act2-Estado-de-Rutas-Provinciales-.pdf`) servido desde
+  CloudFront. El portal responde **403 con el UA por defecto y 200 con UA de navegador**, que es la
+  misma trampa por la que San Juan casi se descarta. El PDF **tiene texto extraíble** (pdfplumber lee
+  5.756 caracteres y una tabla de 29×4): no hace falta visión ni OCR. **Incorporada** como fuente
+  `vialidad_mendoza` (migración 143) — ver `ingest/sources/provincias/mendoza/FUENTE.md`.
 
 ## Costo de leer un mapa por visión (la pregunta que abrió esto)
 

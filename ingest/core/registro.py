@@ -33,6 +33,7 @@ from sources.pasos.gna import FuentePasosGna
 from sources.pna.fuente import FuentePna
 from sources.pna_web.fuente import FuentePnaWeb
 from sources.provincias.cordoba.fuente import FuenteVialidadCordoba
+from sources.provincias.mendoza.fuente import FuenteVialidadMendoza
 from sources.provincias.neuquen.fuente import FuenteVialidadNeuquen
 from sources.provincias.san_juan.fuente import FuenteVialidadSanJuan
 from sources.provincias.santa_cruz.fuente import FuenteVialidadSantaCruz
@@ -219,6 +220,10 @@ FUENTES: dict[str, type[FuenteBase]] = {
     # San Juan: la mas rica de todas (causa Y desvio en texto). Casi se pierde
     # por repetir sin probar un "bloquea bots" que era falso.
     "vialidad_san_juan": FuenteVialidadSanJuan,
+    # Mendoza: sin URL fija (el nombre del PDF lleva la fecha y el nro de
+    # actualizacion) y con vocabulario de estado en TEXTO LIBRE, medido
+    # sobre 3 partes y PROVISIONAL. Ver su FUENTE.md.
+    "vialidad_mendoza": FuenteVialidadMendoza,
 }
 
 
