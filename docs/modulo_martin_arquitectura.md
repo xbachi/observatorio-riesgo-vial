@@ -178,6 +178,94 @@ la regla.** Si el sistema crea reglas solo, crea basura, él la ve, y se pierde 
 
 ---
 
+## 4bis. La máquina del tiempo YA ESTÁ. Sólo le falta el verbo.
+
+Ésta es la advertencia más cara del spec —*"si guardás sólo el estado actual,
+rehacerlo después es carísimo"*— y la buena noticia es que **el núcleo ya la
+cumplió**, con más profundidad de la que el spec pide. Verificado el 2026-08-26:
+
+| Lo que hace falta para ir para atrás | Qué hay |
+|---|---|
+| Series con timestamp, no último valor | `weather_samples`: **5.100.031 observaciones + 2.023.431 pronósticos**, con **17.839 momentos de emisión distintos** |
+| Pronóstico y observación conviviendo | Sí: `es_pronostico` + `emitido_en` son parte de la clave |
+| Qué sabíamos en el instante T | **`evento_como_se_veia(event_id, instante)`** y **`eventos_como_se_veian(instante)`**, funciones que ya existen |
+| Historial de cada hecho | `event_revisiones`, **10.837 revisiones**, escritas por trigger |
+| Qué versión usó el motor al inferir | `amenaza_evidencia.event_revision_id` |
+| Estado actual sin escanear la historia | `amenaza_vigente`, mantenida por trigger |
+
+Eso no es "casi gratis": **es gratis, ya está pago.** Y responde algo más fino que
+"cómo estaba el Salado el 12 de marzo": responde **qué creía el sistema el 12 de
+marzo**, que no es lo mismo. Sin `event_revisiones` un backtest juzga la inferencia
+de ayer con el evento corregido de hoy, y no puede juzgar nada.
+
+**Lo que falta es sólo la superficie:** el verbo `rango_temporal` del chat y un
+endpoint que sirva el mapa en el instante T. Días de trabajo, no un rediseño.
+
+⚠️ Un límite honesto que hay que decirle a Martín antes de la primera sesión: la
+historia propia arranca el **2026-08-15**. "Mostrame el 12 de marzo de 2019" no
+tiene respuesta desde `events` — para eso están `eventos_historicos` (24.679
+registros de protección civil, 1970-2022) y el reanálisis ERA5, que son otra cosa
+y hay que presentarlos como tales. Prometerle una máquina del tiempo que llega a
+2019 sobre datos que arrancan en agosto sería el peor error posible: pierde la
+confianza y no vuelve.
+
+---
+
+## 4ter. El log de consultas: lo único de todo esto que no existe
+
+El spec tiene razón en que es lo más valioso y es, además, **lo único de este
+documento que no tiene nada construido detrás**. `consulta_log` no existe.
+
+```sql
+consulta_log(
+  id, usuario, ts,
+  texto_original, audio_url,
+  herramientas_llamadas jsonb,   -- qué verbos y con qué argumentos
+  capas_resultantes jsonb,       -- estado del mapa DESPUÉS de la acción
+  instante_consultado,           -- NULL = ahora; con valor = máquina del tiempo
+  latencia_ms,
+  segundos_en_pantalla
+)
+```
+
+### Qué convierte esto en una regla candidata, y qué lo convierte en ruido
+
+Co-ocurrir no alcanza. Tres filtros, y ninguno es opcional:
+
+1. **Contra la tasa base de su propia rutina.** Si mira el Salado todos los días,
+   que aparezca junto a Recreo no dice nada. Lo que importa es que aparezcan
+   juntos **más de lo que se esperaría por separado**. Sin esta corrección, el
+   sugeridor va a proponer la rutina de la mañana como si fuera una regla.
+2. **Atado a un desenlace.** Mirar dos cosas juntas es un hábito; mirarlas juntas
+   **y que después haya un corte** es una hipótesis. El desenlace sale de
+   `impactos`, que ya existe — con la salvedad conocida de que sólo **2.237 de
+   367.525** están firmados por un humano.
+3. **Umbral de N y ventana.** El spec dice cinco veces. Razonable como piso, pero
+   hay que publicarlo en el propio mensaje: *"van cinco veces"* es parte del
+   argumento, no un detalle.
+
+⚠️ **`segundos_en_pantalla` es la señal más tentadora y la más sucia.** Se queda
+mirando porque le interesa, o porque lo llamaron por teléfono, o porque se fue a
+buscar un café. Sirve para ordenar candidatos, **nunca para decidir solo**.
+
+### El límite que no se afloja
+
+**El patrón sugiere, Martín confirma, recién ahí nace la regla.** Nunca
+automático. Si el sistema empieza a crear reglas solo, crea basura, él la ve, y se
+pierde lo único que no se recupera: que confíe en que el sistema no inventa.
+
+Es exactamente el mismo criterio con el que el motor se niega a publicar su propio
+backtest cuando no puede sostenerlo.
+
+### Y no es sólo para reglas
+
+El log contesta preguntas que hoy nadie puede contestar: **qué mira primero un tipo
+con 30 años**, en qué orden, y qué busca y no encuentra. Eso último —las consultas
+que terminan sin resultado— es la lista de qué le falta al sistema, escrita por el
+uso y no por una reunión.
+
+---
+
 ## 5. Lo que ya está construido y no hay que rehacer
 
 El spec asume campo virgen. Hay **18 pantallas**. Antes de la Fase A conviene
