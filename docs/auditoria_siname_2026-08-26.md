@@ -137,3 +137,40 @@ Si se retiraran `smn_alertas` y `pna`, la credencial quedaría sosteniendo
 **dos fuentes vivas** en vez de ocho — y eso también cambia la conversación de
 licencia: hoy 12 fuentes están en `requiere_autorizacion`, y varias de ellas son
 justamente éstas.
+
+---
+
+## 8. El piso irreducible, revisado hoy
+
+`docs/independencia_siname.md` §5 ya había establecido este piso el 2026-08-17. Se
+volvió a medir hoy porque desde entonces se agregaron **cinco fuentes viales
+provinciales** (Córdoba, Neuquén, Santa Cruz, San Juan, Mendoza) y podían haber
+cambiado el cuadro. **No lo cambiaron.** Lista definitiva:
+
+| Fuente | Por qué no tiene sustituto | Medido hoy |
+|---|---|---:|
+| **`pasos_gna`** | Es el estado operativo que publica Gendarmería. `pasos_ar` y `pasos_cl` dan la geografía y el estado del otro lado, no el suyo | **67 pasos** que no ve nadie más (eran 49 en agosto) |
+| **`snmf`** | Incendios REPORTADOS por el organismo. `focos_viirs` detecta anomalías térmicas desde satélite: necesita que el fuego esté ardiendo en la pasada | sólo **11,4 %** de los incendios tienen un foco VIIRS a ≤20 km |
+| **`siname_eventos`** | Sale del *Formulario de Eventos SINAME v2*. **El upstream son ellos**: no hay a quién pedírselo | 15 obs |
+| **`rutas_ra`** | Se revisó hoy esperando poder retirarla, porque hoy sólo produce rutas nacionales (54 de 54) y `vialidad_nacional` es pública. Pero **sostiene 23 eventos que ningún otro sostiene** y ve RN144, RN146 y RN234, que `vialidad_nacional` no ve | 54 obs · 12 rutas |
+| **`orsep`** | `argentina.gob.ar/orsep` no publica el dato | lote congelado |
+| **`aparcaderos`** | Sin canal público identificado | catálogo estático |
+
+**Contra esto la respuesta no es técnica.** Es la decisión **D1** de `FALTANTES.md`:
+autorización de reuso comercial. Mientras tanto esas fuentes están marcadas
+`reuso_comercial = 'requiere_autorizacion'`, que es lo correcto.
+
+## 9. Lo que sí se puede retirar, y por qué no lo hice todavía
+
+`smn_alertas` y `pna` tienen sustituto público medido (§2 y §3). Retirarlas es una
+decisión, no un trámite:
+
+- **`smn_alertas` es la fuente de observaciones más grande del sistema** (10.974).
+  Una foto dice qué tramos marca cada camino, **no cuál acierta**. El propio
+  `cli.py smn comparar` lo advierte y pide correrlo varios días.
+- Y la pregunta de fondo —cuál de los dos tiene razón cuando difieren— es de
+  precisión y necesita verdad de campo, que hoy no hay: **1 fila `sin_impacto`
+  sobre 38.006 impactos**.
+
+Lo accionable y sin riesgo es **acumular la evidencia**: dejar corriendo la
+comparación todos los días y decidir con una serie en vez de con una foto.
