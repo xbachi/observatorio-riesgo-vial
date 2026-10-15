@@ -47,7 +47,14 @@ from selectolax.parser import HTMLParser
 
 from core.db import conexion
 from core.geo import normalizar_ruta
-from core.llm import ClienteLLM, ExtraccionFallida, cargar_prompt
+from core.llm import (
+    ClienteLLM,
+    ExtraccionFallida,
+    LimiteSuscripcion,
+    cargar_prompt,
+    llm_disponible,
+    motivo_llm_no_disponible,
+)
 from core.modelos import (
     ExtraidoPor,
     NaturalezaVentana,
@@ -384,13 +391,14 @@ class FuenteDvba(FuenteBase):
         titulo = (doc.metadatos or {}).get("titulo") or ""
         publicacion = _fecha_publicacion((doc.metadatos or {}).get("fecha_publicacion") or "")
 
-        if not os.getenv("ANTHROPIC_API_KEY"):
+        if not llm_disponible():
+            motivo = motivo_llm_no_disponible()
             log.warning(
-                "dvba: falta ANTHROPIC_API_KEY, no se extrae la noticia %s. El crudo queda "
-                "guardado: se puede correr `cli.py reprocess` cuando haya key.",
-                id_noticia,
+                "dvba: LLM no disponible (%s), no se extrae la noticia %s. El crudo queda "
+                "guardado: se puede correr `cli.py reprocess` cuando haya LLM.",
+                motivo, id_noticia,
             )
-            self._resumenes.append(f"noticia {id_noticia}: sin ANTHROPIC_API_KEY, 0 observaciones")
+            self._resumenes.append(f"noticia {id_noticia}: LLM {motivo}, 0 observaciones")
             return []
 
         presupuesto = presupuesto_llm_usd()
@@ -446,6 +454,11 @@ class FuenteDvba(FuenteBase):
             log.warning("dvba: el LLM no devolvio JSON valido: %s", exc.error)
             self._anotar_fallo(doc, MODELO_EXTRACCION, "extraer", exc.texto_crudo, exc.error)
             return []
+        except LimiteSuscripcion:
+            # Tope de uso de la suscripción: no es un fallo de ESTE documento.
+            # Sube al runner (DLQ + corrida `parcial`, RATE_LIMIT) y la próxima
+            # corrida del scheduler lo reintenta. Ver `core/llm_suscripcion.py`.
+            raise
         except Exception as exc:  # red, cuota, key invalida: no tira la corrida
             log.warning("dvba: fallo la llamada al LLM (%s), la noticia queda sin observaciones", exc)
             return []

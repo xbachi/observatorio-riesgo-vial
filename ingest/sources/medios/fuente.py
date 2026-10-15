@@ -22,8 +22,10 @@ Variables de entorno:
   que ese gasto no queda registrado en ningun lado. Con 51 feeds una corrida
   que se supone gratuita puede pasar del centenar de clasificaciones: el tope
   la vuelve barata y previsible. En corrida real no se aplica.
-- `ANTHROPIC_API_KEY`: si falta, se saltea el paso LLM con un WARNING y la
-  corrida termina ok (sin observaciones: no se inventan eventos).
+- `LLM_MOTOR` (default `suscripcion`, ver `core/llm.py`): si el motor no está
+  disponible (sin la CLI `claude` en el PATH, o `LLM_MOTOR=api` sin
+  `ANTHROPIC_API_KEY`) se saltea el paso LLM con un WARNING y la corrida
+  termina ok (sin observaciones: no se inventan eventos).
 """
 
 from __future__ import annotations
@@ -42,7 +44,14 @@ import yaml
 
 from core.db import DIR_INGEST, conexion
 from core.geo import cargar_corredores, normalizar_ruta
-from core.llm import ClienteLLM, ExtraccionFallida, cargar_prompt
+from core.llm import (
+    ClienteLLM,
+    ExtraccionFallida,
+    LimiteSuscripcion,
+    cargar_prompt,
+    llm_disponible,
+    motivo_llm_no_disponible,
+)
 from core.modelos import (
     ExtraidoPor,
     Observacion,
@@ -480,14 +489,15 @@ class FuenteMedios(FuenteBase):
     # -------------------------------------------------------------------- LLM
 
     def _llm_disponible(self) -> bool:
-        if os.getenv("ANTHROPIC_API_KEY"):
+        if llm_disponible():
             return True
         if not self._aviso_sin_api_key:
             self._aviso_sin_api_key = True
             log.warning(
-                "medios: falta ANTHROPIC_API_KEY, salteo clasificacion y extraccion. "
+                "medios: LLM no disponible (%s), salteo clasificacion y extraccion. "
                 "Los crudos igual se guardan y se pueden reprocesar con "
-                "`cli.py reprocess --raw-document <id>`."
+                "`cli.py reprocess --raw-document <id>`.",
+                motivo_llm_no_disponible(),
             )
         return False
 
@@ -526,6 +536,11 @@ class FuenteMedios(FuenteBase):
         except ExtraccionFallida as exc:
             log.warning("medios: Haiku no devolvio JSON valido (%s): %s", doc.url, exc.error)
             self._anotar_fallo(doc, MODELO_CLASIFICACION, "clasificar", exc.texto_crudo, exc.error)
+        except LimiteSuscripcion:
+            # Tope de uso de la suscripción: no es un fallo de ESTE documento.
+            # Sube al runner (DLQ + corrida `parcial`, RATE_LIMIT) y la próxima
+            # corrida del scheduler lo reintenta. Ver `core/llm_suscripcion.py`.
+            raise
         except Exception as exc:  # red, cuota, key invalida: no tira la corrida
             log.warning("medios: falla llamando a Haiku (%s): %s", doc.url, exc)
         return None
@@ -552,6 +567,11 @@ class FuenteMedios(FuenteBase):
             log.warning("medios: Sonnet no devolvio JSON valido (%s): %s", doc.url, exc.error)
             self._anotar_fallo(doc, MODELO_EXTRACCION, "extraer", exc.texto_crudo, exc.error)
             return []
+        except LimiteSuscripcion:
+            # Tope de uso de la suscripción: no es un fallo de ESTE documento.
+            # Sube al runner (DLQ + corrida `parcial`, RATE_LIMIT) y la próxima
+            # corrida del scheduler lo reintenta. Ver `core/llm_suscripcion.py`.
+            raise
         except Exception as exc:
             log.warning("medios: falla llamando a Sonnet (%s): %s", doc.url, exc)
             return []

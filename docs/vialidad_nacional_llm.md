@@ -72,6 +72,10 @@ sentidos se perdería**, más lo que aporte en confirmar tramos `HABILITADA`, qu
 Lo que sí conviene: **dejar el respaldo por suscripción** (`LLM_RESPALDO_SUSCRIPCION=1`,
 `core/llm_suscripcion.py`) como puente para el próximo corte de saldo, que es lo que originó todo esto.
 
+> **Actualización 2026-10-15:** la suscripción dejó de ser un puente y pasó a ser el motor POR DEFECTO
+> (`LLM_MOTOR=suscripcion`); la API paga sólo corre con `LLM_MOTOR=api`. Ver `core/llm_suscripcion.py`
+> y `sources/vialidad_nacional/FUENTE.md`.
+
 Contexto de escala: el gasto real de esta fuente fue **$6,22 en 6 días** (`ingestion_runs.costo_llm_usd`).
 El LLM no es el problema de costo que parecía; el problema era no tener puente cuando se corta.
 

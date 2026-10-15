@@ -1,4 +1,14 @@
-"""Cliente LLM (Anthropic) con validacion estricta de JSON contra Pydantic."""
+"""Cliente LLM (Claude) con validacion estricta de JSON contra Pydantic.
+
+Dos motores, elegidos con `LLM_MOTOR` (ver `motor_llm`):
+
+- `suscripcion` (DEFAULT): la CLI `claude -p` bajo la suscripción Claude Max
+  del usuario (`core/llm_suscripcion.py`). No gasta créditos de API; sí tiene
+  topes de uso, que se traducen en `LimiteSuscripcion`.
+- `api`: el SDK de Anthropic con `ANTHROPIC_API_KEY`, pago por token. Sólo si
+  se pide explícitamente. En este modo sigue existiendo el respaldo por
+  suscripción ante crédito agotado (`LLM_RESPALDO_SUSCRIPCION=1`).
+"""
 
 from __future__ import annotations
 
@@ -13,10 +23,11 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ValidationError
 
-# importar db carga el .env de la raíz (ANTHROPIC_API_KEY)
+# importar db carga el .env de la raíz (LLM_MOTOR, ANTHROPIC_API_KEY)
 from core import cuotas
 from core import llm_suscripcion
 from core import db as _db  # noqa: F401
+from core.llm_suscripcion import LimiteSuscripcion  # noqa: F401  (re-export para las fuentes)
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +53,41 @@ VAR_TOPE_DRY_RUN = "DRY_RUN_TOPE_LLM_USD"
 # `TOPE_USD_MENSUAL_LLM`.
 CLAVE_GASTO_LLM = "llm"
 TOPE_USD_MENSUAL_LLM_DEFECTO = 15.0
+
+# Motor del LLM. Default `suscripcion`: la API paga sólo si se la pide con
+# `LLM_MOTOR=api` (decisión del usuario, 2026-10-15). Un valor que no sea ninguno
+# de los dos cae al default con un WARNING: mejor la suscripción que facturar a
+# la API por un typo.
+VAR_MOTOR = "LLM_MOTOR"
+MOTOR_SUSCRIPCION = "suscripcion"
+MOTOR_API = "api"
+
+
+def motor_llm() -> str:
+    """`suscripcion` (default) o `api`, según `LLM_MOTOR`."""
+    crudo = (os.getenv(VAR_MOTOR) or "").strip().lower()
+    if not crudo:
+        return MOTOR_SUSCRIPCION
+    if crudo in (MOTOR_SUSCRIPCION, MOTOR_API):
+        return crudo
+    log.warning("%s=%r no es 'suscripcion' ni 'api', uso 'suscripcion'", VAR_MOTOR, crudo)
+    return MOTOR_SUSCRIPCION
+
+
+def llm_disponible() -> bool:
+    """¿El motor configurado puede llamar al LLM? Es la guarda que usan las
+    fuentes para saltear el paso LLM entero (antes miraban directo
+    `ANTHROPIC_API_KEY`, que con la suscripción ya no hace falta)."""
+    if motor_llm() == MOTOR_API:
+        return bool(os.getenv("ANTHROPIC_API_KEY"))
+    return llm_suscripcion.disponible()
+
+
+def motivo_llm_no_disponible() -> str:
+    """Texto corto para logs y notas cuando `llm_disponible()` es `False`."""
+    if motor_llm() == MOTOR_API:
+        return "sin ANTHROPIC_API_KEY (LLM_MOTOR=api)"
+    return "sin la CLI `claude` en el PATH (LLM_MOTOR=suscripcion)"
 
 
 def tope_usd_mensual_llm() -> float | None:
@@ -159,7 +205,15 @@ def extraer_json(texto: str) -> Any:
 
 
 class ClienteLLM:
-    """Envoltorio fino sobre el SDK de Anthropic.
+    """Envoltorio fino sobre el LLM: CLI por suscripción o SDK de Anthropic.
+
+    El motor sale de `LLM_MOTOR` (ver `motor_llm`) o del argumento `motor`. Con
+    la SUSCRIPCIÓN (default) no hay gasto en dólares: el costo devuelto es 0,
+    no se mira ni se suma al tope mensual, y lo nocional que informa la CLI va
+    aparte a `costo_nocional_usd`. Si la suscripción topa su límite de uso,
+    `llamar_json` levanta `LimiteSuscripcion` y desde ahí la instancia no
+    vuelve a lanzar la CLI (levanta lo mismo al toque): la corrida termina
+    rápido y la siguiente del scheduler reintenta.
 
     Qué pasa en `dry_run`:
 
@@ -174,7 +228,9 @@ class ClienteLLM:
       no aparecía en ningún lado, porque en dry-run el runner no escribe
       `ingestion_runs`. Es la misma fuga que ya se había tapado en `reprocess`.
     - El tope sale de `DRY_RUN_TOPE_LLM_USD` (default US$ 0.05, ver
-      `tope_dry_run_usd`). Es un **stop-loss**, no un presupuesto exacto: se
+      `tope_dry_run_usd`). Con la SUSCRIPCIÓN el acumulado queda en 0, así que
+      ahí el tope sólo corta con `DRY_RUN_TOPE_LLM_USD=0` (que sigue apagando
+      el LLM en dry-run con cualquier motor). Es un **stop-loss**, no un presupuesto exacto: se
       chequea antes de cada llamada, así que la que cruza el umbral se completa
       y a partir de ahí no se llama más. Con `DRY_RUN_TOPE_LLM_USD=0` el
       dry-run no gasta un centavo.
@@ -209,8 +265,12 @@ class ClienteLLM:
         tope_dry_run: float | None = None,
         verificar_tope_mensual=None,
         registrar_gasto_mensual=None,
+        motor: str | None = None,
     ):
         self.dry_run = dry_run
+        self.motor = motor or motor_llm()
+        if self.motor not in (MOTOR_SUSCRIPCION, MOTOR_API):
+            raise ValueError(f"motor LLM desconocido: {self.motor!r}")
         self._api_key = api_key or os.getenv("ANTHROPIC_API_KEY")
         self._cliente = None
         self.costo_acumulado_usd = 0.0
@@ -219,6 +279,11 @@ class ClienteLLM:
         self._verificar_tope_mensual = verificar_tope_mensual or _tope_mensual_agotado_default
         self._registrar_gasto_mensual = registrar_gasto_mensual or _registrar_gasto_mensual_default
         self.tope_mensual_agotado = False
+        # Lo que la CLI dice que habría costado por API. NO es gasto: no va a
+        # `costo_acumulado_usd` (que termina en `ingestion_runs.costo_llm_usd`,
+        # el presupuesto por corrida y el tope mensual).
+        self.costo_nocional_usd = 0.0
+        self.limite_suscripcion_alcanzado = False
 
     @property
     def cliente(self):
@@ -226,7 +291,9 @@ class ClienteLLM:
             import anthropic
 
             if not self._api_key:
-                raise RuntimeError("Falta ANTHROPIC_API_KEY en el .env de la raíz.")
+                raise RuntimeError(
+                    "Falta ANTHROPIC_API_KEY en el .env de la raíz (LLM_MOTOR=api)."
+                )
             self._cliente = anthropic.Anthropic(api_key=self._api_key)
         return self._cliente
 
@@ -260,6 +327,11 @@ class ClienteLLM:
                     )
                 return None, {"input_tokens": 0, "output_tokens": 0}, 0.0
 
+        if self.motor == MOTOR_SUSCRIPCION:
+            # Sin tope mensual en dólares: por este camino no se gasta ninguno.
+            # Si un mes la API agotó el tope, la suscripción tiene que seguir.
+            return self._llamar_json_suscripcion(modelo, prompt_sistema, texto, esquema)
+
         # Tope MENSUAL (US$, todas las fuentes juntas). Va acá y no arriba
         # del `if self.dry_run`: de acá para abajo es la única sección que
         # hace una llamada REAL, dry-run o no (Haiku sí se llama en dry-run).
@@ -280,16 +352,16 @@ class ClienteLLM:
         ultimo_error = ""
 
         for intento in (1, 2):
-            # RESPALDO POR SUSCRIPCION, sólo ante crédito agotado.
+            # RESPALDO POR SUSCRIPCION en `LLM_MOTOR=api`, sólo ante crédito
+            # agotado.
             #
             # Si la API rechaza por saldo, se reintenta lo MISMO por la CLI de
             # Claude Code, que corre bajo la suscripción del usuario. Está
             # apagado salvo `LLM_RESPALDO_SUSCRIPCION=1`, se dispara únicamente
             # ante un error de SALDO (cualquier otro 400 sigue fallando como
-            # antes) y avisa por WARNING en cada uso, porque por ese camino el
-            # gasto deja de ser medible: no hay `usage`, así que
-            # `costo_llm_usd`, el presupuesto por corrida y el tope mensual
-            # quedan ciegos. Ver el encabezado de `core/llm_suscripcion.py`.
+            # antes) y avisa por WARNING en cada uso: en modo `api` el operador
+            # espera ver el gasto en `costo_llm_usd`, y por este camino es 0.
+            # Ver el encabezado de `core/llm_suscripcion.py`.
             try:
                 respuesta = self.cliente.messages.create(
                     model=modelo,
@@ -319,15 +391,7 @@ class ClienteLLM:
                     "El gasto de esta llamada NO queda medido en costo_llm_usd ni "
                     "cuenta para el presupuesto ni para el tope mensual.",
                 )
-                ultimo_texto = llm_suscripcion.llamar_json(prompt_sistema, texto)
-                try:
-                    objeto = esquema.model_validate(extraer_json(ultimo_texto))
-                except (json.JSONDecodeError, ValidationError) as exc_parse:
-                    raise ExtraccionFallida(ultimo_texto, str(exc_parse)) from None
-                # `uso` vacío y costo 0.0: por este camino NO hay contadores de
-                # tokens. El 0.0 no dice "salió gratis", dice "no se pudo
-                # medir" — y por eso el WARNING de arriba sale en cada llamada.
-                return objeto, {}, 0.0
+                return self._llamar_json_suscripcion(modelo, prompt_sistema, texto, esquema)
             # `input_tokens` NO incluye lo que se escribió o se leyó del
             # caché: son contadores aparte, con precio aparte (ver
             # `costo_usd`). Van siempre en el `uso` que se devuelve y se
@@ -377,5 +441,79 @@ class ClienteLLM:
                         ),
                     },
                 ]
+
+        raise ExtraccionFallida(ultimo_texto, ultimo_error)
+
+    def _llamar_json_suscripcion(
+        self,
+        modelo: str,
+        prompt_sistema: str,
+        texto: str,
+        esquema: type[BaseModel],
+    ):
+        """Mismo contrato que `llamar_json`, por la CLI (`core/llm_suscripcion.py`).
+
+        La CLI ya valida contra el JSON Schema del modelo, pero acá se aplica
+        IGUAL `extraer_json` + Pydantic, con el mismo reintento único que la
+        API: un solo criterio de "JSON válido" para los dos motores.
+
+        Devuelve costo 0.0 (no se pagó nada) y en `uso` los tokens que informa
+        la CLI más `costo_nocional_usd`.
+        """
+        if self.limite_suscripcion_alcanzado:
+            # Ya topó en esta corrida: no se relanza la CLI (tardaría y fallaría
+            # igual). Las fuentes la dejan subir; ver `LimiteSuscripcion`.
+            raise LimiteSuscripcion("suscripcion: tope de uso ya alcanzado en esta corrida")
+
+        pedido = texto
+        ultimo_texto = ""
+        ultimo_error = ""
+        for intento in (1, 2):
+            try:
+                respuesta = llm_suscripcion.llamar_json(
+                    prompt_sistema, pedido, esquema=esquema, modelo=modelo,
+                )
+            except LimiteSuscripcion:
+                self.limite_suscripcion_alcanzado = True
+                log.warning(
+                    "LLM: la SUSCRIPCION topó su límite de uso; no llamo más a la CLI "
+                    "en esta corrida. Lo pendiente queda para la próxima del scheduler.",
+                )
+                raise
+
+            self.costo_nocional_usd += respuesta.costo_nocional_usd
+            uso = {
+                "input_tokens": int(respuesta.uso.get("input_tokens") or 0),
+                "output_tokens": int(respuesta.uso.get("output_tokens") or 0),
+                "cache_creation_input_tokens": int(
+                    respuesta.uso.get("cache_creation_input_tokens") or 0
+                ),
+                "cache_read_input_tokens": int(respuesta.uso.get("cache_read_input_tokens") or 0),
+                "costo_nocional_usd": respuesta.costo_nocional_usd,
+            }
+            log.debug(
+                "LLM suscripcion %s: nocional US$%.6f (input=%d output=%d)",
+                modelo, respuesta.costo_nocional_usd, uso["input_tokens"], uso["output_tokens"],
+            )
+
+            ultimo_texto = respuesta.texto
+            try:
+                objeto = esquema.model_validate(extraer_json(ultimo_texto))
+                return objeto, uso, 0.0
+            except (json.JSONDecodeError, ValidationError) as exc:
+                ultimo_error = str(exc)
+                log.warning(
+                    "JSON inválido de %s por suscripcion (intento %d): %s",
+                    modelo, intento, ultimo_error,
+                )
+                # La CLI es de un solo turno: el reintento manda el pedido
+                # original con la respuesta mala y el error, igual que el
+                # segundo mensaje del camino de la API.
+                pedido = (
+                    f"{texto}\n\n---\n\nTu respuesta anterior fue:\n{ultimo_texto}\n\n"
+                    "No es JSON válido para el esquema pedido. "
+                    f"Error: {ultimo_error}\n"
+                    "Respondé SOLO con el JSON corregido, sin texto alrededor."
+                )
 
         raise ExtraccionFallida(ultimo_texto, ultimo_error)

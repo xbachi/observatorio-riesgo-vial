@@ -86,7 +86,7 @@ def test_por_defecto_usa_las_implementaciones_reales():
 def test_agotado_no_llama_al_sdk_y_devuelve_none():
     llamadas_registradas = []
     llm = ClienteLLM(
-        dry_run=False, api_key="test",
+        dry_run=False, api_key="test", motor="api",
         verificar_tope_mensual=lambda: True,
         registrar_gasto_mensual=llamadas_registradas.append,
     )
@@ -103,7 +103,7 @@ def test_agotado_no_llama_al_sdk_y_devuelve_none():
 
 def test_agotado_solo_loguea_una_vez_por_instancia(caplog):
     llm = ClienteLLM(
-        dry_run=False, api_key="test",
+        dry_run=False, api_key="test", motor="api",
         verificar_tope_mensual=lambda: True,
         registrar_gasto_mensual=lambda usd: None,
     )
@@ -121,7 +121,7 @@ def test_agotado_solo_loguea_una_vez_por_instancia(caplog):
 def test_no_agotado_llama_al_sdk_y_registra_el_gasto_real():
     gastos = []
     llm = ClienteLLM(
-        dry_run=False, api_key="test",
+        dry_run=False, api_key="test", motor="api",
         verificar_tope_mensual=lambda: False,
         registrar_gasto_mensual=gastos.append,
     )

@@ -94,7 +94,9 @@ que es el máximo realista: la DVBA publica como mucho una o dos restricciones p
 
 Al agotarse el presupuesto **no se corta la corrida**: la noticia queda sin observaciones,
 el crudo se guarda igual (se puede `cli.py reprocess`) y el faltante se reporta en
-`ingestion_runs.nota`. Lo mismo si falta `ANTHROPIC_API_KEY` o si el LLM falla.
+`ingestion_runs.nota`. Lo mismo si el LLM no está disponible (ver `LLM_MOTOR` en `core/llm.py`) o
+si falla. La excepción es el **tope de uso de la suscripción** (`LimiteSuscripcion`): ese sí sube al
+runner, la noticia queda en el DLQ y la corrida siguiente la reintenta.
 
 ## Post-proceso de lo que devuelve el LLM
 

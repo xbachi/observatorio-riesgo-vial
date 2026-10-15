@@ -173,8 +173,11 @@ en dry-run y se reporta en el log de `finalizar()`.
 Para una corrida realmente gratis (sólo descarga + filtro):
 
 ```bash
-ANTHROPIC_API_KEY= uv run cli.py run --source medios --dry-run
+DRY_RUN_TOPE_LLM_USD=0 uv run cli.py run --source medios --dry-run
 ```
+
+(`DRY_RUN_TOPE_LLM_USD=0` apaga el LLM en dry-run con cualquier motor; vaciar `ANTHROPIC_API_KEY` ya no
+alcanza, porque el motor por defecto es la suscripción por la CLI `claude`.)
 
 ## Decisiones del contrato
 
@@ -202,6 +205,8 @@ ANTHROPIC_API_KEY= uv run cli.py run --source medios --dry-run
 - **Feeds caídos.** Un feed que falla o vuelve vacío no tira la corrida: se
   loguea y se lista en `finalizar()`. Revisar ese listado es la forma de detectar
   que una provincia se quedó sin cobertura.
-- **Sin `ANTHROPIC_API_KEY`** la corrida termina `ok` sin observaciones: los
+- **Sin LLM disponible** (`core/llm.py::llm_disponible`: sin la CLI `claude` con
+  `LLM_MOTOR=suscripcion`, o sin `ANTHROPIC_API_KEY` con `LLM_MOTOR=api`) la
+  corrida termina `ok` sin observaciones: los
   crudos se guardan igual y se pueden reprocesar con
   `cli.py reprocess --raw-document <id>`.

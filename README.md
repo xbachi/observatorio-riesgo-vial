@@ -15,7 +15,7 @@ brew install postgresql@17 postgis uv
 brew services start postgresql@17          # con port = 5433 en postgresql.conf
 createdb -h localhost -p 5433 observatorio
 psql -h localhost -p 5433 -d observatorio -c "create extension postgis"
-cp .env.example .env                       # completar TOMTOM_API_KEY y ANTHROPIC_API_KEY
+cp .env.example .env                       # completar TOMTOM_API_KEY; el LLM va por `claude` logueado (LLM_MOTOR)
 ```
 
 ## Correr

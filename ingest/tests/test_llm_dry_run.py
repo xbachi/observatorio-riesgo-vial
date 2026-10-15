@@ -76,7 +76,7 @@ def _no_registra(_usd: float) -> None:
 
 def _cliente(tope: float) -> tuple[ClienteLLM, _ClienteFalso]:
     llm = ClienteLLM(
-        dry_run=True, api_key="test", tope_dry_run=tope,
+        dry_run=True, api_key="test", tope_dry_run=tope, motor="api",
         verificar_tope_mensual=_nunca_agotado, registrar_gasto_mensual=_no_registra,
     )
     falso = _ClienteFalso()
@@ -146,7 +146,7 @@ def test_fuera_de_dry_run_no_hay_tope():
     """El tope es del dry-run, no del pipeline: una corrida real no se corta
     (su presupuesto lo maneja cada fuente)."""
     llm = ClienteLLM(
-        dry_run=False, api_key="test", tope_dry_run=0.0,
+        dry_run=False, api_key="test", tope_dry_run=0.0, motor="api",
         verificar_tope_mensual=_nunca_agotado, registrar_gasto_mensual=_no_registra,
     )
     falso = _ClienteFalso()

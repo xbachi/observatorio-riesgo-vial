@@ -197,8 +197,10 @@ Detalles operativos:
   mensaje de error) y sigue con lo que dieron las reglas. Antes sólo quedaba un `log.warning`: se
   pagaba Sonnet y no quedaba rastro. `raw_document_id` va en `NULL` (el runner inserta el crudo
   después de `extraer`). En `--dry-run` no se escribe nada.
-- **Sin `ANTHROPIC_API_KEY` el paso 2 se saltea entero** con un `WARNING` (una sola vez por corrida) y
-  la corrida sigue en verde con las observaciones de reglas. En ese caso **los tramos HABILITADA con
+- **Sin LLM disponible el paso 2 se saltea entero** con un `WARNING` (una sola vez por corrida) y
+  la corrida sigue en verde con las observaciones de reglas. "Disponible" depende de `LLM_MOTOR`
+  (`core/llm.py::llm_disponible`): con `suscripcion` (default) hace falta la CLI `claude` en el PATH;
+  con `api`, `ANTHROPIC_API_KEY`. En ese caso **los tramos HABILITADA con
   palabras clave se ignoran**: no hay forma de confirmarlos y no se inventan eventos.
 - En `--dry-run` no se llama a Sonnet (lo corta `ClienteLLM`); el runner propaga el flag a
   `fuente.llm.dry_run`.
@@ -285,19 +287,23 @@ pasos cordilleranos (RN7 Cristo Redentor, RN145 Pehuenche, RN150 Agua Negra) y l
 las 4 provincias que se filtraban antes (Mendoza 6, San Juan 3, Buenos Aires 2, Río Negro 1,
 Santa Cruz 1, Santiago del Estero 1).
 
-## Respaldo por suscripción cuando se agota el crédito de API
+## Motor del LLM: suscripción por defecto, API sólo si se pide
 
-`LLM_RESPALDO_SUSCRIPCION=1` hace que, **sólo ante un error de saldo**, la extracción se reintente por la
-CLI de Claude Code (`claude -p`), que corre bajo la suscripción del usuario y no consume créditos de API.
-Implementación y advertencias en `core/llm_suscripcion.py`; 18 tests en
+Desde el 2026-10-15 **el motor por defecto es la suscripción Claude Max** (`LLM_MOTOR=suscripcion`): la
+extracción corre por la CLI de Claude Code (`claude -p --output-format json --json-schema ...`), que usa el
+login del usuario y no consume créditos de API. La API paga queda para `LLM_MOTOR=api`; en ese modo sigue
+existiendo el respaldo de antes (`LLM_RESPALDO_SUSCRIPCION=1`: sólo ante un error de saldo, reintenta por la
+CLI). Implementación, banderas y advertencias en `core/llm_suscripcion.py`; tests en
 `tests/test_llm_respaldo_suscripcion.py`.
 
-**Está apagado por defecto y conviene que siga así.** Una suscripción Claude Max es un producto de uso
-interactivo, no un reemplazo de la API para una tubería con scheduler: sus límites están pensados para una
-persona escribiendo, no para 48 corridas diarias, y cuando se topan degradan la sesión del usuario en vez
-de devolver un 429. Además **por ese camino el gasto deja de ser medible** —no hay `usage`, así que
-`costo_llm_usd`, `PRESUPUESTO_LLM_USD` y el tope mensual quedan ciegos—, y por eso cada llamada por
-respaldo emite un `WARNING`. El `0.0` que se registra no dice "salió gratis": dice "no se pudo medir".
+Lo que cambia con la suscripción:
+
+- **Costo:** `costo_llm_usd`, `VN_PRESUPUESTO_LLM_USD` y el tope mensual registran 0 (no se paga por token).
+  Lo que la CLI informa como costo nocional va aparte a `ClienteLLM.costo_nocional_usd`.
+- **Límites de uso:** la suscripción tiene topes (ventana de 5 h y semanal). Al toparlos, la CLI falla y
+  `ClienteLLM` levanta `LimiteSuscripcion`: no vuelve a lanzar la CLI en esa corrida, el documento queda en
+  el DLQ (`parse_failures`) y la corrida cierra `parcial` con `clase_fallo = RATE_LIMIT`, así que **no se
+  cierra nada por ausencia**. La corrida siguiente del scheduler reintenta.
 
 Las tres guardas que lo hacen aceptable como puente: apagado por defecto, se dispara **únicamente** ante
 `credit balance is too low` (un 429, un 401 o un esquema roto siguen fallando como antes), y es ruidoso.

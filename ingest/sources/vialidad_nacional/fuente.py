@@ -22,7 +22,14 @@ import httpx
 from core import cache_llm
 from core.db import conexion
 from core.geo import normalizar_ruta
-from core.llm import ClienteLLM, ExtraccionFallida, cargar_prompt
+from core.llm import (
+    ClienteLLM,
+    ExtraccionFallida,
+    LimiteSuscripcion,
+    cargar_prompt,
+    llm_disponible,
+    motivo_llm_no_disponible,
+)
 from core.modelos import (
     ExtraidoPor,
     NaturalezaVentana,
@@ -534,14 +541,15 @@ class FuenteVialidadNacional(FuenteBase):
     # -------------------------------------------------------------------- LLM
 
     def _llm_disponible(self) -> bool:
-        if os.getenv("ANTHROPIC_API_KEY"):
+        if llm_disponible():
             return True
         if not self._aviso_sin_api_key:
             self._aviso_sin_api_key = True
             log.warning(
-                "vialidad_nacional: falta ANTHROPIC_API_KEY, salteo el paso LLM. "
+                "vialidad_nacional: LLM no disponible (%s), salteo el paso LLM. "
                 "Quedan solo las observaciones de reglas; los tramos HABILITADA con "
-                "palabras clave se ignoran (no se inventan eventos)."
+                "palabras clave se ignoran (no se inventan eventos).",
+                motivo_llm_no_disponible(),
             )
         return False
 
@@ -570,7 +578,7 @@ class FuenteVialidadNacional(FuenteBase):
             sin_enriquecer = sum(1 for p in pendientes if p.obs is not None)
             sin_confirmar = len(pendientes) - sin_enriquecer
             return (
-                f"LLM salteado (sin ANTHROPIC_API_KEY): {sin_enriquecer} tramos sin enriquecer "
+                f"LLM salteado ({motivo_llm_no_disponible()}): {sin_enriquecer} tramos sin enriquecer "
                 f"y {sin_confirmar} HABILITADA sin confirmar."
             )
 
@@ -664,6 +672,11 @@ class FuenteVialidadNacional(FuenteBase):
             log.warning("vialidad_nacional: el LLM no devolvio JSON valido: %s", exc.error)
             self._anotar_fallo(pendiente, MODELO_EXTRACCION, "extraer", exc.texto_crudo, exc.error)
             return None
+        except LimiteSuscripcion:
+            # Tope de uso de la suscripción: no es un fallo de ESTE documento.
+            # Sube al runner (DLQ + corrida `parcial`, RATE_LIMIT) y la próxima
+            # corrida del scheduler lo reintenta. Ver `core/llm_suscripcion.py`.
+            raise
         except Exception as exc:  # red, cuota, key invalida: no tira la corrida
             log.warning("vialidad_nacional: fallo la llamada al LLM (%s), sigo con reglas", exc)
             return None

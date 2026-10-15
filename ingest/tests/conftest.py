@@ -10,6 +10,18 @@ from __future__ import annotations
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _sin_cli_claude_real(monkeypatch):
+    """Ningún test lanza la CLI `claude` de verdad (gastaría cuota de la
+    suscripción, que es el motor LLM por defecto, y tardaría minutos).
+
+    Apunta `LLM_CLAUDE_CLI` a una ruta que no existe: `llm_disponible()` da
+    `False` salvo que el test reemplace `shutil.which`, que es lo mismo que
+    pasaba antes sin `ANTHROPIC_API_KEY` en el entorno de los tests.
+    """
+    monkeypatch.setenv("LLM_CLAUDE_CLI", "/ruta/inexistente/claude-de-los-tests")
+
+
 @pytest.fixture
 def cursor():
     psycopg = pytest.importorskip("psycopg")

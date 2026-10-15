@@ -22,6 +22,7 @@ Medido contra la instalación actual el 2026-08-26:
 | Extensiones | `postgis`, `btree_gist`, `pgcrypto`, `plpgsql` | Las tres primeras las crean las migraciones |
 | Python | **3.12** | Más `uv` |
 | Node | **20** | Más `pnpm`. **No uses Node 22**: acá está roto por `libsimdjson` |
+| Claude Code | la última | El LLM va por la suscripción, no por API: `claude` instalado **y logueado** (ver §4) |
 | Disco | **~30 GB** libres | 13 GB de datos + índices + margen de crecimiento |
 
 La base tiene **93 tablas** y **137 migraciones** aplicadas.
@@ -112,6 +113,11 @@ de un repositorio que ahora es público, y esta vez la web va a estar en interne
 DATABASE_URL=postgresql://postgres:LA_QUE_PUSISTE@localhost:5432/observatorio
 ```
 
+**`ANTHROPIC_API_KEY` ya no hace falta.** Desde el 2026-10-15 el LLM corre por
+la suscripción Claude Max (`LLM_MOTOR=suscripcion`, el default; ver
+`ingest/core/llm_suscripcion.py`). Dejala vacía: la API paga sólo se usa con
+`LLM_MOTOR=api`.
+
 ---
 
 ## 4. Scheduler y web
@@ -127,6 +133,24 @@ pnpm install
 pnpm build
 ```
 
+**El LLM: Claude Code logueado en la PC.** El scheduler llama a `claude -p` y
+esa CLI usa el login de la suscripción, que se guarda en el perfil del usuario
+de Windows que lo hizo. Instalá el **instalador nativo** (deja `claude.exe`; el
+paquete de npm deja un `claude.cmd` que pasa los argumentos por `cmd.exe` y le
+rompe las comillas al esquema JSON):
+
+```bat
+powershell -c "irm https://claude.ai/install.ps1 | iex"
+claude            :: una vez, interactivo: /login con la cuenta Max, y salir
+where claude      :: tiene que dar ...\.local\bin\claude.exe
+```
+
+Prueba de que anda sin API (desde `ingest`, con el `.env` ya puesto):
+
+```bat
+uv run python -c "from core import llm_suscripcion as s; print(s.llamar_json('Devolve ok en true', 'hola', esquema={'type':'object','properties':{'ok':{'type':'boolean'}}}, modelo='claude-haiku-4-5').texto)"
+```
+
 Para que el scheduler corra **siempre**, en Windows el equivalente del `launchd`
 del Mac es un servicio con **NSSM** (`choco install nssm`):
 
@@ -135,8 +159,21 @@ nssm install ObservatorioScheduler "C:\Users\TU_USUARIO\.local\bin\uv.exe" "run 
 nssm set ObservatorioScheduler AppDirectory C:\ruta\al\repo\ingest
 nssm set ObservatorioScheduler AppStdout    C:\ruta\al\repo\logs\scheduler.log
 nssm set ObservatorioScheduler AppStderr    C:\ruta\al\repo\logs\scheduler.log
+nssm set ObservatorioScheduler ObjectName   .\TU_USUARIO TU_CONTRASEÑA_DE_WINDOWS
 nssm start ObservatorioScheduler
 ```
+
+⚠️ El `ObjectName` **no es opcional**: por defecto NSSM corre el servicio como
+`LocalSystem`, que no tiene el login de `claude` (ni el `PATH` del usuario), y
+todas las fuentes con LLM se saltearían con "LLM no disponible". Tiene que ser
+el mismo usuario que hizo el `/login`. Si aun así el log dice "sin la CLI
+`claude` en el PATH", poné la ruta completa en el `.env`:
+`LLM_CLAUDE_CLI=C:\Users\TU_USUARIO\.local\bin\claude.exe`.
+
+Si la suscripción topa su límite de uso (ventana de 5 h o semanal), las fuentes
+con LLM cierran `parcial` con `RATE_LIMIT` y la corrida siguiente reintenta: no
+hay que hacer nada, salvo que pase todos los días (ahí conviene bajar la
+frecuencia de las fuentes con LLM: `medios`, `vialidad_nacional`, `dvba`).
 
 Lo mismo para la web (`pnpm start`, puerto 3100).
 
