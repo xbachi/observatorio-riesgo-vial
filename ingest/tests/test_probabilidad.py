@@ -1667,3 +1667,52 @@ def test_sin_latido_info_configurado_cae_al_general():
     assert horas_de_latido("INFO", {"heartbeat_horas": 12}) == 12
     assert horas_de_latido("INFO", {"heartbeat_horas": 12, "heartbeat_horas_info": 48}) == 48
     assert horas_de_latido("CRITICAL", {"heartbeat_horas": 12, "heartbeat_horas_info": 48}) == 12
+
+
+# --- compactacion de las filas INFO -------------------------------------------
+
+def _amenaza_con_senales(estado="INFO", **kw) -> Amenaza:
+    a = amenaza(estado)
+    a.senales = {
+        "lluvia": {
+            "fenomeno": "lluvia", "veces": 2, "roles": ["pronostico"],
+            "senales": ["clima_lluvia", "alerta_smn"],
+            "detalles": [
+                {"senal": "clima_lluvia", "precipitacion_mm": 12.0,
+                 "umbral_aplicado_mm": 40.0, "zona_smn": "CHACO", "otra": "x" * 500},
+                {"senal": "alerta_smn", "texto": "y" * 500},
+            ],
+            "procedencia": {"clases": ["x"]},
+        },
+        "viento": {"fenomeno": "viento", "senales": ["viento"], "detalles": [{"senal": "viento"}]},
+    }
+    a.procedencia = {"cobertura": {"fuentes": [1, 2, 3]}}
+    for k, v in kw.items():
+        setattr(a, k, v)
+    return a
+
+
+def test_info_se_guarda_compacta_pero_conserva_nombres_y_lluvia():
+    from core.probabilidad import compactar_info
+    senales, procedencia = compactar_info(_amenaza_con_senales("INFO"))
+    assert set(senales) == {"lluvia", "viento"}          # senales_nombres intacto
+    assert senales["lluvia"]["senales"] == ["clima_lluvia", "alerta_smn"]  # solo_medicion
+    assert senales["lluvia"]["detalles"] == [
+        {"senal": "clima_lluvia", "precipitacion_mm": 12.0,
+         "umbral_aplicado_mm": 40.0, "zona_smn": "CHACO"}
+    ]
+    assert "detalles" not in senales["viento"]
+    assert procedencia == {}
+
+
+def test_watch_o_peor_no_se_compacta():
+    from core.probabilidad import compactar_info
+    for estado in ("WATCH", "ALERT", "CRITICAL"):
+        a = _amenaza_con_senales(estado)
+        assert compactar_info(a) == (a.senales, a.procedencia)
+
+
+def test_info_de_cierre_conserva_su_auditoria():
+    from core.probabilidad import compactar_info
+    a = _amenaza_con_senales("INFO", procedencia={"cierre": {"motivo": "sin_senal_en_la_corrida"}})
+    assert compactar_info(a) == (a.senales, a.procedencia)

@@ -7623,6 +7623,48 @@ def cambio_significativo(
     return horas >= horas_de_latido(amenaza.estado, ret)
 
 
+#: Claves de cada `detalles` de `lluvia` que lee la verificacion del pronostico
+#: (`verificacion_senales.SQL_CLIMA_LLUVIA`). Es lo unico de `senales` de un INFO
+#: que algo consulta ademas de los nombres.
+_DETALLE_LLUVIA_CLAVES = ("senal", "precipitacion_mm", "umbral_aplicado_mm", "zona_smn")
+
+
+def compactar_info(a: Amenaza) -> tuple[dict, dict]:
+    """(`senales`, `procedencia`) que se guardan para la fila de esta amenaza.
+
+    Una amenaza INFO es "no pasa nada": su explicacion completa pesaba ~1,4 kB
+    por fila y la purga (migracion 141, `dias_senales_info`) la vacia a los 14
+    dias de todos modos. Se guarda ya recortada, SIN perder lo que se consulta:
+
+    * las claves de `senales` y su lista `senales` por fenomeno, que son las que
+      derivan `senales_nombres` y `solo_medicion` (trigger
+      `tr_amenazas_derivadas`, que solo recalcula con `senales` no vacio);
+    * los `detalles` de `clima_lluvia` con las 4 claves que lee la verificacion
+      del pronostico de lluvia, que no filtra por estado.
+
+    `procedencia` queda en `{}` como tras la purga. NO se recorta nada de WATCH
+    o peor, ni las filas de cierre (`procedencia.cierre`), que son auditoria.
+    `composicion` y `riesgo_detalle` no se tocan: el gate compara `composicion`.
+    """
+    if a.estado != "INFO" or a.forzada_por_cierre or "cierre" in (a.procedencia or {}):
+        return a.senales, a.procedencia
+    compacto: dict = {}
+    for clave, grupo in (a.senales or {}).items():
+        if not isinstance(grupo, dict):
+            compacto[clave] = {}
+            continue
+        item: dict = {"senales": grupo.get("senales", [])}
+        lluvia = [
+            {k: d[k] for k in _DETALLE_LLUVIA_CLAVES if k in d}
+            for d in grupo.get("detalles") or []
+            if isinstance(d, dict) and d.get("senal") == "clima_lluvia"
+        ]
+        if lluvia:
+            item["detalles"] = lluvia
+        compacto[clave] = item
+    return compacto, {}
+
+
 def horas_de_latido(estado: str, ret: dict) -> float:
     """Cada cuantas horas se re-escribe una fila que no cambio.
 
@@ -7652,6 +7694,7 @@ def _persistir(
         if not cambio_significativo(previas.get(a.tramo_id), a, calculado_en, cfg):
             continue
         escritas += 1
+        senales, procedencia = compactar_info(a)
         cur.execute(
             """
             INSERT INTO amenazas (tramo_id, ventana_horas, calculado_en, desde, hasta,
@@ -7675,7 +7718,7 @@ def _persistir(
                 a.probabilidad,
                 a.estado,
                 a.forzada_por_cierre,
-                json.dumps(a.senales, default=str),
+                json.dumps(senales, default=str),
                 version,
                 hash_reglas,
                 # `version_reglas` dice QUE reglas corrieron; esto dice si esas
@@ -7686,7 +7729,7 @@ def _persistir(
                 # `procedencia` (clave `cobertura`), no en una tabla nueva:
                 # mismo patron que la 061, que ya es el lugar donde la amenaza
                 # dice de que esta hecha.
-                json.dumps(a.procedencia, default=str),
+                json.dumps(procedencia, default=str),
                 # NULL cuando nadie evaluo la cobertura. No se colapsa a False:
                 # "no miramos si estabamos mirando" no es "estabamos mirando".
                 a.cobertura_degradada,
