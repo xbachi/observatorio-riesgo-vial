@@ -77,7 +77,7 @@
 #      precipitacion antecedente (CONAE) y el humo/polvo observado. Un
 #      modulador no aporta probabilidad: multiplica la de un fenomeno, con tope,
 #      y deja rastro en `amenazas.senales`.
-version: "5"
+version: "6"
 
 # Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
 # y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.
@@ -2167,6 +2167,11 @@ persistir_estado_minimo: INFO
 retencion:
   delta_minimo: 0.05
   heartbeat_horas: 12
+  # Latido de los INFO: son el 97 % de las filas y el latido de 12 h era ~75 %
+  # de lo que se escribia (copias identicas). Se re-escriben cada 48 h; WATCH o
+  # peor siguen con `heartbeat_horas`. Que el motor miro aunque no escriba lo
+  # prueba la tabla `motor_corridas` (migracion 144), no la fila de latido.
+  heartbeat_horas_info: 48
   dias_evidencia_info: 30
   # 3. PURGA DEL JSONB EXPLICATIVO DE LOS INFO (migracion 141). Mismo argumento
   #    que el punto 2, una tabla mas arriba. Medido el 2026-08-23: de los

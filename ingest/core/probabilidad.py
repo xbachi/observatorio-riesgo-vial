@@ -6738,6 +6738,7 @@ def calcular_amenazas(
     cfg = cfg if cfg is not None else reglas_por_defecto()
     ventanas = [int(v) for v in (ventanas or cfg.get("ventanas_horas") or [6, 12, 24])]
     ahora = ahora or datetime.now(timezone.utc)
+    iniciada_en = datetime.now(timezone.utc)
     minimo = _ORDEN_ESTADO.get(str(cfg.get("persistir_estado_minimo", "INFO")).upper(), 0)
 
     resumen: dict = {
@@ -7375,8 +7376,33 @@ def calcular_amenazas(
                 )
 
     if not dry_run:
+        _registrar_corrida(con, resumen, iniciada_en, ahora)
         con.commit()
     return resumen
+
+
+def _registrar_corrida(con, resumen: dict, iniciada_en: datetime, ahora: datetime) -> None:
+    """Una fila ligera en `motor_corridas`: el motor miro, haya escrito o no.
+
+    Con el latido de INFO a 48 h, "no hay fila reciente" ya no distingue "no
+    cambio" de "no corrio"; esta tabla si. `combinaciones_evaluadas` cuenta los
+    pares (tramo, ventana) que pasaron por el gate y `filas_escritas` los que
+    entraron a `amenazas`.
+    """
+    ventanas = resumen.get("ventanas", {})
+    evaluadas = sum(int(d.get("amenazas", 0)) for d in ventanas.values())
+    escritas = sum(int(d.get("escritas", 0)) for d in ventanas.values())
+    with con.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO motor_corridas (iniciada_en, terminada_en,
+                                        combinaciones_evaluadas, filas_escritas,
+                                        version_reglas)
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (iniciada_en, datetime.now(timezone.utc), evaluadas, escritas,
+             resumen.get("version_reglas")),
+        )
 
 
 #: Por que se escribio una fila de CIERRE (una amenaza que no salio de ninguna
@@ -7548,7 +7574,9 @@ def cambio_significativo(
     reconstruye leyendo el ultimo cambio anterior a ese instante.
 
     El heartbeat fuerza igual una fila cada tantas horas para que el silencio no
-    sea ambiguo (silencio por "no cambio" vs. silencio por "no corrio").
+    sea ambiguo (silencio por "no cambio" vs. silencio por "no corrio"). Es mas
+    largo para INFO (`horas_de_latido`); para saber que el motor corrio sin
+    mirar filas esta `motor_corridas`.
     """
     if anterior is None:
         return True
@@ -7592,7 +7620,21 @@ def cambio_significativo(
     if delta >= float(ret.get("delta_minimo", 0.05)):
         return True
     horas = (ahora - anterior["calculado_en"]).total_seconds() / 3600.0
-    return horas >= float(ret.get("heartbeat_horas", 12))
+    return horas >= horas_de_latido(amenaza.estado, ret)
+
+
+def horas_de_latido(estado: str, ret: dict) -> float:
+    """Cada cuantas horas se re-escribe una fila que no cambio.
+
+    Los INFO (97 % de las filas) usan `heartbeat_horas_info` (48 h por defecto
+    en el YAML); WATCH o peor siguen con `heartbeat_horas` (12 h), porque ahi si
+    importa que la serie no tenga huecos. Que el motor miro aunque no escriba
+    queda probado por `motor_corridas`, no por el latido.
+    """
+    base = float(ret.get("heartbeat_horas", 12))
+    if estado == "INFO":
+        return float(ret.get("heartbeat_horas_info", base))
+    return base
 
 
 def _persistir(

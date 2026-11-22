@@ -43,6 +43,7 @@ from core.probabilidad import (
     aporte_tasa_base,
     aportes_clima,
     cambio_significativo,
+    horas_de_latido,
     cargar_reglas,
     combinar_noisy_or,
     es_cierre_confirmado,
@@ -1637,3 +1638,32 @@ def test_heartbeat_fuerza_fila_aunque_nada_cambie(cfg):
     previa = {"estado": "WATCH", "probabilidad": 0.50, "calculado_en": AHORA}
     horas = cfg["retencion"]["heartbeat_horas"]
     assert cambio_significativo(previa, amenaza(), AHORA + timedelta(hours=horas), cfg)
+
+
+# --- latido diferenciado INFO / WATCH+ ----------------------------------------
+
+def test_info_usa_latido_largo_y_watch_el_corto(cfg):
+    ret = cfg["retencion"]
+    assert ret["heartbeat_horas_info"] > ret["heartbeat_horas"]
+    corto, largo = ret["heartbeat_horas"], ret["heartbeat_horas_info"]
+    info = {"estado": "INFO", "probabilidad": 0.10, "calculado_en": AHORA}
+    watch = {"estado": "WATCH", "probabilidad": 0.50, "calculado_en": AHORA}
+    # A las 12 h: el WATCH late, el INFO no.
+    assert cambio_significativo(watch, amenaza("WATCH"), AHORA + timedelta(hours=corto), cfg)
+    assert not cambio_significativo(
+        info, amenaza("INFO", 0.10), AHORA + timedelta(hours=corto), cfg
+    )
+    # Pasadas las 48 h el INFO tambien late.
+    assert cambio_significativo(info, amenaza("INFO", 0.10), AHORA + timedelta(hours=largo), cfg)
+
+
+def test_info_cambia_de_estado_o_salta_se_escribe_sin_esperar_latido(cfg):
+    info = {"estado": "INFO", "probabilidad": 0.10, "calculado_en": AHORA}
+    assert cambio_significativo(info, amenaza("WATCH", 0.10), AHORA + timedelta(minutes=30), cfg)
+    assert cambio_significativo(info, amenaza("INFO", 0.40), AHORA + timedelta(minutes=30), cfg)
+
+
+def test_sin_latido_info_configurado_cae_al_general():
+    assert horas_de_latido("INFO", {"heartbeat_horas": 12}) == 12
+    assert horas_de_latido("INFO", {"heartbeat_horas": 12, "heartbeat_horas_info": 48}) == 48
+    assert horas_de_latido("CRITICAL", {"heartbeat_horas": 12, "heartbeat_horas_info": 48}) == 12
