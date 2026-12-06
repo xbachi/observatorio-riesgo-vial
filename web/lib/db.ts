@@ -20,8 +20,8 @@ import postgres from "postgres";
  * Con `ENTORNO` (la MISMA variable y el mismo default que usa
  * `ingest/core/config_guard.py`) en cualquier valor distinto de
  * `development`, un `DATABASE_URL` inseguro —sin usuario/contraseña, con una
- * contraseña de ejemplo, sin `sslmode` que exija TLS, o apuntando a
- * localhost— hace que este módulo tire al importarse, no en la primera
+ * contraseña de ejemplo o sin `sslmode` que exija TLS— hace que este
+ * módulo tire al importarse, no en la primera
  * consulta que falle.
  *
  * A propósito NO se usa `NODE_ENV`: `next build` lo fija en `"production"`
@@ -48,7 +48,6 @@ const SECRETOS_DE_EJEMPLO = new Set([
 ]);
 
 const SSLMODES_VALIDOS = new Set(["require", "verify-ca", "verify-full"]);
-const HOSTS_LOCALES = new Set(["localhost", "127.0.0.1", "::1"]);
 
 /** El proceso no puede arrancar: `DATABASE_URL` es insegura o está incompleta. */
 export class ErrorConfiguracion extends Error {}
@@ -71,6 +70,9 @@ function validarDatabaseUrl(urlConexion: string): void {
   if (url.protocol !== "postgresql:" && url.protocol !== "postgres:") {
     errores.push("DATABASE_URL debe usar el esquema postgresql");
   }
+  if (!url.hostname) {
+    errores.push("DATABASE_URL debe incluir el host de PostgreSQL");
+  }
   if (!url.username || !url.password) {
     errores.push("DATABASE_URL debe incluir usuario y contraseña");
   } else if (esPlaceholder(decodeURIComponent(url.password))) {
@@ -79,9 +81,6 @@ function validarDatabaseUrl(urlConexion: string): void {
   const sslmode = (url.searchParams.get("sslmode") ?? "").toLowerCase();
   if (!SSLMODES_VALIDOS.has(sslmode)) {
     errores.push("DATABASE_URL debe declarar sslmode=require, verify-ca o verify-full");
-  }
-  if (HOSTS_LOCALES.has(url.hostname)) {
-    errores.push("DATABASE_URL no puede apuntar a localhost fuera de development");
   }
   if (errores.length > 0) {
     throw new ErrorConfiguracion(

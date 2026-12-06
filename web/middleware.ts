@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { COOKIE_AUTH, exigirPassword, tokenEsperado } from "@/lib/auth";
+import { COOKIE_AUTH, exigirPassword, origenDashboard, tokenEsperado } from "@/lib/auth";
 
 // Se resuelve UNA sola vez, al cargar el módulo — no en cada request, y no en
 // un hook de arranque aparte: si falta DASHBOARD_PASSWORD sin
@@ -8,6 +8,7 @@ import { COOKIE_AUTH, exigirPassword, tokenEsperado } from "@/lib/auth";
 // (`avisoImpreso`) + `NextResponse.next()` — se entraba sin autenticar,
 // `/api/*` incluido, y estaba verificado en runtime.
 const PASSWORD_REQUERIDA = exigirPassword();
+const ORIGEN_PUBLICO = origenDashboard();
 
 export async function middleware(peticion: NextRequest) {
   if (PASSWORD_REQUERIDA === null) {
@@ -22,7 +23,8 @@ export async function middleware(peticion: NextRequest) {
     return NextResponse.next();
   }
 
-  const destino = new URL("/login", peticion.url);
+  // Next puede usar el puerto interno de escucha en peticion.url detrás de un proxy.
+  const destino = new URL("/login", ORIGEN_PUBLICO ?? peticion.url);
   destino.searchParams.set("volver", peticion.nextUrl.pathname);
   return NextResponse.redirect(destino);
 }

@@ -20,8 +20,8 @@ se conservan intactas acá:
      scheduler.
   2. El corte por entorno va EN EL MEDIO de la función, no al principio. Lo
      que vale siempre —la API key de TomTom, el destino del webhook de
-     alertas— se valida incluso en `development`; sólo lo de infraestructura
-     COMPARTIDA (un `DATABASE_URL` que no sea el de este equipo) se saltea. Y
+     alertas— se valida incluso en `development`; ahí se saltean los
+     requisitos de `DATABASE_URL` para despliegues. Y
      la condición es `entorno == "development" and not errores`: si ya rompió
      algo universal, `development` tampoco salva — se siguen acumulando los
      errores de infraestructura también, porque decisión (1) dice "todos
@@ -33,14 +33,8 @@ se conservan intactas acá:
 
 ENTORNO
 =======
-Este proyecto es, hoy, un despliegue único en una sola máquina (Postgres
-local puerto 5433, scheduler supervisado por launchd en la misma máquina): no
-existe todavía un "entorno compartido" real. `ENTORNO` (default
-`development`) queda preparado para el día en que sí lo haya, sin castigar el
-único despliegue que existe ahora — por eso el chequeo de `DATABASE_URL` NO
-es universal (a diferencia de la app de referencia, donde si lo era): acá
-correr contra `localhost:5433` es la operación normal y a propósito (ver
-CLAUDE.md), no un error a atrapar en cualquier entorno.
+`ENTORNO` vale `development` por defecto para el trabajo local. Los
+despliegues usan credenciales y TLS con Postgres en la misma VM o remoto.
 
 REGLA DE FORMA (verificada en cada rama de acá abajo)
 ======================================================
@@ -79,7 +73,6 @@ _SECRETOS_DE_EJEMPLO = frozenset(
 )
 
 _SSLMODES_VALIDOS = frozenset({"require", "verify-ca", "verify-full"})
-_HOSTS_LOCALES = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class ErrorConfiguracion(RuntimeError):
@@ -174,19 +167,13 @@ def _errores_webhook() -> list[str]:
 
 
 def _errores_database_url(url: str) -> list[str]:
-    """Portada de `_database_errors` de la app de referencia, con dos cambios:
-
-    * agrega el chequeo de `sslmode` que ahí faltaba (`require`, `verify-ca`
-      o `verify-full`: nada de conexión en claro fuera de este equipo);
-    * el chequeo de "no localhost" no es universal — vive ACÁ, en el bloque
-      que `development` saltea entero, porque este proyecto corre contra
-      Postgres local a propósito (ver CLAUDE.md) y ese no es un error, es la
-      operación normal.
-    """
+    """Exige credenciales y TLS tanto en una VM única como con Postgres remoto."""
     partes = urlparse(url)
     errores: list[str] = []
     if partes.scheme not in {"postgresql", "postgresql+psycopg"}:
         errores.append("DATABASE_URL debe usar el esquema postgresql")
+    if not partes.hostname:
+        errores.append("DATABASE_URL debe incluir el host de PostgreSQL")
     if not partes.username or not partes.password:
         errores.append("DATABASE_URL debe incluir usuario y contraseña")
     elif _es_placeholder(unquote(partes.password)):
@@ -197,8 +184,6 @@ def _errores_database_url(url: str) -> list[str]:
     sslmode = parse_qs(partes.query).get("sslmode", [""])[0].lower()
     if sslmode not in _SSLMODES_VALIDOS:
         errores.append("DATABASE_URL debe declarar sslmode=require, verify-ca o verify-full")
-    if partes.hostname in _HOSTS_LOCALES:
-        errores.append("DATABASE_URL no puede apuntar a localhost fuera de development")
     return errores
 
 

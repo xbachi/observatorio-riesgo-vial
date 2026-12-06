@@ -27,6 +27,10 @@ set -Eeuo pipefail
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RAPIDO=0
 [[ "${1:-}" == "--rapido" ]] && RAPIDO=1
+MANTENER_DESPIERTO=()
+if command -v caffeinate >/dev/null 2>&1; then
+  MANTENER_DESPIERTO=(caffeinate -dimsu)
+fi
 
 FALLIDOS=()
 SALTEADOS=()
@@ -40,7 +44,7 @@ paso() {
   printf '\n\033[1m== %s ==\033[0m\n' "$nombre"
   # `caffeinate -dimsu`: sin esto la máquina se duerme a mitad de la suite y el
   # paso muere con 144, que se lee como "falló" y no lo es.
-  if caffeinate -dimsu "$@"; then
+  if "${MANTENER_DESPIERTO[@]}" "$@"; then
     verde "ok: $nombre"
   else
     rojo "FALLA: $nombre"
@@ -133,7 +137,10 @@ URL_WEB="${URL_WEB:-http://localhost:3000}"
 # La password se lee del `.env` de la raíz, que es de donde la lee la app; si
 # no está (o si se corre con `OBSERVATORIO_SIN_AUTH=1`), la cookie va vacía y
 # el smoke igual funciona contra un dashboard sin auth.
-PASSWORD_WEB="$(sed -n 's/^DASHBOARD_PASSWORD=//p' "$RAIZ/.env" 2>/dev/null | head -1 | tr -d "\"'" | tr -d "\r")"
+PASSWORD_WEB="${DASHBOARD_PASSWORD:-}"
+if [[ -z "$PASSWORD_WEB" && -r "$RAIZ/.env" ]]; then
+  PASSWORD_WEB="$(sed -n 's/^DASHBOARD_PASSWORD=//p' "$RAIZ/.env" | sed -n '1p' | tr -d "\"'\r")"
+fi
 if [[ -n "$PASSWORD_WEB" ]]; then
   COOKIE_WEB="obs_auth=$(printf '%s' "observatorio-vial:$PASSWORD_WEB" | shasum -a 256 | cut -d' ' -f1)"
 else

@@ -1,5 +1,22 @@
 # Mudar el observatorio a la PC de Windows (24/7)
 
+## Retomar desde Windows · 6 de diciembre de 2026
+
+- El disco **Disco Compartido** contiene `Downloads\_Ordenado\Datos y copias\observatorio-2026-08-26.dump`. Pesa 956 MiB y el encabezado corresponde a un dump de PostgreSQL en formato personalizado. Es el respaldo de agosto.
+- En **Disco Win** está `C:\Program Files\PostgreSQL\17\data`. El catálogo del clúster incluye la base `observatorio`. Todo el directorio ocupa unos 68 GiB y el archivo de control registra actividad hasta el 27 de octubre. La última fecha de ingesta se comprueba con la base en ejecución.
+- La tarea de Windows `ObservatorioBackup` apuntaba a `C:\observatorio\backup-observatorio.cmd`. Conviene revisar su destino para identificar un respaldo posterior al de agosto.
+
+Para el piloto con datos reales, consultar primero PostgreSQL 17 en Windows. Si abre la base, sacar un dump nuevo con `pg_dump.exe -Fc`, verificar su catálogo con `pg_restore.exe --list` y conservarlo fuera del repositorio. Antes de dimensionar un VPS, medir la base `observatorio` por separado y comprobar la fecha de las últimas corridas.
+
+```sql
+SELECT pg_size_pretty(pg_database_size(current_database())) AS tamano;
+SELECT max(iniciada_en) AS ultima_ingesta
+FROM ingestion_runs
+WHERE NOT dry_run;
+```
+
+---
+
 Objetivo: que el sistema corra **entero** en una máquina que está prendida siempre,
 con una **URL fija** para que alguien de afuera pueda probarlo. El Mac queda sólo
 para desarrollo.

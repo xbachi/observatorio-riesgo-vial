@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { ProveedorAvisos } from "@/components/ui/avisos";
-import { VigilanteAlertas } from "@/components/vigilante-alertas";
 
 export const metadata: Metadata = {
   title: "Observatorio de Riesgo Vial",
@@ -23,7 +22,6 @@ export default function RootLayout({
           único que sigue usando este layout pelado es /login.
         */}
         <ProveedorAvisos>
-          <VigilanteAlertas />
           <main>{children}</main>
         </ProveedorAvisos>
       </body>

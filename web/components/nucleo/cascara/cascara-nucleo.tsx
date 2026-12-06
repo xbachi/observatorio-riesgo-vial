@@ -8,7 +8,7 @@ import { RailNucleo } from "@/components/nucleo/cascara/rail-nucleo";
 import { aplicarTema, leerTemaGuardado, quitarTemaDelDocumento } from "@/lib/nucleo/tema";
 import { useParametroUrl } from "@/lib/nucleo/url";
 
-export function CascaraNucleo({ children }: { children: React.ReactNode }) {
+export function CascaraNucleo({ children, demo }: { children: React.ReactNode; demo: boolean }) {
   const [vertical] = useParametroUrl("vertical", null);
 
   useEffect(() => {
@@ -22,6 +22,11 @@ export function CascaraNucleo({ children }: { children: React.ReactNode }) {
   return (
     <div data-nucleo data-vertical={vertical ?? undefined}>
       <TooltipProvider>
+        {demo && (
+          <p className="shrink-0 border-b border-border bg-muted px-4 py-2 text-sm text-foreground">
+            Demo con datos simulados. Usá el tablero solo para pruebas.
+          </p>
+        )}
         <div className="flex min-h-0 flex-1">
           <RailNucleo />
           {/*

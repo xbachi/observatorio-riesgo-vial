@@ -4,6 +4,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Evita que Next infiera mal la raíz del workspace (hay otros lockfiles arriba).
   outputFileTracingRoot: path.join(__dirname),
+  output: process.env.OBSERVATORIO_STANDALONE === "1" ? "standalone" : undefined,
 
   /**
    * Las pantallas del núcleo vivieron en `/nucleo/*` mientras se construían y

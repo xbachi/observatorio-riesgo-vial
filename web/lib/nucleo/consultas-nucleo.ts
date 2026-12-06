@@ -236,33 +236,17 @@ export async function obtenerDetalleEvento(
 // ---------------------------------------------------------------------------
 
 /**
- * Amenazas VIGENTES de una ventana, sólo ≥ WATCH.
- *
- * "Vigente" = la fila más nueva de cada par (tramo, ventana). El rodeo por
- * `pares` es el mismo de `geojsonAmenazas` y por el mismo motivo: un
- * `DISTINCT ON` sobre las 749.000 filas de `amenazas` tarda segundos para
- * quedarse con ~960, mientras que mirar sólo los pares que tienen ALGUNA fila
- * no-INFO usa el índice parcial y da el mismo conjunto.
+ * Amenazas vigentes de una ventana, desde WATCH. `amenaza_vigente` conserva
+ * la última fila de cada par (tramo, ventana), incluidas las vueltas a INFO.
  */
 export async function listarAmenazasNucleo(
   ventana: VentanaHoras = 24,
 ): Promise<AmenazaNucleo[]> {
   const rows = await sql`
-    WITH pares AS (
-      SELECT DISTINCT a.tramo_id FROM amenazas a
-       WHERE a.estado <> 'INFO' AND a.ventana_horas = ${ventana}
-    ),
-    vigentes AS (
-      SELECT u.id FROM pares p
-      CROSS JOIN LATERAL (
-        SELECT a.id, a.estado FROM amenazas a
-         WHERE a.tramo_id = p.tramo_id AND a.ventana_horas = ${ventana}
-         ORDER BY a.calculado_en DESC LIMIT 1
-      ) u
-      WHERE u.estado IN ('WATCH', 'WARNING', 'CRITICAL')
-    )
-    SELECT n.* FROM amenazas_nucleo n
-     WHERE n.id IN (SELECT id FROM vigentes)
+    SELECT n.* FROM amenaza_vigente v
+    JOIN amenazas_nucleo n ON n.id = v.amenaza_id
+     WHERE v.ventana_horas = ${ventana}
+       AND v.estado IN ('WATCH', 'WARNING', 'CRITICAL')
      ORDER BY CASE n.estado WHEN 'CRITICAL' THEN 3 WHEN 'WARNING' THEN 2 ELSE 1 END DESC,
               n.probabilidad DESC, n.id
      LIMIT ${TOPE_EVENTOS}
@@ -376,9 +360,11 @@ export async function obtenerDetalleDocumento(
 // ---------------------------------------------------------------------------
 
 /** Espejo exacto de `calcularSalud` (`web/data/escenarios.ts`). */
-export async function saludSistema(): Promise<SaludSistema> {
-  const [fuentes, [agregados]] = await Promise.all([
-    sql`SELECT * FROM fuentes_nucleo ORDER BY clave`,
+export async function saludSistema(
+  fuentes: Promise<FuenteNucleo[]> = listarFuentesNucleo(),
+): Promise<SaludSistema> {
+  const [todas, [agregados]] = await Promise.all([
+    fuentes,
     sql`SELECT
           (SELECT count(*)::int FROM events WHERE estado = 'activo') AS eventos_activos,
           (SELECT count(*)::int FROM observations
@@ -387,7 +373,6 @@ export async function saludSistema(): Promise<SaludSistema> {
             WHERE pendiente_validacion)                              AS pendientes_revision`,
   ]);
 
-  const todas = filas<FuenteNucleo>(fuentes);
   const conProblema = todas.filter(
     (f) => f.estado_salud !== "sana" && f.estado_salud !== "apagada",
   );
@@ -421,14 +406,15 @@ export async function saludSistema(): Promise<SaludSistema> {
  * necesitan.
  */
 export async function instantaneaInicial(): Promise<Instantanea> {
+  const fuentesEnCurso = listarFuentesNucleo();
   const [eventos, amenazas, fuentes, corridas, salud] = await Promise.all([
     listarEventosNucleo(),
     listarAmenazasNucleo(24),
-    listarFuentesNucleo(),
+    fuentesEnCurso,
     sql`SELECT ${COLUMNAS_CORRIDA} FROM ingestion_runs
          WHERE iniciada_en >= now() - interval '24 hours'
          ORDER BY iniciada_en DESC LIMIT 1000`,
-    saludSistema(),
+    saludSistema(fuentesEnCurso),
   ]);
 
   return {

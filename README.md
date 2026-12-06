@@ -7,7 +7,7 @@ Corredores: `c1` Rosario–Córdoba (RN9) · `c2` Rosario–Bahía Blanca (RN33/
 ## Requisitos
 
 - PostgreSQL 17 + PostGIS (brew `postgresql@17` y `postgis`), **puerto 5433** (el `postgresql@14` del sistema no tiene PostGIS)
-- `uv` (Python 3.12) y `pnpm` (Node 20)
+- `uv` (Python 3.12) y `pnpm` (Node 22)
 - `.env` en la raíz del repo, copiado de `.env.example`
 
 ```bash
@@ -64,11 +64,12 @@ Inactivas con motivo documentado: `vialidad_santa_fe` (solo publica en Facebook/
 
 `/` feed de eventos con filtros y panel de observaciones · `/mapa` MapLibre con trazas y deslizador temporal (incluye el futuro) · `/fuentes` salud de cada fuente · `/revision` cola de revisión humana · `/metricas` eventos anticipados, confianza, acierto y costo.
 
-Protección opcional con `DASHBOARD_PASSWORD`; sin esa variable el dashboard queda abierto.
+Definí `DASHBOARD_PASSWORD` en el entorno de Next.js o en `web/.env.local` para acceder al dashboard. En desarrollo local se puede optar por `OBSERVATORIO_SIN_AUTH=1`.
 
 ## Documentación
 
 - `CLAUDE.md` — arquitectura, modelo de datos, reglas de negocio y convenciones
+- `docs/demo-online.md` — despliegue económico con una base de muestra y resultados de la auditoría
 - `PLAN.md` — etapas del MVP
 - `docs/fuentes_candidatas.md` — SMN, INA, Hidrografía Naval, pasos fronterizos
 - `docs/siname.md` — evaluación de SINAME

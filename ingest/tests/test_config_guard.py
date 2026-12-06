@@ -67,7 +67,7 @@ def test_development_no_salva_si_ya_rompio_algo_universal(monkeypatch):
     assert "DATABASE_URL" in mensaje
 
 
-def test_fuera_de_development_exige_database_url_de_infraestructura_compartida(monkeypatch):
+def test_fuera_de_development_exige_database_url_con_tls_y_credenciales(monkeypatch):
     monkeypatch.setenv("ENTORNO", "produccion")
     monkeypatch.delenv("TOMTOM_API_KEY", raising=False)
     monkeypatch.delenv("ALERTAS_WEBHOOK_URL", raising=False)
@@ -76,7 +76,6 @@ def test_fuera_de_development_exige_database_url_de_infraestructura_compartida(m
     mensaje = str(exc.value)
     assert "usuario y contraseña" in mensaje
     assert "sslmode" in mensaje
-    assert "localhost" in mensaje
 
 
 def test_fuera_de_development_con_database_url_correcta_no_rompe(monkeypatch):
@@ -196,11 +195,16 @@ def test_database_url_sslmode_valido_no_rompe_ese_chequeo(sslmode):
 
 
 @pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "[::1]"])
-def test_database_url_localhost_es_error_fuera_de_development(host):
+def test_database_url_localhost_es_valida_con_tls_y_credenciales(host):
     errores = _errores_database_url(
         f"postgresql://obs_app:una-clave-real@{host}:5433/observatorio?sslmode=require"
     )
-    assert any("localhost" in e for e in errores)
+    assert errores == []
+
+
+def test_database_url_sin_host():
+    errores = _errores_database_url("postgresql://obs_app:una-clave-real@/observatorio?sslmode=require")
+    assert any("host" in e for e in errores)
 
 
 def test_database_url_correcta_no_tiene_errores():
@@ -223,7 +227,6 @@ def test_acumula_todos_los_errores_de_una_sola_vez(monkeypatch):
     assert "ALERTAS_WEBHOOK_URL" in mensaje
     assert "usuario y contraseña" in mensaje
     assert "sslmode" in mensaje
-    assert "localhost" in mensaje
 
 
 # ---------------------------------------------------------------------------

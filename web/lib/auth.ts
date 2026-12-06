@@ -47,6 +47,21 @@ export function esDesarrollo(): boolean {
 /** El proceso no puede arrancar: la configuración de autenticación es insegura. */
 export class ErrorConfiguracion extends Error {}
 
+export function origenDashboard(): string | null {
+  const configurado = process.env.DASHBOARD_ORIGIN?.trim();
+  if (!configurado) return null;
+
+  const url = URL.canParse(configurado) ? new URL(configurado) : null;
+  const httpLocal = url?.protocol === "http:" && esDesarrollo();
+  if (
+    !url || (url.protocol !== "https:" && !httpLocal) ||
+    url.username || url.password || url.pathname !== "/" || url.search || url.hash
+  ) {
+    throw new ErrorConfiguracion("DASHBOARD_ORIGIN debe ser el origen público HTTPS del dashboard.");
+  }
+  return url.origin;
+}
+
 export function obtenerPassword(): string | null {
   const password = process.env.DASHBOARD_PASSWORD;
   return password && password.length > 0 ? password : null;

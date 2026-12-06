@@ -1441,49 +1441,19 @@ export async function contarPendientesRevision(): Promise<PendientesRevision> {
 // `amenaza_evidencia`.
 
 /**
- * Las amenazas VIGENTES de una ventana —la última fila por tramo— sin pasar
- * por la vista `amenazas_vigentes`.
- *
- * La vista hace `DISTINCT ON (tramo_id, ventana_horas)` sobre la tabla entera
- * y ordena; con `WHERE ventana_horas = N` empujado adentro igual recorre las
- * ~140.000 filas de esa ventana (Index Only Scan de `amenazas_unica` o
- * Parallel Seq Scan + sort externo, según el cache), y `amenazas` crece
- * 110–215 k filas/día: medido 2,5–5 s por llamada el 2026-08-19 con 716 k
- * filas. Esto, en cambio, hace UNA búsqueda por tramo en
- * `ix_amenazas_tramo_ventana (tramo_id, ventana_horas, calculado_en DESC)`:
- * 20.345 probes que devuelven la fila más nueva y paran. Mismo resultado que
- * la vista (`amenazas.tramo_id` es FK a `red_vial`, y `amenazas_unica` hace que
- * no haya empates en `calculado_en`), pero el costo es función del número de
- * tramos, no del tamaño de la tabla: medido 1,1–1,8 s contra 3,1–5,2 s para
- * `listarAmenazas`, y ~0,1 s para la parte de vigentes de `medicionAhora`.
- *
- * Se usa como `WITH vig AS (${vigentesDeVentana(n)})`. Para "todas las
- * ventanas, sólo ≥ WATCH" nace del mapa viejo (`geojsonAmenazas`, retirado):
- * arranca por el índice
- * parcial de no-INFO en vez de por `red_vial`.
- *
- * Las columnas se enumeran en vez de `a.*` porque los dos consumidores
- * (`listarAmenazas`, `medicionAhora`) no miran ni `senales` ni
- * `riesgo_detalle` ni `composicion` ni `procedencia`, y ésas son casi todo el
- * peso de la fila: 1,5 kB de jsonb promedio contra ~180 bytes de lo que sí se
- * usa, por 15.024 filas. El detalle sigue estando, y lo abre `/amenazas/[id]`,
- * que trae UNA fila.
+ * `amenaza_vigente` guarda la última fila por tramo y ventana. El JOIN por ID
+ * recupera los campos del listado sin recorrer el histórico ni leer los JSON
+ * de detalle.
  */
 function vigentesDeVentana(ventana: number) {
   return sql`
-    SELECT u.*
-    FROM red_vial t
-    CROSS JOIN LATERAL (
-      SELECT a.id, a.tramo_id, a.ventana_horas, a.calculado_en, a.desde, a.hasta,
-             a.probabilidad, a.estado, a.forzada_por_cierre, a.cobertura_degradada,
-             a.senales_nombres, a.version_reglas,
-             a.exposicion, a.vulnerabilidad, a.riesgo
-      FROM amenazas a
-      WHERE a.tramo_id = t.id
-        AND a.ventana_horas = ${ventana}
-      ORDER BY a.calculado_en DESC
-      LIMIT 1
-    ) u
+    SELECT a.id, a.tramo_id, a.ventana_horas, a.calculado_en, a.desde, a.hasta,
+           a.probabilidad, a.estado, a.forzada_por_cierre, a.cobertura_degradada,
+           a.senales_nombres, a.version_reglas,
+           a.exposicion, a.vulnerabilidad, a.riesgo
+    FROM amenaza_vigente v
+    JOIN amenazas a ON a.id = v.amenaza_id
+    WHERE v.ventana_horas = ${ventana}
   `;
 }
 
@@ -1604,7 +1574,7 @@ const ESTADO_DESDE_SI_SE_MUESTRA = sql`
  * jsonb `senales` VACÍO. Eso NO significa "no hubo señales", significa "la
  * explicación se purgó". `/amenazas/[id]` lo dice con esas palabras.
  */
-const NOMBRES_SENALES = sql`v.senales_nombres`;
+const NOMBRES_SENALES = sql`COALESCE(v.senales_nombres, ARRAY[]::text[])`;
 
 /**
  * Las tres columnas de la doctrina OMM, siempre juntas y siempre después de la
@@ -2854,10 +2824,9 @@ export async function coberturaFenomenoRol(
     await sql`SET LOCAL statement_timeout = '45s'`;
     return sql<FilaCoberturaFenomenoRol[]>`
       WITH vig AS (
-          SELECT DISTINCT ON (tramo_id, ventana_horas) id, calculado_en
-            FROM amenazas
+          SELECT amenaza_id AS id, calculado_en
+            FROM amenaza_vigente
            WHERE calculado_en >= now() - make_interval(hours => ${horas})
-           ORDER BY tramo_id, ventana_horas, calculado_en DESC
       )
       SELECT ae.fenomeno,
              coalesce(ae.rol, 'sin_rol')                 AS rol,
