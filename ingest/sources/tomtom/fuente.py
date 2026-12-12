@@ -20,6 +20,7 @@ from core.modelos import (
     Sentido,
     TipoEvento,
 )
+from core.calidad import BalanceDescarga
 from core.runner import DocumentoCrudo, FuenteBase
 
 from .cliente import leer_api_key, pedir_incidentes
@@ -133,7 +134,11 @@ class FuenteTomTom(FuenteBase):
         # consumir llamadas del tope mensual.
         api_key = leer_api_key()
 
-        for c in self._corredores(corredor):
+        corredores = self._corredores(corredor)
+        self.balance_descarga = BalanceDescarga(
+            previstos=sum(len(c.tomtom_bboxes or []) for c in corredores),
+        )
+        for c in corredores:
             if not c.tomtom_bboxes:
                 log.warning("corredor %s no tiene tomtom_bboxes en corredores.yaml", c.id)
                 continue
@@ -144,9 +149,11 @@ class FuenteTomTom(FuenteBase):
                     )
                     # El snapshot queda a medias: lo que no se descargó no está
                     # ausente, está sin mirar. Ver `snapshot_completo`.
+                    self.balance_descarga.cuota_agotada = True
                     self._truncada_por_cuota = True
                     return
-                crudo, url = pedir_incidentes(bbox, api_key)
+                with self.balance_descarga.solicitud():
+                    crudo, url = pedir_incidentes(bbox, api_key)
                 try:
                     cantidad = len(json.loads(crudo).get("incidents") or [])
                 except (json.JSONDecodeError, AttributeError):

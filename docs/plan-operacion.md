@@ -17,6 +17,7 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 | 09 | Pruebas de sistema y transición | Migración limpia y de actualización, pruebas del motor, web y navegación con datos controlados. Documentar los límites del piloto |
 | 10 | Uso diario y recuperación de errores | [Revisión de uso](auditoria-logica/uso.md). Mapa y carga en móvil, partes paginados, borradores y dos guardias sobre el mismo aviso |
 | 11 | Visores y lecturas de playas | Reabrir una capa guardada, recuperar un fallo, navegar sin WebGL y distinguir antigüedad y discrepancias |
+| 12 | Entregas parciales, interrupciones y pausas del proveedor | La ficha distingue qué llegó y qué falta. Un cálculo conserva el motivo de la cobertura parcial |
 
 ## Condiciones de operación
 
@@ -155,6 +156,7 @@ uv run cli.py red-vial cargar --provinciales-de ign
 uv run cli.py provincias cargar
 uv run python -m sources.smn.zonas
 uv run python -m sources.red_vial.tmda cargar --anio 2025
+uv run python -m sources.red_vial.sigvial cargar
 uv run cli.py subcuencas cargar
 # Comparación para auditoría
 uv run cli.py red-vial ign-sombra --cargar --comparar
@@ -173,3 +175,7 @@ El [informe de uso](auditoria-logica/uso.md) documenta los fallos, sus pruebas y
 ### PR 11 · Capas y lecturas auxiliares
 
 El panel 3D permite verificar qué quedó guardado, qué está visible y qué falló al dibujar. El borrado pide confirmar el nombre de la capa compartida. En una estación sin WebGL2 se mantienen la ficha, la lista, la portada nacional y la carga por datos de ubicación. En Playas, el operador puede buscar por lugar y separar lecturas recientes, antiguas, ausentes y pendientes de verificación.
+
+### PR 12 · Entregas incompletas
+
+La [prueba de recepción](auditoria-logica/entregas.md) sigue el lote desde el índice hasta la ficha de fuente y la evaluación por tramo. Los campos nuevos viven en `detalle_cobertura`. Las corridas históricas conservan sus contadores originales. El detalle se completa en las siguientes entregas y cálculos.

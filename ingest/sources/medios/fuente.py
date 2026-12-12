@@ -58,6 +58,7 @@ from core.modelos import (
     ResultadoClasificacion,
     ResultadoExtraccion,
 )
+from core.calidad import BalanceDescarga
 from core.runner import DocumentoCrudo, FuenteBase
 from core.texto import sin_html
 
@@ -383,11 +384,15 @@ class FuenteMedios(FuenteBase):
             return
 
         notas: list[tuple[datetime | None, DocumentoCrudo]] = []
+        # Son proveedores independientes. Que falte un diario no invalida
+        # los otros ni convierte el conjunto en una lectura completa.
+        self.balance_descarga = BalanceDescarga(indices_esperados=len(medios))
         for medio in medios:
             url_feed = medio.get("url_feed")
             try:
                 crudo = bajar_feed(url_feed)
             except Exception as exc:  # un feed roto no tira la corrida
+                self.balance_descarga.clase_fallo = "PROVIDER"
                 self._feeds_rotos.append(medio.get("clave") or url_feed)
                 log.warning("medios: feed caido %s (%s): %s", medio.get("clave"), url_feed, exc)
                 continue
@@ -395,6 +400,7 @@ class FuenteMedios(FuenteBase):
             feed = feedparser.parse(crudo)
             entradas = feed.entries or []
             if not entradas:
+                self.balance_descarga.clase_fallo = "SCHEMA"
                 self._feeds_rotos.append(medio.get("clave") or url_feed)
                 log.warning(
                     "medios: feed sin items %s (bozo=%s: %s)",
@@ -403,6 +409,7 @@ class FuenteMedios(FuenteBase):
                 )
                 continue
 
+            self.balance_descarga.indices_leidos += 1
             for entrada in entradas:
                 doc = self._documento(medio, entrada)
                 if doc is not None:
@@ -416,6 +423,7 @@ class FuenteMedios(FuenteBase):
             log.info("medios: MEDIOS_MAX_NOTAS=%d recorta %d notas", tope, len(notas))
             notas = notas[:tope]
 
+        self.balance_descarga.previstos = len(notas)
         self.contadores["notas"] = len(notas)
         log.info(
             "medios: %d feeds activos, %d caidos, %d notas a procesar",

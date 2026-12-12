@@ -550,9 +550,9 @@ export function leerDesglose(crudo: unknown): Record<string, GrupoSenal> {
 /** Una fuente que alimenta la amenaza y lleva demasiados ciclos sin correr. */
 export type FuenteCiega = {
   clave: string;
-  /** `atrasada` (superó el tope) o `sin_corridas` (nunca corrió). */
   motivo: string | null;
   atraso_ciclos: number | null;
+  atraso_ciclos_ok?: number | null;
   frecuencia_minutos: number | null;
   senales: string[];
   fenomenos: string[];
@@ -588,6 +588,7 @@ export function leerCobertura(crudo: unknown): CoberturaAmenaza | null {
           clave: x.clave,
           motivo: typeof x.motivo === "string" ? x.motivo : null,
           atraso_ciclos: typeof x.atraso_ciclos === "number" ? x.atraso_ciclos : null,
+          atraso_ciclos_ok: typeof x.atraso_ciclos_ok === "number" ? x.atraso_ciclos_ok : null,
           frecuencia_minutos:
             typeof x.frecuencia_minutos === "number" ? x.frecuencia_minutos : null,
           senales: textos(x.senales),
@@ -602,10 +603,16 @@ export function leerCobertura(crudo: unknown): CoberturaAmenaza | null {
 export function fraseFuenteCiega(f: FuenteCiega): string {
   const cada =
     f.frecuencia_minutos !== null ? ` (debería correr cada ${f.frecuencia_minutos} min)` : "";
-  if (f.atraso_ciclos === null || f.motivo === "sin_corridas") {
-    return `nunca corrió${cada}`;
+  if (f.motivo === "interrumpida") return "la última descarga se interrumpió";
+  if (f.motivo === "entrega_parcial") return "la última entrega fue parcial";
+  if (f.motivo === "serie_incompleta") return "faltaron mediciones en la última entrega";
+  if (f.motivo === "nunca_ok") return `sin entregas completas${cada}`;
+  if (f.motivo === "sin_corridas") return `nunca corrió${cada}`;
+  if (f.atraso_ciclos_ok != null) {
+    return `${formatearNumero(f.atraso_ciclos_ok, 1)} ciclos sin una entrega completa${cada}`;
   }
-  return `${formatearNumero(f.atraso_ciclos, 1)} ciclos sin correr${cada}`;
+  if (f.atraso_ciclos === null) return "sin registro de la última entrega";
+  return `${formatearNumero(f.atraso_ciclos, 1)} ciclos desde la última ejecución${cada}`;
 }
 
 /** Enumeración en castellano: "a, b y c". */

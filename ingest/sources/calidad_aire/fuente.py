@@ -58,11 +58,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Iterable
 
-import httpx
 
 from core.cuotas import reservar_llamada_persistida
 from core.db import obtener_conexion
 from core.modelos import Observacion
+from core.calidad import BalanceDescarga
+from core.http import cliente as cliente_http
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
@@ -71,8 +72,6 @@ CLAVE_CUOTA = "open_meteo"
 FUENTE = "cams"
 URL_BASE = "https://air-quality-api.open-meteo.com/v1/air-quality"
 
-TIMEOUT_S = 90.0
-REINTENTOS = 1
 TZ_ART = "America/Argentina/Buenos_Aires"
 
 VARIABLES = ("pm10", "pm2_5", "dust", "european_aqi", "us_aqi")
@@ -93,7 +92,6 @@ LOTE_PUNTOS = 100
 TOPE_POR_MINUTO = 600
 MARGEN_RITMO = 0.85
 SEGUNDOS_POR_PUNTO = 60.0 / (TOPE_POR_MINUTO * MARGEN_RITMO)
-ESPERA_429_S = 62.0
 
 # A qué distancia de un foco se pide. 50 km y no los 20 km de `foco_calor`: ese
 # radio es el de la PLUMA que puede llegar a la ruta, y acá lo que se quiere
@@ -146,22 +144,10 @@ def _parametros(puntos: list[tuple[float, float]]) -> dict:
 
 def pedir(puntos: list[tuple[float, float]]) -> tuple[str, str]:
     parametros = _parametros(puntos)
-    url = f"{URL_BASE}?{httpx.QueryParams(parametros)}"
-    ultimo: Exception | None = None
-    for _ in range(REINTENTOS + 1):
-        try:
-            with httpx.Client(timeout=TIMEOUT_S) as cli:
-                r = cli.get(URL_BASE, params=parametros)
-            if r.status_code == 429:
-                log.warning("calidad_aire: 429, se espera %.0f s", ESPERA_429_S)
-                time.sleep(ESPERA_429_S)
-                ultimo = ErrorCalidadAire(f"429: {r.text[:200]}")
-                continue
-            r.raise_for_status()
-            return r.text, url
-        except Exception as exc:  # noqa: BLE001
-            ultimo = exc
-    raise ErrorCalidadAire(f"falló tras {REINTENTOS + 1} intentos: {ultimo}")
+    with cliente_http("calidad_aire") as cliente:
+        respuesta = cliente.get(URL_BASE, params=parametros)
+        respuesta.raise_for_status()
+        return respuesta.text, str(respuesta.url)
 
 
 @dataclass
@@ -331,6 +317,7 @@ class FuenteCalidadAire(FuenteBase):
     """Un documento por lote de celdas con humo cerca; sólo `calidad_aire`."""
 
     clave = "calidad_aire"
+    requiere_mediciones = True
     itera_corredores = False
 
     def __init__(self) -> None:
@@ -347,6 +334,7 @@ class FuenteCalidadAire(FuenteBase):
             celdas = celdas_con_humo(cur)
         self.celdas = len(celdas)
         if not celdas:
+            self.balance_descarga = BalanceDescarga(previstos=0)
             # Un día sin incendios NO es un fallo: es la respuesta. Sin esto el
             # cortacircuito pausaría la fuente por buen tiempo.
             log.info("calidad_aire: ninguna celda con foco de calor a %d km, "
@@ -354,13 +342,16 @@ class FuenteCalidadAire(FuenteBase):
             return
 
         lotes = [celdas[i:i + LOTE_PUNTOS] for i in range(0, len(celdas), LOTE_PUNTOS)]
+        self.balance_descarga = BalanceDescarga(previstos=len(lotes))
         for n, lote in enumerate(lotes):
             arranque = time.monotonic()
             if not all(reservar_llamada_persistida(CLAVE_CUOTA) for _ in lote):
-                self.sin_cuota += len(lote)
+                self.balance_descarga.cuota_agotada = True
+                self.sin_cuota += sum(map(len, lotes[n:]))
                 log.warning("calidad_aire: cuota %s agotada en el lote %d", CLAVE_CUOTA, n)
                 break
-            crudo, url = pedir([(c["lat"], c["lon"]) for c in lote])
+            with self.balance_descarga.solicitud():
+                crudo, url = pedir([(c["lat"], c["lon"]) for c in lote])
             yield DocumentoCrudo(
                 url=url,
                 contenido_texto=contenido_snapshot(crudo),
@@ -378,6 +369,13 @@ class FuenteCalidadAire(FuenteBase):
     def extraer(self, doc: DocumentoCrudo) -> list[Observacion]:
         """Un aerosol pronosticado no es un hecho vial: va a `calidad_aire`."""
         return []
+
+    def filas(self, doc: DocumentoCrudo) -> list:
+        if not doc.contenido_texto:
+            return []
+        ids = (doc.metadatos or {}).get("celdas") or []
+        celdas = [{"id": i} for i in ids] if ids else None
+        return parsear(doc.contenido_texto, celdas).lecturas
 
     def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
         if not doc.contenido_texto:

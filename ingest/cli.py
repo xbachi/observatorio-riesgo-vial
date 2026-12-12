@@ -115,6 +115,14 @@ def _correr_una(clave: str, corredor: str | None, dry_run: bool) -> int:
         f"nuevos={resultado['nuevos']} repetidos={resultado['repetidos']} "
         f"costo_llm=${resultado['costo_llm_usd']:.6f}"
     )
+    if resultado.get("error"):
+        print(f"{clave}: {resultado['error']}", file=sys.stderr)
+    descarga = resultado.get("detalle_cobertura", {}).get("descarga")
+    if descarga and descarga["previstos"] is not None:
+        print(f"  documentos previstos={descarga['previstos']} "
+              f"fallidos={descarga['fallidos']} pendientes={descarga['pendientes']}")
+    if resultado.get("pausa_hasta"):
+        print(f"  reintentar a partir de {resultado['pausa_hasta'].isoformat()}")
     return 0 if resultado["estado"] != "error" else 1
 
 

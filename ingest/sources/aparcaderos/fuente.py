@@ -22,6 +22,7 @@ from typing import Iterable
 
 from core.geo import geom_por_ruta_km, normalizar_ruta
 from core.geoservicios import serializar_estable
+from core.calidad import BalanceDescarga
 from core.runner import DocumentoCrudo, FuenteBase
 from core.texto import kms_en_texto
 
@@ -92,6 +93,7 @@ class FuenteAparcaderos(FuenteBase):
     """Un `DocumentoCrudo` por capa; las filas van a `aparcaderos`."""
 
     clave = "aparcaderos"
+    requiere_mediciones = True
     itera_corredores = False
 
     def __init__(self, cliente: ClienteSiname | None = None):
@@ -103,10 +105,12 @@ class FuenteAparcaderos(FuenteBase):
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
         cliente = self._cliente or ClienteSiname()
         self._cliente = cliente
+        self.balance_descarga = BalanceDescarga(previstos=len(CAPAS))
         for definicion in CAPAS:
             try:
                 coleccion = consultar_geojson(cliente, definicion["url"])
             except Exception as exc:
+                self.balance_descarga.fallo(exc)
                 # Una capa caida no debe tirar la otra.
                 log.warning("aparcaderos: falló la capa %s (%s)", definicion["capa"], exc)
                 continue
@@ -134,21 +138,24 @@ class FuenteAparcaderos(FuenteBase):
         """Un aparcadero no es un evento: esta fuente no produce observaciones."""
         return []
 
-    def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
-        """Escribe las filas en `aparcaderos`. En dry-run (`cur=None`) solo imprime."""
+    def filas(self, doc: DocumentoCrudo) -> list[dict]:
         if not doc.contenido_texto:
-            return None
+            return []
         datos = json.loads(doc.contenido_texto)
         meta = doc.metadatos or {}
         capa = meta.get("capa") or "?"
         campo_ubicacion = meta.get("campo_ubicacion") or "layer"
         provincia_defecto = meta.get("provincia_defecto")
-
         filas = [
             self._fila(f, capa, campo_ubicacion, provincia_defecto)
             for f in (datos.get("features") or [])
         ]
-        filas = [f for f in filas if f is not None]
+        return [f for f in filas if f is not None]
+
+    def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
+        """Escribe las filas en `aparcaderos`. En dry-run (`cur=None`) solo imprime."""
+        filas = self.filas(doc)
+        capa = (doc.metadatos or {}).get("capa") or "?"
 
         if cur is None:
             print(f"\n[dry-run] aparcaderos/{capa}: {len(filas)} aparcaderos")

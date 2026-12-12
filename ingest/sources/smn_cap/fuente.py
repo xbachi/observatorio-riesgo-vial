@@ -11,9 +11,9 @@ NO agrega dato nuevo: agrega un camino que no depende de `ClienteSiname`
 (`sources/siname/cliente.py`), del que cuelgan 7 fuentes más la carga de
 `red_vial`. Si esa credencial se cae, esta sigue funcionando.
 
-DOS SALTOS HTTP, Y POR QUÉ NO SON 59 POR CORRIDA
-=================================================
-El feed grande (`FEED_ALERTAS`) es un índice RSS de hasta ~60 avisos; cada
+DOS SALTOS HTTP Y DEDUPLICACIÓN
+================================
+El feed grande (`FEED_ALERTAS`) puede anunciar cientos de avisos. Cada
 `<item><link>` apunta a un documento CAP propio que hay que bajar aparte. El
 SMN republica el estado vigente COMPLETO en cada refresco (no hay `since=`),
 así que bajar todo en cada corrida repetiría el trabajo de la corrida
@@ -72,6 +72,8 @@ from xml.etree import ElementTree
 
 import httpx
 
+from core.calidad import BalanceDescarga
+from core.http import cliente as cliente_http
 from core.cap import fecha_cap, poligono_cap_a_wkt
 from core.db import obtener_conexion
 from core.modelos import ExtraidoPor, NaturalezaVentana, Observacion, Severidad, TipoEvento
@@ -119,8 +121,6 @@ FEED_ACP_GEORSS = "https://ssl.smn.gob.ar/feeds/avisocorto_GeoRSS.xml"
 
 FEEDS: tuple[str, ...] = (FEED_ALERTAS, FEED_ACP_CAP)
 
-TIMEOUT_S = 25.0
-REINTENTOS = 1
 ENCABEZADOS = {
     "User-Agent": "ObservatorioRiesgoVialArgentina/1.0",
     "Accept": "application/rss+xml, application/xml, text/xml",
@@ -161,6 +161,9 @@ SELECT r.url
  WHERE s.clave = %s
    AND r.capturado_en > now() - make_interval(days => %s)
    AND r.url IS NOT NULL
+   AND NOT (coalesce(r.metadatos, '{}'::jsonb) ? 'error_parseo')
+   AND NOT EXISTS (SELECT FROM parse_failures pf
+                    WHERE pf.raw_document_id = r.id AND pf.resuelto_en IS NULL)
 """
 
 
@@ -440,6 +443,19 @@ def _descripcion(alerta: AlertaCap) -> str:
 # --------------------------------------------------------------------------
 
 
+def _cap_legible(xml: str) -> bool:
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError:
+        return False
+    if _nombre_local(root.tag) != "alert":
+        return False
+    tipo = (_hijo_texto(root, "msgType") or "").upper()
+    return bool(tipo and _hijo_texto(root, "status") and (
+        tipo == "CANCEL" or any(_nombre_local(n.tag) == "info" for n in root)
+    ))
+
+
 class FuenteSmnCap(FuenteBase):
     """Un `DocumentoCrudo` por aviso CAP nuevo; una `Observacion` por aviso
     utilizable (`status=Actual`, `msgType != Cancel`)."""
@@ -450,11 +466,14 @@ class FuenteSmnCap(FuenteBase):
     def __init__(self, cliente: httpx.Client | None = None):
         self._cliente = cliente
         self._propio = cliente is None
+        self._iniciar()
+
+    def _iniciar(self) -> None:
+        self.balance_descarga = BalanceDescarga(indices_esperados=len(FEEDS))
         self._feeds_caidos: list[str] = []
         self._items_totales = 0
         self._sentinela = 0
-        self._repetidos = 0
-        self._nuevos = 0
+        self._recibidos = 0
         self._fallos_cap: list[str] = []
         self._no_actual = 0
         self._cancelados = 0
@@ -464,19 +483,11 @@ class FuenteSmnCap(FuenteBase):
     # ---------------------------------------------------------------- descarga
 
     def _bajar(self, url: str) -> str:
-        cliente = self._cliente or httpx.Client(
-            timeout=TIMEOUT_S, follow_redirects=True, headers=ENCABEZADOS
-        )
-        self._cliente = cliente
-        ultimo_error: Exception | None = None
-        for _ in range(REINTENTOS + 1):
-            try:
-                r = cliente.get(url)
-                r.raise_for_status()
-                return r.text
-            except Exception as exc:  # red, timeout, 4xx/5xx
-                ultimo_error = exc
-        raise RuntimeError(f"no se pudo bajar {url}: {ultimo_error}")
+        if self._cliente is None:
+            self._cliente = cliente_http(self.clave, follow_redirects=True, headers=ENCABEZADOS)
+        r = self._cliente.get(url)
+        r.raise_for_status()
+        return r.text
 
     def _urls_recientes(self) -> set[str]:
         """URLs de CAP ya bajadas en los últimos `DIAS_VENTANA_DEDUP` días.
@@ -503,57 +514,74 @@ class FuenteSmnCap(FuenteBase):
             con.close()
 
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
+        self._iniciar()
+        balance = self.balance_descarga
         vistas = self._urls_recientes()
-
+        enlaces = set()
         candidatos: list[tuple[str, str, datetime | None]] = []
         for feed_url in FEEDS:
             try:
-                xml_texto = self._bajar(feed_url)
+                root = ElementTree.fromstring(self._bajar(feed_url))
+                if (_nombre_local(root.tag) != "rss"
+                        or not any(_nombre_local(n.tag) == "channel" for n in root)):
+                    raise ValueError("El índice recibido no es un canal RSS")
             except Exception as exc:
                 self._feeds_caidos.append(feed_url)
-                log.warning("smn_cap: feed caído %s: %s", feed_url, exc)
-                continue
-            try:
-                root = ElementTree.fromstring(xml_texto)
-            except ElementTree.ParseError:
-                self._feeds_caidos.append(feed_url)
-                log.warning("smn_cap: feed no es XML válido: %s", feed_url)
+                if isinstance(exc, ElementTree.ParseError):
+                    exc = ValueError("El índice no es XML válido")
+                balance.fallo(exc, indice=True)
+                log.warning("smn_cap: índice no disponible %s: %s", feed_url, exc)
                 continue
 
-            items = [n for n in root.iter() if _nombre_local(n.tag) == "item"]
-            self._items_totales += len(items)
-            for item in items:
+            balance.indices_leidos += 1
+            for item in (n for n in root.iter() if _nombre_local(n.tag) == "item"):
+                self._items_totales += 1
                 enlace = _hijo_texto(item, "link") or _hijo_texto(item, "guid")
-                if not es_enlace_cap(enlace):
-                    self._sentinela += 1
+                if not enlace or not es_enlace_cap(enlace):
+                    if (enlace or "").rstrip("/") in {"https://www.smn.gob.ar/rss",
+                                                      "http://www.smn.gob.ar/rss"}:
+                        self._sentinela += 1
+                    else:
+                        balance.ilegibles += 1
+                        balance.clase_fallo = "SCHEMA"
                     continue
+                if enlace in enlaces:
+                    balance.duplicados += 1
+                    continue
+                enlaces.add(enlace)
                 if enlace in vistas:
-                    self._repetidos += 1
+                    balance.ya_vistos += 1
                     continue
                 pubdate = parsear_fecha_smn(_hijo_texto(item, "pubDate"))
-                candidatos.append((feed_url, enlace, pubdate))  # type: ignore[arg-type]
+                candidatos.append((feed_url, enlace, pubdate))
+            balance.previstos = len(candidatos)
 
-        self._nuevos = len(candidatos)
         log.info(
             "smn_cap: %d items en los feeds, %d nuevos por bajar, %d ya vistos",
-            self._items_totales, self._nuevos, self._repetidos,
+            self._items_totales, len(candidatos), balance.ya_vistos,
         )
-
+        # El índice general puede anunciar cientos de XML. Un aviso a corto
+        # plazo no debe vencer en la cola mientras se procesa ese índice.
+        candidatos.sort(key=lambda c: c[0] != FEED_ACP_CAP)
         for feed_url, enlace, pubdate in candidatos:
             try:
                 cap_xml = self._bajar(enlace)
             except Exception as exc:
                 self._fallos_cap.append(enlace)
+                balance.fallo(exc)
                 log.warning("smn_cap: no se pudo bajar el CAP %s: %s", enlace, exc)
                 continue
+            self._recibidos += 1
+            meta = {"feed": feed_url, "rss_pubdate": pubdate.isoformat() if pubdate else None}
+            # Guardar también un HTTP 200 ilegible. Un índice futuro puede
+            # volver a pedir esa URL si el proveedor corrigió el archivo.
+            if not _cap_legible(cap_xml):
+                balance.ilegibles += 1
+                balance.clase_fallo = "SCHEMA"
+                meta["error_parseo"] = "Documento CAP ilegible"
             yield DocumentoCrudo(
-                url=enlace,
-                contenido_texto=cap_xml,
-                content_type="application/xml",
-                metadatos={
-                    "feed": feed_url,
-                    "rss_pubdate": pubdate.isoformat() if pubdate else None,
-                },
+                url=enlace, contenido_texto=cap_xml, content_type="application/xml",
+                metadatos=meta,
             )
 
     def finalizar(self) -> None:
@@ -635,12 +663,20 @@ class FuenteSmnCap(FuenteBase):
     # ----------------------------------------------------------------- resumen
 
     def nota(self) -> str | None:
+        balance = self.balance_descarga
+        if balance is None:
+            return None
         partes = [
             f"items en feeds: {self._items_totales}",
-            f"nuevos bajados: {self._nuevos}",
-            f"ya vistos (no se re-bajaron): {self._repetidos}",
+            f"previstos: {balance.previstos if balance.previstos is not None else 'sin índice'}",
+            f"descargados: {self._recibidos}",
+            f"ya vistos: {balance.ya_vistos}",
+            f"enlaces duplicados: {balance.duplicados}",
             f"observaciones: {self._vistos}",
         ]
+        pendientes = balance.detalle(self._recibidos)["pendientes"]
+        if pendientes:
+            partes.append(f"pendientes: {pendientes}")
         if self._sentinela:
             partes.append(f"sin CAP real (índice vacío): {self._sentinela}")
         if self._feeds_caidos:

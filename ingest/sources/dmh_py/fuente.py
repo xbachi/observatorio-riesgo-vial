@@ -25,6 +25,7 @@ from selectolax.parser import HTMLParser
 from core.db import obtener_conexion
 from core.http import cliente
 from core.modelos import Observacion
+from core.calidad import BalanceDescarga
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
@@ -156,6 +157,7 @@ class FuenteDmhPy(FuenteBase):
 
     clave = "dmh_py"
     itera_corredores = False
+    requiere_mediciones = True
 
     def __init__(self) -> None:
         self._ok: list[str] = []
@@ -173,6 +175,7 @@ class FuenteDmhPy(FuenteBase):
                 "estaciones_cuenca_plata`"
             )
 
+        self.balance_descarga = BalanceDescarga(previstos=len(estaciones))
         with cliente(self.clave) as http:
             for estacion in estaciones:
                 codigo = str(estacion["codigo"])
@@ -180,7 +183,8 @@ class FuenteDmhPy(FuenteBase):
                 try:
                     respuesta = http.get(URL_ESTACION, params={"id": codigo})
                     respuesta.raise_for_status()
-                except Exception:
+                except Exception as exc:
+                    self.balance_descarga.fallo(exc)
                     # Una estación caída no tira la corrida: el resto se baja.
                     self._con_error.append(codigo)
                     log.exception("dmh_py: falló la estación %s", codigo)

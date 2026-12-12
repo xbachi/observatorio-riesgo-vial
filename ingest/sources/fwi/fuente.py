@@ -241,8 +241,12 @@ def descargar_indices(cliente: ClienteSiname | None = None) -> tuple[list[dict],
     try:
         datos = anonimo.get_sin_token(f"{URL_CAPA}/query", dict(PARAMETROS))
         if isinstance(datos.get("error"), dict):
-            raise ErrorSiname(f"el portal rechazo la consulta anonima: {datos['error']}")
+            codigo = datos["error"].get("code")
+            raise ErrorSiname("El portal rechazó la consulta anónima", codigo=codigo,
+                              clase_fallo=None if isinstance(codigo, int) else "PROVIDER")
     except ErrorSiname as exc:
+        if exc.clase_fallo != "AUTH":
+            raise
         log.warning("fwi: el portal ya no contesta sin token (%s): reintento con credencial", exc)
         sin_token = False
         try:
@@ -251,7 +255,7 @@ def descargar_indices(cliente: ClienteSiname | None = None) -> tuple[list[dict],
         except ErrorSiname as exc2:
             raise ErrorFwi(
                 f"indices_kriging dejo de contestar sin token y tampoco con credencial: {exc2}"
-            ) from None
+            ) from exc2
     finally:
         if propio:
             anonimo.cerrar()

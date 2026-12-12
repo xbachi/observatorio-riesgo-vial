@@ -43,12 +43,13 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-import httpx
 
 from core.cuotas import reservar_llamada_persistida
 from core.db import obtener_conexion
 from core.geo import PASO_GRILLA_CLIMA, celdas_de_red
 from core.modelos import Observacion
+from core.calidad import BalanceDescarga
+from core.http import cliente as cliente_http
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
@@ -58,8 +59,6 @@ CLAVE_CUOTA = "open_meteo"
 
 URL_BASE = "https://api.open-meteo.com/v1/forecast"
 
-TIMEOUT_S = 90.0
-REINTENTOS = 1
 
 TZ_ART = "America/Argentina/Buenos_Aires"
 
@@ -108,10 +107,6 @@ LOTE_PUNTOS = 200
 TOPE_POR_MINUTO = 600
 MARGEN_RITMO = 0.85
 SEGUNDOS_POR_PUNTO = 60.0 / (TOPE_POR_MINUTO * MARGEN_RITMO)
-
-# Espera tras un 429 antes de reintentar. El tope es por minuto, asi que
-# esperar el minuto entero es lo unico que lo despeja.
-ESPERA_429_S = 62.0
 
 # Orden importante: es el mismo que se pide en `hourly` y el que se mapea a
 # las columnas de weather_samples.
@@ -201,37 +196,10 @@ def _parametros(puntos: list[tuple[float, float]]) -> dict:
 def pedir_pronostico(puntos: list[tuple[float, float]]) -> tuple[str, str]:
     """Una sola llamada con todos los puntos. Devuelve (json_crudo, url)."""
     parametros = _parametros(puntos)
-    url = f"{URL_BASE}?{httpx.QueryParams(parametros)}"
-
-    ultimo_error: Exception | None = None
-    for intento in range(REINTENTOS + 1):
-        try:
-            with httpx.Client(timeout=TIMEOUT_S) as cliente:
-                respuesta = cliente.get(URL_BASE, params=parametros)
-            if respuesta.status_code == 429:
-                # No es un error de la consulta: es el tope por minuto. Se
-                # espera el minuto y se reintenta, no se pierde el lote.
-                ultimo_error = ErrorClima("Open-Meteo respondio 429 (tope por minuto)")
-                log.warning(
-                    "Open-Meteo 429 (intento %d): se espera %.0f s", intento + 1, ESPERA_429_S
-                )
-                time.sleep(ESPERA_429_S)
-                continue
-            if 400 <= respuesta.status_code < 500:
-                raise ErrorClima(
-                    f"Open-Meteo respondio {respuesta.status_code}: "
-                    f"{(respuesta.text or '')[:300]}"
-                )
-            if respuesta.status_code >= 500:
-                ultimo_error = ErrorClima(f"Open-Meteo respondio {respuesta.status_code}")
-                log.warning("Open-Meteo %s (intento %d)", respuesta.status_code, intento + 1)
-                continue
-            return respuesta.text, url
-        except (httpx.TimeoutException, httpx.TransportError) as exc:
-            ultimo_error = exc
-            log.warning("Open-Meteo sin respuesta (intento %d): %s", intento + 1, exc)
-
-    raise ErrorClima(f"Open-Meteo fallo tras {REINTENTOS + 1} intentos: {ultimo_error}")
+    with cliente_http("clima") as cliente:
+        respuesta = cliente.get(URL_BASE, params=parametros)
+        respuesta.raise_for_status()
+        return respuesta.text, str(respuesta.url)
 
 
 def _momento(texto: str, offset_s: int) -> datetime:
@@ -315,6 +283,7 @@ class FuenteClima(FuenteBase):
         )
 
         listo_en = 0.0  # instante (monotonico) a partir del cual se puede pedir
+        self.balance_descarga = BalanceDescarga(previstos=len(lotes))
         for numero, lote in enumerate(lotes, start=1):
             espera = listo_en - time.monotonic()
             if espera > 0:
@@ -324,13 +293,15 @@ class FuenteClima(FuenteBase):
             # llamada. Sin tope configurado (`TOPE_MENSUAL_OPEN_METEO`) esto
             # es un no-op que no toca la base (ver `core.cuotas`).
             if not reservar_llamada_persistida(CLAVE_CUOTA):
+                self.balance_descarga.cuota_agotada = True
                 log.warning(
                     "tope mensual de %s alcanzado: corto clima en el lote %d/%d",
                     CLAVE_CUOTA, numero, len(lotes),
                 )
                 return
             puntos = [(float(c["lat"]), float(c["lon"])) for c in lote]
-            crudo, url = pedir_pronostico(puntos)
+            with self.balance_descarga.solicitud():
+                crudo, url = pedir_pronostico(puntos)
             yield DocumentoCrudo(
                 url=url,
                 contenido_texto=crudo,

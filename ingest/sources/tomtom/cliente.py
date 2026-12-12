@@ -50,6 +50,7 @@ class ErrorTomTom(RuntimeError):
     def __init__(self, mensaje: str, clase_fallo: str | None = None):
         super().__init__(mensaje)
         self.clase_fallo = clase_fallo
+        self.retry_after: str | None = None
 
     @classmethod
     def de_respuesta(cls, mensaje: str, status: int) -> "ErrorTomTom":
@@ -138,5 +139,8 @@ def pedir_incidentes(bbox: dict, api_key: str | None = None) -> tuple[str, str]:
         raise ErrorTomTom(f"TomTom sin respuesta en bbox {bbox_param}: {exc}") from exc
 
     if respuesta.status_code >= 400:
-        raise ErrorTomTom.de_respuesta(_mensaje_error(respuesta), respuesta.status_code)
+        error = ErrorTomTom.de_respuesta(_mensaje_error(respuesta), respuesta.status_code)
+        if respuesta.status_code in (429, 503):
+            error.retry_after = respuesta.headers.get("Retry-After")
+        raise error
     return respuesta.text, url_sin_key(bbox_param)

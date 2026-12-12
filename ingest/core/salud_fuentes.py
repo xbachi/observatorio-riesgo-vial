@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -139,13 +140,29 @@ def esta_pausada(cur, clave: str) -> str | None:
     return None
 
 
+MOTIVO_PROVEEDOR = "Pausa solicitada por el proveedor (Retry-After)"
+
+
+def respetar_pausa_proveedor(cur, clave: str, hasta: datetime) -> None:
+    """Ni un lote parcial ni una corrida manual pueden acortar esta espera."""
+    cur.execute(
+        """UPDATE sources SET pausada_hasta = %s, pausada_motivo = %s
+            WHERE clave = %s AND %s > now()
+              AND (pausada_hasta IS NULL OR pausada_hasta < %s)""",
+        (hasta, MOTIVO_PROVEEDOR, clave, hasta, hasta),
+    )
+
+
 def _pausar(cur, clave: str, minutos: int, motivo: str) -> None:
     cur.execute(
         """UPDATE sources
               SET pausada_hasta = now() + (%s || ' minutes')::interval,
                   pausada_motivo = %s
-            WHERE clave = %s""",
-        (minutos, motivo, clave),
+            WHERE clave = %s
+              AND (pausada_hasta IS NULL OR pausada_hasta <= now()
+                   OR (pausada_motivo IS DISTINCT FROM %s
+                       AND pausada_hasta < now() + (%s || ' minutes')::interval))""",
+        (minutos, motivo, clave, MOTIVO_PROVEEDOR, minutos),
     )
 
 
@@ -163,7 +180,7 @@ def registrar_resultado(
     Devuelve el motivo aplicado si pausó la fuente, si no `None`. Todo con SQL
     directo sobre `sources`/`ingestion_runs`; nunca toca `sources.activa`.
 
-    - `ok` ⇒ limpia cualquier pausa (`pausada_hasta`/`pausada_motivo` a NULL).
+    - `ok` ⇒ limpia las pausas propias. Se conserva un Retry-After vigente.
     - `parcial` ⇒ no hace nada: no es un fallo de la fuente entera.
     - `error` con `AUTH` ⇒ pausa fija `auth_pausa_min`, sin esperar racha.
     - `error` con clase transitoria (`CLASES_TRANSITORIAS`) ⇒ sólo si las
@@ -176,8 +193,10 @@ def registrar_resultado(
 
     if estado == "ok":
         cur.execute(
-            "UPDATE sources SET pausada_hasta = NULL, pausada_motivo = NULL WHERE clave = %s",
-            (clave,),
+            """UPDATE sources SET pausada_hasta = NULL, pausada_motivo = NULL
+                 WHERE clave = %s AND (pausada_motivo IS DISTINCT FROM %s
+                     OR pausada_hasta IS NULL OR pausada_hasta <= now())""",
+            (clave, MOTIVO_PROVEEDOR),
         )
         return None
 

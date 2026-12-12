@@ -347,6 +347,9 @@ def job_fuente(clave: str, corredores: list[str]) -> None:
             # El scheduler nunca corre con `--dry-run` (eso es sólo del CLI),
             # así que `resultado` siempre corresponde a una corrida real.
             _registrar_resultado_breaker(clave, resultado)
+            if (resultado.get("clase_fallo") in {"RATE_LIMIT", "CIRCUIT_OPEN", "AUTH"}
+                    or resultado.get("pausa_hasta")):
+                break  # el límite es de la fuente, no sólo de este corredor
         except Exception:
             log.exception("Falló la corrida de %s (%s)", clave, corredor)
 

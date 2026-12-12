@@ -26,6 +26,8 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
@@ -66,6 +68,10 @@ class PoliticaHttp:
     backoff_s: float = 0.25
     intervalo_min_s: float = 0.0
     timeout_s: float = 30.0
+    # Un proveedor que limita un lote no debe recibir una solicitud por
+    # cada enlace del mismo índice mientras siga aplicando el límite.
+    reintentar_429: bool = True
+    espera_min_429_s: float = 0.0
 
 
 class ClaseFallo(StrEnum):
@@ -167,6 +173,45 @@ def es_reintentable(exc: BaseException) -> bool:
     return False
 
 
+def segundos_reintento(valor: str | None, ahora: datetime | None = None) -> float | None:
+    """Retry-After admite segundos o una fecha HTTP expresada en GMT."""
+    if not valor:
+        return None
+    valor = valor.strip()
+    if valor.isascii() and valor.isdecimal():
+        return float(valor)
+    try:
+        fecha = parsedate_to_datetime(valor)
+        if fecha.tzinfo is None:
+            fecha = fecha.replace(tzinfo=timezone.utc)
+        return max(0.0, (fecha - (ahora or datetime.now(timezone.utc))).total_seconds())
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def pausa_indicada(exc: BaseException) -> datetime | None:
+    """No guarda URL, token ni cuerpo del error. Sólo el fin de la espera."""
+    causas: set[int] = set()
+    while exc is not None and id(exc) not in causas:
+        causas.add(id(exc))
+        if isinstance(exc, httpx.HTTPStatusError):
+            if exc.response.status_code not in (429, 503):
+                return None
+            valor = exc.response.headers.get("Retry-After")
+        else:
+            valor = getattr(exc, "retry_after", None)
+        if valor:
+            ahora = datetime.now(timezone.utc)
+            segundos = segundos_reintento(valor, ahora)
+            if segundos:
+                try:
+                    return ahora + timedelta(seconds=segundos)
+                except OverflowError:  # no crear una pausa imposible de representar
+                    return None
+        exc = exc.__cause__
+    return None
+
+
 class TransporteConReintentos(httpx.BaseTransport):
     """Envuelve un `httpx.BaseTransport` y reintenta lo transitorio.
 
@@ -200,12 +245,20 @@ class TransporteConReintentos(httpx.BaseTransport):
                 self._dormir(self._espera(intento, None))
                 continue
 
-            if es_ultimo or respuesta.status_code not in ESTADOS_REINTENTABLES:
+            if (es_ultimo or respuesta.status_code not in ESTADOS_REINTENTABLES
+                    or (respuesta.status_code == 429 and not self._politica.reintentar_429)):
+                return respuesta
+
+            espera = self._espera(intento, respuesta.headers.get("Retry-After"))
+            if respuesta.status_code == 429:
+                espera = max(self._politica.espera_min_429_s, espera)
+            if espera > max(60, self._politica.espera_min_429_s):
+                # Dejar que la corrida registre la pausa. Acortar una hora
+                # a un backoff de 250 ms incumplía la indicación del servidor.
                 return respuesta
 
             # Se cierra ANTES de reintentar: si no, la conexion queda abierta
             # esperando que alguien lea un cuerpo que nunca se va a leer.
-            espera = self._espera(intento, respuesta.headers.get("Retry-After"))
             respuesta.close()
             self._dormir(espera)
 
@@ -214,14 +267,9 @@ class TransporteConReintentos(httpx.BaseTransport):
         raise RuntimeError("TransporteConReintentos: no se pudo completar el pedido")
 
     def _espera(self, intento: int, retry_after: str | None) -> float:
-        """Backoff exponencial, salvo que el servidor pida un `Retry-After` razonable."""
-        if retry_after is not None:
-            try:
-                segundos = float(retry_after)
-            except ValueError:
-                segundos = None
-            if segundos is not None and 0 <= segundos <= 60:
-                return segundos
+        segundos = segundos_reintento(retry_after)
+        if segundos is not None:
+            return segundos
         return self._politica.backoff_s * (2**intento)
 
     def close(self) -> None:

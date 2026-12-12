@@ -18,6 +18,7 @@ import httpx
 from dotenv import load_dotenv
 
 from core.geoservicios import arcgis_geojson
+from core.http import clasificar_fallo
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ class ErrorSiname(RuntimeError):
     """
 
     #: Códigos de ArcGIS que son un problema de credencial y no de red.
-    CODIGOS_AUTH = frozenset({403, 498, 499})
+    CODIGOS_AUTH = frozenset({401, 403, 498, 499})
 
     def __init__(self, mensaje: str, codigo: int | None = None,
                  clase_fallo: str | None = None):
@@ -72,7 +73,9 @@ class ErrorSiname(RuntimeError):
         # Sin código (credenciales ausentes, token que no se pudo generar) el
         # default es AUTH: este error sólo lo levanta el cliente del portal, y
         # lo que no es un código de ArcGIS es un problema de acceso.
+        self.retry_after: str | None = None
         self.clase_fallo = clase_fallo or (
+            "RATE_LIMIT" if codigo == 429 else
             "AUTH" if codigo is None or codigo in self.CODIGOS_AUTH else "PROVIDER"
         )
 
@@ -115,6 +118,8 @@ def _revisar_error(datos: dict) -> None:
     if not isinstance(error, dict):
         return
     codigo = error.get("code")
+    if isinstance(codigo, str) and codigo.isdecimal() and len(codigo) <= 3:
+        codigo = int(codigo)
     detalles = error.get("details") or []
     if isinstance(detalles, str):
         detalles = [detalles]
@@ -124,7 +129,18 @@ def _revisar_error(datos: dict) -> None:
     raise ErrorSiname(
         f"El portal respondió error {codigo}: {mensaje}",
         codigo=codigo if isinstance(codigo, int) else None,
+        clase_fallo=("AUTH" if codigo == 400 and "invalid username or password" in mensaje.lower()
+                     else "SCHEMA" if not isinstance(codigo, int) else None),
     )
+
+
+def _fallo_http(respuesta: httpx.Response, etiqueta: str) -> ErrorSiname:
+    # No conservar la URL de la petición con sus parámetros ni el cuerpo.
+    status = respuesta.status_code
+    error = ErrorSiname(f"HTTP {status} en {etiqueta}", codigo=status)
+    if status in (429, 503):
+        error.retry_after = respuesta.headers.get("Retry-After")
+    return error
 
 
 def _json(respuesta: httpx.Response) -> dict:
@@ -132,8 +148,8 @@ def _json(respuesta: httpx.Response) -> dict:
         datos = respuesta.json()
     except ValueError:
         raise ErrorSiname(
-            f"El portal respondió {respuesta.status_code} con contenido no-JSON "
-            f"({(respuesta.text or '')[:200]!r})"
+            f"El portal respondió {respuesta.status_code} con contenido no-JSON",
+            clase_fallo="SCHEMA",
         ) from None
     if not isinstance(datos, dict):
         return {"_lista": datos}
@@ -183,19 +199,21 @@ def generar_token(
             # recuperarla siguiendo `__cause__` si `__cause__` no existe.
             clase = "TIMEOUT" if isinstance(exc, httpx.TimeoutException) else "NETWORK"
             raise ErrorSiname(
-                f"No se pudo contactar {URL_TOKEN}: {exc}", clase_fallo=clase
+                f"No se pudo contactar {URL_TOKEN} ({type(exc).__name__})", clase_fallo=clase
             ) from None
     finally:
         if propio:
             http.close()
 
+    if respuesta.status_code >= 400:
+        raise _fallo_http(respuesta, "la solicitud de token de SINAME")
     datos = _json(respuesta)
     _revisar_error(datos)
     token = datos.get("token")
     if not token:
         raise ErrorSiname(
             "El portal no devolvió token ni error reconocible "
-            f"(claves: {sorted(datos)[:10]})"
+            f"(claves: {sorted(datos)[:10]})", clase_fallo="SCHEMA",
         )
     # `expires` viene en epoch milisegundos.
     expira_ms = datos.get("expires")
@@ -295,31 +313,25 @@ class ClienteSiname:
         return self._get_crudo(url, consulta, etiqueta=url)
 
     def _get_crudo(self, url: str, params: dict, etiqueta: str) -> dict:
-        ultimo: Exception | None = None
         for intento in range(REINTENTOS + 1):
             try:
                 respuesta = self._http.get(url, params=params)
             except (httpx.TimeoutException, httpx.TransportError) as exc:
-                ultimo = exc
-                log.warning(
-                    "Sin respuesta de %s (intento %d/%d): %s",
-                    etiqueta, intento + 1, REINTENTOS + 1, exc,
-                )
-                continue
-            if respuesta.status_code >= 500:
-                ultimo = ErrorSiname(f"HTTP {respuesta.status_code} en {etiqueta}")
-                log.warning(
-                    "HTTP %s en %s (intento %d/%d)",
-                    respuesta.status_code, etiqueta, intento + 1, REINTENTOS + 1,
-                )
+                clase = clasificar_fallo(exc).value
+                if intento == REINTENTOS:
+                    raise ErrorSiname(
+                        f"Falló {etiqueta} tras {intento + 1} intentos ({clase})",
+                        clase_fallo=clase,
+                    ) from None
+                log.warning("Sin respuesta de %s (%s), reintento", etiqueta, clase)
                 continue
             if respuesta.status_code >= 400:
-                raise ErrorSiname(
-                    f"HTTP {respuesta.status_code} en {etiqueta}: "
-                    f"{(respuesta.text or '')[:200]}"
-                )
+                error = _fallo_http(respuesta, etiqueta)
+                if intento == REINTENTOS or respuesta.status_code < 500 or error.retry_after:
+                    raise error
+                log.warning("%s, reintento", error)
+                continue
             return _json(respuesta)
-        raise ErrorSiname(f"Falló {etiqueta} tras {REINTENTOS + 1} intentos: {ultimo}")
 
 
 # --------------------------------------------------------------------------
