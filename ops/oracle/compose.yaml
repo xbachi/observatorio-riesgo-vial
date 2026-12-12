@@ -1,0 +1,92 @@
+name: guardia
+x-sin-privilegios: &aplicacion
+  restart: unless-stopped
+  depends_on:
+    db:
+      condition: service_healthy
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  init: true
+  logging:
+    driver: local
+services:
+  db:
+    build:
+      context: ../..
+      dockerfile: ops/oracle/Db.Dockerfile
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [postgres]
+    volumes: [base:/var/lib/postgresql/data]
+    networks: [interna]
+    shm_size: 256mb
+    restart: unless-stopped
+    logging: {driver: local}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  web:
+    <<: *aplicacion
+    build:
+      context: ../..
+      dockerfile: ops/oracle/Web.Dockerfile
+    env_file: privado/web.env
+    environment:
+      HOSTNAME: 0.0.0.0
+      ENTORNO: produccion
+      OBSERVATORIO_GUARDIA: "1"
+      DASHBOARD_ORIGIN: https://${DOMINIO:?Falta el dominio o la IP}
+    networks: [interna, frontal]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/nucleo/salud',{redirect:'manual'}).then(r=>process.exit(r.status===401?0:1))"]
+      interval: 15s
+      timeout: 6s
+      retries: 6
+  datos:
+    <<: *aplicacion
+    profiles: [operacion]
+    build:
+      context: ../..
+      dockerfile: ops/oracle/Datos.Dockerfile
+    env_file: privado/datos.env
+    environment:
+      ENTORNO: produccion
+      OBSERVATORIO_GUARDIA: "1"
+      OBSERVATORIO_DISCO_PG: /app/ingest/data/raw
+      LLM_MOTOR: api
+      LLM_RESPALDO_SUSCRIPCION: "0"
+      VN_PRESUPUESTO_LLM_USD: "0"
+    volumes: [crudos:/app/ingest/data/raw]
+    networks: [interna, salida]
+    stop_grace_period: 20m
+  https:
+    image: caddy:2-alpine
+    profiles: [operacion]
+    environment:
+      DOMINIO: ${DOMINIO:?Falta el dominio o la IP}
+    ports: ["80:80", "443:443"]
+    depends_on:
+      web:
+        condition: service_healthy
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificados:/data
+      - configuracion:/config
+    networks: [frontal]
+    logging: {driver: local}
+    restart: unless-stopped
+volumes:
+  base:
+  crudos:
+  certificados:
+  configuracion:
+networks:
+  interna: {internal: true}
+  frontal: {}
+  salida: {}
+secrets:
+  postgres:
+    file: privado/postgres
