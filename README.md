@@ -1,13 +1,31 @@
-# Observatorio de Riesgo Vial Argentina — MVP
+# Observatorio de Riesgo Vial de Argentina
 
-Observatorio **interno**: ingiere fuentes dispersas sobre el estado de las rutas en tres corredores, las normaliza a `observations` / `events` y las muestra en un dashboard. Sirve para ver qué devuelve cada fuente, con qué calidad, latencia, errores y costo, y para medir **cuántos eventos se ven antes de que ocurran**.
+El mapa nacional y la bandeja de casos muestran la misma situación vial para el horario y la zona elegidos. El equipo de guardia puede distinguir un cierre informado de una estimación, consultar la evidencia por tramo y dejar una decisión con responsable y plazo de revisión.
 
-Corredores: `c1` Rosario–Córdoba (RN9) · `c2` Rosario–Bahía Blanca (RN33/RN35) · `c3` Accesos AMBA (RN9/RN8/RN7/RN3, Panamericana, Acceso Oeste).
+![Situación vial de Argentina con datos simulados. A la derecha, los casos de las próximas 24 horas.](docs/operacion/portada.jpg)
 
-## Requisitos
+[Ver en móvil](docs/operacion/movil.jpg) · [Guía de guardia y cambios del motor](docs/plan-operacion.md) · [Pruebas de extremo a extremo](docs/auditoria-logica/reproducir.md)
+
+## Probar la guardia en local
+
+Desde la raíz, en Linux o macOS con Bash, Docker local, `psql`, `uv`, Node 22 con Corepack o pnpm 10.34.9, `curl` y OpenSSL. El primer inicio descarga las dependencias y la imagen de PostGIS. El piloto crea su propia base temporal, carga casos ficticios y compila una copia de la web. Se accede sólo desde este equipo, sin contraseña.
+
+```bash
+bash ops/piloto-local.sh
+```
+
+Cuando aparezca **Simulación local**, abrí [el tablero](http://127.0.0.1:36220/). Si ya usás ese puerto, elegí otro con `PUERTO_PILOTO=36230 bash ops/piloto-local.sh`. Para cerrar y descartar esta sesión presioná Ctrl+C.
+
+1. Alterná entre **Ahora** y **24 h**. El cierre de RN 3 en Comodoro Rivadavia comienza más tarde.
+2. Elegí **Santa Fe**. Abrí el conflicto de RN 9, revisá sus fuentes y volvé a la misma selección. En RN 33 podés seguir cada uno de los dos tramos.
+3. Buscá **Pergamino**. El parte sigue en la bandeja aunque falten coordenadas. El filtro por área visible exige ubicación.
+
+Los horarios y vencimientos avanzan durante la prueba. Para recuperar la situación inicial, reiniciá el piloto. La simulación usa límites esquemáticos de Natural Earth y el catálogo de zonas incluido en el repositorio. Para el análisis operativo, cargá la cartografía oficial en otra base. Validá las fuentes y los resultados con especialistas antes de usar los cálculos para decisiones reales.
+
+## Instalación propia
 
 - PostgreSQL 17 + PostGIS (brew `postgresql@17` y `postgis`), **puerto 5433** (el `postgresql@14` del sistema no tiene PostGIS)
-- `uv` (Python 3.12) y `pnpm` (Node 22)
+- `uv` (Python 3.12) y `pnpm` 10.34.9 (Node 22)
 - `.env` en la raíz del repo, copiado de `.env.example`
 
 ```bash
@@ -18,7 +36,9 @@ psql -h localhost -p 5433 -d observatorio -c "create extension postgis"
 cp .env.example .env                       # completar TOMTOM_API_KEY; el LLM va por `claude` logueado (LLM_MOTOR)
 ```
 
-## Correr
+## Iniciar servicios manualmente
+
+La instalación propia necesita una red vial y datos para producir estimaciones. Revisá la [transición a la nueva versión](docs/plan-operacion.md#puesta-en-marcha) antes de conectarla a un entorno existente. Los corredores históricos son `c1` Rosario–Córdoba, `c2` Rosario–Bahía Blanca y `c3` accesos al AMBA. La disponibilidad de cada fuente, provincia y variable determina dónde hay cobertura.
 
 ```bash
 # 1) ingesta
@@ -26,10 +46,13 @@ cd ingest
 uv sync
 uv run cli.py db migrate
 uv run cli.py corredores sync
-uv run scheduler.py            # o corridas sueltas, ver abajo
+# Ver los comandos individuales en la sección CLI.
 
-# 2) dashboard
-cd web && pnpm install && pnpm dev     # http://localhost:3000
+# 2) Dashboard en otra terminal, desde la raíz.
+# Definir DATABASE_URL y DASHBOARD_PASSWORD en el entorno de la web.
+cd web
+corepack pnpm install --frozen-lockfile
+corepack pnpm dev -H 127.0.0.1        # http://127.0.0.1:3000
 ```
 
 ## CLI

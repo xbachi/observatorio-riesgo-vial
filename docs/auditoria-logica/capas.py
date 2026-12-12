@@ -3,13 +3,13 @@
 Desde ingest con la web local en 36219 apuntando a observatorio_piloto,
 ejecutar .venv/bin/python ../docs/auditoria-logica/capas.py.
 """
+import argparse
 import gzip
 import json
 from datetime import datetime
 
 import httpx
 
-API = "http://127.0.0.1:36219/api/nucleo/situacion"
 
 
 def probar(c):
@@ -105,5 +105,9 @@ def probar(c):
 
 
 if __name__ == "__main__":
-    with httpx.Client(base_url=API, timeout=60, trust_env=False, follow_redirects=True) as cliente:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--puerto", type=int, default=36219)
+    opciones = parser.parse_args()
+    base = f"http://127.0.0.1:{opciones.puerto}/api/nucleo/situacion"
+    with httpx.Client(base_url=base, timeout=60, trust_env=False, follow_redirects=True) as cliente:
         probar(cliente)

@@ -96,9 +96,11 @@ paso "pytest -m auditoria: los datos cargados" \
   bash -c "cd '$RAIZ/ingest' && uv run pytest -q -m auditoria"
 
 # ---------------------------------------------------------------------------
-# 5. Web: lint
+# 5. Web: lint y conservación de puntos al agrupar
 # ---------------------------------------------------------------------------
 paso "web: lint" bash -c "cd '$RAIZ/web' && pnpm lint"
+paso "web: mapa, zoom y agrupación territorial" \
+  bash -c "cd '$RAIZ/web' && node --experimental-strip-types scripts/verificar-territorio.mjs"
 
 # ---------------------------------------------------------------------------
 # 6. Smoke de las pantallas — ANTES del build, y el orden no es casual
@@ -184,7 +186,9 @@ if [[ "$(curl -sS -o /dev/null --max-time 45 ${COOKIE_WEB:+--cookie "$COOKIE_WEB
   #
   # Pero la lentitud no se esconde: se imprime el tiempo de cada página, así que
   # una que se degrada se ve aunque siga dando 200.
-  for ruta in / /amenazas /fuentes /cobertura /metricas /mapa; do
+  for ruta in / /amenazas /seguimiento /revision /fuentes /cobertura /metricas /mapa \
+              '/api/nucleo/situacion?ventana=24' /api/nucleo/situacion/catalogo \
+              '/api/alertas/pendientes?ventana=24'; do
     paso "web: GET $ruta == 200" bash -c "smoke_ruta '$ruta'"
   done
 else
