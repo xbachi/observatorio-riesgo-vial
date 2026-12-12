@@ -3188,8 +3188,10 @@ export type FilaAlerta = {
    * `null` = no se pudo calcular, y eso NO es "vigente para siempre".
    */
   expira_en: Date | null;
-  /** `vigente` | `expirada` | `sin_vencimiento`. Tres estados, no un booleano. */
-  vigencia: string;
+  vigencia: "vigente" | "expirada" | "parcial" | "sustituida" |
+    "retirada" | "sin_vencimiento" | "desactualizada";
+  tramos_vigentes: number;
+  tramo_ids_vigentes: number[];
   entrega: string;
   /** Lo que se le MOSTRÓ al operador, congelado en el momento de emitir. */
   senales: SenalDeAlerta[];
@@ -3222,6 +3224,8 @@ export async function listarAlertas(
   limite = 25,
   soloPendientes = false,
   incluirExpiradas = false,
+  ventana: number | null = null,
+  desde = 0,
 ): Promise<FilaAlerta[]> {
   return sql<FilaAlerta[]>`
     SELECT
@@ -3247,7 +3251,7 @@ export async function listarAlertas(
       a.desde,
       a.hasta,
       a.expira_en,
-      a.vigencia,
+      a.vigencia, a.tramos_vigentes, a.tramo_ids_vigentes::int[] AS tramo_ids_vigentes,
       a.entrega::text             AS entrega,
       COALESCE(a.cuerpo -> 'senales', '[]'::jsonb) AS senales,
       a.respondida,
@@ -3260,9 +3264,10 @@ export async function listarAlertas(
       a.respuesta_nota
     FROM alertas_con_respuesta a
     WHERE ${soloPendientes ? sql`NOT a.respondida` : sql`true`}
-      AND ${incluirExpiradas ? sql`true` : sql`a.vigencia <> 'expirada'`}
+      AND ${incluirExpiradas ? sql`true` : sql`a.vigencia IN ('vigente','parcial','sin_vencimiento')`}
+      AND (${ventana}::int IS NULL OR a.ventana_horas = ${ventana})
     ORDER BY a.emitida_en DESC, a.id DESC
-    LIMIT ${limite}
+    LIMIT ${limite} OFFSET ${desde}
   `;
 }
 
@@ -3279,13 +3284,15 @@ export type ConteoAlertas = { total: number; sin_responder: number };
  */
 export async function contarAlertas(
   incluirExpiradas = false,
+  ventana: number | null = null,
 ): Promise<ConteoAlertas> {
   const [fila] = await sql<ConteoAlertas[]>`
     SELECT
       count(*)::int                              AS total,
       count(*) FILTER (WHERE NOT a.respondida)::int AS sin_responder
     FROM alertas_con_respuesta a
-    WHERE ${incluirExpiradas ? sql`true` : sql`a.vigencia <> 'expirada'`}
+    WHERE ${incluirExpiradas ? sql`true` : sql`a.vigencia IN ('vigente','parcial','sin_vencimiento')`}
+      AND (${ventana}::int IS NULL OR a.ventana_horas = ${ventana})
   `;
   return fila ?? { total: 0, sin_responder: 0 };
 }

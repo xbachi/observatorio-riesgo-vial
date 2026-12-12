@@ -77,7 +77,7 @@
 #      precipitacion antecedente (CONAE) y el humo/polvo observado. Un
 #      modulador no aporta probabilidad: multiplica la de un fenomeno, con tope,
 #      y deja rastro en `amenazas.senales`.
-version: "9"
+version: "10"
 
 # Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
 # y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.

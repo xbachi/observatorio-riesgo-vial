@@ -13,17 +13,30 @@ export const dynamic = "force-dynamic";
  */
 const TOPE = 20;
 
-export async function GET() {
+export async function GET(peticion: Request) {
+  const params = new URL(peticion.url).searchParams;
+  const ventana = params.has("ventana") ? Number(params.get("ventana")) : null;
+  const pagina = Number(params.get("pagina") ?? 1);
+  if ((ventana !== null && ![6, 12, 24, 72, 168].includes(ventana)) ||
+      !Number.isSafeInteger(pagina) || pagina < 1 || pagina > 10000) {
+    return NextResponse.json({ error: "Ventana o página no válida" }, { status: 400 });
+  }
   try {
     const [alertas, conteo] = await Promise.all([
-      listarAlertas(TOPE, true),
-      contarAlertas(),
+      listarAlertas(TOPE, true, false, ventana, (pagina - 1) * TOPE),
+      contarAlertas(false, ventana),
     ]);
     return NextResponse.json({
       sin_responder: conteo.sin_responder,
+      pagina,
+      hay_mas: pagina * TOPE < conteo.sin_responder,
       alertas: alertas.map((a) => ({
         id: a.id,
         estado: a.estado,
+        vigencia: a.vigencia,
+        tramos_vigentes: a.tramos_vigentes,
+        tramo_ids_vigentes: a.tramo_ids_vigentes,
+        ventana_horas: a.ventana_horas,
         ruta: a.ruta,
         km_desde: a.km_desde,
         km_hasta: a.km_hasta,

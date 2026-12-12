@@ -707,9 +707,15 @@ function maximoConNulos(valores: Array<number | null>): number | null {
 /** Tolerancia al comparar kilómetros (los tramos vienen de `numeric`). */
 const EPSILON_KM = 0.001;
 
+function ambitoVial(fila: FilaAmenaza) {
+  const provincial = /^RP/i.test(fila.ruta) || fila.jurisdiccion?.toLowerCase() === "provincial";
+  const zona = provincial ? (fila.provincia?.trim().toLowerCase() || fila.tramo_id) : "";
+  return [fila.ruta, fila.jurisdiccion, zona, fila.ventana_horas].join("|");
+}
+
 export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
   const ordenadas = [...filas].sort(
-    (a, b) => a.ruta.localeCompare(b.ruta) || a.km_desde - b.km_desde,
+    (a, b) => ambitoVial(a).localeCompare(ambitoVial(b)) || a.km_desde - b.km_desde,
   );
 
   const grupos: GrupoAmenaza[] = [];
@@ -717,7 +723,7 @@ export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
     const ultimo = grupos.at(-1);
     const continua =
       ultimo !== undefined &&
-      ultimo.ruta === f.ruta &&
+      ambitoVial(ultimo.tramos[0]) === ambitoVial(f) &&
       ultimo.estado === f.estado &&
       ultimo.forzada_por_cierre === f.forzada_por_cierre &&
       f.km_desde <= ultimo.km_hasta + EPSILON_KM;
@@ -745,7 +751,7 @@ export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
     }
 
     grupos.push({
-      clave: `${f.ruta}-${f.km_desde}-${f.estado}-${f.forzada_por_cierre}`,
+      clave: `${ambitoVial(f)}-${f.km_desde}-${f.estado}-${f.forzada_por_cierre}`,
       ruta: f.ruta,
       km_desde: f.km_desde,
       km_hasta: f.km_hasta,
@@ -883,9 +889,10 @@ export type ResumenRuta = {
 export function resumirPorRuta(filas: FilaAmenaza[]): ResumenRuta[] {
   const porRuta = new Map<string, ResumenRuta>();
   for (const f of filas) {
-    const actual = porRuta.get(f.ruta);
+    const clave = ambitoVial(f);
+    const actual = porRuta.get(clave);
     if (!actual) {
-      porRuta.set(f.ruta, {
+      porRuta.set(clave, {
         ruta: f.ruta,
         tramos: 1,
         probabilidad_max: f.probabilidad,

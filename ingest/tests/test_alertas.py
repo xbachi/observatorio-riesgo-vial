@@ -897,3 +897,67 @@ def test_dry_run_no_escribe_nada(cursor):
         (VENTANA_FICTICIA,),
     )
     assert cursor.fetchone()["n"] == 0
+
+
+def test_la_misma_ruta_lejos_o_fuera_del_intervalo_no_se_silencia():
+    g = agrupar([candidato(km_desde=600)], CFG)[0]
+    anterior = {"estado": "WATCH", "emitida_en": AHORA - timedelta(hours=1),
+                "km_desde": 100, "km_hasta": 110, "hasta": AHORA + timedelta(hours=8)}
+    assert not silenciada(g, anterior, AHORA, CFG)
+    anterior.update(km_desde=590, km_hasta=600)
+    assert silenciada(g, anterior, AHORA, CFG)
+    anterior["hasta"] = AHORA
+    assert not silenciada(g, anterior, AHORA, CFG)
+
+
+def test_dos_roles_de_tramos_diferentes_no_se_corroboran():
+    g, = agrupar([candidato(1, roles=("pronostico",)),
+                  candidato(2, km_desde=10, roles=("observacion",))], CFG)
+    assert not g.corroborada and not pasa_exigencias(g, CFG)
+
+
+def test_retiro_parcial_y_retiro_total_preservan_respuestas(cursor):
+    from core.alertas import evaluar
+    ids = []
+    for km in (10, 20):
+        cursor.execute("""INSERT INTO red_vial(ruta,km_desde,km_hasta,provincia,origen)
+                       VALUES ('RPT',%s,%s,'Santa Fe','test_vigencia') RETURNING id""", (km, km+10))
+        ids.append(cursor.fetchone()["id"])
+    momento = datetime.now(timezone.utc) - timedelta(minutes=10)
+    for t in ids:
+        _amenaza(cursor, t, momento, "CRITICAL", .9)
+    resultado = evaluar(cursor, cfg=_cfg_test(), ahora=momento, enviar=False)
+    assert resultado["emitidas"] == 1
+    alerta = resultado["alertas"][0]["alerta_id"]
+    responder(cursor, alerta, "demora", "prueba")
+    for n, t in enumerate(ids, 1):
+        _amenaza(cursor, t, momento + timedelta(minutes=n), "INFO", .1)
+        cursor.execute("""SELECT vigencia, tramo_ids_vigentes, decision
+                         FROM alertas_con_respuesta WHERE id=%s""", (alerta,))
+        actual = cursor.fetchone()
+        assert actual["tramo_ids_vigentes"] == ids[n:]
+        assert actual["vigencia"] == ("parcial" if n == 1 else "retirada")
+        assert actual["decision"] == "demora"
+    assert alerta not in [f["id"] for f in listar(cursor)]
+    assert alerta in [f["id"] for f in listar(cursor, incluir_expiradas=True)]
+
+
+def test_reporte_retirado_en_la_cola_no_genera_aviso(cursor):
+    from core.alertas import evaluar
+    tramo = _tramos_contiguos(cursor, 1)[0]
+    momento = datetime.now(timezone.utc) - timedelta(minutes=20)
+    _amenaza(cursor, tramo, momento, "CRITICAL", .9)
+    _amenaza(cursor, tramo, momento + timedelta(minutes=2), "INFO", .01)
+    resultado = evaluar(cursor, cfg=_cfg_test(), ahora=momento + timedelta(minutes=4), enviar=False)
+    assert resultado["emitidas"] == 0
+    assert resultado["suprimidas"]["superada"] == 1
+
+
+@pytest.mark.parametrize("senal,valor", [("rio_relativo", .5), ("nivel", 0)])
+def test_senales_en_sombra_o_sin_aporte_no_corroboran(senal, valor):
+    from core.alertas import _resumir_senales
+    evidencia = [
+        dict(senal="caudal", rol="pronostico", fenomeno="crecida", aporte=.5),
+        dict(senal=senal, rol="observacion", fenomeno="crecida", aporte=valor),
+    ]
+    assert _resumir_senales(evidencia) == (["crecida"], ["pronostico"], set())

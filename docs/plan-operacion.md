@@ -42,3 +42,9 @@ La frecuencia actual de `job_amenazas` es 30 minutos. Se adoptó un margen opera
 | `evidencia_superada` | La evidencia se corrigió, venció o aguarda revisión. Consultar el parte original |
 
 `motor_ventanas` registra cada ventana completa y `motor_alcances` conserva los conjuntos de tramos como rangos de identificadores. Dos corridas con igual alcance comparten los rangos. La vista `estado_actual_tramo` conserva el motivo de salida. `amenazas_vigentes` publica únicamente las estimaciones y cierres con respaldo operativo. La tabla `amenaza_vigente` es de uso interno para la compresión.
+
+### PR 04 · Cuándo aparece o se retira un aviso
+
+Un mismo tramo puede recibir un aviso por primera corroboración o por confirmación oficial sin subir de nivel. La corroboración exige aportes positivos habilitados, del mismo fenómeno y de raíces distintas. Dos canales de Prefectura comparten origen. La continuidad del episodio se comprueba por jurisdicción, provincia en rutas provinciales, intervalo y distancia. Un cierre identifica sus eventos y exige continuidad física. Para estimaciones se admite por defecto el desplazamiento de un tramo de diez kilómetros.
+
+`alertas_omisiones` conserva la causa de la supresión. La vista `estado_tramos_alerta` verifica cada miembro del aviso y `alertas_con_respuesta` conserva el mensaje original con su respuesta y los IDs de los tramos aún vigentes. Si alguno sale, el aviso pasa a parcial. Una vez retirado o sustituido se consulta en el historial. El plazo administrativo para responder no prolonga una alarma en vivo. Se mantiene la configuración de emisión a 24 horas.

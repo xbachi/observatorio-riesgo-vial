@@ -1342,10 +1342,22 @@ def test_el_factor_de_corroboracion_tiene_tope(cfg):
     tope = cfg["correlacion"]["corroboracion"]["factor_max"]
     por_extra = cfg["correlacion"]["corroboracion"]["factor_por_rol_extra"]
     factor, _, _ = factor_corroboracion(
-        "lluvia", ["observacion", "pronostico", "reporte"], [ap("x", 0.5, "lluvia", "reporte")], cfg
+        "lluvia", ["observacion", "pronostico", "reporte"],
+        [ap("lluvia_observada", 0.4, "lluvia", "observacion"),
+         ap("clima_lluvia", 0.3, "lluvia", "pronostico"),
+         ap("evento_agua_sobre_calzada", 0.5, "lluvia", "reporte")], cfg
     )
     assert factor == min(por_extra**2, tope) == tope
     assert tope < por_extra**2
+
+
+def test_dos_roles_con_la_misma_fuente_no_se_premian(cfg):
+    grupo = [ap("alerta_smn", 0.3, "lluvia", "pronostico", fuentes=["smn_alertas"]),
+             ap("evento_otro", 0.4, "lluvia", "reporte", fuentes=["smn_cap"])]
+    probabilidad, detalle = combinar_aportes(grupo, cfg)
+    assert probabilidad == pytest.approx(.4)
+    assert not detalle["lluvia"]["corroborada"]
+    assert detalle["lluvia"]["motivo"] == "roles_con_mismo_linaje"
 
 
 def test_los_aportes_sin_fenomeno_se_combinan_como_antes(cfg):

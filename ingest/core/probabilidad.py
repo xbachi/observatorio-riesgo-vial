@@ -362,6 +362,38 @@ def _peor_nivel(aportes: list[Aporte]) -> str | None:
     return max(niveles, key=lambda n: _ORDEN_NIVEL[n]) if niveles else None
 
 
+def linajes_de_aporte(ap: Aporte) -> set[str]:
+    """Un medio que reproduce un parte comparte la raíz de la publicación."""
+    detalle = ap.detalle or {}
+    if detalle.get("linaje"):
+        return {str(detalle["linaje"])}
+    raices = detalle.get("linajes") or fuentes_de_aporte(ap) or {ap.senal}
+    alias = {"pna_web": "pna", "smn_cap": "smn_alertas"}
+    return {alias.get(r, r) for r in raices}
+
+
+def cantidad_roles_independientes(aportes: list[Aporte]) -> int:
+    """Máximo de roles distintos que pueden justificarse con raíces distintas."""
+    opciones: dict[str, set[str]] = {}
+    for ap in aportes:
+        if ap.rol and ap.valor > 0:
+            opciones.setdefault(ap.rol, set()).update(linajes_de_aporte(ap))
+
+    # A lo sumo pronóstico, observación y reporte. Una raíz se asigna a un
+    # único rol aunque se republique con otra etiqueta.
+    asignadas: dict[str, str] = {}
+
+    def asignar(rol: str, vistas: set[str]) -> bool:
+        for fuente in sorted(opciones[rol] - vistas):
+            vistas.add(fuente)
+            if fuente not in asignadas or asignar(asignadas[fuente], vistas):
+                asignadas[fuente] = rol
+                return True
+        return False
+
+    return sum(asignar(rol, set()) for rol in opciones)
+
+
 def factor_corroboracion(
     fenomeno: str,
     roles: list[str],
@@ -411,6 +443,10 @@ def factor_corroboracion(
             # Motivo propio, no `rol_unico`: hay mas de un rol y decir lo
             # contrario seria mentir en la composicion que se publica.
             return 1.0, "roles_multiples_sin_canal_corroborador", False
+        if aportes:
+            extras = cantidad_roles_independientes(aportes) - 1
+            if extras <= 0:
+                return 1.0, "roles_con_mismo_linaje", True
         factor = float(c.get("factor_por_rol_extra", 1.0)) ** extras
         tope = float(c.get("factor_max", factor))
         return min(factor, tope), "corroborada_por_rol_independiente", corroborable
@@ -690,7 +726,7 @@ def combinar_aportes(
             item |= {
                 "base": round(base, 4),
                 "aporte": round(valor, 4),
-                "corroborada": len(roles) > 1,
+                "corroborada": motivo == "corroborada_por_rol_independiente",
                 "corroborable": corroborable,
                 "factor_corroboracion": round(factor, 4),
                 "motivo": motivo,
@@ -1390,6 +1426,7 @@ def aporte_evento(
         "tipo": tipo,
         "ruta": evento.get("ruta"),
         "fuentes": sorted(fuentes),
+        "linajes": sorted(evento.get("linajes") or fuentes),
         "peso_tipo": round(peso, 4),
         "confianza": round(confianza, 4),
         "frescura": round(frescura, 4),
@@ -3627,6 +3664,8 @@ def _leer_eventos_activos(cur, ahora: datetime | None = None) -> dict[int, dict]
                END                         AS tipo_geom,
                coalesce(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
                         '{}') AS fuentes,
+               coalesce(array_agg(DISTINCT coalesce(s.linaje_raiz, s.clave))
+                        FILTER (WHERE s.clave IS NOT NULL), '{}') AS linajes,
                coalesce(array_agg(DISTINCT o.id) FILTER (WHERE o.id IS NOT NULL),
                         '{}') AS observaciones,
                (SELECT o2.id FROM observations o2
@@ -7774,6 +7813,8 @@ def _persistir(
                     json.dumps(
                         ap.detalle
                         | {
+                            "en_sombra": ap.senal in senales_en_sombra(cfg),
+                            "linajes": sorted(linajes_de_aporte(ap)),
                             "fenomeno": ap.fenomeno,
                             "rol": ap.rol,
                             "procedencia": ap.procedencia or {"clase": NO_DECLARADA},
