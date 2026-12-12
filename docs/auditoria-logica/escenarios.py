@@ -409,3 +409,59 @@ def test_cierre_justo_al_llegar_no_bloquea(cur):
                           (cierre["ocurrido_desde"] - HORA, cierre["ocurrido_desde"])):
         tramo_consultado = consultar_ruta(cur, consulta["tramos"], desde, hasta)
         assert tramo_consultado["eventos"] and decidir(tramo_consultado).estado != "bloqueado"
+
+
+def test_bandeja_paginada_y_mapa_comparten_el_mismo_conjunto(cur):
+    cur.execute("""
+        INSERT INTO events (tipo,ruta,provincia,estado,resumen,ocurrido_desde,ocurrido_hasta,geom)
+        SELECT 'accidente','RN'||g,'Córdoba','activo','prueba '||g,now()-interval '5 minutes',
+               now()+interval '30 minutes',CASE WHEN g<>1 THEN ST_SetSRID(ST_Point(-64.1,-31.2),4326) END
+        FROM generate_series(1,45) g
+    """)
+    cur.execute("SELECT situacion_territorial(24,'cordoba') AS d")
+    vista = cur.fetchone()["d"]
+    assert vista["total"] == 45 and vista["sin_ubicacion"] == 1
+    assert vista["paginas"] == 2 and len(vista["casos"]) == 40
+    assert len(vista["puntos"]) == 44
+    ultimo = vista["puntos"][-1]
+    cur.execute("SELECT situacion_territorial(24,'Córdoba',p_seleccion=>%s) AS d", (ultimo["id"],))
+    siguiente = cur.fetchone()["d"]
+    assert siguiente["pagina"] == 2 and siguiente["encontrado"]
+    assert siguiente["puntos"] == vista["puntos"]
+    assert ultimo["id"] in [c["id"] for c in siguiente["casos"]]
+    cur.execute("SELECT situacion_territorial(p_area=>ST_MakeEnvelope(-65,-32,-64,-31,4326)) AS d")
+    recortado = cur.fetchone()["d"]
+    assert recortado["sin_ubicacion"] == 0 and recortado["total"] == 44
+    cur.execute("SELECT situacion_territorial(24,'Santa Fe') AS d")
+    assert cur.fetchone()["d"]["total"] == 0
+
+
+def test_ahora_no_adelanta_cierres_y_un_parte_no_se_duplica_por_tramo(cur):
+    consulta, _, evento = viaje(cur, 2)
+    cur.execute("SELECT situacion_territorial(0) AS actual, situacion_territorial(6) AS sigue")
+    r = cur.fetchone()
+    assert r["actual"]["total"] == 0
+    assert r["sigue"]["total"] == r["sigue"]["oficiales"] == 1
+    caso = r["sigue"]["casos"][0]
+    assert caso["evento_id"] == evento and caso["tramos"] == consulta["tramos"]
+    assert caso["probabilidad"] is None
+    assert r["sigue"]["puntos"][0]["id"] == caso["id"]
+    cur.execute("UPDATE events SET estado='desmentido' WHERE id=%s", (evento,))
+    cur.execute("SELECT situacion_territorial(6) AS d")
+    assert cur.fetchone()["d"]["total"] == 0
+
+
+def test_no_agrupa_huecos_geograficos_ni_dos_provincias(cur):
+    ahora = datetime.now(timezone.utc)
+    for km, provincia, geom in [
+        (10, "Córdoba", "LINESTRING(-64.4 -31.4,-64.3 -31.4)"),
+        (20, "Córdoba", "LINESTRING(-64.3 -31.4,-64.2 -31.4)"),
+        (30, "Córdoba", "LINESTRING(-63.8 -31.4,-63.7 -31.4)"),
+        (40, "Santa Fe", "LINESTRING(-63.7 -31.4,-63.6 -31.4)"),
+    ]:
+        aviso(cur, tramo(cur, km, "RP2", provincia, geom), ahora, evidencias=[PRONOSTICO])
+    cur.execute("SELECT situacion_territorial(24,p_buscar=>'RP 2',p_fenomeno=>'lluvia') AS d")
+    vista = cur.fetchone()["d"]
+    assert vista["total"] == vista["estimaciones"] == 3
+    assert sorted(len(c["tramos"]) for c in vista["casos"]) == [1, 1, 2]
+    assert vista["cobertura"]["tramos"] == vista["cobertura"]["con_senal"] == 4

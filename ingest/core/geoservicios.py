@@ -168,6 +168,7 @@ def wfs_getfeature(
     cql_filter: str | None = None,
     output: str = "application/json",
     max_paginas: int = 50,
+    exigir_completa: bool = False,
     **parametros_extra: str,
 ) -> dict:
     """`GetFeature` de un WFS, devuelto como `FeatureCollection`.
@@ -208,6 +209,7 @@ def wfs_getfeature(
 
     features: list[dict] = []
     offset = 0
+    total: int | None = None
     for _ in range(max_paginas):
         params = {
             "service": "WFS",
@@ -225,11 +227,20 @@ def wfs_getfeature(
         params.update(parametros_extra)
         datos = _parsear_wfs(_texto_wfs(obtener_texto, url, params))
         lote = list(datos.get("features") or [])
+        esperado = datos.get("numberMatched", datos.get("totalFeatures"))
+        if exigir_completa and str(esperado).isdigit():
+            if total is not None and total != int(esperado):
+                raise ValueError(f"{typename} cambió de tamaño durante la lectura")
+            total = int(esperado)
         features.extend(lote)
-        if len(lote) < pagina:
+        if len(lote) < pagina or len(features) == total:
+            if total is not None and len(features) != total:
+                raise ValueError(f"{typename} llegó incompleta ({len(features)} de {total})")
             break
         offset += len(lote)
     else:
+        if exigir_completa:
+            raise ValueError(f"{typename} alcanzó el límite de páginas sin confirmar el final")
         log.warning(
             "%s (%s) sigue devolviendo paginas completas tras %d paginas: corto ahi",
             url, typename, max_paginas,

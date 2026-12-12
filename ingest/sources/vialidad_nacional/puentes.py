@@ -338,21 +338,21 @@ def _a_registro(fila: list) -> dict | None:
 
 
 # --------------------------------------------------------------------------
-# Geolocalizacion contra el WFS de DNV (dnv:Puentes_2024)
+# Geolocalizacion contra el WFS de DNV (dnv:Puentes_2025)
 # --------------------------------------------------------------------------
 #
 # El PDF de puentes limitados nunca publico coordenadas: `geom` se completaba
 # solo interpolando entre `mojones_km` (ver `geom_por_ruta_km`), y eso deja
-# afuera cualquier ruta o tramo sin mojones cerca. `dnv:Puentes_2024` (el mismo
+# afuera cualquier ruta o tramo sin mojones cerca. `dnv:Puentes_2025` (el mismo
 # WFS de `sources/red_vial/sigvial.py`) trae 5.400 puentes reales con punto y
 # progresiva, pero SOLO identificacion (nombre generico, tipo de estructura,
-# distrito, año de construccion): verificado contra `DescribeFeatureType` el
-# 2026-08-17, no hay ninguna columna de limite de carga, galibo ni ancho. No
+# distrito, año de construccion). En el catálogo consultado el 12/12/2026
+# no hay ninguna columna de limite de carga, galibo ni ancho. No
 # reemplaza al PDF como fuente de LIMITES, pero sirve para geolocalizar lo que
 # el PDF ya declara: se cruzan por ruta + km.
 
 TOLERANCIA_KM_WFS = 2.0
-FUENTE_GEOM_WFS = "dnv_wfs_puentes_2024"
+FUENTE_GEOM_WFS = "dnv_wfs_puentes_2025"
 FUENTE_GEOM_MOJONES = "mojones_km"
 
 
@@ -463,7 +463,7 @@ def _escribir_reporte_sin_geom(no_matcheados: list[dict]) -> None:
         "",
         "Generado por `completar_geom_wfs()` (`uv run cli.py puentes cargar --wfs`). "
         "No tienen `geom` ni por interpolacion de `mojones_km` ni por match contra "
-        f"`dnv:Puentes_2024` (tolerancia {TOLERANCIA_KM_WFS:g} km).",
+        f"`dnv:Puentes_2025` (tolerancia {TOLERANCIA_KM_WFS:g} km).",
         "",
     ]
     if not no_matcheados:

@@ -1137,7 +1137,7 @@ def cmd_mojones_cargar(args) -> int:
     """Carga la capa publica de mojones km (dato estatico, una sola vez)."""
     from sources.siname.mojones import cargar_mojones
 
-    resultado = cargar_mojones(forzar=args.forzar)
+    resultado = cargar_mojones(forzar=args.forzar, origen=args.origen)
     if resultado["estado"] == "ya_cargada":
         print(
             f"mojones_km ya tiene {resultado['existentes']} filas: no hago nada. "
@@ -1145,7 +1145,7 @@ def cmd_mojones_cargar(args) -> int:
         )
         return 0
     print(
-        f"mojones: descargados={resultado['descargados']} validos={resultado['validos']} "
+        f"mojones {resultado['fuente']}: descargados={resultado['descargados']} validos={resultado['validos']} "
         f"descartados={resultado['descartados']} insertados={resultado['insertados']} "
         f"total={resultado['total']}"
     )
@@ -4560,7 +4560,9 @@ def construir_parser() -> argparse.ArgumentParser:
 
     p_moj = sub.add_parser("mojones", help="mojones km de rutas nacionales (dato estático)")
     sub_moj = p_moj.add_subparsers(dest="sub", required=True)
-    p_moj_car = sub_moj.add_parser("cargar", help="descargar la capa kmRutaNacionales")
+    p_moj_car = sub_moj.add_parser("cargar", help="descargar progresivas nacionales")
+    p_moj_car.add_argument("--origen", choices=("auto", "dnv_2025", "siname"), default="auto",
+                           help="preserva la edición actual o inicia con postes 2025 de Vialidad")
     p_moj_car.add_argument(
         "--forzar", action="store_true",
         help="recargar aunque la tabla ya tenga datos (no duplica)",

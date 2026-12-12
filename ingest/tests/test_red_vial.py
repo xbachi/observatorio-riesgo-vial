@@ -129,7 +129,7 @@ def test_provincia_solo_cuando_el_organismo_la_identifica():
 def tramos_nac():
     """Los tramos nacionales, calculados una sola vez (son ~3.600).
 
-    Solo lee `mojones_km`; la conexion se cierra con rollback, no escribe nada.
+    El caso de borde se revierte al cerrar la conexión.
     """
     psycopg = pytest.importorskip("psycopg")
     from core.db import obtener_conexion
@@ -140,6 +140,13 @@ def tramos_nac():
         pytest.skip(f"sin base de datos: {exc}")
     try:
         with con.cursor() as cur:
+            # Reproducir el hueco de la edición antigua en una ruta aislada
+            # incluso si la DNV ya publicó todas las progresivas de RN3.
+            cur.execute("""
+                INSERT INTO mojones_km (ruta,km,geom,id_externo)
+                VALUES ('PRUEBA_HUECO',677,'SRID=4326;POINT(-62.4 -38.7)','borde-1'),
+                       ('PRUEBA_HUECO',696,'SRID=4326;POINT(-62.3 -38.7)','borde-2')
+            """)
             yield tramos_nacionales(cur, largo_km=LARGO_TRAMO_KM)
     finally:
         con.rollback()
@@ -147,7 +154,7 @@ def tramos_nac():
 
 
 def test_tramos_nacionales_salen_de_los_mojones(tramos_nac):
-    filas = tramos_nac
+    filas = [f for f in tramos_nac if f[RUTA] != "PRUEBA_HUECO"]
     assert filas, "mojones_km esta vacia: corre `cli.py mojones cargar`"
     assert all(f[ORIGEN] == "mojones_km" for f in filas)
     assert all(f[JURISDICCION] == "nacional" for f in filas)
@@ -172,8 +179,8 @@ def test_el_tramo_nacional_es_una_linea_de_mojones(tramos_nac):
 def test_tramo_sin_mojones_suficientes_queda_sin_geometria(tramos_nac):
     """Un hueco de la capa no borra el tramo: el tramo existe igual, sin traza.
 
-    Caso real: la RN3 no trae mojones entre el km 677 y el 696.
+    Reproduce la discontinuidad de RN3 en la edición de MinSeg.
     """
-    filas = [f for f in tramos_nac if f[RUTA] == "RN3" and f[KM_DESDE] == 680]
+    filas = [f for f in tramos_nac if f[RUTA] == "PRUEBA_HUECO" and f[KM_DESDE] == 680]
     assert len(filas) == 1
     assert filas[0][WKT] is None

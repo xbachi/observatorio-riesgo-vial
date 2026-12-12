@@ -343,3 +343,15 @@ def test_fecha_cap_ilegible_da_none_sin_reventar():
     assert fecha_cap("no es una fecha") is None
     assert fecha_cap(None) is None
     assert fecha_cap("") is None
+
+
+def test_catalogo_wfs_no_admite_paginas_truncadas_o_un_total_inestable():
+    with pytest.raises(ValueError, match="incompleta"):
+        wfs_getfeature(lambda *_: {"numberMatched": 8, "features": [{"id": 1}]}, URL_WFS,
+                       "dnv:Postes_Kilometricos_2025", pagina=3, exigir_completa=True)
+    with pytest.raises(ValueError, match="tamaño"):
+        wfs_getfeature(lambda _, p: {"numberMatched": 3 + p["startIndex"], "features": [{"id": 1}]},
+                       URL_WFS, "dnv:Postes_Kilometricos_2025", pagina=1, exigir_completa=True)
+    with pytest.raises(ValueError, match="límite"):
+        wfs_getfeature(lambda *_: {"features": [{"id": 1}]}, URL_WFS,
+                       "dnv:Postes_Kilometricos_2025", pagina=1, max_paginas=1, exigir_completa=True)

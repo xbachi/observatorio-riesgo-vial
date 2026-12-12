@@ -1,10 +1,8 @@
 """Anclas progresiva <-> coordenada del GeoServer PROPIO de Vialidad Nacional.
 
-`https://sigvial.vialidad.gob.ar/geoserver/dnv/ows` es un WFS 2.0 PUBLICO y sin
-token con 19 capas de la red vial nacional, TODAS con `cod_ruta` + progresiva +
-geometria. Es la fuente que cierra el hueco #1 del observatorio (511 tramos de
-`red_vial` sin traza). Ver SIGVIAL.md en esta carpeta y la migracion
-`db/migrations/062_anclas_km_dnv.sql`.
+Se lee el WFS 2.0 de la DNV. Cada edición tiene su propio catálogo y esquema.
+La versión de 2025 se verificó contra GetCapabilities y los campos de cada capa.
+Ver SIGVIAL.md y la migración 062 para la validación del catálogo anterior.
 
 Es dato ESTATICO (una alcantarilla no se mueve): no es una `source` del pipeline
 ni tiene corrida periodica. Se carga con
@@ -72,27 +70,28 @@ class Capa:
 # Orden de carga = orden de confianza. `usable=False` se documenta pero no se
 # baja: el motivo esta medido en la migracion 062.
 CATALOGO: tuple[Capa, ...] = (
-    Capa("postes", "dnv:Postes_Kilometricos_2024", "progresiva", "cod_ruta", "id_mojon", "oficial"),
-    Capa("drenajes", "dnv:Drenajes_Transversales_2024", "progresiva_i", "cod_ruta", "id_estructura", "estructura"),
+    Capa("postes", "dnv:Postes_Kilometricos_2025", "progresiva", "cod_ruta", "id_mojon", "oficial"),
+    Capa("drenajes", "dnv:Drenajes_Transversales_2025", "progresiva_i", "cod_ruta", "id_estructura", "estructura"),
     # La capa de puentes publica CADA puente exactamente dos veces: 10.800
     # features para 5.400 `id_estructura`, y los 5.400 pares son identicos
     # (misma coordenada al metro y misma progresiva, verificado sobre los 5.400).
     # La clave `(capa, id_externo)` los colapsa sola y de forma determinista.
-    Capa("puentes", "dnv:Puentes_2024", "Prog_inicial", "RTN", "id_estructura", "estructura"),
-    Capa("conteos", "dnv:Conteos_vehiculares_2024", "progresiva", "cod_ruta", "id_conteo", "estructura"),
-    Capa("tuneles", "dnv:Túneles_2024", "Prog_inicial", "RTN", "id_tunel", "estructura"),
+    Capa("puentes", "dnv:Puentes_2025", "Prog_inicial", "RTN", "id_estructura", "estructura"),
+    # La DNV retiró Conteos_vehiculares_2024. Las filas históricas se conservan.
+    # TMDA_2025_DNV es una colección de líneas y no sirve como ancla puntual.
+    Capa("tuneles", "dnv:Tuneles_2025", "Prog_inicial", "RTN", "id_tunel", "estructura"),
     Capa(
-        "senales", "dnv:Señales_2024", "progresiva", "cod_ruta", "id_senal", "estructura",
+        "senales", "dnv:Señales_2025", "progresiva", "cod_ruta", "id_senal", "estructura",
         usable=False,
         motivo="5,70 % de las anclas a mas de 2 km del poste que las encierra "
                "(la progresiva de una señal suele ser la del hecho que anuncia)",
     ),
     Capa(
-        "intersecciones", "dnv:Interseccion_2024", "progresiva", "cod_ruta", "id_interseccion", "estructura",
+        "intersecciones", "dnv:Intersecciones_2025", "progresiva", "cod_ruta", "id_interseccion", "estructura",
         usable=False, motivo="7,47 % de las anclas a mas de 2 km",
     ),
     Capa(
-        "cruces_ffcc", "dnv:Cruces_FFCC_anivel2024", "progresiva", "cod_ruta", "id_cruce", "estructura",
+        "cruces_ffcc", "dnv:Cruces_FFCC_a_nivel_2025", "progresiva", "cod_ruta", "id_cruce", "estructura",
         usable=False, motivo="6,34 % de las anclas a mas de 2 km",
     ),
 )
@@ -136,6 +135,7 @@ def descargar_capa(capa: Capa, http: httpx.Client | None = None, pagina: int = P
                 version="2.0.0",
                 pagina=pagina,
                 sort_by=capa.campo_id,
+                exigir_completa=True,
             )
         except Exception as error:  # noqa: BLE001 - se relanza con contexto
             raise RuntimeError(f"sigvial: fallo bajando {capa.tipo}: {error}") from error
@@ -191,7 +191,7 @@ def anclas_de_features(features, capa: Capa) -> list[tuple]:
 
 
 def anclas_puentes(http: httpx.Client | None = None) -> list[tuple]:
-    """Anclas de `dnv:Puentes_2024`: baja la capa y la normaliza.
+    """Anclas de `dnv:Puentes_2025`: baja la capa y la normaliza.
 
     Wrapper de una linea sobre `descargar_capa` + `anclas_de_features` para la
     capa `'puentes'` del catalogo. Existe para que quien solo necesita
@@ -209,13 +209,14 @@ def anclas_puentes(http: httpx.Client | None = None) -> list[tuple]:
 # --------------------------------------------------------------------------
 
 SQL_UPSERT = """
-INSERT INTO anclas_km (ruta, km, geom, capa, categoria, id_externo)
-VALUES (%s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s, %s, %s)
+INSERT INTO anclas_km (ruta, km, geom, capa, categoria, id_externo, edicion)
+VALUES (%s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s, %s, %s, %s)
 ON CONFLICT (capa, id_externo) DO UPDATE SET
     ruta = EXCLUDED.ruta,
     km = EXCLUDED.km,
     geom = EXCLUDED.geom,
     categoria = EXCLUDED.categoria,
+    edicion = EXCLUDED.edicion,
     cargado_en = now()
 """
 
@@ -237,8 +238,10 @@ def cargar_anclas(capas=CAPAS_USABLES, features_por_capa: dict | None = None) ->
                 else descargar_capa(capa)
             )
             anclas = anclas_de_features(crudos, capa)
+            if features_por_capa is None and not anclas:
+                raise RuntimeError(f"{capa.tipo} no devolvió anclas válidas. Revisá la edición y sus campos.")
             with con.cursor() as cur:
-                cur.executemany(SQL_UPSERT, anclas)
+                cur.executemany(SQL_UPSERT, [(*fila, capa.tipo) for fila in anclas])
                 cur.execute("SELECT count(*) AS n FROM anclas_km WHERE capa = %s", (capa.nombre,))
                 total = cur.fetchone()["n"]
             resumen[capa.nombre] = {

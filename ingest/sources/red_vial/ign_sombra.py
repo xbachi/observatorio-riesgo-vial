@@ -97,7 +97,7 @@ def descargar(max_paginas: int = 50) -> list[dict]:
     """Baja `ign:vial_provincial` del WFS público del IGN. Sin credencial."""
     with cliente("red_vial") as cli:
         coleccion = wfs_getfeature(
-            cli, URL_WFS, CAPA_PROVINCIAL, max_paginas=max_paginas, srsName="EPSG:4326",
+            cli, URL_WFS, CAPA_PROVINCIAL, max_paginas=max_paginas, srsName="EPSG:4326", exigir_completa=True,
         )
     rasgos = coleccion.get("features") or []
     log.info("ign_sombra: %d features de %s", len(rasgos), CAPA_PROVINCIAL)
