@@ -36,6 +36,7 @@ function Atribuciones() {
         <Info size={18} aria-hidden />
       </PopoverTrigger>
       <PopoverContent side="right" align="end" className="text-xs leading-relaxed">
+        <p>Avisos y observaciones del <a href="https://www.smn.gob.ar/" className="underline">Servicio Meteorológico Nacional</a> de Argentina. Los cálculos por tramo son del Observatorio.</p>
         <p>Datos meteorológicos de <a href="https://open-meteo.com/" className="underline">Open-Meteo</a>
           {" "}(<a href="https://creativecommons.org/licenses/by/4.0/" className="underline">CC BY 4.0</a>, uso no comercial).</p>
         <p>Cartografía de referencia de <a href="https://www.naturalearthdata.com/" className="underline">Natural Earth</a>.

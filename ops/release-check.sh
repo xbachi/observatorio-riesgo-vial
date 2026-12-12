@@ -99,6 +99,7 @@ paso "pytest -m auditoria: los datos cargados" \
 # 5. Web: lint y conservación de puntos al agrupar
 # ---------------------------------------------------------------------------
 paso "web: lint" bash -c "cd '$RAIZ/web' && pnpm lint"
+paso "web: firma y caducidad de sesión" node "$RAIZ/web/scripts/probar-sesion.mjs"
 paso "web: mapa, zoom y agrupación territorial" \
   bash -c "cd '$RAIZ/web' && node --experimental-strip-types scripts/verificar-territorio.mjs"
 
@@ -130,12 +131,8 @@ URL_WEB="${URL_WEB:-http://localhost:3000}"
 # y el paso decía "ok". Un smoke que pasa cuando la app no sirve nada es peor
 # que no tenerlo.
 #
-# Dos arreglos, y hacen falta los dos:
-#   1. El gate se autentica solo. La cookie es determinista
-#      (`sha256("observatorio-vial:$DASHBOARD_PASSWORD")`, ver `web/lib/auth.ts`),
-#      así que se calcula acá sin simular el formulario ni guardar nada.
-#   2. Se exige el código 200 explícito. Sin eso, cualquier redirección futura
-#      volvería a pasar por verde.
+# El control usa el mismo firmante que el servidor. No escribe cookies en disco.
+# Cada pantalla debe responder con HTTP 200 y el tipo de contenido esperado.
 # La password se lee del `.env` de la raíz, que es de donde la lee la app; si
 # no está (o si se corre con `OBSERVATORIO_SIN_AUTH=1`), la cookie va vacía y
 # el smoke igual funciona contra un dashboard sin auth.
@@ -144,7 +141,12 @@ if [[ -z "$PASSWORD_WEB" && -r "$RAIZ/.env" ]]; then
   PASSWORD_WEB="$(sed -n 's/^DASHBOARD_PASSWORD=//p' "$RAIZ/.env" | sed -n '1p' | tr -d "\"'\r")"
 fi
 if [[ -n "$PASSWORD_WEB" ]]; then
-  COOKIE_WEB="obs_auth=$(printf '%s' "observatorio-vial:$PASSWORD_WEB" | shasum -a 256 | cut -d' ' -f1)"
+  COOKIE_WEB="obs_auth=$(printf '%s' "$PASSWORD_WEB" | node --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { pathToFileURL } from "node:url";
+    const { emitirSesion } = await import(pathToFileURL(process.argv[1]));
+    process.stdout.write(await emitirSesion(readFileSync(0, "utf8")));
+  ' "$RAIZ/web/lib/sesion.mjs")"
 else
   COOKIE_WEB=""
 fi
@@ -158,8 +160,7 @@ fi
 # los reportaba en rojo. Lo agarró la primera corrida del arreglo.
 smoke_ruta() {
   local ruta="$1" codigo tiempo salida tipo
-  salida="$(curl -sS -o /dev/null --max-time 60 \
-    ${COOKIE_WEB:+--cookie "$COOKIE_WEB"} \
+  salida="$(printf 'cookie = "%s"\n' "$COOKIE_WEB" | curl -K - -sS -o /dev/null --max-time 60 \
     -w '%{http_code} %{time_total} %{content_type}' "$URL_WEB$ruta" 2>/dev/null)" || {
       rojo "    No se completó la solicitud a $ruta"
       return 1
@@ -187,7 +188,7 @@ smoke_ruta() {
 export -f smoke_ruta rojo
 export COOKIE_WEB URL_WEB
 
-codigo_web="$(curl -sS -o /dev/null --max-time 45 ${COOKIE_WEB:+--cookie "$COOKIE_WEB"} \
+codigo_web="$(printf 'cookie = "%s"\n' "$COOKIE_WEB" | curl -K - -sS -o /dev/null --max-time 45 \
             -w '%{http_code}' "$URL_WEB/fuentes" 2>/dev/null || true)"
 if [[ "$codigo_web" == "200" ]]; then
   # El tope es 60 s y no 20 porque el smoke pregunta "¿responde?", no "¿es

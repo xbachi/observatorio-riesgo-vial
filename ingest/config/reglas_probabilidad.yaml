@@ -83,7 +83,9 @@
 # de un puente. Las progresivas oficiales prevalecen sobre la cercanía.
 # v13 cuenta antecedentes con el mismo criterio de ubicación que los partes
 # de autoridad. Una ruta cercana no aporta un incidente a la frecuencia.
-version: "13"
+# v14 un paso sin ruta identificada exige continuidad terrestre documentada
+# para asociarse con los caminos cercanos. El parte sigue visible en la bandeja.
+version: "14"
 
 # Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
 # y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.

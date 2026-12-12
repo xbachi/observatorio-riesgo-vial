@@ -842,3 +842,32 @@ def test_parte_sin_punto_admite_referencia_de_red_antes_del_calculo(cur):
     cur.execute("SELECT situacion_territorial(24) AS datos,referencia_en_red(%s) AS ref", (e,))
     d = cur.fetchone()
     assert d["ref"] is None and d["datos"]["sin_ubicacion"] == 1
+
+
+@pytest.mark.parametrize("continuidad", [None, "fluvial", "desconocida", "terrestre"])
+def test_cruce_sin_ruta_no_cierra_el_camino_vecino(cur, continuidad):
+    t = tramo(cur)
+    if continuidad:
+        cur.execute("""INSERT INTO paso_continuidad_vial(localidad,paso,nombre,continuidad,motivo)
+             VALUES ('paso ensayo','paso_ensayo','Paso Ensayo',%s,'prueba de cruce')""", (continuidad,))
+    cur.execute("""INSERT INTO events(tipo,estado,naturaleza_ventana,confianza,ocurrido_desde,
+                                      resumen,localidad,geom)
+                VALUES ('frontera_cerrada','activo','observada',0.9,now()-interval '5 min',
+                        'Cruce cerrado','Paso Ensayo',ST_GeogFromText('POINT(-60.66 -32.93)'))
+             RETURNING id""")
+    eid = cur.fetchone()["id"]
+    cur.execute("""INSERT INTO observations(source_id,event_id,tipo,geom,descripcion_original,
+                                             naturaleza_ventana,ocurrido_desde)
+                 SELECT s.id,e.id,e.tipo,e.geom,e.resumen,e.naturaleza_ventana,e.ocurrido_desde
+                   FROM events e CROSS JOIN sources s WHERE e.id=%s AND s.clave='pasos_ar'""", (eid,))
+    cur.execute("SELECT tramo_id FROM evento_tramo WHERE event_id=%s", (eid,))
+    assert cur.fetchone()["tramo_id"] == t
+    cur.execute("SELECT tramo_id FROM tramos_del_hecho WHERE event_id=%s", (eid,))
+    assert bool(cur.fetchone()) == (continuidad == "terrestre")
+    calcular(cur, datetime.now(timezone.utc), [24])
+    cur.execute("SELECT tramo_id FROM amenaza_vigente WHERE forzada_por_cierre")
+    assert [r["tramo_id"] for r in cur.fetchall()] == ([t] if continuidad == "terrestre" else [])
+    cur.execute("SELECT situacion_territorial(24) AS datos")
+    d = cur.fetchone()["datos"]
+    assert d["total"] == 1 and d["casos"][0]["evento_id"] == eid and d["puntos"]
+    assert d["oficiales"] == int(continuidad == "terrestre")

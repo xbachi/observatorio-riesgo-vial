@@ -1,3 +1,4 @@
+import { emitirSesion } from "@/lib/sesion.mjs";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { buttonVariants } from "@/components/ui/button";
@@ -5,7 +6,6 @@ import { Input } from "@/components/ui/input";
 import {
   COOKIE_AUTH,
   destinoInterno,
-  hashear,
   obtenerPassword,
   opcionesCookie,
 } from "@/lib/auth";
@@ -40,7 +40,7 @@ export default async function PaginaLogin({
     }
 
     const almacen = await cookies();
-    almacen.set(COOKIE_AUTH, await hashear(password), opcionesCookie());
+    almacen.set(COOKIE_AUTH, await emitirSesion(password), opcionesCookie());
     redirect(rutaDestino);
   }
 
@@ -51,7 +51,7 @@ export default async function PaginaLogin({
           Observatorio de Riesgo Vial
         </h1>
         <p className="mt-1 text-xs text-muted-foreground">
-          Ingresá la contraseña del dashboard.
+          Ingresá la contraseña de guardia. La sesión dura 12 horas.
         </p>
         <form action={ingresar} className="mt-4 space-y-3">
           <input type="hidden" name="volver" value={destino} />

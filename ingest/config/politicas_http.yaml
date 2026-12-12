@@ -25,7 +25,7 @@ pasos_ar:
 smn_cap:
   timeout_s: 120
   max_intentos: 2
-  intervalo_min_s: 1.0
+  intervalo_min_s: 2.5
   reintentar_429: false
 
 shn:

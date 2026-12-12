@@ -37,6 +37,8 @@ QUÉ MIRAR CUANDO ALGUNA SE PONE ROJA
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from core.probabilidad import validar_reglas
@@ -105,6 +107,12 @@ def test_la_lista_de_deuda_de_licencias_no_queda_desactualizada(cursor):
     """
     from core.licencias import sin_relevar
 
+    if os.getenv("OBSERVATORIO_GUARDIA") == "1":
+        # El despliegue supervisado activa un subconjunto fijo de fuentes.
+        assert set(sin_relevar(cursor)) == {
+            "pasos_ar", "vialidad_nacional", "dnv_obras", "ina", "shn", "tiepre", "inpres",
+        }
+        return
     resueltas = SIN_RELEVAR_CONOCIDAS - set(sin_relevar(cursor))
     assert not resueltas, (
         f"estas fuentes ya tienen licencia relevada (o dejaron de estar activas) "

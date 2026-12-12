@@ -2618,6 +2618,9 @@ export async function coberturaEventosSinTramo(
                -- taparlo con la abstención escondería un bug del scraper.
                -- Mismo orden que probabilidad._causa_sin_tramo.
                WHEN c.continuidad = 'fluvial'
+                 OR (h.tipo IN ('frontera_cerrada', 'frontera_demora')
+                     AND nullif(h.ruta,'') IS NULL
+                     AND c.continuidad IS DISTINCT FROM 'terrestre')
                  THEN 'sin_continuidad_vial'
                ELSE 'geom_lejos'
              END AS causa,
@@ -2629,9 +2632,7 @@ export async function coberturaEventosSinTramo(
         FROM huerfanos h
         LEFT JOIN evento_match em ON em.event_id = h.id
         -- Mismo catálogo y misma llave que probabilidad.SQL_EVENTOS_CON_UBICACION:
-        -- localidad normalizada del evento contra paso_continuidad_vial. Un
-        -- paso sin fila (o continuidad distinta de fluvial) no cambia de
-        -- causa: cae en geom_lejos igual que antes, que es la falla segura.
+        -- localidad normalizada del evento contra paso_continuidad_vial.
         LEFT JOIN paso_continuidad_vial c
                ON c.localidad = paso_localidad_clave(h.localidad)
     ),

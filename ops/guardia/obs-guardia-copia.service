@@ -1,0 +1,8 @@
+[Unit]
+Description=Copia local verificada de la guardia
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/bin/bash %h/.local/share/obs-guardia/deploy/ops/guardia/copia.sh
+TimeoutStartSec=45min

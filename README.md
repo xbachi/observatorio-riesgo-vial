@@ -6,6 +6,8 @@ El mapa nacional y la bandeja de casos muestran la misma situación vial para el
 
 [Ver en móvil](docs/operacion/movil.jpg) · [Guía de guardia y cambios del motor](docs/plan-operacion.md) · [Pruebas de extremo a extremo](docs/auditoria-logica/reproducir.md)
 
+[Uso y administración de la guardia en línea](docs/guardia-online.md)
+
 ## Probar la guardia en local
 
 Desde la raíz, en Linux o macOS con Bash, Docker local, `psql`, `uv`, Node 22 con Corepack o pnpm 10.34.9, `curl` y OpenSSL. El primer inicio descarga las dependencias y la imagen de PostGIS. El piloto crea su propia base temporal, carga casos ficticios y compila una copia de la web. Se accede sólo desde este equipo, sin contraseña.

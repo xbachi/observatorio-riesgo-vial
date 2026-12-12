@@ -1,0 +1,9 @@
+[Unit]
+Description=Respaldo diario del Observatorio de Riesgo Vial
+
+[Timer]
+OnCalendar=*-*-* 06:35:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -11,7 +11,7 @@ import pytest
 
 from core import probabilidad as motor, runner
 from core.calidad import BalanceDescarga, CoberturaCorrida
-from core.http import ClaseFallo, clasificar_fallo, cliente, pausa_indicada, segundos_reintento
+from core.http import ClaseFallo, cargar_politicas, clasificar_fallo, cliente, pausa_indicada, segundos_reintento
 from core.runner import DocumentoCrudo, FuenteBase, ejecutar_fuente
 from core.salud_fuentes import registrar_resultado
 from sources.siname.cliente import ClienteSiname, ErrorSiname, generar_token
@@ -100,7 +100,9 @@ def test_detener_el_lote_en_el_primer_429_y_conservar_lo_recibido(cursor, corrid
         resultado = ejecutar_fuente(cap.FuenteSmnCap(http))
         assert resultado["estado"] == "parcial"
         assert resultado["clase_fallo"] == "RATE_LIMIT"
-        assert all(t <= 1 for t in esperas)
+        # Sólo el intervalo entre peticiones, nunca los 7200 s del proveedor.
+        intervalo = cargar_politicas()["smn_cap"].intervalo_min_s
+        assert esperas == pytest.approx([intervalo] * (len(llamadas) - 1))
         assert llamadas == [*cap.FEEDS, *urls[:2]]
         fila = _ultima(cursor, corrida)
         assert fila["estado_datos"] == "incompleta"
