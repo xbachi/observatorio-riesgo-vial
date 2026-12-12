@@ -1,5 +1,5 @@
-import type { EventoNucleo } from '@/data';
-import { etiqueta, formatearFechaHora } from '@/lib/formato';
+import type { EventoNucleo, ObservacionNucleo } from '@/data';
+import { etiqueta, formatearFechaHora, horaIncierta, REVISAR_EMISION } from '@/lib/formato';
 
 import { TituloBloque } from './titulo-bloque';
 
@@ -13,11 +13,15 @@ function aEpoch(valor: string | null): number | null {
 
 interface VigenciaEventoProps {
   evento: EventoNucleo;
+  observaciones: ObservacionNucleo[];
   ahora: string;
 }
 
 /** Dos ejes temporales sobre la misma escala: "el hecho" (`ocurrido_*`) y "lo que supimos" (nuestro conocimiento). */
-export function VigenciaEvento({ evento, ahora }: VigenciaEventoProps) {
+export function VigenciaEvento({ evento, ahora, observaciones }: VigenciaEventoProps) {
+  const prevision = evento.naturaleza_ventana === 'pronosticada' ? 'Pronóstico' :
+    evento.naturaleza_ventana === 'anunciada' ? 'Anuncio' : null;
+  const revisar = horaIncierta(evento.publicado_en, observaciones);
   const ahoraT = aEpoch(ahora);
   const hechoDesde = aEpoch(evento.ocurrido_desde);
   const hechoHasta = aEpoch(evento.ocurrido_hasta);
@@ -30,6 +34,7 @@ export function VigenciaEvento({ evento, ahora }: VigenciaEventoProps) {
   return (
     <div className="card-app flex flex-col gap-3 p-4">
       <TituloBloque>Vigencia</TituloBloque>
+      {revisar && <p className="vt-aviso vt-revisar">{REVISAR_EMISION}</p>}
       {candidatos.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">Sin fechas suficientes para graficar.</p>
       ) : (
@@ -61,8 +66,8 @@ export function VigenciaEvento({ evento, ahora }: VigenciaEventoProps) {
           );
 
           return (
-            <div className="flex flex-col gap-1.5" role="img" aria-label="Línea de vigencia del evento: el hecho versus lo que supimos">
-              <Fila etiquetaFila="El hecho">
+            <div className="flex flex-col gap-1.5" role="img" aria-label="Vigencia informada y período de conocimiento del equipo">
+              <Fila etiquetaFila={prevision ?? 'El hecho'}>
                 {hechoDesde !== null && (
                   <line x1={x(hechoDesde)} y1={10} x2={hechoHasta !== null ? x(hechoHasta) : ANCHO} y2={10} stroke={colorHecho} strokeWidth={5} strokeLinecap="round" />
                 )}
@@ -83,11 +88,11 @@ export function VigenciaEvento({ evento, ahora }: VigenciaEventoProps) {
         })()
       )}
       <dl className="dato-mono grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
-        <dt className="text-muted-foreground">Ocurrido desde</dt>
+        <dt className="text-muted-foreground">{prevision ? 'Válido desde' : 'Ocurrido desde'}</dt>
         <dd>{formatearFechaHora(evento.ocurrido_desde)}</dd>
-        <dt className="text-muted-foreground">Ocurrido hasta</dt>
+        <dt className="text-muted-foreground">{prevision ? 'Válido hasta' : 'Ocurrido hasta'}</dt>
         <dd>{formatearFechaHora(evento.ocurrido_hasta)}</dd>
-        <dt className="text-muted-foreground">Publicado en</dt>
+        <dt className="text-muted-foreground">{revisar ? 'Emisión a verificar' : 'Publicado en'}</dt>
         <dd>{formatearFechaHora(evento.publicado_en)}</dd>
         <dt className="text-muted-foreground">Primera vez visto</dt>
         <dd>{formatearFechaHora(evento.primera_vez_visto)}</dd>

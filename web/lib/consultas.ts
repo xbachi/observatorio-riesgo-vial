@@ -39,6 +39,7 @@ export type FiltrosFeed = {
   desde: string | null;
   hasta: string | null;
   confianzaMin: number | null;
+  emisionPosteriorDias?: number | null;
   inicio: "futuro" | "sin_inicio_futuro" | null;
 };
 
@@ -130,6 +131,10 @@ export async function listarEventos(f: FiltrosFeed, paginaPedida = 1) {
       }
       AND (${f.naturaleza}::text IS NULL
            OR e.naturaleza_ventana::text = ${f.naturaleza}::text)
+      AND ${f.emisionPosteriorDias ? sql`EXISTS (
+            SELECT FROM ventanas_documentales v WHERE v.id=e.id AND v.emision_posterior
+               AND v.recibida_en >= statement_timestamp()-(${f.emisionPosteriorDias}::int * interval '1 day')
+           )` : sql`true`}
       AND (${f.desde}::date IS NULL OR e.ultima_actualizacion >=
            (${f.desde}::date::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires'))
       AND (${f.hasta}::date IS NULL OR e.ultima_actualizacion <
@@ -1239,6 +1244,7 @@ export async function eventosPorRuta(
 }
 
 export type MetricaAnticipacion = {
+  emisiones_posteriores: number;
   evaluados: number;
   anticipados: number;
   horas_promedio: number | null;
@@ -1256,6 +1262,9 @@ export async function metricaAnticipacion(
        WHERE recibida_en>=statement_timestamp()-(${dias}::int * interval '1 day')
     )
     SELECT
+      (SELECT count(*)::int FROM ventanas_documentales
+        WHERE emision_posterior AND recibida_en>=statement_timestamp()-(${dias}::int * interval '1 day')
+      ) AS emisiones_posteriores,
       COUNT(*)::int                                  AS evaluados,
       COUNT(*) FILTER (WHERE h > 0)::int             AS anticipados,
       AVG(h) FILTER (WHERE h > 0)::float8            AS horas_promedio,
@@ -1267,6 +1276,7 @@ export async function metricaAnticipacion(
   return (
     rows[0] ?? {
       evaluados: 0,
+      emisiones_posteriores: 0,
       anticipados: 0,
       horas_promedio: null,
       horas_mediana: null,

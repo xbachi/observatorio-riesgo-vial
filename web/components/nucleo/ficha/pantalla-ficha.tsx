@@ -14,6 +14,7 @@ import { PanelValidacion } from '@/components/nucleo/eventos/panel-validacion';
 import { repositorio, useEvento, useInstantanea } from '@/data';
 import type { EventoNucleo } from '@/data';
 
+import { useCalculos } from './use-calculos';
 import { AmenazasRelacionadas } from './amenazas-relacionadas';
 import { EncabezadoFicha } from './encabezado-ficha';
 import { EvidenciaObservaciones } from './evidencia-observaciones';
@@ -49,6 +50,7 @@ function EsqueletoFicha() {
 /** Pantalla B: ficha de evento — resumen, mapa, evidencia agrupada por linaje y, a la derecha, vigencia/timeline/amenazas/revisiones. */
 export function PantallaFicha({ id, volver }: PantallaFichaProps) {
   const detalle = useEvento(id);
+  const vinculados = useCalculos(id, detalle);
   const instantanea = useInstantanea();
   // Congelar la versión vista al abrir. Una actualización de fondo no puede
   // cambiar la base del borrador ni el origen de una combinación en curso.
@@ -70,7 +72,7 @@ export function PantallaFicha({ id, volver }: PantallaFichaProps) {
     );
   }
 
-  const { evento, observaciones, documentos, revisiones, amenazas, hitos, fuentes, verificaciones } = detalle;
+  const { evento, observaciones, documentos, revisiones, hitos, fuentes, verificaciones } = detalle;
 
   async function manejarConfirmar() {
     await repositorio.validacion.confirmar(evento.id);
@@ -87,7 +89,7 @@ export function PantallaFicha({ id, volver }: PantallaFichaProps) {
       <div className="op-evento mx-auto grid max-w-[1600px] grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_420px]">
         <div className="animar-escalonado flex flex-col gap-5">
           <EncabezadoFicha evento={evento} volver={volver} />
-          <MapaFicha evento={evento} observaciones={observaciones} documentos={documentos} amenazas={amenazas.filter((a) => !a.vigencia || a.vigencia === "vigente")} />
+          <MapaFicha evento={evento} observaciones={observaciones} documentos={documentos} amenazas={vinculados.amenazas.filter((a) => !a.vigencia || a.vigencia === "vigente")} />
           <EvidenciaObservaciones observaciones={observaciones} documentos={documentos} fuentes={fuentes} cantidadFuentes={evento.cantidad_fuentes} />
           {evento.contradicciones.length > 0 && <PanelConflicto evento={evento} observaciones={observaciones} fuentes={fuentes} />}
           {!USA_MOCK && evento.version_revision && evento.motivo_revision ? (
@@ -115,7 +117,7 @@ export function PantallaFicha({ id, volver }: PantallaFichaProps) {
         </div>
 
         <div className="animar-escalonado flex flex-col gap-5">
-          <VigenciaEvento evento={evento} ahora={instantanea.ahora} />
+          <VigenciaEvento evento={evento} observaciones={observaciones} ahora={instantanea.ahora} />
           {!USA_MOCK && <div className="card-app op-ficha">
             <Bitacora clave={`e-${id}`} />
           </div>}
@@ -131,7 +133,7 @@ export function PantallaFicha({ id, volver }: PantallaFichaProps) {
             </ol>
           </section>}
           <LineaDeTiempo hitos={hitos} fuentes={fuentes} />
-          <AmenazasRelacionadas amenazas={amenazas} />
+          <AmenazasRelacionadas consulta={vinculados} />
           <VerificacionAnalista verificaciones={verificaciones} />
         </div>
 

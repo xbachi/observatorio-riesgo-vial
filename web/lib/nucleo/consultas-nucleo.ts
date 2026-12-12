@@ -19,6 +19,7 @@ import type {
   FuenteNucleo,
   Instantanea,
   ObservacionNucleo,
+  PaginaDeCalculos,
   ResultadoCarga,
   SaludSistema,
 } from "@/data/tipos-front";
@@ -163,6 +164,55 @@ function situacionAlConsultar(f: unknown) {
   return evento;
 }
 
+/**
+ * Recorrer todos los cálculos que usaron el parte, incluidos los informativos.
+ * Elegir primero los identificadores evita armar geometrías y evidencia de
+ * cientos de tramos para una sola pantalla. Una señal repetida no suma otra fila.
+ */
+export async function calculosDeParte(
+  evento: number, pagina = 1, ruta: string | null = null, ventana: number | null = null, vigentes = false,
+) {
+  const tamano = 8;
+  const resultado = await sql`
+    WITH vinculos AS MATERIALIZED (
+        SELECT DISTINCT ae.amenaza_id FROM amenaza_evidencia ae WHERE ae.event_id=${evento}
+    ), calculos AS MATERIALIZED (
+        SELECT a.id, a.estado, a.calculado_en, a.ventana_horas, r.ruta, r.km_oficial,
+               v.evaluado_en, v.vigente_hasta, coalesce(v.vigencia,'reemplazada') AS vigencia
+          FROM vinculos x JOIN amenazas a ON a.id=x.amenaza_id
+          JOIN red_vial r ON r.id=a.tramo_id
+          LEFT JOIN estado_actual_tramo v ON v.tramo_id=a.tramo_id
+           AND v.ventana_horas=a.ventana_horas AND v.amenaza_id=a.id
+    ), ordenados AS MATERIALIZED (
+        SELECT c.*, row_number() OVER (ORDER BY (c.vigencia='vigente') DESC, c.estado DESC,
+               c.calculado_en DESC, c.id DESC) AS posicion FROM calculos c
+         WHERE (${ruta}::text IS NULL OR c.ruta=${ruta})
+           AND (${ventana}::int IS NULL OR c.ventana_horas=${ventana})
+           AND (NOT ${vigentes}::boolean OR c.vigencia='vigente')
+    ), pagina AS MATERIALIZED (
+        SELECT * FROM ordenados ORDER BY posicion LIMIT ${tamano} OFFSET ${(pagina - 1) * tamano}
+    ), totales AS (
+        SELECT count(*)::int AS total,
+               count(*) FILTER(WHERE vigencia='vigente')::int AS vigentes,
+               md5(coalesce(string_agg(id || '-' || vigencia,',' ORDER BY posicion),'')) AS version,
+               ARRAY(SELECT DISTINCT ruta FROM calculos WHERE ruta IS NOT NULL ORDER BY ruta) AS rutas
+          FROM ordenados
+    )
+    SELECT to_jsonb(t) AS datos, p.evaluado_en, p.vigente_hasta, p.vigencia, p.km_oficial, a.*
+      FROM totales t LEFT JOIN pagina p ON true
+      LEFT JOIN amenazas_nucleo a ON a.id=p.id
+     ORDER BY p.posicion
+  `;
+  const { datos } = resultado[0];
+  const calculos = { ...datos, pagina, tamano } as PaginaDeCalculos;
+  const amenazas = filas<AmenazaNucleo>(resultado.filter((r) => r.id != null).map((fila) => {
+    const { datos, ...resto } = fila;
+    void datos;
+    return resto;
+  }));
+  return { calculos, amenazas };
+}
+
 export async function obtenerDetalleEvento(
   id: number,
 ): Promise<DetalleEvento | null> {
@@ -180,7 +230,7 @@ export async function obtenerDetalleEvento(
 
   // Tres viajes en paralelo: el detalle es un round-trip para el front
   // (REQUERIMIENTOS §2) pero no tiene por qué serlo contra la base.
-  const [observaciones, revisiones, amenazas, hitos, verificaciones] = await Promise.all([
+  const [observaciones, revisiones, vinculados, hitos, verificaciones] = await Promise.all([
     sql`SELECT * FROM observaciones_nucleo WHERE event_id = ${id}
         ORDER BY creado_en, id`,
     sql`SELECT id, event_id, conocido_desde, conocido_hasta, motivo,
@@ -192,18 +242,7 @@ export async function obtenerDetalleEvento(
                publicado_en, primera_vez_visto, ultima_actualizacion
           FROM event_revisiones WHERE event_id = ${id}
          ORDER BY conocido_desde, id`,
-    // Sólo las amenazas cuya EVIDENCIA nombra a este evento: es el "por qué"
-    // del motor, no las amenazas que casualmente caen cerca.
-    sql`SELECT a.*, v.evaluado_en, v.vigente_hasta,
-               coalesce(v.vigencia,'reemplazada') AS vigencia
-          FROM amenazas_nucleo a
-          LEFT JOIN estado_actual_tramo v ON v.tramo_id = a.tramo_id
-           AND v.ventana_horas = a.ventana_horas AND v.amenaza_id = a.id
-         WHERE a.estado <> 'INFO'
-           AND EXISTS (SELECT 1 FROM amenaza_evidencia ae
-                        WHERE ae.amenaza_id = a.id AND ae.event_id = ${id})
-         ORDER BY a.calculado_en DESC, a.id
-         LIMIT 200`,
+    calculosDeParte(id),
     sql`SELECT hitos_evento(${id}) AS hitos`,
     // Quién firmó qué pasó. `impactos` no entra al motor ni a la confianza:
     // esto es el registro de que un humano MIRÓ, y hasta ahora se escribía
@@ -258,7 +297,7 @@ export async function obtenerDetalleEvento(
     observaciones: filas<ObservacionNucleo>(observaciones),
     documentos: filas<DocumentoCrudo>(documentos),
     revisiones: filas<EventoRevision>(revisiones),
-    amenazas: filas<AmenazaNucleo>(amenazas),
+    ...vinculados,
     hitos: fila<DetalleEvento["hitos"]>(hitos[0]?.hitos ?? []),
     fuentes: filas<FuenteNucleo>(fuentes),
     verificaciones: filas<VerificacionDeHecho>(verificaciones),

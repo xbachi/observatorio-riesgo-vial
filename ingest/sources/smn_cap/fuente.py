@@ -82,7 +82,7 @@ from core.runner import DocumentoCrudo, FuenteBase
 # Vocabulario ya probado contra las alertas reales del SMN (ver
 # `sources/smn/FUENTE.md`, "verificación contra doctrina publicada"): mismo
 # organismo, mismo criterio, así que se reusa en vez de mantener dos listas.
-from sources.smn.fuente import PALABRAS_AGUA, PALABRAS_VISIBILIDAD
+from sources.smn.fuente import PALABRAS_VISIBILIDAD
 
 # Normalización de texto (minúsculas, sin acentos) ya escrita para el mismo
 # organismo en `smn_acp`.
@@ -290,10 +290,12 @@ def tipo_de_evento_cap(evento: str | None, descripcion: str | None) -> TipoEvent
         return TipoEvento.NIEVE_HIELO
     if any(p in plano for p in PALABRAS_VISIBILIDAD):
         return TipoEvento.VISIBILIDAD_REDUCIDA
-    if "lluvia" in plano or "tormenta" in plano or "precipitac" in plano:
-        texto = normalizar_texto(f"{evento or ''} {descripcion or ''}")
-        if any(p in texto for p in PALABRAS_AGUA):
-            return TipoEvento.AGUA_SOBRE_CALZADA
+    # La descripción puede hablar de mm previstos o de posibles anegamientos.
+    # El campo event identifica el fenómeno declarado por el emisor.
+    if "tormenta" in plano:
+        return TipoEvento.TORMENTA
+    if "lluvia" in plano or "precipitac" in plano:
+        return TipoEvento.LLUVIA
     return TipoEvento.OTRO
 
 

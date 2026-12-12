@@ -23,6 +23,9 @@ class TipoEvento(StrEnum):
     CONFLICTO_ANUNCIADO = "conflicto_anunciado"
     MANIFESTACION_EN_CURSO = "manifestacion_en_curso"
     OTRO = "otro"
+    LLUVIA = "lluvia"
+    TORMENTA = "tormenta"
+    CRECIDA = "crecida"
 
 
 class Severidad(StrEnum):

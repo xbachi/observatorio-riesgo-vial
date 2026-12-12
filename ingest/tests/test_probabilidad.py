@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from core.modelos import TipoEvento
 from core.probabilidad import (
     ABSTENCIONES_CIERRE,
     ABSTENCION_GEOMETRIA_DISPERSA,
@@ -149,12 +150,7 @@ def test_tope_de_puente_por_debajo_de_watch(cfg):
 
 
 def test_todos_los_tipos_de_evento_tienen_peso(cfg):
-    tipos = {
-        "corte_total", "corte_parcial", "restriccion_vehicular", "obra",
-        "agua_sobre_calzada", "nieve_hielo", "viento_fuerte", "visibilidad_reducida",
-        "accidente", "frontera_cerrada", "frontera_demora", "conflicto_anunciado",
-        "manifestacion_en_curso", "otro",
-    }
+    tipos = set(TipoEvento)
     assert tipos <= set(cfg["eventos"]["peso_por_tipo"]), "falta un tipo del enum tipo_evento"
 
 

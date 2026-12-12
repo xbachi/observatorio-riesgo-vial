@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { Zap } from 'lucide-react';
 
-import { MarcaTiempo } from '@/components/nucleo/comunes';
+import { HoraParte } from '@/components/nucleo/comunes';
 import type { EventoNucleo, FuenteNucleo, ObservacionNucleo } from '@/data';
 import { etiqueta } from '@/lib/formato';
 
@@ -51,7 +51,7 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
                 {obsPropia && (
                   <>
                     <p className="text-muted-foreground">{obsPropia.descripcion_original}</p>
-                    <MarcaTiempo valor={obsPropia.publicado_en ?? obsPropia.creado_en} modo="ambos" className="dato-mono text-[10px] text-muted-foreground" />
+                    <HoraParte parte={obsPropia} modo="ambos" className="dato-mono text-[10px] text-muted-foreground" />
                   </>
                 )}
               </div>
@@ -63,7 +63,7 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
                 {obsContraria && (
                   <>
                     <p className="text-muted-foreground">{obsContraria.descripcion_original}</p>
-                    <MarcaTiempo valor={obsContraria.publicado_en ?? obsContraria.creado_en} modo="ambos" className="dato-mono text-[10px] text-muted-foreground" />
+                    <HoraParte parte={obsContraria} modo="ambos" className="dato-mono text-[10px] text-muted-foreground" />
                   </>
                 )}
                 {c.evento_contrario !== evento.id && (

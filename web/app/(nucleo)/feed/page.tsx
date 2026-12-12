@@ -78,7 +78,11 @@ export default async function PaginaFeed({
   const estadoElegido = opcion("estado", [ESTADO_VIGENTE, ESTADO_TODOS, ...ESTADOS_EVENTO], "Estado") ?? ESTADO_POR_DEFECTO;
   const eventoAbierto = Number(texto(params.evento));
 
+  const periodo = texto(params.revisarEmision);
+  const revisar = periodo && /^[1-9]\d{0,2}$/.test(periodo) && Number(periodo) <= 365 ? Number(periodo) : null;
+  if (periodo && !revisar) avisos.push("El período para revisar la emisión debe ser de 1 a 365 días.");
   const filtros: Filtros = {
+    emisionPosteriorDias: revisar,
     corredor: texto(params.corredor),
     provincia: texto(params.provincia),
     ruta: rutaCanonica(texto(params.ruta) ?? "") || null,
@@ -106,6 +110,7 @@ export default async function PaginaFeed({
   const invertido = !!(filtros.desde && filtros.hasta && filtros.desde > filtros.hasta);
   if (invertido) avisos.push("La fecha Desde es posterior a Hasta. Corregí el período de actualización.");
   const valores: Record<string, string> = {
+    revisarEmision: revisar ? String(revisar) : "",
     corredor: filtros.corredor ?? "",
     provincia: filtros.provincia ?? "",
     ruta: filtros.ruta ?? "",

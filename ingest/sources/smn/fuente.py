@@ -73,6 +73,9 @@ FENOMENOS = {
 
 # Fenomenos con tipo fijo. El resto se decide por el texto del aviso.
 TIPOS_FIJOS = {
+    # Ni siquiera un acumulado explícito constata agua en una calzada.
+    "37": TipoEvento.LLUVIA,
+    "41": TipoEvento.TORMENTA,
     "39": TipoEvento.VIENTO_FUERTE,
     "47": TipoEvento.VIENTO_FUERTE,
     "42": TipoEvento.NIEVE_HIELO,
@@ -131,9 +134,6 @@ UPDATE events
 RETURNING id, clave_estable
 """
 
-# Un aviso de lluvia/tormenta solo es agua sobre calzada si el texto habla de
-# acumulados o anegamientos; si no, es contexto (`otro`) con la causa cargada.
-PALABRAS_AGUA = ("acumulad", "anegam", "anegad", "inundac", "milimetros", "mm ")
 PALABRAS_VISIBILIDAD = ("niebla", "visibilidad", "neblina")
 
 
@@ -167,8 +167,6 @@ def tipo_de_alerta(cod: str, texto: str | None) -> TipoEvento:
     plano = (texto or "").lower()
     if any(p in plano for p in PALABRAS_VISIBILIDAD):
         return TipoEvento.VISIBILIDAD_REDUCIDA
-    if cod in ("37", "41") and any(p in plano for p in PALABRAS_AGUA):
-        return TipoEvento.AGUA_SOBRE_CALZADA
     return TipoEvento.OTRO
 
 

@@ -174,7 +174,7 @@ El cierre respeta el veredicto humano: `WHERE estado <> 'desmentido'`, igual que
 
 | Campo | De dónde sale |
 |---|---|
-| `tipo` | `agua_sobre_calzada` si el texto dice CRECIDA/SUDESTADA/INUNDAC/ANEGAM; si no, `otro` |
+| `tipo` | `crecida` si el texto dice CRECIDA/SUDESTADA/INUNDAC/ANEGAM. El resto queda en `otro`. |
 | `causa` | `<cap:event>` tal cual (`AVISO CRECIDA`) |
 | `descripcion_original` | `<cap:headline>` + `<cap:description>` |
 | `localidad` | `<cap:areaDesc>` |

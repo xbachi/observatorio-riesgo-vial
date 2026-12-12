@@ -107,12 +107,8 @@ ZONAS: dict[str, dict[str, str]] = {
     },
 }
 
-# Un aviso de crecida SÍ es agua sobre calzada: el boletín dice que el río va a
-# estar N cm por encima de la tabla de marea sobre una franja costera, que es
-# exactamente el mecanismo por el que se anegan los accesos al AMBA y la costa.
-# Mismo criterio que `sources/smn` (ver `tipo_de_alerta`): el fenómeno mapea a
-# un tipo vial sólo cuando el texto de la fuente afirma el anegamiento; si no,
-# es contexto (`otro`) con la causa cargada y sin inventar el efecto.
+# Una crecida prevista para una franja costera no acredita que el agua
+# haya alcanzado la calzada de una ruta concreta.
 PALABRAS_AGUA = ("CRECIDA", "SUDESTADA", "INUNDAC", "ANEGAM")
 
 # Confianza del extractor en su lectura (NO probabilidad de ocurrencia; ver
@@ -152,13 +148,13 @@ RETURNING id
 """
 
 
-def es_agua_sobre_calzada(boletin: BoletinCap) -> bool:
+def es_aviso_de_crecida(boletin: BoletinCap) -> bool:
     texto = " ".join(t for t in (boletin.evento, boletin.titular) if t).upper()
     return any(p in texto for p in PALABRAS_AGUA)
 
 
 def tipo_de_boletin(boletin: BoletinCap) -> TipoEvento:
-    return TipoEvento.AGUA_SOBRE_CALZADA if es_agua_sobre_calzada(boletin) else TipoEvento.OTRO
+    return TipoEvento.CRECIDA if es_aviso_de_crecida(boletin) else TipoEvento.OTRO
 
 
 def clave_de_episodio(zona: str, episodio: str) -> str:

@@ -8,7 +8,7 @@
 // Enums Postgres
 // ---------------------------------------------------------------------------
 
-export const TIPOS_EVENTO = ['corte_total', 'corte_parcial', 'restriccion_vehicular', 'obra', 'agua_sobre_calzada', 'nieve_hielo', 'viento_fuerte', 'visibilidad_reducida', 'accidente', 'frontera_cerrada', 'frontera_demora', 'conflicto_anunciado', 'manifestacion_en_curso', 'otro'] as const;
+export const TIPOS_EVENTO = ['corte_total', 'corte_parcial', 'restriccion_vehicular', 'obra', 'agua_sobre_calzada', 'nieve_hielo', 'viento_fuerte', 'visibilidad_reducida', 'accidente', 'frontera_cerrada', 'frontera_demora', 'conflicto_anunciado', 'manifestacion_en_curso', 'otro', 'lluvia', 'tormenta', 'crecida'] as const;
 export type TipoEvento = (typeof TIPOS_EVENTO)[number];
 
 export const SEVERIDADES = ['baja', 'media', 'alta', 'critica'] as const;

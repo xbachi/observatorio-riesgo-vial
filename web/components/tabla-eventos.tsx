@@ -24,6 +24,12 @@ import { Separator } from "@/components/ui/separator";
 import { BarraConfianza } from "@/components/barra-confianza";
 import { HistorialRevisiones } from "@/components/historial-revisiones";
 import {
+  ADVERTENCIA_FENOMENO,
+  REVISAR_EMISION,
+  emisionPosterior,
+  esAvisoDeAgua,
+  horaIncierta,
+  resumenParte,
   clasesEstadoEvento,
   clasesNaturaleza,
   clasesSeveridad,
@@ -300,7 +306,7 @@ export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
                 </TableCell>
                 <TableCell className="py-1.5 text-foreground">
                   <span className="block max-w-[28rem] truncate">
-                    {truncar(e.resumen, 110)}
+                    {truncar(e.resumen && resumenParte(e.resumen, e.tipo), 110)}
                   </span>
                 </TableCell>
                 <TableCell
@@ -359,7 +365,8 @@ export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
                 : `Evento #${seleccionado ?? ""}`}
             </SheetTitle>
             <SheetDescription>
-              {detalle?.evento.resumen ?? "Detalle del evento y sus observaciones."}
+              {detalle && esAvisoDeAgua(detalle.evento.tipo) && <>{ADVERTENCIA_FENOMENO} </>}
+              {detalle?.evento.resumen ? resumenParte(detalle.evento.resumen, detalle.evento.tipo) : "Detalle del evento y sus observaciones."}
             </SheetDescription>
           </SheetHeader>
           <Separator />
@@ -428,11 +435,9 @@ export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
                     )}
                   </Dato>
                   <Dato titulo="Publicado por la fuente">
-                    {detalle.evento.publicado_en
-                      ? `${formatearFechaHora(detalle.evento.publicado_en)} (${formatearHace(
-                          detalle.evento.publicado_en,
-                        )})`
-                      : "—"}
+                    {formatearFechaHora(detalle.evento.publicado_en)}
+                    {horaIncierta(detalle.evento.publicado_en, detalle.observaciones) &&
+                      <span className="block text-xs">{REVISAR_EMISION}</span>}
                   </Dato>
                   <Dato titulo="Corredores">
                     {detalle.evento.corredores?.length
@@ -529,7 +534,7 @@ export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
                             </span>
                             {o.publicado_en ? (
                               <span>
-                                Publicado {formatearFechaHora(o.publicado_en)}
+                                {emisionPosterior(o.publicado_en, o.creado_en) ? "Emisión a verificar" : "Publicado"} {formatearFechaHora(o.publicado_en)}
                               </span>
                             ) : null}
                             {o.raw_document_id ? (

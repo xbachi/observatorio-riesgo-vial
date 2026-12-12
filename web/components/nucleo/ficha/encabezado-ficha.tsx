@@ -4,7 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { IconoFenomeno, InsigniaSeveridad, InsigniaSituacion, MarcaTiempo, SimboloSituacion } from '@/components/nucleo/comunes';
 import type { EventoNucleo } from '@/data';
 import { ETIQUETA_CATEGORIA, ETIQUETA_SUBCATEGORIA } from '@/data';
-import { etiqueta, formatearConfianza, formatearFechaHora, formatearKm } from '@/lib/formato';
+import { ADVERTENCIA_FENOMENO, esAvisoDeAgua, resumenParte, etiqueta, formatearConfianza, formatearFechaHora, formatearKm } from '@/lib/formato';
 
 interface EncabezadoFichaProps {
   evento: EventoNucleo;
@@ -13,7 +13,7 @@ interface EncabezadoFichaProps {
 
 /** Barra superior de la ficha: identidad del evento + resumen de confianza/fuentes/tiempos. */
 export function EncabezadoFicha({ evento, volver }: EncabezadoFichaProps) {
-  const ubicacion = evento.ruta ? `${evento.ruta} · ${formatearKm(evento.km_desde, evento.km_hasta)}` : (evento.localidad ?? '—');
+  const ubicacion = evento.ruta ? `${evento.ruta} · ${formatearKm(evento.km_desde, evento.km_hasta)}` : (evento.localidad || evento.provincia);
   const futuro = evento.ocurrido_desde && Date.parse(evento.ocurrido_desde) > Date.now();
 
   return (
@@ -29,7 +29,7 @@ export function EncabezadoFicha({ evento, volver }: EncabezadoFichaProps) {
           <div className="flex flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <h1 className="text-[20px] font-semibold text-foreground">
-                {etiqueta(evento.tipo)} · {ubicacion}
+                {etiqueta(evento.tipo)}{ubicacion && ` · ${ubicacion}`}
               </h1>
               <span className="dato-mono text-[11px] text-muted-foreground">#{evento.id}</span>
             </div>
@@ -62,7 +62,8 @@ export function EncabezadoFicha({ evento, volver }: EncabezadoFichaProps) {
         </dl>
       </div>
 
-      {evento.resumen && <p className="text-sm text-foreground">{evento.resumen}</p>}
+      {esAvisoDeAgua(evento.tipo) && <p className="vt-aviso">{ADVERTENCIA_FENOMENO}</p>}
+      {evento.resumen && <p className="text-sm text-foreground">{resumenParte(evento.resumen, evento.tipo)}</p>}
       <p className="op-referencia">
         {futuro ? "Inicio previsto" : "Inicio informado"} · {evento.ocurrido_desde ?
           formatearFechaHora(evento.ocurrido_desde) : "Sin precisar"} · Fin informado · {evento.ocurrido_hasta ?

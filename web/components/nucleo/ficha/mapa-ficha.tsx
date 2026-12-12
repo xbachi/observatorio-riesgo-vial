@@ -64,6 +64,7 @@ export function MapaFicha({ evento, observaciones, documentos, amenazas }: MapaF
             {evento.geom_derivada ? ' · geometría derivada de ruta+km' : ''}
           </dd>
         </div>
+        {amenazas.length > 0 && <span>Tramos de los cálculos vigentes de esta página</span>}
         {evento.caja && (
           <div className="flex items-center gap-1">
             <dt>Caja</dt>

@@ -65,6 +65,7 @@ export interface Caso extends Omit<PuntoCaso, "lat" | "lon"> {
   vigente_hasta: string | null;
   actualizado: string;
   publicado_en: string | null;
+  recibido_en: string | null;
   desde: string | null;
   hasta: string | null;
   naturaleza: string | null;

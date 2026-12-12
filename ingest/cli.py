@@ -339,6 +339,8 @@ def cmd_stats(args) -> int:
                 """
                 SELECT count(*) FILTER (WHERE horas > 0) AS anticipados,
                        count(*) AS evaluados,
+                       (SELECT count(*) FROM ventanas_documentales
+                         WHERE emision_posterior AND recibida_en >= %(desde)s) AS lecturas_con_hora_inconsistente,
                        round(avg(horas) FILTER (WHERE horas > 0), 2) AS horas_ventaja_prom
                   FROM primera_ventana_informada
                  WHERE recibida_en >= %(desde)s

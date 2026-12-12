@@ -123,12 +123,13 @@ def test_el_snapshot_vacio_real_no_produce_observaciones():
 @pytest.mark.parametrize(
     "titulo, tipo, severidad",
     [
+        ("LLUVIAS INTENSAS", TipoEvento.LLUVIA, None),
         ("TORMENTAS FUERTES CON RÁFAGAS", TipoEvento.VIENTO_FUERTE, Severidad.ALTA),
         ("TORMENTAS SEVERAS CON RÁFAGAS", TipoEvento.VIENTO_FUERTE, Severidad.CRITICA),
         ("TORMENTAS FUERTES CON LLUVIAS INTENSAS",
-         TipoEvento.AGUA_SOBRE_CALZADA, Severidad.ALTA),
+         TipoEvento.TORMENTA, Severidad.ALTA),
         ("TORMENTAS SEVERAS CON LLUVIAS INTENSAS",
-         TipoEvento.AGUA_SOBRE_CALZADA, Severidad.CRITICA),
+         TipoEvento.TORMENTA, Severidad.CRITICA),
         ("TORMENTAS FUERTES CON OCASIONAL CAÍDA DE GRANIZO",
          TipoEvento.OTRO, Severidad.ALTA),
         ("TORMENTAS SEVERAS, LLUVIAS INTENSAS CON RÁFAGAS, CAÍDA DE GRANIZO Y "
@@ -146,7 +147,7 @@ def test_las_erratas_documentadas_del_smn_no_rompen_el_tipo():
     que un acento perdido no cambie el tipo del evento."""
     assert tipo_de_titulo("TORMENTAS FUERTES CON RAFAGAS") is TipoEvento.VIENTO_FUERTE
     assert tipo_de_titulo("Tormentas fuertes con lluvias intensas") is (
-        TipoEvento.AGUA_SOBRE_CALZADA
+        TipoEvento.TORMENTA
     )
 
 

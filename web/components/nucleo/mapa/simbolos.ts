@@ -319,6 +319,7 @@ export const CLAVES_GLIFO = [
   'conflicto',
   'incendio',
   'agua',
+  'precipitacion',
   'nieve',
   'viento',
   'visibilidad',
@@ -338,6 +339,7 @@ export const ETIQUETA_CLAVE_GLIFO: Record<ClaveGlifo, string> = {
   conflicto: 'Conflicto',
   incendio: 'Incendio / humo',
   agua: 'Agua sobre calzada / crecida',
+  precipitacion: 'Lluvia o tormenta',
   nieve: 'Nieve o hielo',
   viento: 'Viento',
   visibilidad: 'Visibilidad reducida',
@@ -366,6 +368,8 @@ export function svgGlifo(clave: ClaveGlifo, color: string, tamano: number): stri
       return `${enc}${formaTrianguloAlerta(color)}</svg>`;
     case 'incendio':
       return `${enc}${formaLlama(color)}</svg>`;
+    case 'precipitacion':
+      return `${enc}${formaNube(color)}</svg>`;
     case 'agua':
       return `${enc}${formaOla(color)}</svg>`;
     case 'nieve':
