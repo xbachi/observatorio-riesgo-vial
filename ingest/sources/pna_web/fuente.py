@@ -359,6 +359,7 @@ def puertos_del_catalogo() -> list[dict]:
 class FuentePnaWeb(FuenteBase):
     """Una página por puerto; sin observaciones, sólo `alturas_pna`."""
 
+    requiere_mediciones = True
     clave = "pna_web"
     itera_corredores = False
 

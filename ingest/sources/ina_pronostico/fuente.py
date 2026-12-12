@@ -272,6 +272,7 @@ RETURNING (xmax = 0) AS insertada
 class FuenteInaPronostico(FuenteBase):
     """Un `DocumentoCrudo` por serie; sin observaciones, solo `pronostico_nivel`."""
 
+    requiere_mediciones = True
     clave = CLAVE
     itera_corredores = False  # las estaciones que cubre no son c1/c2/c3
     persistir_extra_en_reproceso = True  # es serie pura: releer reescribe igual

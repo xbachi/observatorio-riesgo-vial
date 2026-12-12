@@ -2077,6 +2077,7 @@ def aportes_clima(
                     "nivel": nivel,
                     "nivel_intensidad": nivel_crudo,
                     "base_umbral": _base_umbral(fenomeno, region, altitud),
+                    "pico_en": pico.isoformat() if pico else None,
                     "horas_antelacion": round(antelacion, 1),
                     "probabilidad_plazo": probabilidad_por_plazo(antelacion),
                     "punto": clima.get("punto"),
@@ -4399,21 +4400,20 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
         """
         WITH muestras AS (
             SELECT DISTINCT ON (celda_id, medido_en)
-                   celda_id, medido_en, es_pronostico,
-                   coalesce(precipitacion_mm, 0) AS precipitacion_mm,
-                   rafaga_kmh, viento_kmh, direccion_viento_grados,
-                   coalesce(nieve_cm, 0)         AS nieve_cm,
-                   -- SIN coalesce: una temperatura ausente NO es 0 grados, y
-                   -- tratarla como 0 diria "esta helando" justo donde no sabemos.
-                   temperatura_c
+                   celda_id, medido_en, emitido_en, capturado_en, es_pronostico,
+                   precipitacion_mm, rafaga_kmh, viento_kmh, direccion_viento_grados,
+                   nieve_cm, temperatura_c
               FROM weather_samples
              WHERE celda_id IS NOT NULL
+               AND emitido_en <= %(desde)s AND capturado_en <= %(desde)s
+               AND NOT es_reanalisis
                AND medido_en >= %(desde)s - make_interval(hours => %(retro)s)
                AND medido_en <  %(hasta)s
-             ORDER BY celda_id, medido_en, emitido_en DESC
+             ORDER BY celda_id, medido_en, emitido_en DESC, capturado_en DESC, id DESC
         ),
         movil AS (
-            SELECT celda_id, medido_en, rafaga_kmh, viento_kmh, es_pronostico,
+            SELECT celda_id, medido_en, emitido_en, capturado_en, rafaga_kmh, viento_kmh, es_pronostico,
+                   precipitacion_mm,
                    direccion_viento_grados,
                    nieve_cm,
                    sum(precipitacion_mm) OVER w12 AS mm_12h,
@@ -4430,30 +4430,35 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
         ),
         agg AS (
             SELECT celda_id,
-                   count(*)                                       AS muestras,
+                   count(*) AS muestras, max(emitido_en) AS emitido_en,
+                   max(medido_en) AS ultima_hora, max(capturado_en) AS captura,
+                   count(precipitacion_mm) AS lluvia_horas,
+                   count(rafaga_kmh) AS rafaga_horas,
+                   count(nieve_cm) AS nieve_horas,
+                   count(temperatura_c) AS temperatura_horas,
                    -- Rol de la señal (v3): si hay una sola fila pronosticada,
                    -- la lectura es un pronostico. Solo una ventana enteramente
                    -- observada puede corroborar a otra fuente.
                    bool_or(es_pronostico)                         AS hay_pronostico,
                    max(mm_12h)                                    AS mm_12h,
-                   (array_agg(medido_en ORDER BY mm_12h DESC))[1] AS mm_12h_pico,
+                   (array_agg(medido_en ORDER BY mm_12h DESC NULLS LAST, medido_en))[1] AS mm_12h_pico,
                    max(mm_24h)                                    AS mm_24h,
-                   (array_agg(medido_en ORDER BY mm_24h DESC))[1] AS mm_24h_pico,
+                   (array_agg(medido_en ORDER BY mm_24h DESC NULLS LAST, medido_en))[1] AS mm_24h_pico,
                    max(rafaga_kmh)                                AS rafaga_kmh,
                    max(viento_kmh)                                AS viento_kmh,
-                   (array_agg(medido_en ORDER BY rafaga_kmh DESC NULLS LAST))[1] AS rafaga_pico,
+                   (array_agg(medido_en ORDER BY rafaga_kmh DESC NULLS LAST, medido_en))[1] AS rafaga_pico,
                    -- La direccion EN LA HORA DE LA RAFAGA MAXIMA, no el promedio
                    -- de la ventana. Mismo criterio que `temp_nevando_c`: lo que
                    -- decide si el viento cruza la calzada es de donde soplaba en
                    -- el momento del pico, y promediar angulos ademas es un error
                    -- de por si (350 grados y 10 grados promedian 180, o sea el
                    -- viento exactamente contrario).
-                   (array_agg(direccion_viento_grados ORDER BY rafaga_kmh DESC NULLS LAST))[1]
+                   (array_agg(direccion_viento_grados ORDER BY rafaga_kmh DESC NULLS LAST, medido_en))[1]
                        AS direccion_viento_grados,
                    max(nieve_cm_24h)                                    AS nieve_cm_24h,
-                   (array_agg(medido_en ORDER BY nieve_cm_24h DESC))[1] AS nieve_pico,
-                   max(coalesce(eq_12h, 0))                       AS nieve_mm_eq_12h,
-                   max(coalesce(eq_24h, 0))                       AS nieve_mm_eq_24h,
+                   (array_agg(medido_en ORDER BY nieve_cm_24h DESC NULLS LAST, medido_en))[1] AS nieve_pico,
+                   max(eq_12h)                                    AS nieve_mm_eq_12h,
+                   max(eq_24h)                                    AS nieve_mm_eq_24h,
                    -- La temperatura de la celda DURANTE LAS HORAS QUE NIEVA, no
                    -- el promedio de la ventana: lo que decide si esa nieve llega
                    -- como nieve al tramo es la temperatura del momento en que
@@ -4501,6 +4506,26 @@ def _leer_clima_por_tramo(cur, cfg: dict, desde: datetime, hasta: datetime) -> d
             fila[clave] = float(f[clave]) if f[clave] is not None else None
         for clave in ("mm_12h_pico", "mm_24h_pico", "rafaga_pico", "nieve_pico"):
             fila[clave] = f[clave]
+        # La lluvia de ayer no basta para atribuir un pronóstico a hoy.
+        # Un acumulado parcial sí puede superar el umbral. Se declara como tal.
+        for variable, campos in (
+            ("lluvia", ("mm_12h", "mm_24h", "mm_12h_pico", "mm_24h_pico")),
+            ("nieve", ("nieve_cm_24h", "nieve_pico", "nieve_mm_eq_12h", "nieve_mm_eq_24h")),
+            ("rafaga", ("rafaga_pico",)),
+        ):
+            if not f[variable + "_horas"]:
+                fila.update(dict.fromkeys(campos))
+        horas = int((hasta - desde).total_seconds() // 3600)
+        validas = {v: f[v + "_horas"] for v in ("lluvia", "nieve", "rafaga", "temperatura")}
+        fila["cobertura_clima"] = {
+            "celda_id": f["celda_id"],
+            "horas_solicitadas": horas,
+            "horas_validas": validas,
+            "ultima_hora": f["ultima_hora"].isoformat(),
+            "emision": f["emitido_en"].isoformat(),
+            "captura": f["captura"].isoformat(),
+            "incompleta": any(n < horas for n in validas.values()),
+        }
         salida[f["tramo_id"]] = fila
     return salida
 
@@ -4603,16 +4628,18 @@ SELECT tc.tramo_id,
   JOIN tramo_celda_clima tc ON tc.celda_id = c.id
  WHERE e.ventana_horas = %(ventana)s
    AND e.variable = 'precipitation'
+   AND e.capturado_en <= %(ahora)s AND e.hasta > %(ahora)s
    AND e.emitido_en = (
          SELECT max(e2.emitido_en) FROM ensemble_clima e2
           WHERE e2.ventana_horas = e.ventana_horas
             AND e2.variable = e.variable
+            AND e2.emitido_en <= %(ahora)s AND e2.capturado_en <= %(ahora)s
             AND e2.lat_r = e.lat_r AND e2.lon_r = e.lon_r)
 """
 
 
 def _leer_ensemble_por_tramo(
-    cur, cfg: dict, ventana_horas: int, zonas: dict[int, dict]
+    cur, cfg: dict, ventana_horas: int, zonas: dict[int, dict], ahora: datetime | None = None
 ) -> dict[int, dict]:
     """Fraccion de miembros que superan el umbral del SMN, por tramo.
 
@@ -4629,7 +4656,7 @@ def _leer_ensemble_por_tramo(
     if cur.fetchone()["t"] is None:
         return {}
 
-    cur.execute(SQL_ENSEMBLE, {"ventana": ventana_umbral})
+    cur.execute(SQL_ENSEMBLE, {"ventana": ventana_umbral, "ahora": ahora or datetime.now(timezone.utc)})
     salida: dict[int, dict] = {}
     for f in cur.fetchall():
         tramo_id = f["tramo_id"]
@@ -4740,8 +4767,8 @@ def _leer_visibilidad_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, di
     la visibilidad es mucho mas local que la lluvia. Ver la justificacion medida
     en `reglas_probabilidad.yaml`.
 
-    La consulta filtra por umbral ANTES de cruzar con `red_vial`: con la niebla
-    real de hoy eso deja 6 estaciones de 121, y el `ST_DWithin` sale por indice.
+    Elegimos primero el último reporte de cada estación. Aplicar el umbral
+    antes de eso resucitaría la niebla aunque la estación ya la haya descartado.
     """
     v = cfg.get("visibilidad", {})
     fuente = v.get("fuente", "smn-tiepre")
@@ -4757,11 +4784,12 @@ def _leer_visibilidad_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, di
                    ST_MakePoint(lon, lat)::geography AS geom
               FROM weather_samples
              WHERE fuente = %(fuente)s
-               AND visibilidad_m IS NOT NULL
-               AND visibilidad_m <= %(umbral)s
+               AND estacion IS NOT NULL
                AND medido_en >= %(ahora)s - make_interval(mins => %(vigencia_min)s)
                AND medido_en <= %(ahora)s
-             ORDER BY estacion, medido_en DESC
+               AND emitido_en <= %(ahora)s AND capturado_en <= %(ahora)s
+               AND NOT es_reanalisis
+             ORDER BY estacion, medido_en DESC, emitido_en DESC, capturado_en DESC, id DESC
         )
         SELECT DISTINCT ON (r.id)
                r.id AS tramo_id, e.estacion, e.visibilidad_m, e.estado_tiempo,
@@ -4769,7 +4797,8 @@ def _leer_visibilidad_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, di
           FROM red_vial r
           JOIN estaciones e ON ST_DWithin(r.geom, e.geom, %(radio)s)
          WHERE r.geom IS NOT NULL
-         ORDER BY r.id, e.visibilidad_m, ST_Distance(r.geom, e.geom)
+           AND e.visibilidad_m <= %(umbral)s
+         ORDER BY r.id, e.visibilidad_m, ST_Distance(r.geom, e.geom), e.estacion
         """,
         {
             "fuente": fuente,
@@ -4829,7 +4858,9 @@ def _leer_viento_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, dict]:
                AND viento_kmh IS NOT NULL
                AND medido_en >= %(ahora)s - make_interval(mins => %(vigencia_min)s)
                AND medido_en <= %(ahora)s
-             ORDER BY estacion, medido_en DESC, emitido_en DESC
+               AND emitido_en <= %(ahora)s AND capturado_en <= %(ahora)s
+               AND NOT es_reanalisis
+             ORDER BY estacion, medido_en DESC, emitido_en DESC, capturado_en DESC, id DESC
         )
         SELECT DISTINCT ON (r.id)
                r.id AS tramo_id, e.estacion, e.viento_kmh, e.estado_tiempo,
@@ -4891,7 +4922,9 @@ def _leer_lluvia_observada_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[in
                AND precipitacion_mm IS NOT NULL
                AND medido_en >  %(ahora)s - interval '24 hours'
                AND medido_en <= %(ahora)s
-             ORDER BY fuente, estacion, medido_en, emitido_en DESC
+               AND emitido_en <= %(ahora)s AND capturado_en <= %(ahora)s
+               AND NOT es_reanalisis
+             ORDER BY fuente, estacion, medido_en, emitido_en DESC, capturado_en DESC, id DESC
         ),
         estaciones AS (
             SELECT fuente, estacion,
@@ -4958,17 +4991,18 @@ def _leer_humo_por_tramo(cur, cfg: dict, ahora: datetime) -> dict[int, dict]:
               FROM weather_samples
              WHERE fuente = %(fuente)s
                AND estacion IS NOT NULL
-               AND estado_tiempo ILIKE ANY(%(patrones)s)
                AND medido_en >= %(ahora)s - make_interval(mins => %(vigencia_min)s)
                AND medido_en <= %(ahora)s
-             ORDER BY estacion, medido_en DESC, emitido_en DESC
+               AND emitido_en <= %(ahora)s AND capturado_en <= %(ahora)s
+               AND NOT es_reanalisis
+             ORDER BY estacion, medido_en DESC, emitido_en DESC, capturado_en DESC, id DESC
         )
         SELECT DISTINCT ON (r.id)
                r.id AS tramo_id, e.estacion, e.estado_tiempo, e.visibilidad_m,
                e.medido_en, ST_Distance(r.geom, e.geom) AS metros
           FROM red_vial r
           JOIN estaciones e ON ST_DWithin(r.geom, e.geom, %(radio)s)
-         WHERE r.geom IS NOT NULL
+         WHERE r.geom IS NOT NULL AND e.estado_tiempo ILIKE ANY(%(patrones)s)
          ORDER BY r.id, ST_Distance(r.geom, e.geom)
         """,
         {
@@ -5083,6 +5117,7 @@ def _leer_indice_fuego_por_tramo(
             SELECT codigo, fecha, max(calculado_en) AS calculado_en
               FROM indices_peligro_fuego
              WHERE fuente = %(fuente)s
+               AND capturado_en <= %(desde)s AND (calculado_en IS NULL OR calculado_en <= %(desde)s)
                AND fecha >= (%(desde)s AT TIME ZONE %(tz)s)::date
                AND fecha <= (%(hasta)s AT TIME ZONE %(tz)s)::date
              GROUP BY codigo, fecha
@@ -5093,7 +5128,7 @@ def _leer_indice_fuego_por_tramo(
               JOIN ultima u
                 ON u.codigo = i.codigo AND u.fecha = i.fecha
                AND u.calculado_en IS NOT DISTINCT FROM i.calculado_en
-             WHERE i.fuente = %(fuente)s
+             WHERE i.fuente = %(fuente)s AND i.capturado_en <= %(desde)s
                AND i.indice_de_peligro = ANY(%(clases)s)
         )
         SELECT r.id AS tramo_id, v.codigo, v.estacion, v.region, v.tipo_estacion,
@@ -5220,9 +5255,8 @@ def _leer_focos_por_tramo(cur, cfg: dict, ahora: datetime) -> tuple[dict[int, di
                    round(lon::numeric, %(dec)s) AS lon_p,
                    extract(epoch FROM (%(ahora)s - medido_en)) / 3600.0 AS horas
               FROM focos_calor
-             WHERE fuente = %(serie)s
+             WHERE fuente = %(serie)s AND capturado_en <= %(ahora)s AND medido_en <= %(ahora)s
                AND medido_en >= %(ahora)s - make_interval(hours => %(vigencia)s)
-               AND medido_en <= %(ahora)s
         ),
         -- Estado del tiempo OBSERVADO. Se toma la ultima emision de cada
         -- (estacion, instante), igual que hace la señal de visibilidad.
@@ -5232,6 +5266,8 @@ def _leer_focos_por_tramo(cur, cfg: dict, ahora: datetime) -> tuple[dict[int, di
                    ST_SetSRID(ST_MakePoint(lon, lat), 4326)::geography AS g
               FROM weather_samples
              WHERE fuente = %(tiepre)s
+               AND medido_en <= %(ahora)s AND emitido_en <= %(ahora)s AND capturado_en <= %(ahora)s
+               AND medido_en >= %(ahora)s - make_interval(hours => %(vigencia)s + %(vent)s)
              ORDER BY estacion, medido_en, emitido_en DESC
         ),
         -- CONFIRMACION POR MECANISMO: humo o polvo en suspension.
@@ -5267,7 +5303,7 @@ def _leer_focos_por_tramo(cur, cfg: dict, ahora: datetime) -> tuple[dict[int, di
                    count(DISTINCT (medido_en AT TIME ZONE %(tz)s)::date)
                        FILTER (WHERE dia_noche = 'N') AS noches
               FROM focos_calor
-             WHERE fuente = %(serie)s
+             WHERE fuente = %(serie)s AND capturado_en <= %(ahora)s AND medido_en <= %(ahora)s
              GROUP BY 1, 2
         )
         SELECT r.id AS tramo_id, v.id AS foco_id, v.medido_en, v.horas,
@@ -5379,7 +5415,7 @@ def _leer_focos_por_tramo(cur, cfg: dict, ahora: datetime) -> tuple[dict[int, di
     return salida, metricas
 
 
-def _leer_subidas_rio(cur, cfg: dict) -> dict[str, dict]:
+def _leer_subidas_rio(cur, cfg: dict, ahora: datetime | None = None) -> dict[str, dict]:
     """Subida de cada estacion hidrologica en las ultimas `horas_tendencia`.
 
     Devuelve `{ruta -> {estacion, subida_cm, propagacion_dias_min, ...}}` con la
@@ -5396,6 +5432,7 @@ def _leer_subidas_rio(cur, cfg: dict) -> dict[str, dict]:
         return {}
 
     horas = int(cfg.get("rio", {}).get("horas_tendencia", 48))
+    ahora = ahora or datetime.now(timezone.utc)
     codigos = [str(e["codigo"]) for e in estaciones]
     cur.execute(
         """
@@ -5406,11 +5443,13 @@ def _leer_subidas_rio(cur, cfg: dict) -> dict[str, dict]:
           FROM niveles_rio
          WHERE codigo_estacion = ANY(%s)
            AND nivel_cm IS NOT NULL
-           AND medido_en >= now() - make_interval(hours => %s)
+           AND NOT es_historico
+           AND medido_en >= %s - make_interval(hours => %s)
+           AND medido_en <= %s AND emitido_en <= %s AND capturado_en <= %s
         WINDOW w AS (PARTITION BY codigo_estacion ORDER BY medido_en
                      ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
         """,
-        (codigos, horas),
+        (codigos, ahora, horas, ahora, ahora, ahora),
     )
     subidas = {
         f["codigo_estacion"]: (float(f["nivel_nuevo"]) - float(f["nivel_viejo"]), f["ultimo"])
@@ -5505,7 +5544,7 @@ def _codigos_usables(prior: dict[str, dict], cfg: dict) -> list[str]:
     return sorted(c for c, p in prior.items() if not p["umbral_sospechoso"])
 
 
-def _leer_subidas_rio_por_tramo(cur, cfg: dict) -> dict[int, dict]:
+def _leer_subidas_rio_por_tramo(cur, cfg: dict, ahora: datetime | None = None) -> dict[int, dict]:
     """Subida reciente de las estaciones SIN umbral oficial, por tramo.
 
     Devuelve `{tramo_id -> {estacion, subida_cm, medido_en, dist_ruta_km, ...}}`
@@ -5559,7 +5598,9 @@ def _leer_subidas_rio_por_tramo(cur, cfg: dict) -> dict[int, dict]:
                AND e.geom IS NOT NULL
                AND NOT n.es_historico
                AND n.nivel_cm IS NOT NULL
-               AND n.medido_en >= now() - make_interval(hours => %(horas)s)
+               AND n.medido_en >= %(ahora)s - make_interval(hours => %(horas)s)
+               AND n.medido_en <= %(ahora)s
+               AND n.emitido_en <= %(ahora)s AND n.capturado_en <= %(ahora)s
             WINDOW w AS (PARTITION BY e.id ORDER BY n.medido_en
                          ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
         ), subida AS (
@@ -5579,7 +5620,7 @@ def _leer_subidas_rio_por_tramo(cur, cfg: dict) -> dict[int, dict]:
          WHERE s.subida_cm > 0
          ORDER BY rv.id, s.subida_cm DESC
         """,
-        {"horas": horas, "radio_m": radio_km * 1000.0},
+        {"horas": horas, "radio_m": radio_km * 1000.0, "ahora": ahora or datetime.now(timezone.utc)},
     )
     return {
         f["tramo_id"]: {
@@ -5596,7 +5637,9 @@ def _leer_subidas_rio_por_tramo(cur, cfg: dict) -> dict[int, dict]:
     }
 
 
-def _leer_niveles_sobre_umbral(cur, cfg: dict, prior: dict | None = None) -> dict[int, dict]:
+def _leer_niveles_sobre_umbral(
+    cur, cfg: dict, prior: dict | None = None, ahora: datetime | None = None
+) -> dict[int, dict]:
     """Tramos con una estacion del INA EN O POR ENCIMA de su nivel de alerta.
 
     Devuelve `{tramo_id -> {estacion, sobre_alerta_cm, sobre_evacuacion_cm,
@@ -5636,20 +5679,22 @@ def _leer_niveles_sobre_umbral(cur, cfg: dict, prior: dict | None = None) -> dic
                    WHERE codigo_estacion = e.operador || ':' || e.codigo
                      AND NOT es_historico
                      AND nivel_cm IS NOT NULL
-                   ORDER BY medido_en DESC
+                     AND medido_en <= %(ahora)s AND emitido_en <= %(ahora)s
+                     AND capturado_en <= %(ahora)s
+                   ORDER BY medido_en DESC, capturado_en DESC, id DESC
                    LIMIT 1
               ) n ON true
              WHERE e.operador = %(operador)s
                AND e.activa
                AND e.nivel_alerta_cm IS NOT NULL
                AND e.codigo = ANY(%(codigos)s)
-               AND n.medido_en >= now() - make_interval(hours => %(frescura)s)
+               AND n.medido_en >= %(ahora)s - make_interval(hours => %(frescura)s)
                AND n.nivel_cm >= e.nivel_alerta_cm
         )
         SELECT r.id AS tramo_id, v.codigo, v.nombre, v.rio,
                v.nivel_cm, v.nivel_alerta_cm, v.nivel_evacuacion_cm, v.medido_en,
                ST_Distance(r.geom, v.geom) AS metros,
-               extract(epoch FROM (now() - v.medido_en)) / 3600.0 AS horas
+               extract(epoch FROM (%(ahora)s - v.medido_en)) / 3600.0 AS horas
           FROM vivo v
           JOIN red_vial r ON ST_DWithin(r.geom, v.geom, %(radio)s)
          WHERE r.geom IS NOT NULL
@@ -5657,6 +5702,7 @@ def _leer_niveles_sobre_umbral(cur, cfg: dict, prior: dict | None = None) -> dic
         {
             "operador": r.get("operador", "ina"),
             "codigos": codigos,
+            "ahora": ahora or datetime.now(timezone.utc),
             "frescura": int(r.get("horas_frescura", 72)),
             "radio": int(r.get("radio_m", 15000)),
         },
@@ -5687,7 +5733,7 @@ def _leer_niveles_sobre_umbral(cur, cfg: dict, prior: dict | None = None) -> dic
     return salida
 
 
-def _leer_niveles_pna_sobre_umbral(cur, cfg: dict) -> dict[int, dict]:
+def _leer_niveles_pna_sobre_umbral(cur, cfg: dict, ahora: datetime | None = None) -> dict[int, dict]:
     """Tramos con un puerto de Prefectura EN O POR ENCIMA de su nivel de alerta.
 
     Gemela de `_leer_niveles_sobre_umbral` con TRES diferencias que no son
@@ -5719,25 +5765,28 @@ def _leer_niveles_pna_sobre_umbral(cur, cfg: dict) -> dict[int, dict]:
             SELECT DISTINCT ON (p.id_externo)
                    p.id_externo, p.estacion, p.rio, p.geom,
                    p.alerta AS alerta_m, p.evacuacion AS evacuacion_m,
-                   a.registro AS registro_m, a.medido_en
+                   a.registro AS registro_m, a.medido_en, a.fuente
               FROM puertos_pna p
               JOIN alturas_pna a ON a.id_externo = p.id_externo
              WHERE p.geom IS NOT NULL
                AND p.alerta IS NOT NULL
                AND a.registro IS NOT NULL
-               AND a.medido_en >= now() - make_interval(hours => %(frescura)s)
-             ORDER BY p.id_externo, a.medido_en DESC
+               AND a.medido_en >= %(ahora)s - make_interval(hours => %(frescura)s)
+               AND a.medido_en <= %(ahora)s AND a.emitido_en <= %(ahora)s
+               AND a.capturado_en <= %(ahora)s
+             ORDER BY p.id_externo, a.medido_en DESC, a.capturado_en DESC, a.id DESC
         )
         SELECT r.id AS tramo_id, v.id_externo, v.estacion, v.rio,
-               v.registro_m, v.alerta_m, v.evacuacion_m, v.medido_en,
+               v.registro_m, v.alerta_m, v.evacuacion_m, v.medido_en, v.fuente,
                ST_Distance(r.geom, v.geom) AS metros,
-               extract(epoch FROM (now() - v.medido_en)) / 3600.0 AS horas
+               extract(epoch FROM (%(ahora)s - v.medido_en)) / 3600.0 AS horas
           FROM vivo v
           JOIN red_vial r ON ST_DWithin(r.geom, v.geom, %(radio)s)
          WHERE r.geom IS NOT NULL
            AND v.registro_m >= v.alerta_m
         """,
         {
+            "ahora": ahora or datetime.now(timezone.utc),
             "frescura": int(r.get("horas_frescura", 36)),
             "radio": int(r.get("radio_m", 15000)),
         },
@@ -5755,6 +5804,8 @@ def _leer_niveles_pna_sobre_umbral(cur, cfg: dict) -> dict[int, dict]:
             evac = None
         fila = {
             "puerto": f["estacion"],
+            "fuentes": ["pna_web" if f["fuente"] == "pna_web" else "pna"],
+            "linaje": "pna",
             "id_externo": f["id_externo"],
             "rio": f["rio"],
             "registro_m": float(f["registro_m"]),
@@ -5864,7 +5915,8 @@ def _leer_pronostico_nivel_por_tramo(
         WITH ultima_emision AS (
             SELECT DISTINCT ON (serie_id) serie_id, emitido_en
               FROM pronostico_nivel
-             WHERE emitido_en >= now() - make_interval(hours => %(antiguedad_max)s)
+             WHERE emitido_en >= %(desde)s - make_interval(hours => %(antiguedad_max)s)
+               AND emitido_en <= %(desde)s AND capturado_en <= %(desde)s
              ORDER BY serie_id, emitido_en DESC
         ),
         en_ventana AS (
@@ -5872,7 +5924,8 @@ def _leer_pronostico_nivel_por_tramo(
               FROM pronostico_nivel p
               JOIN ultima_emision u
                 ON u.serie_id = p.serie_id AND u.emitido_en = p.emitido_en
-             WHERE p.valido_en BETWEEN %(desde)s AND %(hasta)s
+             WHERE p.valido_en >= %(desde)s AND p.valido_en < %(hasta)s
+               AND p.capturado_en <= %(desde)s
         ),
         pico AS (
             SELECT DISTINCT ON (serie_id)
@@ -5967,6 +6020,7 @@ def _leer_crecidas_pronosticadas(
             SELECT punto, max(emitido_en) AS emitido_en
               FROM pronostico_caudal
              WHERE NOT sospechoso
+               AND emitido_en <= %(desde)s AND capturado_en <= %(desde)s
              GROUP BY punto
         ),
         serie AS (
@@ -5974,7 +6028,7 @@ def _leer_crecidas_pronosticadas(
                    p.caudal_p25_m3s, p.caudal_p75_m3s, p.dias_antelacion, p.emitido_en
               FROM pronostico_caudal p
               JOIN ultima u ON u.punto = p.punto AND u.emitido_en = p.emitido_en
-             WHERE NOT p.sospechoso AND p.caudal_m3s IS NOT NULL
+             WHERE NOT p.sospechoso AND p.caudal_m3s IS NOT NULL AND p.capturado_en <= %(desde)s
         ),
         hoy AS (
             SELECT DISTINCT ON (punto) punto, caudal_m3s AS caudal_hoy
@@ -6077,17 +6131,17 @@ def _leer_tramos_con_puente(cur, cfg: dict) -> set[int]:
     return {f["id"] for f in cur.fetchall()}
 
 
-def _leer_tasa_base(cur, cfg: dict) -> tuple[dict[int, int], float]:
+def _leer_tasa_base(
+    cur, cfg: dict, ahora: datetime | None = None,
+    dias_por_tramo: dict[int, float] | None = None,
+) -> tuple[dict[int, int], float]:
     """Eventos historicos YA CERRADOS por tramo, y dias de historia disponibles.
 
-    Se cuentan solo los eventos que ya no alimentan la inferencia: los que si
-    la alimentan ya aportan por su propia senal y contarlos otra vez seria
-    sumar dos veces la misma evidencia. Por eso el filtro es exactamente el
-    COMPLEMENTO de `ESTADOS_QUE_ALIMENTAN` y no `<> 'activo'`: desde que
-    `dudoso` entra al motor, un `<> 'activo'` lo habria contado a la vez como
-    senal viva y como frecuencia historica del tramo. Con la historia actual
-    esto da 0 para practicamente todos los tramos; el `dias_minimos` del YAML
-    corta antes de que eso importe.
+    Los vivos ya aportan como señal. Los desmentidos, los no viales y las
+    copias unificadas tampoco son antecedentes de un incidente real.
+    Para cada tramo se mide el tiempo transcurrido desde su propio primer
+    antecedente admisible. Es una cota del plazo con datos. No garantiza
+    actividad continua del proveedor durante todo ese tiempo.
 
     DOS DECISIONES MEDIDAS, NO DE GUSTO (2026-08-19):
 
@@ -6108,26 +6162,41 @@ def _leer_tasa_base(cur, cfg: dict) -> tuple[dict[int, int], float]:
        `candidatos` a los tramos que solo estaban ahi por su historia, que de
        todos modos terminaban en `evaluar_tramo -> None`.
     """
-    cur.execute("SELECT min(primera_vez_visto) AS desde FROM events")
+    ahora = ahora or datetime.now(timezone.utc)
+    cur.execute("""
+        SELECT min(primera_vez_visto) AS desde FROM events
+         WHERE estado <> 'desmentido' AND primera_vez_visto <= %s
+           AND coalesce(veredicto_humano::text, '') NOT IN ('incorrecto', 'no_es_vial')
+    """, (ahora,))
     fila = cur.fetchone()
     if not fila or fila["desde"] is None:
         return {}, 0.0
-    dias = max(0.0, (datetime.now(timezone.utc) - fila["desde"]).total_seconds() / 86400.0)
+    dias = max(0.0, (ahora - fila["desde"]).total_seconds() / 86400.0)
 
     dias_minimos = float(cfg.get("tasa_base", {}).get("dias_minimos", 7))
     if dias < dias_minimos:
         return {}, dias
 
     cur.execute(
-        f"""
-        SELECT et.tramo_id, count(DISTINCT et.event_id) AS n
+        """
+        SELECT et.tramo_id, count(DISTINCT et.event_id) AS n,
+               min(e.primera_vez_visto) AS inicio
           FROM evento_tramo et
           JOIN events e ON e.id = et.event_id
-         WHERE e.estado NOT IN {SQL_ESTADOS_QUE_ALIMENTAN}
+         WHERE e.estado = 'vencido' AND e.primera_vez_visto <= %s
+           AND e.ultima_actualizacion <= %s
+           AND coalesce(e.veredicto_humano::text, '') NOT IN ('incorrecto', 'no_es_vial')
+           AND NOT EXISTS (SELECT 1 FROM eventos_unificados u WHERE u.origen_id=e.id)
          GROUP BY et.tramo_id
-        """
+        """, (ahora, ahora),
     )
-    por_tramo = {f["tramo_id"]: f["n"] for f in cur.fetchall()}
+    por_tramo = {}
+    for f in cur.fetchall():
+        plazo = (ahora - f["inicio"]).total_seconds() / 86400
+        if plazo >= dias_minimos:
+            por_tramo[f["tramo_id"]] = f["n"]
+            if dias_por_tramo is not None:
+                dias_por_tramo[f["tramo_id"]] = plazo
     return por_tramo, dias
 
 
@@ -6413,6 +6482,8 @@ FUENTE_POR_SENAL = {
 CLAVE_FUENTE_POR_SENAL: dict[str, tuple[str, ...]] = {
     "clima_lluvia": ("clima",),
     "clima_rafaga": ("clima",),
+    "clima_ensemble": ("clima_ensemble",),
+    "viento_transversal": ("clima",),
     "clima_nieve": ("clima",),
     "clima_visibilidad": ("tiepre",),
     "viento_observado": ("tiepre",),
@@ -6441,6 +6512,8 @@ def fuentes_de_aporte(ap: Aporte) -> set[str]:
     """
     fuentes = set(CLAVE_FUENTE_POR_SENAL.get(ap.senal, ()))
     fuentes |= {str(f) for f in (ap.detalle or {}).get("fuentes") or []}
+    if ap.senal == "pna_umbral" and not fuentes:
+        fuentes.add("pna")
     return fuentes
 
 
@@ -6480,6 +6553,9 @@ def fuentes_degradadas(
     for clave in claves:
         info = atrasos.get(clave)
         if info is None or not info.get("frecuencia_minutos"):
+            continue
+        if info.get("serie_incompleta"):
+            ciegas[clave] = dict(info) | {"motivo": "serie_incompleta"}
             continue
         ciclos = info.get("atraso_ciclos_ok")
         if ciclos is None:
@@ -6550,7 +6626,9 @@ def cobertura_de_aportes(
     }
 
 
-def anotar_cobertura(amenaza: Amenaza, atrasos: dict[str, dict], cfg: dict) -> Amenaza:
+def anotar_cobertura(
+    amenaza: Amenaza, atrasos: dict[str, dict], cfg: dict, clima: dict | None = None,
+) -> Amenaza:
     """Le cuelga a la amenaza YA CONSTRUIDA si se calculo con algun ojo cerrado.
 
     Se aplica aca y no adentro de `evaluar_tramo` por la misma razon que
@@ -6560,6 +6638,10 @@ def anotar_cobertura(amenaza: Amenaza, atrasos: dict[str, dict], cfg: dict) -> A
     funcion corre y esta funcion no los toca.
     """
     cobertura = cobertura_de_aportes(amenaza.aportes, amenaza.lecturas, atrasos, cfg)
+    alcance = (clima or {}).get("cobertura_clima")
+    if alcance and "clima" in cobertura["fuentes_evaluadas"]:
+        cobertura["clima"] = alcance
+        cobertura["degradada"] |= alcance["incompleta"]
     amenaza.cobertura_degradada = cobertura["degradada"]
     # El detalle vive en `procedencia` (migracion 061), que ya es el lugar donde
     # la amenaza dice de que esta hecha. Una tabla nueva para entre cero y tres
@@ -6588,8 +6670,15 @@ def _leer_atraso_fuentes(cur) -> dict[str, dict]:
         SELECT clave, activa, frecuencia_minutos,
                ultima_corrida, atraso_min, atraso_ciclos,
                ultima_corrida_ok, atraso_ciclos_ok,
-               corridas, corridas_ok, corridas_fallidas
-          FROM cobertura_fuentes
+               corridas, corridas_ok, corridas_fallidas,
+               coalesce(ult.incompleta, false) AS serie_incompleta
+          FROM cobertura_fuentes c
+          LEFT JOIN LATERAL (
+              SELECT r.estado = 'parcial' AND r.detalle_cobertura @> '{"serie":true}' AS incompleta
+                FROM ingestion_runs r
+               WHERE r.source_id = c.source_id AND NOT r.dry_run AND r.terminada_en IS NOT NULL
+               ORDER BY r.iniciada_en DESC, r.id DESC LIMIT 1
+          ) ult ON true
         """
     )
     return {f["clave"]: dict(f) for f in cur.fetchall()}
@@ -6754,21 +6843,22 @@ def calcular_amenazas(
             "pares_localizados": len(partes_cierre),
         }
         puentes = _leer_tramos_con_puente(cur, cfg)
-        base_por_tramo, dias_historia = _leer_tasa_base(cur, cfg)
+        dias_por_tramo: dict[int, float] = {}
+        base_por_tramo, dias_historia = _leer_tasa_base(cur, cfg, ahora, dias_por_tramo)
         resumen["dias_historia"] = round(dias_historia, 2)
-        subidas_por_ruta = _leer_subidas_rio(cur, cfg)
+        subidas_por_ruta = _leer_subidas_rio(cur, cfg, ahora)
         resumen["estaciones_con_subida"] = len(subidas_por_ruta)
         # Las estaciones SIN umbral oficial, por geometria. En sombra.
-        subidas_por_tramo = _leer_subidas_rio_por_tramo(cur, cfg)
+        subidas_por_tramo = _leer_subidas_rio_por_tramo(cur, cfg, ahora)
         resumen["tramos_con_subida_relativa"] = len(subidas_por_tramo)
         # Las dos señales del umbral oficial del INA. El prior por estacion se
         # lee UNA vez y se le pasa a las dos lecturas: es un agregado sobre
         # 711.583 filas historicas y calcularlo dos veces no cambia el resultado
         # pero si el tiempo de corrida.
         prior_estaciones = _leer_prior_crecida_estaciones(cur, cfg)
-        niveles_umbral = _leer_niveles_sobre_umbral(cur, cfg, prior_estaciones)
+        niveles_umbral = _leer_niveles_sobre_umbral(cur, cfg, prior_estaciones, ahora)
         # Prefectura: otro organismo, mismo rol. No comparte el prior del INA.
-        niveles_pna = _leer_niveles_pna_sobre_umbral(cur, cfg)
+        niveles_pna = _leer_niveles_pna_sobre_umbral(cur, cfg, ahora)
         prior_por_tramo = _leer_prior_crecida(cur, cfg, prior_estaciones)
         resumen["estaciones_con_umbral"] = len(prior_estaciones)
         resumen["estaciones_umbral_sospechoso"] = sum(
@@ -6877,7 +6967,7 @@ def calcular_amenazas(
             # por otro motivo: el SMN declara umbrales de 12 h y de 24 h y NO se
             # interpolan entre ventanas, asi que la de 6 h se queda sin umbral y
             # la senal no aporta. Ver `VENTANA_ENSEMBLE_POR_AMENAZA`.
-            ensembles = _leer_ensemble_por_tramo(cur, cfg, ventana, zonas)
+            ensembles = _leer_ensemble_por_tramo(cur, cfg, ventana, zonas, ahora)
 
             # Tramos con clima pero SIN region: no se les puede aplicar ningun
             # umbral y la señal no se emite. No es lo mismo que "no hay riesgo",
@@ -6895,7 +6985,7 @@ def calcular_amenazas(
                 # tiene que poder crear la amenaza aunque el modelo no la haya
                 # pronosticado. Los MODULADORES no entran aca a proposito: sin
                 # señal no hay amenaza que modular.
-                | set(viento_obs) | set(lluvia_obs)
+                | set(viento_obs) | set(lluvia_obs) | set(visibilidad) | set(niveles_pna)
                 # El ensemble NO entra a `candidatos`: esta en sombra, no decide,
                 # y crear una amenaza que no existiria sin el seria decidir por
                 # la puerta de atras. Solo se le cuelga a los tramos que ya
@@ -6928,7 +7018,7 @@ def calcular_amenazas(
                     eventos=del_tramo,
                     clima=clima.get(tramo_id),
                     subida_rio=subidas_por_ruta.get(rutas.get(tramo_id)),
-                    tasa_base=(base_por_tramo.get(tramo_id, 0), dias_historia),
+                    tasa_base=(base_por_tramo.get(tramo_id, 0), dias_por_tramo.get(tramo_id, 0)),
                     tiene_puente=tramo_id in puentes,
                     ventana_horas=ventana,
                     desde=ahora,
@@ -6966,7 +7056,7 @@ def calcular_amenazas(
                     # DESPUES de que el estado esta decidido, y a proposito: la
                     # cobertura declara, no decide. Si esta llamada moviera
                     # `estado` o `probabilidad`, el punto entero se perderia.
-                    anotar_cobertura(amenaza, atrasos, cfg)
+                    anotar_cobertura(amenaza, atrasos, cfg, clima.get(tramo_id))
                     amenazas.append(amenaza)
 
             if sum(abstenciones.values()):
@@ -7577,7 +7667,11 @@ def compactar_info(a: Amenaza) -> tuple[dict, dict]:
         compacto[clave] = item
     # Una discrepancia o una edición no puede desaparecer al compactar un
     # INFO. Es precisamente el motivo para que lo revise una persona.
-    return compacto, {k: v for k, v in (a.procedencia or {}).items() if k == "cierres_no_forzados"}
+    procedencia = {k: v for k, v in (a.procedencia or {}).items() if k == "cierres_no_forzados"}
+    cobertura = (a.procedencia or {}).get("cobertura") or {}
+    if cobertura.get("clima"):
+        procedencia["cobertura"] = cobertura
+    return compacto, procedencia
 
 
 def horas_de_latido(estado: str, ret: dict) -> float:

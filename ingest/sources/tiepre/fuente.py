@@ -101,6 +101,7 @@ def cargar_estaciones(archivo: Path | None = None) -> dict[str, dict]:
 class FuenteTiepre(FuenteBase):
     """Un `DocumentoCrudo` por corrida; sin observaciones, sólo `weather_samples`."""
 
+    requiere_mediciones = True
     clave = "tiepre"
     # 121 estaciones en todo el país: no depende del corredor.
     itera_corredores = False

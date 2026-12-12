@@ -282,6 +282,7 @@ def parsear(crudo: str, puntos: list[dict]) -> list[dict]:
 class FuenteInundacion(FuenteBase):
     """Un solo `DocumentoCrudo`; sin observaciones, solo `pronostico_caudal`."""
 
+    requiere_mediciones = True
     clave = "inundacion"
     itera_corredores = False  # los cruces de rio (RN11/12/14/136) no son c1/c2/c3
 

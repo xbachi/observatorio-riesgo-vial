@@ -19,3 +19,11 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 ## Condiciones de operación
 
 Se mantienen los conectores y la autenticación existentes. La demo y las pruebas trabajan sobre bases aisladas. Sin publicación automática de partes, despacho de viajes ni cambios en la base operativa. Una prueba sintética valida una regla o una transición. La frecuencia de errores y el rendimiento predictivo requieren observaciones reales verificadas.
+
+### PR 02 · Cómo interpretar la cobertura
+
+- `ingestion_runs` distingue documentos recibidos, lotes esperados, registros útiles y repeticiones. `fuentes_nucleo` separa la salud del proceso del estado de los datos. El último dato nuevo de una serie se mide por el fin de la corrida que insertó registros. Las corridas anteriores a la migración 147 conservan su información original.
+- En clima, TIEPRE, PNA, PNA web, ANA, INA, pronóstico del INA, caudales y FWI se exige una medición. En una fuente de eventos, una respuesta sin novedades puede ser válida. En la grilla de clima se controla también cada hora futura solicitada. Una respuesta con menos bloques de los pedidos se retiene para revisión para evitar asignar la lluvia a la celda equivocada.
+- La vista larga combina fuentes con alcances distintos. Ver las horas válidas de cada variable en `procedencia.cobertura.clima`. La cobertura parcial se informa aunque un acumulado alcance el umbral. El punto de inicio es la hora de evaluación. A la mitad de una hora, una serie de 48 horas que incluye la hora en curso deja 47 marcas futuras.
+- La antigüedad para la frecuencia histórica comienza con el primer antecedente vencido y admisible de cada tramo. Es tiempo transcurrido. Las interrupciones del proveedor dentro de ese plazo no se pueden reconstruir por tramo con los registros anteriores.
+- Para un cálculo en vivo se descartan mediciones futuras, reanálisis de la grilla y emisiones o capturas posteriores al corte. Las fuentes que actualizan una misma clave en sitio pueden haber sobrescrito versiones anteriores. Una reconstrucción histórica completa exige conservar los crudos y sus versiones.

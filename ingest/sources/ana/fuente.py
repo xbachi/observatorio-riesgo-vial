@@ -201,6 +201,7 @@ def parsear_serie(xml: str) -> list[dict]:
 class FuenteAna(FuenteBase):
     """Un `DocumentoCrudo` por estacion; sin observaciones, solo `niveles_rio`."""
 
+    requiere_mediciones = True
     clave = "ana"
     itera_corredores = False  # las rutas que anticipa (RN11/12/14) no son c1/c2/c3
 

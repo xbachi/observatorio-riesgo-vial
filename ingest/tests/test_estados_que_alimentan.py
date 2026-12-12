@@ -229,7 +229,7 @@ def test_el_dudoso_entra_al_denominador_de_cobertura(cursor, cfg):
 
 
 def test_el_dudoso_no_se_cuenta_ademas_como_frecuencia_historica(cursor, cfg):
-    """La tasa base es el COMPLEMENTO exacto de lo que alimenta el motor.
+    """La tasa base solo admite antecedentes vencidos y válidos.
 
     Un evento no puede aportar por su señal viva y a la vez engrosar la
     frecuencia histórica del tramo: sería la misma evidencia contada dos veces.
