@@ -57,6 +57,10 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from core.probabilidad import (
+    Aporte, cantidad_roles_independientes, reglas_por_defecto, senales_en_sombra,
+)
+
 log = logging.getLogger(__name__)
 
 DIR_CONFIG = Path(__file__).resolve().parents[1] / "config"
@@ -167,9 +171,22 @@ class Candidato:
     desde: datetime
     hasta: datetime
     version_reglas: str
+    jurisdiccion: str | None = None
+    novedad: str | None = None
+    superada: bool = False
+    eventos: tuple[int, ...] = ()
+
+    @property
+    def ambito(self) -> str:
+        # Una RN puede continuar en otra provincia. Una RP homónima no.
+        if self.ruta.upper().startswith("RP") or (self.jurisdiccion or "").lower() == "provincial":
+            return "provincial:" + ((self.provincia or "").strip().casefold() or f"tramo-{self.tramo_id}")
+        return self.jurisdiccion or ""
 
     @property
     def motivo(self) -> str:
+        if self.novedad:
+            return self.novedad
         return "primera_vez" if self.estado_previo is None else "ascenso"
 
 
@@ -212,7 +229,7 @@ class Grupo:
 
     @property
     def corroborada(self) -> bool:
-        return any(c.corroborada for c in self.tramos) or len(self.roles) > 1
+        return any(c.corroborada for c in self.tramos)
 
     @property
     def motivo(self) -> str:
@@ -247,22 +264,27 @@ def agrupar(candidatos: list[Candidato], cfg: dict) -> list[Grupo]:
     tolerancia = float(ag.get("tolerancia_km", 0.5))
     largo_maximo = float(ag.get("largo_maximo_km", 400))
 
-    ordenados = sorted(candidatos, key=lambda c: (c.ruta, c.km_desde, c.km_hasta))
+    ordenados = sorted(candidatos, key=lambda c: (c.ruta, c.ambito, c.km_desde, c.km_hasta, c.tramo_id))
     grupos: list[Grupo] = []
     for c in ordenados:
         actual = grupos[-1] if grupos else None
         continua = (
             actual is not None
             and actual.ruta == c.ruta
+            and actual.tramos[0].ambito == c.ambito
+            and max(t.desde for t in actual.tramos) < c.hasta
+            and min(t.hasta for t in actual.tramos) > c.desde
+            and (c.estado != "WATCH" or actual.corroborada == c.corroborada)
             and actual.estado == c.estado
             and actual.forzada_por_cierre == c.forzada_por_cierre
+            and (not c.forzada_por_cierre or actual.tramos[0].eventos == c.eventos)
             and c.km_desde <= actual.km_hasta + tolerancia
             # Sin fenomeno en ninguno de los dos lados no hay como decir que son
             # el mismo problema; se los deja juntar solo si ambos estan vacios
             # (`cierre_confirmado` y `tasa_base` no tienen fenomeno y eso no es
             # un hueco, ver migracion 030).
             and (
-                bool(set(actual.fenomenos) & set(c.fenomenos))
+                bool(set(c.fenomenos).intersection(*(t.fenomenos for t in actual.tramos)))
                 or (not actual.fenomenos and not c.fenomenos)
             )
             # Un aviso de 900 km no describe ningun lugar: se parte.
@@ -375,7 +397,11 @@ def clave_episodio(g: Grupo, ventana: int, cfg: dict) -> str:
     no serviria para nada.
     """
     partes = [f"v{ventana}", g.ruta, "cierre" if g.forzada_por_cierre else "inferencia"]
+    if g.tramos[0].ambito:
+        partes.append(g.tramos[0].ambito)
     partes.append(",".join(sorted(g.fenomenos)) or "-")
+    if g.forzada_por_cierre and g.tramos[0].eventos:
+        partes.append("hechos:" + ",".join(str(e) for e in g.tramos[0].eventos))
     if (cfg or {}).get("clave_incluye_km"):
         partes.append(f"{g.km_desde:.0f}-{g.km_hasta:.0f}")
     return "|".join(partes)
@@ -403,6 +429,18 @@ def silenciada(
     """
     if previa is None:
         return False
+    if previa.get("hasta") and previa["hasta"] <= max(g.lider.desde, ahora):
+        return False
+    if previa.get("desde") and previa["desde"] >= g.lider.hasta:
+        return False
+    if g.motivo in ("confirmacion", "corroboracion") and not previa.get("corroborada"):
+        return False
+    if previa.get("km_desde") is not None and previa.get("km_hasta") is not None:
+        tolerancia = float((cfg.get("agrupamiento") or {}).get("tolerancia_km", .5))
+        distancia = tolerancia if g.forzada_por_cierre else float(cfg.get("distancia_silencio_km", 10))
+        if (g.km_desde > float(previa["km_hasta"]) + distancia
+                or float(previa["km_desde"]) > g.km_hasta + distancia):
+            return False
     if orden_estado(g.estado) > orden_estado(previa.get("estado")):
         return False
     horas = (ahora - previa["emitida_en"]).total_seconds() / 3600.0
@@ -684,6 +722,10 @@ def cuerpo_de_alerta(
     lider = g.lider
     senales = []
     for ev in evidencia:
+        detalle = ev.get("detalle") or {}
+        sombra = detalle.get("en_sombra", ev.get("senal") in senales_en_sombra(reglas_por_defecto()))
+        if sombra or (ev.get("aporte") is not None and ev["aporte"] <= 0):
+            continue
         senales.append(
             {
                 "senal": ev.get("senal"),
@@ -828,82 +870,100 @@ def corridas_pendientes(cur, ventana: int, cfg: dict, ahora: datetime) -> list[d
     return salida
 
 
-def leer_candidatos(cur, ventana: int, calculado_en: datetime) -> list[Candidato]:
-    """Tramos de esa corrida con su estado ANTERIOR, listos para filtrar.
+def _resumir_senales(evidencia: list[dict]) -> tuple[list[str], list[str], set[str]]:
+    """Los roles deben coincidir en un mismo fenómeno y tener raíz independiente."""
+    reglas = reglas_por_defecto()
+    sombras = senales_en_sombra(reglas)
+    admitidos = set(reglas["correlacion"]["corroboracion"]["fenomenos_corroborables"])
+    por_fenomeno: dict[str, list[Aporte]] = {}
+    roles = set()
+    for e in evidencia:
+        if e["aporte"] <= 0 or e.get("en_sombra", e["senal"] in sombras):
+            continue
+        clave = e["fenomeno"] or e["senal"]
+        ap = Aporte(e["senal"], e["aporte"], e, fenomeno=e["fenomeno"], rol=e["rol"])
+        por_fenomeno.setdefault(clave, []).append(ap)
+        if e["rol"]:
+            roles.add(e["rol"])
+    corroborados = {
+        f for f, aportes in por_fenomeno.items()
+        if f in admitidos and cantidad_roles_independientes(aportes) >= 2
+    }
+    return sorted(por_fenomeno), sorted(roles), corroborados
 
-    El `LEFT JOIN LATERAL` contra la fila previa del mismo (tramo, ventana) es
-    el corazon del antispam: sin el, cada fila nueva de `amenazas` seria una
-    alerta, y una fila nueva puede ser un movimiento de probabilidad dentro del
-    mismo estado o el latido de 12 h.
-    """
+
+def leer_candidatos(cur, ventana: int, calculado_en: datetime, ahora: datetime | None = None) -> list[Candidato]:
+    """Compara la elegibilidad de dos evaluaciones aunque el nivel sea igual."""
     cur.execute(
         """
-        SELECT
-            n.id                       AS amenaza_id,
-            n.tramo_id,
-            r.ruta,
-            r.km_desde::float8         AS km_desde,
-            r.km_hasta::float8         AS km_hasta,
-            r.provincia,
-            n.estado::text             AS estado,
-            p.estado::text             AS estado_previo,
-            n.probabilidad::float8     AS probabilidad,
-            n.riesgo::float8           AS riesgo,
-            n.forzada_por_cierre,
-            n.desde,
-            n.hasta,
-            n.version_reglas,
-            COALESCE((
-                SELECT array_agg(DISTINCT COALESCE(e.fenomeno, e.senal))
-                  FROM amenaza_evidencia e WHERE e.amenaza_id = n.id
-            ), '{}'::text[])           AS fenomenos,
-            COALESCE((
-                SELECT array_agg(DISTINCT e.rol)
-                  FROM amenaza_evidencia e
-                 WHERE e.amenaza_id = n.id AND e.rol IS NOT NULL
-            ), '{}'::text[])           AS roles
+        SELECT n.id AS amenaza_id, n.tramo_id, r.ruta, r.jurisdiccion,
+               r.km_desde::float8 AS km_desde, r.km_hasta::float8 AS km_hasta, r.provincia,
+               n.estado::text AS estado, p.estado::text AS estado_previo,
+               n.probabilidad::float8 AS probabilidad, n.riesgo::float8 AS riesgo,
+               n.forzada_por_cierre, p.forzada_por_cierre AS cierre_previo,
+               n.desde, n.hasta, n.version_reglas, e.actual, e.anterior,
+               (v.amenaza_id IS DISTINCT FROM n.id OR v.vigencia NOT IN ('vigente','futura')
+                 OR v.vigente_hasta <= %(ahora)s) AS superada
           FROM amenazas n
           JOIN red_vial r ON r.id = n.tramo_id
+          LEFT JOIN estado_actual_tramo v ON v.tramo_id = n.tramo_id
+                       AND v.ventana_horas = n.ventana_horas
           LEFT JOIN LATERAL (
-                SELECT a2.estado
+                SELECT a2.id, a2.estado, a2.forzada_por_cierre
                   FROM amenazas a2
-                 WHERE a2.tramo_id = n.tramo_id
-                   AND a2.ventana_horas = n.ventana_horas
+                 WHERE a2.tramo_id = n.tramo_id AND a2.ventana_horas = n.ventana_horas
                    AND a2.calculado_en < n.calculado_en
-                 ORDER BY a2.calculado_en DESC
-                 LIMIT 1
+                 ORDER BY a2.calculado_en DESC LIMIT 1
           ) p ON true
-         WHERE n.ventana_horas = %(v)s AND n.calculado_en = %(c)s
+          CROSS JOIN LATERAL (
+             SELECT jsonb_agg(d) FILTER (WHERE id = n.id) AS actual,
+                    jsonb_agg(d) FILTER (WHERE id = p.id) AS anterior
+               FROM (
+                  SELECT ev.amenaza_id AS id, jsonb_build_object(
+                             'senal',ev.senal,'fenomeno',ev.fenomeno,'rol',ev.rol,
+                             'aporte',ev.aporte,'linajes',ev.detalle->'linajes',
+                             'event_id',ev.event_id,'ocurrido_desde',ev.detalle->'ocurrido_desde',
+                             'ocurrido_hasta',ev.detalle->'ocurrido_hasta',
+                             'linaje',ev.detalle->'linaje','fuentes',ev.detalle->'fuentes')
+                         || CASE WHEN ev.detalle ? 'en_sombra'
+                                 THEN jsonb_build_object('en_sombra',ev.detalle->'en_sombra')
+                                 ELSE '{}'::jsonb END AS d
+                    FROM amenaza_evidencia ev
+                   WHERE ev.amenaza_id IN (n.id,p.id) AND ev.aporte > 0
+               ) evidencia
+          ) e
+         WHERE n.ventana_horas = %(v)s AND n.calculado_en = %(c)s AND n.estado <> 'INFO'
         """,
-        {"v": ventana, "c": calculado_en},
+        {"v": ventana, "c": calculado_en, "ahora": ahora or calculado_en},
     )
     salida = []
     for f in cur.fetchall():
-        fenomenos = sorted(x for x in (f["fenomenos"] or []) if x)
-        roles = sorted(x for x in (f["roles"] or []) if x)
-        salida.append(
-            Candidato(
-                amenaza_id=f["amenaza_id"],
-                tramo_id=f["tramo_id"],
-                ruta=f["ruta"],
-                km_desde=f["km_desde"],
-                km_hasta=f["km_hasta"],
-                provincia=f["provincia"],
-                estado=f["estado"],
-                estado_previo=f["estado_previo"],
-                probabilidad=f["probabilidad"],
-                riesgo=f["riesgo"],
-                forzada_por_cierre=f["forzada_por_cierre"],
-                fenomenos=fenomenos,
-                roles=roles,
-                # Un fenomeno visto desde mas de un ROL independiente. Es lo que
-                # separa evidencia acumulada de la misma fuente leida dos veces.
-                corroborada=len(roles) > 1,
-                desde=f["desde"],
-                hasta=f["hasta"],
-                version_reglas=f["version_reglas"],
-            )
-        )
+        actual = f.pop("actual") or []
+        anterior = f.pop("anterior") or []
+        fenomenos, roles, corroborados = _resumir_senales(actual)
+        anteriores, _, previos = _resumir_senales(anterior)
+        eventos = tuple(sorted({e["event_id"] for e in actual if e.get("event_id")}))
+        if f["forzada_por_cierre"] and len(actual) == 1:
+            # La ventana del motor puede ser mucho más larga que el corte.
+            for campo, limite in (("desde", max), ("hasta", min)):
+                fecha = actual[0].get("ocurrido_" + campo)
+                if fecha:
+                    f[campo] = limite(f[campo], datetime.fromisoformat(fecha))
+            if f["hasta"] <= max(f["desde"], ahora or calculado_en):
+                f["superada"] = True
+        cierre_previo = f.pop("cierre_previo")
+        novedad = None
+        if f["estado"] == f["estado_previo"]:
+            if f["forzada_por_cierre"] and not cierre_previo:
+                novedad = "confirmacion"
+            elif f["forzada_por_cierre"] and set(eventos) - {e.get("event_id") for e in anterior}:
+                novedad = "nueva_evidencia"
+            elif corroborados - previos:
+                novedad = "corroboracion"
+            elif fenomenos and anteriores and set(fenomenos).isdisjoint(anteriores):
+                novedad = "nueva_evidencia"
+        salida.append(Candidato(**f, fenomenos=fenomenos, roles=roles,
+                                corroborada=bool(corroborados), novedad=novedad, eventos=eventos))
     return salida
 
 
@@ -962,24 +1022,36 @@ def _leer_verificacion_humana(cur, tramo_id: int, desde: datetime) -> list[dict]
     return cur.fetchall()
 
 
-def _ultima_alerta_por_clave(cur, claves: list[str]) -> dict[str, dict]:
+def _alertas_recientes(cur, claves: list[str], ahora: datetime, cfg: dict) -> dict[str, list[dict]]:
     if not claves:
         return {}
+    # Puede haber varios episodios simultáneos de la misma ruta. Buscar sólo
+    # el último silenciaría otro corte o perdería el silencio del primero.
     cur.execute(
         """
-        SELECT DISTINCT ON (clave) clave, estado::text AS estado, emitida_en
-          FROM alertas
-         WHERE clave = ANY(%s)
-         ORDER BY clave, emitida_en DESC
+        SELECT clave, estado::text AS estado, emitida_en, desde, hasta,
+               km_desde, km_hasta, corroborada
+          FROM alertas_con_respuesta
+         WHERE clave = ANY(%s) AND emitida_en BETWEEN %s AND %s
+           AND vigencia IN ('vigente','parcial','sin_vencimiento')
+         ORDER BY emitida_en DESC
         """,
-        (claves,),
+        (claves, ahora - timedelta(hours=float(cfg.get("silencio_horas", 6))), ahora),
     )
-    return {f["clave"]: f for f in cur.fetchall()}
+    resultado: dict[str, list[dict]] = {}
+    for f in cur.fetchall():
+        resultado.setdefault(f["clave"], []).append(f)
+    return resultado
 
 
-# ---------------------------------------------------------------------------
-# El productor
-# ---------------------------------------------------------------------------
+def _omitir(cur, candidatos, motivo: str, dry_run: bool) -> None:
+    if dry_run or not candidatos:
+        return
+    cur.execute(
+        """INSERT INTO alertas_omisiones(amenaza_id,motivo)
+           SELECT unnest(%s::bigint[]), %s ON CONFLICT DO NOTHING""",
+        ([c.amenaza_id for c in candidatos], motivo),
+    )
 
 
 def evaluar(
@@ -1012,7 +1084,7 @@ def evaluar(
         "candidatos": 0,
         "grupos": 0,
         "emitidas": 0,
-        "suprimidas": {"silencio": 0, "tope": 0, "sin_corroborar": 0},
+        "suprimidas": {"silencio": 0, "tope": 0, "sin_corroborar": 0, "superada": 0},
         "por_estado": {},
         "por_fenomeno": {},
         "alertas": [],
@@ -1020,6 +1092,7 @@ def evaluar(
     }
 
     for ventana in ventanas:
+        pendientes: set[tuple[int, str]] = set()
         for corrida in corridas_pendientes(cur, ventana, cfg, ahora):
             calculado_en = corrida["calculado_en"]
             if corrida["saltear"]:
@@ -1031,13 +1104,28 @@ def evaluar(
                 continue
 
             resumen["corridas_evaluadas"] += 1
-            filas = leer_candidatos(cur, ventana, calculado_en)
-            candidatos = [
-                c
-                for c in filas
-                if orden_estado(c.estado) >= minimo
-                and (not solo_ascensos or es_ascenso(c.estado, c.estado_previo))
-            ]
+            filas = leer_candidatos(cur, ventana, calculado_en, ahora)
+            candidatos = []
+            superadas = []
+            sin_cambio = []
+            for c in filas:
+                if orden_estado(c.estado) < minimo:
+                    continue
+                clave_previa = (c.tramo_id, c.estado)
+                if c.superada:
+                    if c.novedad or es_ascenso(c.estado, c.estado_previo):
+                        pendientes.add(clave_previa)
+                    superadas.append(c)
+                    continue
+                if solo_ascensos and not (es_ascenso(c.estado, c.estado_previo) or c.novedad):
+                    if clave_previa not in pendientes:
+                        sin_cambio.append(c)
+                        continue
+                    c.novedad = "nueva_evidencia"
+                candidatos.append(c)
+            _omitir(cur, superadas, "superada", dry_run)
+            _omitir(cur, sin_cambio, "sin_cambio", dry_run)
+            resumen["suprimidas"]["superada"] += len(superadas)
             resumen["candidatos"] += len(candidatos)
 
             todos = agrupar(candidatos, cfg)
@@ -1048,22 +1136,27 @@ def evaluar(
             # Ver `pasa_exigencias` para el numero medido.
             grupos = [g for g in todos if pasa_exigencias(g, cfg)]
             sin_corroborar = len(todos) - len(grupos)
+            _omitir(cur, [c for g in todos if not pasa_exigencias(g, cfg) for c in g.tramos],
+                    "sin_corroborar", dry_run)
             resumen["suprimidas"]["sin_corroborar"] += sin_corroborar
 
             claves = [clave_episodio(g, ventana, cfg) for g in grupos]
-            previas = _ultima_alerta_por_clave(cur, claves)
+            previas = _alertas_recientes(cur, claves, ahora, cfg)
 
             emitibles = []
             silenciadas = 0
             for g, clave in zip(grupos, claves):
-                if silenciada(g, previas.get(clave), ahora, cfg):
+                if any(silenciada(g, previa, ahora, cfg) for previa in previas.get(clave, [])):
+                    _omitir(cur, g.tramos, "silencio", dry_run)
                     silenciadas += 1
                     continue
                 emitibles.append((g, clave))
 
             por_tope = max(0, len(emitibles) - tope)
+            _omitir(cur, [c for g, _ in emitibles[tope:] for c in g.tramos], "tope", dry_run)
             emitibles = emitibles[:tope]
             suprimidas = {
+                "superada": len(superadas),
                 "silencio": silenciadas,
                 "tope": por_tope,
                 "sin_corroborar": sin_corroborar,
@@ -1081,6 +1174,13 @@ def evaluar(
                 cuerpo = cuerpo_de_alerta(
                     g, ventana, evidencia, ahora, cfg, verificacion
                 )
+                if not dry_run:
+                    alerta_id = _insertar(
+                        cur, g, clave, ventana, calculado_en, cuerpo, ahora, cfg
+                    )
+                    if alerta_id is None:
+                        continue
+                    cuerpo["alerta_id"] = alerta_id
                 resumen["alertas"].append(cuerpo)
                 resumen["por_estado"][g.estado] = resumen["por_estado"].get(g.estado, 0) + 1
                 for f in g.fenomenos or ["(sin fenomeno)"]:
@@ -1088,12 +1188,6 @@ def evaluar(
                 emitidas += 1
                 if dry_run:
                     continue
-                alerta_id = _insertar(
-                    cur, g, clave, ventana, calculado_en, cuerpo, ahora, cfg
-                )
-                if alerta_id is None:
-                    continue
-                cuerpo["alerta_id"] = alerta_id
                 entrega = (
                     enviar_webhook(cuerpo, cfg)
                     if enviar
@@ -1441,7 +1535,7 @@ def listar(
     if solo_sin_responder:
         condiciones.append("NOT respondida")
     if not incluir_expiradas:
-        condiciones.append("vigencia <> 'expirada'")
+        condiciones.append("vigencia IN ('vigente','parcial','sin_vencimiento')")
     where = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
     cur.execute(
         f"""
@@ -1450,7 +1544,7 @@ def listar(
                fenomenos, roles, corroborada, tramos, probabilidad_max,
                entrega::text AS entrega, respondida, con_verdad_de_campo,
                decision::text AS decision, que_paso::text AS que_paso, impacto_id,
-               expira_en, vigencia
+               expira_en, vigencia, tramos_vigentes
           FROM alertas_con_respuesta
          {where}
          ORDER BY emitida_en DESC, id DESC

@@ -101,10 +101,10 @@ export default async function PaginaAmenazas({
     listarAmenazas(ventana),
     metaAmenazas(ventana),
     coberturaExposicion(),
-    listarAlertas(TOPE_ALERTAS, false, historicoAlertas),
+    listarAlertas(TOPE_ALERTAS, false, historicoAlertas, ventana),
     // El conteo va aparte y SIN `LIMIT`: contar sobre las 15 tarjetas
     // devolvía siempre «15 sin responder» hubiera 15 o 60.
-    contarAlertas(historicoAlertas),
+    contarAlertas(historicoAlertas, ventana),
     rendimientoAlertas(),
     alertasExpiradasSinResponder(),
   ]);

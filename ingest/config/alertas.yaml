@@ -8,13 +8,10 @@
 # ===========================================================================
 # EL PRINCIPIO
 # ===========================================================================
-# La alerta es un CAMBIO DE ESTADO, no un estado. Un tramo que está en WATCH
-# hace seis horas no vuelve a avisar; sólo avisa el que CRUZA. Eso ya estaba
-# resuelto en la base: desde la migración 034 `amenazas` es un registro de
-# cambios (`core/probabilidad.cambio_significativo`), así que el tramo quieto no
-# tiene fila nueva y no puede generar alerta.
-#
-version: 1
+# Un nuevo respaldo independiente o la llegada de un parte oficial pueden
+# volver elegible un caso aunque su nivel siga igual. Una repetición sin
+# novedades conserva el silencio del episodio.
+version: 2
 
 # ---------------------------------------------------------------------------
 # QUÉ VENTANAS ALERTAN
@@ -111,6 +108,9 @@ solo_ascensos: true
 # silencio de 24 h sobre "lluvia en la RN9" haría que la segunda tormenta del
 # día, que es otro problema, no se avise.
 silencio_horas: 6
+# Admitir que el frente se desplace un tramo entre evaluaciones.
+# Un corte exige continuidad física dentro de la tolerancia de agrupamiento.
+distancia_silencio_km: 10
 
 # La clave del episodio, para el silencio, NO incluye los km: un temporal avanza
 # y el rango se corre solo. Si los km entraran, cada corrida vería un episodio

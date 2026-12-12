@@ -152,6 +152,11 @@ def main(con, web):
     cierre, = [f for f in filas if f["forzada_por_cierre"]]
     assert cierre["origen"] == "parte_oficial" and cierre["vigencia"] == "vigente"
     assert cierre["evaluado_en"] and cierre["vigente_hasta"]
+    alerta = con.execute("SELECT id,vigencia FROM alertas_con_respuesta").fetchone()
+    assert alerta["vigencia"] == "vigente"
+    for ventana, n in [(24, 1), (168, 0)]:
+        pendientes = web.get(f"/api/alertas/pendientes?ventana={ventana}").raise_for_status().json()
+        assert pendientes["sin_responder"] == len(pendientes["alertas"]) == n
     print("Ficha del cierre", texto(web, f"/amenazas/{cierre['id']}")[:750])
     prueba = con.execute("""SELECT o.tipo, o.raw_document_id FROM amenaza_evidencia ae
                            JOIN observations o ON o.id=ae.observation_id
@@ -160,10 +165,15 @@ def main(con, web):
     ingresar(FuenteRutasRA(), a, esperado="parcial")
     filas = consultar(con, web, "La fuente vuelve a parcial con el documento original")
     assert not any(f["forzada_por_cierre"] for f in filas)
+    assert con.execute("SELECT vigencia FROM alertas_con_respuesta WHERE id=%s",
+                       (alerta["id"],)).fetchone()["vigencia"] == "sustituida"
     assert con.execute("""SELECT id FROM revision_partes WHERE event_id=%s
                         AND motivo='reaparicion' AND resuelta_en IS NULL""", (evento,)).fetchone()
     web.post(url + "/descartar", json={"veredicto": "incorrecto", "nota": "prueba"}).raise_for_status()
     assert not consultar(con, web, "Desmentido antes de recalcular", recalcular=False)
+    assert web.get("/api/alertas/pendientes").raise_for_status().json()["sin_responder"] == 0
+    assert con.execute("SELECT vigencia FROM alertas_con_respuesta WHERE id=%s",
+                       (alerta["id"],)).fetchone()["vigencia"] == "retirada"
     assert not consultar(con, web, "Desmentido después de recalcular")
     assert con.execute("""SELECT vigencia FROM estado_actual_tramo
                  WHERE tramo_id=%s AND ventana_horas=24""", (tramos["RN9"],)).fetchone()["vigencia"] == "retirada"
