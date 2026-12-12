@@ -1118,7 +1118,10 @@ def test_un_evento_que_no_afirma_un_cierre_no_se_declara_como_abstencion(cfg):
 
 def test_el_vocabulario_de_abstenciones_es_cerrado():
     """Mismo criterio que `COMPOSICIONES`: se cuenta por motivo, no por texto libre."""
-    assert ABSTENCIONES_CIERRE == (ABSTENCION_GEOMETRIA_DISPERSA, ABSTENCION_OBSERVACION_LEJOS)
+    assert ABSTENCIONES_CIERRE == (
+        ABSTENCION_GEOMETRIA_DISPERSA, ABSTENCION_OBSERVACION_LEJOS,
+        "contradiccion", "revision_pendiente", "sin_parte_vigente",
+    )
 
 
 def test_la_extension_maxima_esta_declarada_en_el_yaml(cfg):

@@ -1,4 +1,5 @@
 import "server-only";
+import type postgres from "postgres";
 import { createHash } from "node:crypto";
 import { sql } from "@/lib/db";
 import { eventoEstaPasando } from "@/lib/vigencia";
@@ -452,36 +453,76 @@ async function eventoNucleo(id: number): Promise<EventoNucleo> {
   return fila<EventoNucleo>(e);
 }
 
-export async function confirmarEvento(
-  id: number,
-  nota: string | null = null,
-): Promise<EventoNucleo> {
-  await sql`
-    UPDATE events
-       SET revisado_por_humano = true,
-           veredicto_humano = 'correcto',
-           revisado_en = now(),
-           notas_revision = COALESCE(${nota}::text, notas_revision)
-     WHERE id = ${id}
-  `;
-  return eventoNucleo(id);
+type AccionEvento = "editar" | "confirmar" | "descartar" | "reabrir" | "combinar";
+
+// La revisión de events ya registra el cambio. Este rastro adicional conserva
+// quién lo provocó, también cuando el único cambio fue una nota o un veredicto.
+async function intervenir(
+  id: number, accion: AccionEvento, nota: string | null,
+  cambiar: (tx: postgres.TransactionSql) => Promise<void>,
+  destino?: number,
+) {
+  await sql.begin(async (tx) => {
+    const ids = destino === undefined ? [id] : [id, destino];
+    const originales = await tx`
+      SELECT id, estado, (to_jsonb(e) - 'geom')::text AS anterior
+        FROM events e WHERE id = ANY(${ids}::bigint[]) ORDER BY id FOR UPDATE
+    `;
+    if (originales.length !== ids.length) throw new Error("No se encontró el evento");
+    const original = originales.find((e) => e.id === id)!;
+    if (original.estado === "desmentido" && !["descartar", "reabrir"].includes(accion)) {
+      throw new Error("El caso fue descartado. Revisá el nuevo parte antes de reabrirlo.");
+    }
+    if (accion === "reabrir") {
+      const [pendiente] = await tx`SELECT id FROM revision_partes
+        WHERE event_id=${id} AND motivo='nuevo_tras_desmentido' AND resuelta_en IS NULL FOR UPDATE`;
+      if (original.estado !== "desmentido" || !pendiente || !nota?.trim()) {
+        throw new Error("Se requiere un parte posterior al descarte y una nota para reabrir el caso.");
+      }
+    }
+    await cambiar(tx);
+    await tx`
+      INSERT INTO intervenciones_evento(event_id,actor,accion,anterior,posterior,nota)
+      SELECT id,'dashboard',${accion},${original.anterior}::text::jsonb,to_jsonb(e)-'geom',${nota}
+        FROM events e WHERE id=${id}
+    `;
+    if (accion === "editar") {
+      await tx`INSERT INTO revision_partes(event_id,motivo) VALUES (${id},'edicion')
+        ON CONFLICT (event_id,motivo) WHERE resuelta_en IS NULL DO NOTHING`;
+    } else {
+      await tx`UPDATE revision_partes SET resuelta_en=now(), resolucion=${accion}
+                WHERE event_id=${id} AND resuelta_en IS NULL`;
+    }
+  });
+  return eventoNucleo(destino ?? id);
+}
+
+export async function confirmarEvento(id: number, nota: string | null = null, reabrir = false) {
+  return intervenir(id, reabrir ? "reabrir" : "confirmar", nota, async (tx) => {
+    await tx`
+      UPDATE events
+         SET revisado_por_humano = true, veredicto_humano = 'correcto',
+             estado = CASE WHEN ${reabrir} THEN 'activo'::estado_evento ELSE estado END,
+             revisado_en = now(), notas_revision = COALESCE(${nota}::text, notas_revision)
+       WHERE id = ${id}
+    `;
+  });
 }
 
 export async function descartarEvento(
   id: number,
   veredicto: "incorrecto" | "no_es_vial",
   nota: string | null = null,
-): Promise<EventoNucleo> {
-  await sql`
-    UPDATE events
-       SET estado = 'desmentido',
-           revisado_por_humano = true,
-           veredicto_humano = ${veredicto},
-           revisado_en = now(),
-           notas_revision = COALESCE(${nota}::text, notas_revision)
-     WHERE id = ${id}
-  `;
-  return eventoNucleo(id);
+) {
+  return intervenir(id, "descartar", nota, async (tx) => {
+    await tx`
+      UPDATE events
+         SET estado = 'desmentido', revisado_por_humano = true,
+             veredicto_humano = ${veredicto}, revisado_en = now(),
+             notas_revision = COALESCE(${nota}::text, notas_revision)
+       WHERE id = ${id}
+    `;
+  });
 }
 
 /** Los únicos campos editables a mano (`CambiosEdicion`). */
@@ -514,10 +555,10 @@ export async function editarEvento(
     ["ruta", "km_desde", "km_hasta"].includes(k),
   );
 
-  await sql.begin(async (tx) => {
+  // El reloj de la fuente solo se renueva al recibir un parte.
+  return intervenir(id, "editar", null, async (tx) => {
     await tx`
-      UPDATE events SET ${tx(parche, ...Object.keys(parche))},
-             ultima_actualizacion = now()
+      UPDATE events SET ${tx(parche, ...Object.keys(parche))}
        WHERE id = ${id}
     `;
     if (tocaUbicacion) {
@@ -535,7 +576,6 @@ export async function editarEvento(
       `;
     }
   });
-  return eventoNucleo(id);
 }
 
 /**
@@ -549,15 +589,19 @@ export async function combinarEventos(
   idDestino: number,
 ): Promise<EventoNucleo> {
   if (idOrigen === idDestino) throw new Error("origen y destino son el mismo evento");
-  await sql.begin(async (tx) => {
+  return intervenir(idOrigen, "combinar", `Destino #${idDestino}`, async (tx) => {
+    const [destino] = await tx`SELECT id FROM events
+      WHERE id=${idDestino} AND estado IN ('activo','dudoso')`;
+    if (!destino) throw new Error("El destino debe estar activo o en revisión.");
+    await tx`UPDATE eventos_unificados SET destino_id=${idDestino} WHERE destino_id=${idOrigen}`;
+    await tx`INSERT INTO eventos_unificados(origen_id,destino_id) VALUES (${idOrigen},${idDestino})`;
     await tx`UPDATE observations SET event_id = ${idDestino} WHERE event_id = ${idOrigen}`;
     await tx`
       UPDATE events e
          SET cantidad_fuentes = COALESCE((
-               SELECT count(DISTINCT s.linaje_raiz)::int
+               SELECT count(DISTINCT COALESCE(s.linaje_raiz,s.clave))::int
                  FROM observations o JOIN sources s ON s.id = o.source_id
-                WHERE o.event_id = ${idDestino}), 0),
-             ultima_actualizacion = now()
+                WHERE o.event_id = ${idDestino}), 0)
        WHERE e.id = ${idDestino}
     `;
     await tx`
@@ -567,8 +611,9 @@ export async function combinarEventos(
                               || ${`Combinado con el evento ${idDestino}`}
        WHERE id = ${idOrigen}
     `;
-  });
-  return eventoNucleo(idDestino);
+    await tx`INSERT INTO revision_partes(event_id,motivo) VALUES (${idDestino},'edicion')
+      ON CONFLICT (event_id,motivo) WHERE resuelta_en IS NULL DO NOTHING`;
+  }, idDestino);
 }
 
 // ---------------------------------------------------------------------------

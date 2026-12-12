@@ -18,6 +18,7 @@ from core.dedup import (
     reafirmar_eventos_del_crudo,
 )
 from core import geo
+from core.partes import registrar_recepcion, revisar_tras_desmentido
 from core.dlq import (
     alcanzo_tope_reintentos,
     fingerprint_forma_payload,
@@ -543,6 +544,8 @@ def _extraer_y_persistir(
         )
         consolidar_observacion(cur, obs_id)
 
+    if observaciones and not es_reintento and raw_id is not None:
+        revisar_tras_desmentido(cur, raw_id)
     return {
         "resultado": "nuevo", "raw_document_id": raw_id,
         "observaciones": observaciones, "extra": extra,
@@ -615,7 +618,11 @@ def _procesar_documento(
         raw_id = existente["id"]
         if not tiene_fallo_pendiente(cur, raw_document_id=raw_id):
             if not dry_run and fuente.repetido_reafirma:
-                reafirmar_eventos_del_crudo(cur, raw_id)
+                ambiguos = registrar_recepcion(cur, raw_id, run_id, fuente.es_snapshot)
+                reafirmar_eventos_del_crudo(cur, raw_id, excluir=ambiguos)
+                if ambiguos:
+                    return {"resultado": "repetido", "raw_document_id": raw_id,
+                            "observaciones": [], "extra": None, "ambiguos": ambiguos}
             return {"resultado": "repetido", "raw_document_id": raw_id, "observaciones": [], "extra": None}
         if not dry_run and alcanzo_tope_reintentos(
             cur, raw_document_id=raw_id, version_parser=fuente.version_parser
@@ -733,6 +740,11 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
 
                     if resultado["resultado"] == "repetido":
                         contadores["repetidos"] += 1
+                        if resultado.get("ambiguos"):
+                            # Una copia anterior tampoco prueba la desaparición
+                            # de otros elementos del último snapshot.
+                            estado = "parcial"
+                            error_mensaje = "Reaparición de un parte anterior con cambios pendientes de revisión"
                         # Un documento repetido SIGUE SIENDO el snapshot: dice
                         # lo mismo otra vez, no dice nada menos. Sus ids son
                         # los de las observaciones que ya cuelgan de ese crudo;

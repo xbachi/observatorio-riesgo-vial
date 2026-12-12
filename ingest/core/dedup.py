@@ -1117,6 +1117,7 @@ def eliminar_eventos_huerfanos(cur, event_ids: list[int] | None = None) -> int:
            SET estado = 'vencido'
          WHERE e.estado <> 'vencido'
            {filtro_ids}
+           AND NOT EXISTS (SELECT FROM eventos_unificados WHERE origen_id=e.id)
            AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
            AND EXISTS (SELECT 1 FROM amenaza_evidencia ae WHERE ae.event_id = e.id)
         """,
@@ -1129,6 +1130,8 @@ def eliminar_eventos_huerfanos(cur, event_ids: list[int] | None = None) -> int:
         DELETE FROM events e
          WHERE true
            {filtro_ids}
+           AND NOT EXISTS (SELECT FROM eventos_unificados WHERE origen_id=e.id OR destino_id=e.id)
+           AND NOT EXISTS (SELECT FROM intervenciones_evento WHERE event_id=e.id)
            AND NOT EXISTS (SELECT 1 FROM observations o WHERE o.event_id = e.id)
            AND NOT EXISTS (SELECT 1 FROM amenaza_evidencia ae WHERE ae.event_id = e.id)
         """,
@@ -1192,6 +1195,8 @@ def _fuente_de_la_observacion(cur, obs: Any) -> dict | None:
     source_id = _leer(obs, "source_id")
     if cur is None or source_id is None:
         return None
+    if isinstance(obs, dict) and {"frecuencia_minutos", "ventana_desde", "ventana_hasta"} <= obs.keys():
+        return obs
     cur.execute(
         "SELECT frecuencia_minutos, ventana_desde, ventana_hasta FROM sources WHERE id = %s",
         (source_id,),
@@ -1321,7 +1326,12 @@ def _evento_por_clave_estable(cur, clave: str | None, obs: Any = None) -> dict |
     if not clave:
         return None
     cur.execute(
-        "SELECT id, estado::text AS estado FROM events WHERE clave_estable = %s",
+        """
+        SELECT d.id, d.estado::text AS estado
+          FROM events e LEFT JOIN eventos_unificados u ON u.origen_id=e.id
+          JOIN events d ON d.id=coalesce(u.destino_id,e.id)
+         WHERE e.clave_estable=%s
+        """,
         (clave,),
     )
     fila = cur.fetchone()
@@ -1827,7 +1837,7 @@ def marcar_vencidos(
     return vencidos + eliminar_eventos_huerfanos(cur, event_ids)
 
 
-def reafirmar_eventos_del_crudo(cur, raw_document_id: int) -> int:
+def reafirmar_eventos_del_crudo(cur, raw_document_id: int, excluir: list[int] | None = None) -> int:
     """Un documento que vuelve idéntico es la fuente diciendo lo mismo otra vez:
     los eventos que sostiene siguen vigentes. Adelanta `ultima_actualizacion`
     (que el trigger de `event_revisiones` excluye a propósito, migración 053) y
@@ -1895,8 +1905,9 @@ def reafirmar_eventos_del_crudo(cur, raw_document_id: int) -> int:
             UPDATE events e SET ultima_actualizacion = now()
               FROM observations o
              WHERE o.raw_document_id = %s AND o.event_id = e.id
+               AND NOT (e.id = ANY(%s::bigint[]))
                AND e.estado IN ('activo', 'dudoso')
-        """, (raw_document_id,))
+        """, (raw_document_id, excluir or []))
         tocados = cur.rowcount or 0
         cur.execute("RELEASE SAVEPOINT reafirmacion")
     except psycopg.errors.LockNotAvailable:
@@ -1916,7 +1927,8 @@ def reafirmar_eventos_del_crudo(cur, raw_document_id: int) -> int:
           FROM observations o
           JOIN events e ON e.id = o.event_id
          WHERE o.raw_document_id = %s AND e.estado = 'vencido'
-    """, (raw_document_id,))
+           AND NOT (e.id = ANY(%s::bigint[]))
+    """, (raw_document_id, excluir or []))
     candidatos = cur.fetchall()
     revividos: list[int] = []
     for obs in candidatos:

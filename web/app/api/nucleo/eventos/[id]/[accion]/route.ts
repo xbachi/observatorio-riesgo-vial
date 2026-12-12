@@ -24,9 +24,10 @@ export async function POST(
     const cuerpo = await peticion.json();
 
     switch (accion) {
+      case "reabrir":
       case "confirmar": {
         const nota = cuerpo.nota ?? null;
-        const resultado = await confirmarEvento(idNum, nota);
+        const resultado = await confirmarEvento(idNum, nota, accion === "reabrir");
         return NextResponse.json(resultado);
       }
 
