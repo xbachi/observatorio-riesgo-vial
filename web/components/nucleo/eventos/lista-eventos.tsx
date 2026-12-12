@@ -23,7 +23,11 @@ function leerColapsados(): Set<ClaveBloque> {
 
 function guardarColapsados(colapsados: ReadonlySet<ClaveBloque>) {
   if (typeof window === 'undefined') return;
-  window.sessionStorage.setItem(CLAVE_SESSION_STORAGE, JSON.stringify([...colapsados]));
+  try {
+    window.sessionStorage.setItem(CLAVE_SESSION_STORAGE, JSON.stringify([...colapsados]));
+  } catch {
+    // Si el navegador bloquea el almacenamiento, conservar sólo el estado local.
+  }
 }
 
 interface Bloque {

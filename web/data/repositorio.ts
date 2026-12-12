@@ -6,6 +6,7 @@ import type { DocumentoCrudo, EstadoAmenaza, VentanaHoras } from './tipos';
 import type {
   AmenazaNucleo,
   CambiosEdicion,
+  FirmaEdicion,
   CargaManual,
   DetalleDocumento,
   DetalleEvento,
@@ -34,10 +35,10 @@ export interface Repositorio {
   saludSistema(): Promise<SaludSistema>;
   validacion: {
     confirmar(id: number, nota?: string): Promise<EventoNucleo>;
-    editar(id: number, cambios: CambiosEdicion): Promise<EventoNucleo>;
+    editar(id: number, cambios: CambiosEdicion, firma: FirmaEdicion): Promise<EventoNucleo>;
     descartar(id: number, veredicto: 'incorrecto' | 'no_es_vial', nota?: string): Promise<EventoNucleo>;
     /** las observaciones del origen pasan al destino; el origen queda `desmentido` */
-    combinar(idOrigen: number, idDestino: number): Promise<EventoNucleo>;
+    combinar(idOrigen: number, idDestino: number, firma: FirmaEdicion): Promise<EventoNucleo>;
   };
   crearCargaManual(carga: CargaManual): Promise<ResultadoCarga>;
   /** para useSyncExternalStore */

@@ -1,5 +1,6 @@
 "use client";
 
+import { consultarTablero, mensajeFalloAccion, sesionConfirmada } from "@/lib/nucleo/consulta-tablero";
 import { useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { BookMarked, Check, ChevronDown, ChevronUp } from "lucide-react";
@@ -37,9 +38,10 @@ function Editor({ clave, amenaza, activo, enLista, alGuardar }: Props) {
     errorDe("");
     try {
       const cursor = anteriores ? `?antes=${historia?.cambios.at(-1)?.id}` : "";
-      const r = await fetch(`/api/nucleo/seguimiento/${clave}${cursor}`, {
+      const r = await consultarTablero(`/api/nucleo/seguimiento/${clave}${cursor}`, {
         cache: "no-store", signal: AbortSignal.timeout(15000),
       });
+      if (r.status === 401) return errorDe("La sesión venció. Ingresá y actualizá el historial.");
       if (!r.ok) throw Error();
       const lista: Historial = await r.json();
       if (!Array.isArray(lista.cambios)) throw Error();
@@ -65,6 +67,7 @@ function Editor({ clave, amenaza, activo, enLista, alGuardar }: Props) {
         abierto: !cerrar, nota: valor("nota"), responsable: valor("responsable"),
         revisar: cerrar ? null : conZona(valor("revisar")) ?? null,
       });
+      sesionConfirmada();
       if (r.error) { errorDe(r.error); return; }
       avisar(cerrar ? "Seguimiento cerrado." : "Seguimiento guardado.");
       if (campo.current) campo.current.value = "";
@@ -72,7 +75,7 @@ function Editor({ clave, amenaza, activo, enLista, alGuardar }: Props) {
       await consultar();
       alGuardar?.();
     } catch {
-      errorDe("No se pudo confirmar el cambio. Revisá el historial antes de reintentar.");
+      errorDe(await mensajeFalloAccion("No se pudo confirmar el cambio. Revisá el historial antes de reintentar."));
     } finally { ocupar(false); }
   }
 
@@ -92,7 +95,7 @@ function Editor({ clave, amenaza, activo, enLista, alGuardar }: Props) {
           <div className="op-desplegado">
             {aviso && <p role="status" className="op-exito"><Check size={16} /> {aviso}</p>}
             {error && <p role="alert" className="vt-aviso vt-revisar">
-              {error} <button type="button" disabled={ocupado} className="op-link" onClick={() => consultar()}>Actualizar historial</button>
+              {error} {error.startsWith("La sesión") && <a href="/login" target="_blank" rel="noopener" className="op-link">Ingresar en otra pestaña</a>} <button type="button" disabled={ocupado} className="op-link" onClick={() => consultar()}>Actualizar historial</button>
             </p>}
             {ocupado && !historia && <span role="status">Consultando historial…</span>}
             {historia && (
@@ -117,18 +120,18 @@ function Editor({ clave, amenaza, activo, enLista, alGuardar }: Props) {
                   <p>{amenaza ? "Se sigue este tramo y horizonte aunque cambie el cálculo." :
                     "Se sigue este parte aunque se retire del mapa."} La nota es interna.</p>
                   <label>Responsable
-                    <input name="responsable" maxLength={160} required autoComplete="off" placeholder="Tu nombre o turno" />
+                    <input disabled={ocupado} name="responsable" maxLength={160} required autoComplete="off" placeholder="Tu nombre o turno" />
                   </label>
                   <label>{cerrar ? "Motivo del cierre" : "Nota para el equipo"}
-                    <textarea ref={campo} name="nota" required rows={2} maxLength={4000} />
+                    <textarea disabled={ocupado} ref={campo} name="nota" required rows={2} maxLength={4000} />
                   </label>
                   {abierto && <label className="op-check">
-                    <input type="checkbox" checked={cerrar} onChange={(e) => cambiar(e.target.checked)} />
+                    <input disabled={ocupado} type="checkbox" checked={cerrar} onChange={(e) => cambiar(e.target.checked)} />
                     Cerrar el seguimiento
                   </label>}
                   {!cerrar && (
                     <label>Próxima revisión en Argentina (opcional)
-                      <input type="datetime-local" name="revisar" key={ultima?.id}
+                      <input disabled={ocupado} type="datetime-local" name="revisar" key={ultima?.id}
                         defaultValue={horaArgentina(ultima?.revisar_en ?? null)} />
                     </label>
                   )}

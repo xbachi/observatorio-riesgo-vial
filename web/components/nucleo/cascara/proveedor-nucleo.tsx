@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { NOMBRES_ESCENARIO, USA_MOCK, repositorio, useInstantanea, type NombreEscenario } from "@/data";
 import { useParametroUrl } from "@/lib/nucleo/url";
@@ -40,6 +40,17 @@ export function ProveedorNucleo() {
   const independiente = ruta === "/" || /^\/(amenazas|metricas|revision|seguimiento|cobertura)(\/|$)/.test(ruta);
   const { errorCarga } = useInstantanea();
   const desdePortada = useRef(false);
+  const [sesionVencida, marcarSesion] = useState(false);
+  useEffect(() => {
+    const vencida = () => marcarSesion(true);
+    const renovada = () => marcarSesion(false);
+    window.addEventListener("observatorio:sesion-vencida", vencida);
+    window.addEventListener("observatorio:sesion-activa", renovada);
+    return () => {
+      window.removeEventListener("observatorio:sesion-vencida", vencida);
+      window.removeEventListener("observatorio:sesion-activa", renovada);
+    };
+  }, []);
   const [escenarioUrl] = useParametroUrl("escenario", null);
 
   useEffect(() => {
@@ -65,6 +76,10 @@ export function ProveedorNucleo() {
     repositorio.cargarEscenario(nombre);
   }, [escenarioUrl, independiente]);
 
+  if (sesionVencida) return <div role="alert" className="vt-aviso">
+    La sesión venció. <a className="op-link" target="_blank" rel="noopener" href="/login">Ingresá en otra pestaña</a>
+    {" "}y volvé acá para continuar con los cambios.
+  </div>;
   if (independiente || !errorCarga || USA_MOCK) return null;
   return <div role="alert" className="vt-aviso">
     {errorCarga} <button type="button" className="op-link" onClick={() => void repositorio.cargarEscenario("base")}>Reintentar</button>

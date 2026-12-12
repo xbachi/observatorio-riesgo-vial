@@ -18,7 +18,7 @@ export function TablaRutasPeor({ rutas }: { rutas: CoberturaPorRuta[] }) {
           Ninguna ruta llega al piso de tramos.
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div role="region" aria-label="Rutas peor cubiertas" tabIndex={0} className="overflow-x-auto">
           <table className="w-full text-[11px]">
             <thead>
               <tr className="border-b border-border">

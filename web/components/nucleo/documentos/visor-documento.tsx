@@ -1,9 +1,11 @@
 'use client';
 
 import Link from 'next/link';
+import { useRef, useState } from 'react';
+import { esEnlaceWeb } from '@/lib/nucleo/normalizar';
+import { EvidenciaManual } from './evidencia-manual';
 import { ArrowLeft, Copy, ExternalLink, FileText } from 'lucide-react';
 
-import { anunciar } from '@/components/nucleo/cascara/anunciador';
 import { InsigniaSalud, InsigniaSituacion, MarcaTiempo } from '@/components/nucleo/comunes';
 import { Button } from '@/components/ui/button';
 import { useDocumento } from '@/data';
@@ -27,15 +29,17 @@ function EsqueletoVisor() {
 /** Visor de un documento crudo: metadatos de captura, contenido tal cual llegó y qué observaciones se extrajeron de él. */
 export function VisorDocumento({ id }: VisorDocumentoProps) {
   const detalle = useDocumento(id);
+  const campoHash = useRef<HTMLInputElement>(null);
+  const [aviso, avisar] = useState('');
 
   if (detalle === undefined) return <EsqueletoVisor />;
 
   if (detalle === null) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <p className="text-sm font-medium text-foreground">Documento #{id} no existe en el escenario actual</p>
-        <Link href="/mapa" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-          ← Volver al mapa
+        <h1 className="text-sm font-medium text-foreground">No se encontró el documento #{id}</h1>
+        <Link href="/" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+          ← Mapa nacional
         </Link>
       </div>
     );
@@ -46,15 +50,21 @@ export function VisorDocumento({ id }: VisorDocumentoProps) {
   const hayMetadatos = Object.keys(documento.metadatos).length > 0;
 
   async function copiarHash() {
-    await navigator.clipboard.writeText(documento.contenido_hash);
-    anunciar('Hash copiado');
+    try {
+      await navigator.clipboard.writeText(documento.contenido_hash);
+      avisar('Hash copiado.');
+    } catch {
+      campoHash.current?.focus();
+      campoHash.current?.select();
+      avisar('El navegador bloqueó la copia. Copiá el texto seleccionado.');
+    }
   }
 
   return (
     <div className="mx-auto flex h-full max-w-3xl flex-col gap-4 overflow-y-auto p-5">
-      <Link href="/mapa" className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline">
+      <Link href="/" className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline">
         <ArrowLeft className="size-3.5" aria-hidden="true" />
-        Volver
+        Mapa nacional
       </Link>
 
       <div className="animar-escalonado flex flex-col gap-4">
@@ -72,7 +82,7 @@ export function VisorDocumento({ id }: VisorDocumentoProps) {
             </div>
           </div>
 
-          <dl className="dato-mono grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-[var(--radio-control)] bg-muted/40 p-3 text-[12px]">
+          <dl className="dato-mono grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] [overflow-wrap:anywhere] gap-x-3 gap-y-1.5 rounded-[var(--radio-control)] bg-muted/40 p-3 text-[12px]">
             <dt className="text-muted-foreground">Capturado en</dt>
             <dd>
               <MarcaTiempo valor={documento.capturado_en} modo="ambos" />
@@ -80,17 +90,19 @@ export function VisorDocumento({ id }: VisorDocumentoProps) {
             <dt className="text-muted-foreground">Content-Type</dt>
             <dd>{documento.content_type ?? '—'}</dd>
             <dt className="text-muted-foreground">Hash</dt>
-            <dd className="flex items-center gap-1.5">
-              <span className="truncate">{documento.contenido_hash}</span>
+            <dd className="flex flex-wrap items-center gap-1.5">
+              <input ref={campoHash} aria-label="Hash del documento" readOnly value={documento.contenido_hash}
+                className="w-0 min-w-0 flex-1 truncate bg-transparent" onFocus={(e) => e.currentTarget.select()} />
               <Button variant="ghost" size="icon-sm" onClick={copiarHash} aria-label="Copiar hash">
                 <Copy className="size-3.5" aria-hidden="true" />
               </Button>
+              {aviso && <p role="status" className="w-full font-sans">{aviso}</p>}
             </dd>
             <dt className="text-muted-foreground">URL</dt>
             <dd>
-              {documento.url ? (
+              {documento.url && esEnlaceWeb(documento.url) ? (
                 <a href={documento.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-foreground hover:underline">
-                  {documento.url}
+                  <span>{documento.url}</span>
                   <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
                 </a>
               ) : (
@@ -105,7 +117,7 @@ export function VisorDocumento({ id }: VisorDocumentoProps) {
         <div className="card-app flex flex-col gap-2 p-5">
           <span className="text-[14px] font-semibold text-foreground">Contenido</span>
           {documento.contenido_texto !== null ? (
-            <pre className="dato-mono max-h-[60vh] overflow-auto rounded-[var(--radio-control)] bg-muted/40 p-3 text-[12px] whitespace-pre-wrap break-words">{documento.contenido_texto}</pre>
+            <pre tabIndex={0} aria-label="Contenido del documento" className="dato-mono max-h-[60vh] overflow-auto rounded-[var(--radio-control)] bg-muted/40 p-3 text-[12px] whitespace-pre-wrap break-words">{documento.contenido_texto}</pre>
           ) : (
             <p className="rounded-[var(--radio-control)] bg-muted/40 p-3 text-[12px] text-muted-foreground">
               sin texto: contenido binario en <span className="dato-mono">contenido_binario_path</span>
@@ -113,10 +125,12 @@ export function VisorDocumento({ id }: VisorDocumentoProps) {
           )}
         </div>
 
+        {fuente.clave === 'manual' && <EvidenciaManual metadatos={documento.metadatos} />}
+
         {hayMetadatos && (
           <details className="card-app p-5 text-[12px]">
             <summary className="cursor-pointer text-[14px] font-semibold text-foreground">Metadatos</summary>
-            <pre className="dato-mono mt-2 overflow-auto text-[11px]">{JSON.stringify(documento.metadatos, null, 2)}</pre>
+            <pre tabIndex={0} aria-label="Metadatos" className="dato-mono mt-2 overflow-auto text-[11px]">{JSON.stringify(documento.metadatos, null, 2)}</pre>
           </details>
         )}
 

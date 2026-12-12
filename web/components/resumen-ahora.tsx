@@ -30,7 +30,7 @@ const SEVERIDADES_TARJETA = [
 
 /**
  * Franja superior del feed: qué está pasando ahora, qué está anunciado y qué
- * es lo más grave. Solo cuenta eventos con estado activo.
+ * es lo más grave. La definición de vigencia es la misma que en la tabla.
  *
  * La grilla es fluida (`auto-fit`) y no una cantidad fija de columnas: la
  * cantidad de corredores activos cambia y ya no son tres.
@@ -59,7 +59,7 @@ export function ResumenAhora({
     <section className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-[15px] font-semibold text-foreground">
-          Qué está pasando ahora
+          Partes vigentes en el país
         </h2>
         <p className="text-[11px] text-muted-foreground">
           Vigentes · más reciente {formatearHace(naturaleza.mas_reciente)}
@@ -69,7 +69,7 @@ export function ResumenAhora({
       <div
         className="grid gap-2"
         style={{
-          gridTemplateColumns: "repeat(auto-fit, minmax(16rem, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(16rem, 100%), 1fr))",
         }}
       >
         <TarjetaNaturaleza naturaleza={naturaleza} />
@@ -129,7 +129,7 @@ function TarjetaNaturaleza({ naturaleza }: { naturaleza: ResumenNaturaleza }) {
           <li key={clave}>
             <Link
               href={`/feed?naturaleza=${clave}&estado=${ESTADO_VIGENTE}`}
-              className="transicion-rapida flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted"
+              className="transicion-rapida flex min-h-8 items-center gap-1.5 rounded px-1.5 py-1 text-[11px] text-foreground hover:bg-muted"
               title={glosaNaturaleza(clave)}
             >
               <span
@@ -283,7 +283,7 @@ function TarjetaGraves({ graves }: { graves: EventoGrave[] }) {
       <p className="text-[13px] font-semibold text-foreground">Lo más grave ahora</p>
       {graves.length === 0 ? (
         <p className="text-[11px] text-muted-foreground">
-          Sin eventos vigentes. Revisá Fuentes.
+          Sin partes en curso. Revisá los próximos anuncios y la cobertura.
         </p>
       ) : (
         <ul className="space-y-1.5">
@@ -363,7 +363,7 @@ function TarjetaProximos({ proximos }: { proximos: ResumenProximos }) {
             · {formatearEn(proximos.proximo_desde)}
           </p>
           <Link
-            href="/feed?futuros=1&estado=todos"
+            href="/feed?futuros=1&estado=vigente"
             className="text-[11px] text-ring hover:underline"
           >
             Ver lo que todavía no pasó

@@ -1,12 +1,8 @@
+import { idPositivo } from "@/lib/nucleo/normalizar";
 import { NextResponse, type NextRequest } from "next/server";
 import { sql } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
-
-function idValido(crudo: string): number | null {
-  const id = Number(crudo);
-  return Number.isInteger(id) && id > 0 ? id : null;
-}
 
 /** El GeoJSON de una capa. Se pide sólo cuando hay que dibujarla. */
 export async function GET(
@@ -14,7 +10,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const id = idValido((await params).id);
+    const id = idPositivo((await params).id);
     if (id === null) return NextResponse.json({ error: "id inválido" }, { status: 400 });
 
     const filas = await sql<{ nombre: string; indice_color: number; geojson: unknown }[]>`
@@ -42,7 +38,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const id = idValido((await params).id);
+    const id = idPositivo((await params).id);
     if (id === null) return NextResponse.json({ error: "id inválido" }, { status: 400 });
 
     const cuerpo = await peticion.json().catch(() => null);
@@ -79,7 +75,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    const id = idValido((await params).id);
+    const id = idPositivo((await params).id);
     if (id === null) return NextResponse.json({ error: "id inválido" }, { status: 400 });
 
     const filas = await sql<{ id: number; nombre: string }[]>`

@@ -39,7 +39,7 @@ export type FiltrosFeed = {
   desde: string | null;
   hasta: string | null;
   confianzaMin: number | null;
-  soloFuturos: boolean;
+  inicio: "futuro" | "sin_inicio_futuro" | null;
 };
 
 export type FilaEvento = {
@@ -100,16 +100,23 @@ const CAMPOS_EVENTO = sql`
   e.naturaleza_ventana::text  AS naturaleza_ventana,
   e.primera_vez_visto,
   e.ultima_actualizacion,
-  (COALESCE(e.ocurrido_desde, e.vigencia_desde) > now()) AS es_futuro
+  COALESCE(COALESCE(e.ocurrido_desde, e.vigencia_desde) > now(), false) AS es_futuro
 `;
 
-export async function listarEventos(f: FiltrosFeed): Promise<FilaEvento[]> {
-  const rows = await sql<FilaEvento[]>`
-    SELECT ${CAMPOS_EVENTO}
-    FROM events e
+const TAMANO_PAGINA_PARTES = 50;
+
+export async function listarEventos(f: FiltrosFeed, paginaPedida = 1) {
+  // Contar y seleccionar con el mismo corte de vigencia. Se materializan
+  // sólo los identificadores y la fecha, sin copiar geometrías al paginar.
+  const futuro = sql`COALESCE(e.ocurrido_desde, e.vigencia_desde, '-infinity'::timestamptz) > now()`;
+  const rows = await sql<(FilaEvento & { total: number })[]>`
+    WITH coinciden AS MATERIALIZED (
+    SELECT e.id, e.ultima_actualizacion FROM events e
     WHERE (${f.corredor}::text IS NULL OR ${f.corredor}::text = ANY (e.corredores))
-      AND (${f.provincia}::text IS NULL OR e.provincia = ${f.provincia}::text)
-      AND (${f.ruta}::text IS NULL OR e.ruta = ${f.ruta}::text)
+      AND (${f.provincia}::text IS NULL OR sin_acentos(trim(e.provincia)) = sin_acentos(${f.provincia}::text))
+      AND (${f.ruta}::text IS NULL OR upper(trim(e.ruta)) = upper(${f.ruta}::text)
+           OR regexp_replace(upper(trim(e.ruta)), '^(R[NP])[[:space:]-]*0*([0-9]+[A-Z]?)$', '\\1\\2')
+              = upper(${f.ruta}::text))
       AND (${f.tipo}::text IS NULL OR e.tipo::text = ${f.tipo}::text)
       AND (${f.severidad}::text IS NULL OR e.severidad::text = ${f.severidad}::text)
       AND ${
@@ -123,17 +130,28 @@ export async function listarEventos(f: FiltrosFeed): Promise<FilaEvento[]> {
       }
       AND (${f.naturaleza}::text IS NULL
            OR e.naturaleza_ventana::text = ${f.naturaleza}::text)
-      AND (${f.desde}::text IS NULL OR e.ultima_actualizacion >=
-           (${f.desde}::text || ' 00:00:00 America/Argentina/Buenos_Aires')::timestamptz)
-      AND (${f.hasta}::text IS NULL OR e.ultima_actualizacion <=
-           (${f.hasta}::text || ' 23:59:59 America/Argentina/Buenos_Aires')::timestamptz)
+      AND (${f.desde}::date IS NULL OR e.ultima_actualizacion >=
+           (${f.desde}::date::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires'))
+      AND (${f.hasta}::date IS NULL OR e.ultima_actualizacion <
+           ((${f.hasta}::date + 1)::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires'))
       AND (${f.confianzaMin}::numeric IS NULL OR e.confianza >= ${f.confianzaMin}::numeric)
-      AND (${f.soloFuturos}::boolean IS NOT TRUE
-           OR COALESCE(e.ocurrido_desde, e.vigencia_desde) > now())
-    ORDER BY e.ultima_actualizacion DESC
-    LIMIT 200
+      AND ${f.inicio === "futuro" ? futuro : f.inicio === "sin_inicio_futuro" ? sql`NOT (${futuro})` : sql`true`}
+    ), cantidad AS (
+      SELECT count(*)::int AS total FROM coinciden
+    ), pagina AS (
+      SELECT id FROM coinciden
+      ORDER BY ultima_actualizacion DESC, id DESC
+      LIMIT ${TAMANO_PAGINA_PARTES}
+      OFFSET (SELECT least(${paginaPedida - 1}::bigint, greatest(total - 1, 0) / ${TAMANO_PAGINA_PARTES}) * ${TAMANO_PAGINA_PARTES} FROM cantidad)
+    )
+    SELECT ${CAMPOS_EVENTO}, cantidad.total
+      FROM pagina JOIN events e ON e.id=pagina.id CROSS JOIN cantidad
+     ORDER BY e.ultima_actualizacion DESC, e.id DESC
   `;
-  return rows;
+  const total = rows[0]?.total ?? 0;
+  const paginas = Math.max(1, Math.ceil(total / TAMANO_PAGINA_PARTES));
+  const pagina = Math.min(paginaPedida, paginas);
+  return { eventos: rows, total, pagina, paginas, inicio: (pagina - 1) * TAMANO_PAGINA_PARTES };
 }
 
 // --------------------------------------- Resumen "qué está pasando ahora"
@@ -207,6 +225,7 @@ export async function eventosMasGraves(limite = 3): Promise<EventoGrave[]> {
       e.ultima_actualizacion
     FROM events e
     WHERE ${eventoEstaPasando('e')}
+      AND COALESCE(e.ocurrido_desde, e.vigencia_desde, '-infinity'::timestamptz) <= now()
     ORDER BY
       CASE e.severidad
         WHEN 'critica' THEN 4
@@ -215,7 +234,7 @@ export async function eventosMasGraves(limite = 3): Promise<EventoGrave[]> {
         WHEN 'baja'    THEN 1
         ELSE 0
       END DESC,
-      e.ultima_actualizacion DESC
+      e.ultima_actualizacion DESC, e.id DESC
     LIMIT ${limite}
   `;
 }
@@ -242,8 +261,8 @@ export async function resumenProximos(): Promise<ResumenProximos> {
       SELECT e.*, COALESCE(e.ocurrido_desde, e.vigencia_desde) AS inicio
       FROM events e
       WHERE COALESCE(e.ocurrido_desde, e.vigencia_desde) > now()
-        AND e.estado NOT IN ('desmentido', 'vencido')
-      ORDER BY COALESCE(e.ocurrido_desde, e.vigencia_desde)
+        AND ${eventoEstaPasando('e')}
+      ORDER BY COALESCE(e.ocurrido_desde, e.vigencia_desde), e.id
     )
     SELECT
       (SELECT COUNT(*)::int FROM futuros)          AS cantidad,
@@ -1055,20 +1074,22 @@ export async function listarPendientesRevision(desde = 0): Promise<ParteARevisar
 
 export type EventosPorDiaTipo = { dia: string; tipo: string; cantidad: number };
 
-export async function eventosPorDiaYTipo(
-  dias: number,
-): Promise<EventosPorDiaTipo[]> {
-  return sql<EventosPorDiaTipo[]>`
+/** Extremos parciales de la ventana móvil y días sin altas, todos en hora argentina. */
+export async function eventosPorDiaYTipo(dias: number) {
+  const filas = await sql<(EventosPorDiaTipo & { hasta: string })[]>`
     SELECT
-      to_char(e.primera_vez_visto AT TIME ZONE 'America/Argentina/Buenos_Aires',
-              'YYYY-MM-DD') AS dia,
-      e.tipo::text          AS tipo,
-      COUNT(*)::int         AS cantidad
+      to_char(e.primera_vez_visto AT TIME ZONE 'America/Argentina/Buenos_Aires', 'YYYY-MM-DD') AS dia,
+      e.tipo::text AS tipo, COUNT(*)::int AS cantidad,
+      to_char(now() AT TIME ZONE 'America/Argentina/Buenos_Aires', 'YYYY-MM-DD') AS hasta
     FROM events e
-    WHERE e.primera_vez_visto >= now() - (${dias}::int * interval '1 day')
+    WHERE e.primera_vez_visto BETWEEN now() - (${dias}::int * interval '24 hours') AND now()
     GROUP BY 1, 2
     ORDER BY 1, 2
   `;
+  const fin = filas[0]?.hasta;
+  const fechas = fin ? Array.from({ length: dias + 1 }, (_, i) =>
+    new Date(Date.parse(fin) - (dias - i) * 86400000).toISOString().slice(0, 10)) : [];
+  return { filas, fechas };
 }
 
 export type EventosPorCorredor = {
@@ -1335,14 +1356,13 @@ export async function resumenGeneral(dias: number): Promise<ResumenGeneral> {
   const rows = await sql<ResumenGeneral[]>`
     SELECT
       COUNT(*) FILTER (
-        WHERE e.primera_vez_visto >= now() - (${dias}::int * interval '1 day'))::int AS total,
-      COUNT(*) FILTER (WHERE e.estado = 'activo')::int AS activos,
-      COUNT(*) FILTER (
-        WHERE COALESCE(e.ocurrido_desde, e.vigencia_desde) > now())::int AS futuros,
-      COUNT(*) FILTER (
-        WHERE ((e.confianza BETWEEN 0.3 AND 0.7) OR e.estado = 'dudoso')
-          AND e.revisado_por_humano = false)::int AS pendientes_revision
-    FROM events e
+        WHERE e.primera_vez_visto BETWEEN now() - (${dias}::int * interval '24 hours') AND now())::int AS total,
+      COUNT(*) FILTER (WHERE v.vigente AND
+        COALESCE(e.ocurrido_desde, e.vigencia_desde, '-infinity'::timestamptz) <= now())::int AS activos,
+      COUNT(*) FILTER (WHERE v.vigente AND
+        COALESCE(e.ocurrido_desde, e.vigencia_desde) > now())::int AS futuros,
+      (SELECT count(*)::int FROM control_partes WHERE motivo IS NOT NULL) AS pendientes_revision
+    FROM events e LEFT JOIN partes_en_seguimiento v USING(id)
   `;
   return (
     rows[0] ?? { total: 0, activos: 0, futuros: 0, pendientes_revision: 0 }

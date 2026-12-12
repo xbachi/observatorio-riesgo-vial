@@ -46,14 +46,18 @@ export function registrar(escenario: NombreEscenario, mutacion: Mutacion): void 
   if (typeof window === 'undefined') return;
   const actuales = leer(escenario);
   actuales.push(mutacion);
-  window.sessionStorage.setItem(clave(escenario), JSON.stringify(actuales));
+  try {
+    window.sessionStorage.setItem(clave(escenario), JSON.stringify(actuales));
+  } catch {
+    // El escenario de demostración se mantiene en memoria.
+  }
 }
 
 export function leer(escenario: NombreEscenario): Mutacion[] {
   if (typeof window === 'undefined') return [];
-  const crudo = window.sessionStorage.getItem(clave(escenario));
-  if (!crudo) return [];
   try {
+    const crudo = window.sessionStorage.getItem(clave(escenario));
+    if (!crudo) return [];
     const parseado = JSON.parse(crudo) as unknown;
     return Array.isArray(parseado) ? (parseado as Mutacion[]) : [];
   } catch {
@@ -63,5 +67,9 @@ export function leer(escenario: NombreEscenario): Mutacion[] {
 
 export function limpiar(escenario: NombreEscenario): void {
   if (typeof window === 'undefined') return;
-  window.sessionStorage.removeItem(clave(escenario));
+  try {
+    window.sessionStorage.removeItem(clave(escenario));
+  } catch {
+    // Puede estar deshabilitado el almacenamiento de esta pestaña.
+  }
 }

@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { CheckCircle2 } from 'lucide-react';
 
 import { InsigniaSituacion } from '@/components/nucleo/comunes';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import type { ResultadoCarga as ResultadoCargaTipo } from '@/data';
 
 import { TituloBloque } from './titulo-bloque';
@@ -15,7 +15,9 @@ interface ResultadoCargaProps {
 /** Confirmación tras crear la carga: ids, situación resultante y accesos directos al mapa/ficha/crudo. */
 export function ResultadoCarga({ resultado, onOtra }: ResultadoCargaProps) {
   const { observacion, evento, documento } = resultado;
-  const hrefMapa = evento ? `/mapa?seleccionado=${evento.id}` : '/mapa';
+  const estiloEnlace = buttonVariants({ variant: 'outline', size: 'sm', className: 'rounded-full' });
+  const vigente = evento && evento.vigente !== false && evento.situacion !== 'VENCIDO';
+  const hrefMapa = evento ? `/mapa?modo=activos&seleccionado=${evento.id}` : '/mapa';
 
   return (
     <div role="status" className="animar-aparecer flex flex-col gap-3 rounded-[var(--radio-card)] border-2 border-(--salud-sana) bg-card p-5 shadow-[var(--sombra-card)]">
@@ -39,17 +41,19 @@ export function ResultadoCarga({ resultado, onOtra }: ResultadoCargaProps) {
       </p>
 
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={hrefMapa} />}>
+        {vigente && evento.geom && <Link className={estiloEnlace} href={hrefMapa}>
           Ver en el mapa
-        </Button>
+        </Link>}
+        {evento && !vigente && <p className="w-full text-xs">El parte ya terminó. Queda en el historial y en su ficha.</p>}
+        {vigente && !evento.geom && <p className="w-full text-xs">Sin posición en el mapa. Podés consultarlo en la ficha.</p>}
         {evento && (
-          <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={`/eventos/${evento.id}`} />}>
+          <Link className={estiloEnlace} href={`/eventos/${evento.id}`}>
             Abrir ficha
-          </Button>
+          </Link>
         )}
-        <Button size="sm" variant="outline" className="rounded-full" nativeButton={false} render={<Link href={`/documentos/${documento.id}`} />}>
+        <Link className={estiloEnlace} href={`/documentos/${documento.id}`}>
           Ver crudo
-        </Button>
+        </Link>
         <Button size="sm" type="button" className="rounded-full" onClick={onOtra}>
           Cargar otra
         </Button>

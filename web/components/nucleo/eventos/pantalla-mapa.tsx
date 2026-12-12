@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { AlertTriangle } from 'lucide-react';
 
@@ -19,6 +19,7 @@ import {
   aColeccionObservaciones,
   repositorio,
   SUBCATEGORIAS,
+  TOPE_EVENTOS,
   useAmenazas,
   USA_MOCK,
   useEvento,
@@ -27,11 +28,12 @@ import {
   useInstantanea,
   useSalud,
 } from '@/data';
-import type { CambiosEdicion, CapasVisibles, CategoriaAmenaza, EventoNucleo, FiltrosEventos as FiltrosEventosValor, Subcategoria, CapaConceptual } from '@/data';
+import type { CapasVisibles, CategoriaAmenaza, EventoNucleo, FiltrosEventos as FiltrosEventosValor, Subcategoria, CapaConceptual } from '@/data';
 import { useAtajos } from '@/lib/nucleo/atajos';
 import { useTema } from '@/lib/nucleo/tema';
 import { cn } from '@/lib/utils';
-import { useParametroUrl } from '@/lib/nucleo/url';
+import { formatearKm } from '@/lib/formato';
+import { escribirParametros, useParametroUrl } from '@/lib/nucleo/url';
 
 import { AvisoCobertura } from './aviso-cobertura';
 import type { ClaveBloque } from './bloque-eventos';
@@ -89,27 +91,23 @@ function useEsPantallaAncha(): boolean {
   );
 }
 
-/**
- * Cabecera del mapa ya elegido: qué se está mirando y cómo cambiarlo.
- *
- * El interruptor está siempre a la vista y no escondido en el panel de capas
- * porque es la pregunta que la pantalla contesta, no una preferencia de
- * dibujo: quien mira predicciones tiene que saber en todo momento que ninguna
- * autoridad afirmó lo que está viendo.
- */
 function CabeceraModo({
   modo,
+  estimaciones,
+  cierres,
   onCambiar,
   onVolver,
 }: {
   modo: ModoMapa;
+  estimaciones: number | null;
+  cierres: number | null;
   onCambiar: (m: ModoMapa) => void;
   onVolver: () => void;
 }) {
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-3">
-      <h1 className="text-lg font-semibold tracking-tight text-foreground">
-        {modo === 'activos' ? 'Lo que está pasando' : 'Lo que puede pasar'}
+    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+      <h1 className="max-lg:sr-only text-lg font-semibold tracking-tight text-foreground">
+        {modo === 'activos' ? 'Partes vigentes' : 'Riesgo por tramo'}
       </h1>
 
       <div role="group" aria-label="Qué mira el mapa" className="flex rounded-md border border-border p-0.5">
@@ -125,22 +123,22 @@ function CabeceraModo({
               modo === m ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            {m === 'activos' ? 'Hechos' : 'Predicciones'}
+            {m === 'activos' ? 'Partes' : 'Riesgo a 24 h'}
           </button>
         ))}
       </div>
 
       {modo === 'predicciones' && (
         <>
-          <span className="text-[0.7rem] text-muted-foreground">
-            Inferencia nuestra: ninguna autoridad afirmó esto.
+          <span className="max-lg:order-3 text-xs text-muted-foreground">
+            Continua · Estimaciones ({estimaciones ?? '—'})　Punteada · Cierres oficiales ({cierres ?? '—'})
           </span>
           {/* El listado no se duplica acá: ya existe en `/amenazas`, con la
               advertencia metodológica arriba y el corte entre cierres
               confirmados e inferencias. Un segundo listado se desincroniza. */}
           <Link
-            href="/amenazas"
-            className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+            href="/amenazas?ventana=24"
+            className="max-lg:order-4 text-xs text-foreground underline underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
           >
             Ver el listado
           </Link>
@@ -152,7 +150,7 @@ function CabeceraModo({
         onClick={onVolver}
         className="ml-auto text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
       >
-        Cambiar de mapa
+        Elegir mapa
       </button>
     </div>
   );
@@ -163,14 +161,15 @@ export function PantallaMapa() {
   const inst = useInstantanea();
   const salud = useSalud();
   const fuentes = useFuentes();
-  const amenazas = useAmenazas();
+  const amenazas = useAmenazas(USA_MOCK ? undefined : { ventana: 24 });
+  const [mostrarLista, alternarLista] = useState(false);
   const esPantallaAncha = useEsPantallaAncha();
 
   // El modo vive en la URL y no en `useState`: un mapa de predicciones que
   // alguien mandó por chat tiene que abrirse en predicciones, y volver atrás
   // desde el detalle de un evento tiene que devolver al mapa que se estaba
   // mirando y no a la pantalla de elección otra vez.
-  const [modoUrl, setModoUrl] = useParametroUrl('modo', null);
+  const [modoUrl] = useParametroUrl('modo', null);
   const modo: ModoMapa | null = esModoValido(modoUrl) ? modoUrl : null;
 
   const [filtros, setFiltros] = useState<FiltrosEventosValor>({});
@@ -184,13 +183,15 @@ export function PantallaMapa() {
   const [midiendo, setMidiendo] = useState(false);
   const [primerRenderMs, setPrimerRenderMs] = useState<number | null>(null);
   const [ultimaMedicion, setUltimaMedicion] = useState<MedicionRendimiento | null>(null);
-  const [dialogoEditarAbierto, setDialogoEditarAbierto] = useState(false);
-  const [dialogoCombinarAbierto, setDialogoCombinarAbierto] = useState(false);
+  // Congelar la versión vista al abrir. Una actualización de fondo no puede
+  // cambiar la base del borrador ni el origen de una combinación en curso.
+  const [enEdicion, editar] = useState<EventoNucleo | null>(null);
+  const [enCombinacion, combinar] = useState<EventoNucleo | null>(null);
 
   const [seleccionadoIdUrl, setSeleccionadoIdUrl] = useParametroUrl('seleccionado', null);
   const [seleccionado, setSeleccionadoState] = useState<IdSeleccion | null>(() => {
     const id = seleccionadoIdUrl !== null ? Number(seleccionadoIdUrl) : NaN;
-    return Number.isFinite(id) ? { capa: 'evento', id } : null;
+    return modo === 'activos' && Number.isSafeInteger(id) && id > 0 ? { capa: 'evento', id } : null;
   });
 
   const [tratamientoUrl, setTratamientoUrl] = useParametroUrl('tratamiento', 'c');
@@ -209,29 +210,30 @@ export function PantallaMapa() {
   const setSeleccionado = useCallback(
     (sel: IdSeleccion | null) => {
       setSeleccionadoState(sel);
-      if (sel === null || sel.capa === 'evento') setSeleccionadoIdUrl(sel ? String(sel.id) : null);
+      setSeleccionadoIdUrl(sel?.capa === 'evento' ? String(sel.id) : null);
     },
     [setSeleccionadoIdUrl],
   );
 
-  const elegirModo = useCallback(
-    (siguiente: ModoMapa) => {
-      setModoUrl(siguiente);
-      // Las capas se reponen al preset del modo. Es a propósito que pisen lo
-      // que el usuario hubiera prendido a mano: cambiar de modo es cambiar de
-      // mapa, no acumular capas de los dos.
-      setVisibles((v) => ({ ...v, conceptuales: CAPAS_POR_MODO[siguiente] }));
-      setSeleccionadoState(null);
-    },
-    [setModoUrl],
-  );
+  function elegirModo(siguiente: ModoMapa | null) {
+    escribirParametros({ modo: siguiente, seleccionado: null });
+    if (siguiente) setVisibles((v) => ({ ...v, conceptuales: CAPAS_POR_MODO[siguiente] }));
+    setSeleccionadoState(null);
+    alternarLista(false);
+    setUltimaVista(null);
+  }
 
-  const filtrosEfectivos = useMemo<FiltrosEventosValor>(
-    () => (soloEnVista && ultimaVista ? { ...filtros, idsVisibles: ultimaVista.idsVisibles } : filtros),
-    [filtros, soloEnVista, ultimaVista],
-  );
+  function limpiarFiltros() {
+    setFiltros({});
+    setSoloEnVista(false);
+  }
 
-  const { eventos: eventosFiltrados, total } = useEventos(filtrosEfectivos);
+  // El recorte de pantalla sólo limita la lista. Si también recortara la
+  // fuente del mapa, al desplazarlo ya no habría otros puntos que consultar.
+  const { eventos: eventosMapa, total } = useEventos(filtros);
+  const eventosFiltrados = useMemo(() => soloEnVista && ultimaVista
+    ? eventosMapa.filter((e) => !e.geom || ultimaVista.idsVisibles.has(e.id))
+    : eventosMapa, [eventosMapa, soloEnVista, ultimaVista]);
 
   const conteosSubcategoria = useMemo(() => {
     const conteos: Partial<Record<Subcategoria, number>> = {};
@@ -270,24 +272,29 @@ export function PantallaMapa() {
 
   const pendientesTotal = useMemo(() => inst.eventos.filter((e) => e.pendiente_validacion).length, [inst.eventos]);
 
-  // Lo que la tarjeta de predicciones cuenta. `INFO` queda afuera: son casi
+  // Lo que la tarjeta de riesgo cuenta. `INFO` queda afuera: son casi
   // todas las filas y casi todo ruido de fondo (14.796 de 15.024 en la ventana
   // de 24 h), así que un contador que las incluyera diría «15.024» sobre un
   // mapa donde nada pide atención.
   const prediccionesQueImportan = useMemo(
-    () => amenazas.filter((a) => a.estado !== 'INFO').length,
+    () => amenazas.filter((a) => !a.forzada_por_cierre && a.estado !== 'INFO').length,
     [amenazas],
   );
+
+  const cierres = amenazas.filter((a) => a.forzada_por_cierre).length;
+  const sinConteos = inst.cargando || (!!inst.errorCarga && !inst.eventos.length && !amenazas.length);
+  const programados = eventosMapa.filter((e) => e.ocurrido_desde && Date.parse(e.ocurrido_desde) > Date.parse(inst.ahora)).length;
+  const sinUbicar = eventosMapa.filter((e) => e.geom === null).length;
 
   // El mapa refleja `filtros` en la capa de eventos; observaciones/crudos/amenazas son otra capa: todo el conjunto.
   const colecciones = useMemo(
     () => ({
-      eventos: aColeccionEventos(eventosFiltrados),
+      eventos: aColeccionEventos(eventosMapa),
       observaciones: aColeccionObservaciones(inst.observaciones),
       amenazas: aColeccionAmenazas(amenazas),
       crudos: aColeccionCrudos(inst.documentos, inst.observaciones),
     }),
-    [eventosFiltrados, inst.observaciones, amenazas, inst.documentos],
+    [eventosMapa, inst.observaciones, amenazas, inst.documentos],
   );
 
   // Se calcula sobre las colecciones YA armadas y no sobre el flag del
@@ -302,6 +309,15 @@ export function PantallaMapa() {
   const fuentesConProblema = useMemo(() => fuentes.filter((f) => ESTADOS_SALUD_PROBLEMA.has(f.estado_salud)), [fuentes]);
 
   const eventoSeleccionado = useMemo(() => (seleccionado?.capa === 'evento' ? (inst.eventos.find((e) => e.id === seleccionado.id) ?? null) : null), [seleccionado, inst.eventos]);
+  const amenazaSeleccionada = seleccionado?.capa === 'amenaza' ? amenazas.find((a) => a.id === seleccionado.id) : null;
+  const porCentrar = useRef(seleccionado?.id);
+  useEffect(() => {
+    if (eventoSeleccionado?.caja && porCentrar.current === eventoSeleccionado.id && mapaRef.current?.obtenerMapa()) {
+      mapaRef.current.encuadrar(eventoSeleccionado.caja, { animar: false, maxZoom: 11 });
+      porCentrar.current = undefined;
+    }
+  }, [eventoSeleccionado, primerRenderMs]);
+
   // Las observaciones del evento seleccionado salen de su DETALLE, no de la
   // instantánea: con datos reales la instantánea no las trae (son 11.768) y
   // filtrar sobre un arreglo vacío daba un "Observaciones (0)" que era falso.
@@ -311,7 +327,13 @@ export function PantallaMapa() {
   const manejarSeleccionLista = useCallback(
     (evento: EventoNucleo) => {
       setSeleccionado({ capa: 'evento', id: evento.id });
-      mapaRef.current?.volarA({ capa: 'evento', id: evento.id });
+      if (evento.geom) {
+        alternarLista(false);
+        requestAnimationFrame(() => {
+          mapaRef.current?.obtenerMapa()?.resize();
+          mapaRef.current?.volarA({ capa: 'evento', id: evento.id });
+        });
+      }
     },
     [setSeleccionado],
   );
@@ -344,7 +366,11 @@ export function PantallaMapa() {
 
   useAtajos(
     {
-      '/': () => refTexto.current?.focus(),
+      '/': () => {
+        if (modo !== 'activos') return;
+        alternarLista(true);
+        requestAnimationFrame(() => refTexto.current?.focus());
+      },
       v: () => setSoloEnVista((v) => !v),
       p: () => setFiltros((f) => ({ ...f, soloPendientes: !f.soloPendientes })),
       f: () => {
@@ -359,7 +385,7 @@ export function PantallaMapa() {
       Escape: () => setSeleccionado(null),
       '?': () => setMostrarAtajos(true),
     },
-    { activo: !dialogoEditarAbierto && !dialogoCombinarAbierto && !mostrarAtajos },
+    { activo: !enEdicion && !enCombinacion && !mostrarAtajos },
   );
 
   async function manejarConfirmar() {
@@ -372,20 +398,6 @@ export function PantallaMapa() {
     if (!eventoSeleccionado) return;
     await repositorio.validacion.descartar(eventoSeleccionado.id, veredicto);
     anunciar(`Evento #${eventoSeleccionado.id} descartado`);
-  }
-
-  async function manejarGuardarEdicion(cambios: CambiosEdicion) {
-    if (!eventoSeleccionado) return;
-    await repositorio.validacion.editar(eventoSeleccionado.id, cambios);
-    anunciar(`Evento #${eventoSeleccionado.id} editado`);
-  }
-
-  async function manejarCombinar(idDestino: number) {
-    if (!eventoSeleccionado) return;
-    const idOrigen = eventoSeleccionado.id;
-    await repositorio.validacion.combinar(idOrigen, idDestino);
-    anunciar(`Evento #${idOrigen} combinado en #${idDestino}`);
-    setDialogoCombinarAbierto(false);
   }
 
   async function manejarMedirPan() {
@@ -403,14 +415,14 @@ export function PantallaMapa() {
       fuentes={fuentes}
       onCerrar={() => setSeleccionado(null)}
       onConfirmar={manejarConfirmar}
-      onEditar={() => setDialogoEditarAbierto(true)}
+      onEditar={() => editar(eventoSeleccionado)}
       onDescartar={manejarDescartar}
-      onCombinar={() => setDialogoCombinarAbierto(true)}
+      onCombinar={() => combinar(eventoSeleccionado)}
     />
   );
 
   const sinDatosPorFuentes = salud.fuentes_con_error > 0;
-  const variante = sinDatosPorFuentes ? 'sin-datos' : total > 0 ? 'sin-resultados' : 'sin-eventos';
+  const variante = total > 0 ? 'sin-resultados' : sinDatosPorFuentes || inst.errorCarga ? 'sin-datos' : 'sin-eventos';
 
   // Sin modo elegido no se dibuja el mapa. El `return` va acá abajo y no arriba
   // porque todos los hooks de este componente tienen que haber corrido igual:
@@ -422,15 +434,17 @@ export function PantallaMapa() {
       <EleccionModo
         activos={inst.eventos.length}
         predicciones={prediccionesQueImportan}
-        cargando={inst.cargando}
+        cierres={cierres}
+        cargando={sinConteos}
         onElegir={elegirModo}
       />
     );
   }
 
   return (
-    <div key={modo} className="animar-abrir-mapa flex h-full min-h-0 flex-col gap-3 p-3">
-      <CabeceraModo modo={modo} onCambiar={elegirModo} onVolver={() => setModoUrl(null)} />
+    <div key={modo} className="animar-abrir-mapa flex h-full min-h-0 flex-col gap-2 p-2 lg:gap-3 lg:p-3">
+      <CabeceraModo modo={modo} onCambiar={elegirModo} onVolver={() => elegirModo(null)}
+        estimaciones={sinConteos ? null : prediccionesQueImportan} cierres={sinConteos ? null : cierres} />
 
       {/* La tira de salud cuenta eventos activos, observaciones y pendientes de
           revisar: son los números del pipeline de HECHOS. Encima de un mapa de
@@ -439,19 +453,43 @@ export function PantallaMapa() {
           modos: una fuente caída degrada tanto el hecho como la inferencia. */}
       {modo === 'activos' && (
       <TarjetasSalud
-        salud={salud}
+        salud={{ ...salud, eventos_activos: total, pendientes_revision: pendientesTotal,
+          fuentes_total: fuentes.filter((f) => !['apagada', 'pausada'].includes(f.estado_salud)).length }}
         escenario={inst.escenario}
         ahora={inst.ahora}
-        onLimpiarFiltros={() => setFiltros({})}
-        onFiltrarPendientes={() => setFiltros((f) => ({ ...f, soloPendientes: true }))}
+        onLimpiarFiltros={limpiarFiltros}
+        onFiltrarPendientes={() => { alternarLista(true); setSoloEnVista(false); setFiltros({ soloPendientes: true }); }}
         onActivarObservaciones={() => setVisibles((v) => ({ ...v, conceptuales: { ...v.conceptuales, observaciones: true } }))}
-        cargando={inst.cargando}
+        cargando={sinConteos}
       />
       )}
 
       {fuentesConProblema.length > 0 && (
         <AvisoCobertura fuentes={fuentesConProblema} expandido={avisoExpandido} onAlternar={() => setAvisoExpandido((v) => !v)} />
       )}
+
+      {modo === 'activos' && <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <div role="group" aria-label="Vista de partes" className="flex rounded-md border border-border p-0.5 min-[900px]:hidden">
+          {['Mapa', 'Lista'].map((nombre) => {
+            const lista = nombre === 'Lista';
+            return <button type="button" key={nombre} aria-pressed={mostrarLista === lista}
+              onClick={() => alternarLista(lista)}
+              className={cn('min-h-8 rounded px-3 focus-visible:outline-ring', mostrarLista === lista && 'bg-accent font-medium')}>
+              {nombre}
+            </button>;
+          })}
+        </div>
+        {!sinConteos && <span className="text-muted-foreground" role="status">
+          {eventosMapa.length} de {total} partes · {programados} programados · {sinUbicar} sin ubicación
+        </span>}
+      </div>}
+      {!sinConteos && modo === 'predicciones' && !amenazas.length && <span role="status" className="text-xs">
+        Sin avisos vigentes sobre el nivel informativo. <Link className="underline" href="/cobertura">Revisar cobertura</Link>
+      </span>}
+      {(modo === 'activos' ? total : amenazas.length) >= TOPE_EVENTOS && <p className="shrink-0 text-xs" role="status">
+        El mapa muestra hasta {TOPE_EVENTOS} registros por capa.{' '}
+        <Link className="underline" href={modo === 'activos' ? '/feed' : '/amenazas?ventana=24'}>Consultar el listado</Link>
+      </p>}
 
       {/* En predicciones el mapa se queda con todo el ancho: la columna de la
           izquierda lista EVENTOS, y una lista de hechos al lado de un mapa de
@@ -460,13 +498,13 @@ export function PantallaMapa() {
           advertencia arriba de todo. */}
       <div
         className={cn(
-          'grid min-h-0 flex-1 gap-3',
+          'grid min-h-[310px] flex-1 grid-rows-[minmax(0,1fr)] gap-3',
           modo === 'activos'
-            ? 'grid-cols-[360px_1fr] min-[1440px]:grid-cols-[340px_1fr_360px]'
+            ? 'grid-cols-1 min-[900px]:grid-cols-[350px_minmax(0,1fr)] min-[1440px]:grid-cols-[340px_minmax(0,1fr)_360px]'
             : 'grid-cols-1',
         )}
       >
-        <div className={cn('card-app flex min-h-0 min-w-0 flex-col overflow-hidden', modo !== 'activos' && 'hidden')}>
+        <div className={cn('card-app flex min-h-0 min-w-0 flex-col overflow-hidden', modo !== 'activos' ? 'hidden' : !mostrarLista && 'max-[900px]:hidden')}>
           <FiltrosEventos
             filtros={filtros}
             onCambiar={setFiltros}
@@ -481,7 +519,7 @@ export function PantallaMapa() {
             {inst.cargando ? (
               <EstadoVacio variante="cargando" />
             ) : eventosFiltrados.length === 0 ? (
-              <EstadoVacio variante={variante} fuentesConProblema={salud.fuentes_con_error} ultimaActualizacion={inst.ahora} onLimpiarFiltros={total > 0 ? () => setFiltros({}) : undefined} />
+              <EstadoVacio variante={variante} fuentesConProblema={salud.fuentes_con_error} ultimaActualizacion={inst.ahora} onLimpiarFiltros={total > 0 ? limpiarFiltros : undefined} />
             ) : (
               <ListaEventos
                 eventos={eventosFiltrados}
@@ -498,7 +536,7 @@ export function PantallaMapa() {
           </div>
         </div>
 
-        <div className="card-app relative min-h-0 overflow-hidden">
+        <div className={cn("card-app relative min-h-0 min-w-0 overflow-hidden", modo === 'activos' && mostrarLista && 'max-[900px]:hidden')}>
           <MapaNucleo
             ref={mapaRef}
             colecciones={colecciones}
@@ -510,7 +548,7 @@ export function PantallaMapa() {
             onPrimerRender={setPrimerRenderMs}
             tema={tema}
             tratamiento={tratamiento}
-            ariaLabel="Mapa de eventos viales"
+            ariaLabel={modo === 'activos' ? 'Mapa de eventos viales' : 'Riesgo por tramo a 24 horas'}
             className="absolute inset-0"
           />
           {fuentesConProblema.length > 0 && (
@@ -529,21 +567,32 @@ export function PantallaMapa() {
             tratamiento={tratamiento}
             onCambiarTratamiento={(t) => setTratamientoUrl(t)}
           />
+          {amenazaSeleccionada && visibles.conceptuales.predicciones && (
+            <div className="absolute right-2 bottom-7 left-2 z-20 mx-auto flex max-w-sm items-center justify-between gap-2 rounded-md border border-border bg-card p-3 text-xs shadow-md" role="status">
+              <div className="min-w-0">
+                <strong>{amenazaSeleccionada.forzada_por_cierre ? 'Cierre oficial' : 'Estimación del motor'}</strong>
+                <p>{amenazaSeleccionada.ruta ?? amenazaSeleccionada.provincia} {formatearKm(amenazaSeleccionada.km_desde, amenazaSeleccionada.km_hasta)}</p>
+                {!USA_MOCK && <Link className="font-medium underline underline-offset-2" href={`/amenazas/${amenazaSeleccionada.id}`}>Ver evidencia del tramo</Link>}
+              </div>
+              <button type="button" className="min-h-9 rounded border px-2" onClick={() => setSeleccionado(null)}>Cerrar</button>
+            </div>
+          )}
           {dev && <PanelRendimiento primerRenderMs={primerRenderMs} ultimaMedicion={ultimaMedicion} midiendo={midiendo} onMedir={manejarMedirPan} />}
         </div>
 
         {modo === 'activos' && <div className="card-app hidden min-h-0 overflow-hidden min-[1440px]:block">{panel}</div>}
       </div>
 
-      <Sheet open={!esPantallaAncha && !!eventoSeleccionado} onOpenChange={(o) => !o && setSeleccionado(null)}>
-        <SheetContent side="right">
+      <Sheet open={(!esPantallaAncha || modo === 'predicciones') && !!eventoSeleccionado} onOpenChange={(o) => !o && setSeleccionado(null)}>
+        <SheetContent side="right" showCloseButton={false} className="data-[side=right]:w-[min(100%,24rem)]">
           <SheetTitle className="sr-only">Detalle del evento</SheetTitle>
           {panel}
         </SheetContent>
       </Sheet>
 
-      <DialogoEditar evento={eventoSeleccionado} abierto={dialogoEditarAbierto} onCerrar={() => setDialogoEditarAbierto(false)} onGuardar={manejarGuardarEdicion} />
-      <DialogoCombinar origen={eventoSeleccionado} candidatos={inst.eventos} abierto={dialogoCombinarAbierto} onCerrar={() => setDialogoCombinarAbierto(false)} onCombinar={manejarCombinar} />
+      {enEdicion && <DialogoEditar evento={enEdicion} onCerrar={() => editar(null)} />}
+      {enCombinacion && <DialogoCombinar origen={enCombinacion} candidatos={inst.eventos}
+        onCerrar={() => combinar(null)} />}
 
       <HojaAtajos
         abierto={mostrarAtajos}

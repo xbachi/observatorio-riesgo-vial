@@ -15,12 +15,14 @@
  * de la instantánea como hace el mock: acá cada detalle es un fetch propio con
  * caché por id.
  */
+import { consultarTablero } from "@/lib/nucleo/consulta-tablero";
 import * as almacen from './almacen';
 import { filtrarYOrdenar } from './filtros';
 import type { Repositorio } from './repositorio';
 import type {
   AmenazaNucleo,
   CambiosEdicion,
+  FirmaEdicion,
   CargaManual,
   DetalleDocumento,
   DetalleEvento,
@@ -38,31 +40,37 @@ import type { DocumentoCrudo, EstadoAmenaza, VentanaHoras } from './tipos';
 const BASE = '/api/nucleo';
 const MS_REFRESCO = 60_000;
 
+async function consultar(ruta: string, init?: RequestInit): Promise<Response> {
+  let respuesta: Response;
+  try {
+    respuesta = await consultarTablero(`${BASE}${ruta}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(init?.body ? 30000 : 25000),
+      ...init,
+      headers: init?.body ? { 'content-type': 'application/json', ...init?.headers } : init?.headers,
+    });
+  } catch {
+    throw new Error(init?.body ?
+      'Se perdió la conexión. Verificá en otra pestaña si quedó guardado antes de reintentar.' :
+      'No se pudo conectar con el tablero. Revisá la conexión.');
+  }
+  return respuesta;
+}
+
 async function pedir<T>(ruta: string, init?: RequestInit): Promise<T> {
-  const respuesta = await fetch(`${BASE}${ruta}`, {
-    cache: 'no-store',
-    signal: AbortSignal.timeout(30000),
-    ...init,
-    headers: init?.body ? { 'content-type': 'application/json', ...init?.headers } : init?.headers,
-  });
+  const respuesta = await consultar(ruta, init);
   if (!respuesta.ok) {
-    let detalle = `${respuesta.status}`;
-    try {
-      const cuerpo = (await respuesta.json()) as { error?: string };
-      if (cuerpo?.error) detalle = cuerpo.error;
-    } catch {
-      // el cuerpo no era JSON; alcanza con el código
-    }
-    throw new Error(`${ruta}: ${detalle}`);
+    const cuerpo = await respuesta.json().catch(() => null);
+    throw new Error(cuerpo?.error || 'No se pudo completar la operación. Volvé a intentar.');
   }
   return (await respuesta.json()) as T;
 }
 
 /** 404 ⇒ `null` (no existe), cualquier otro error se propaga. */
 async function pedirOpcional<T>(ruta: string): Promise<T | null> {
-  const respuesta = await fetch(`${BASE}${ruta}`, { cache: 'no-store', signal: AbortSignal.timeout(25000) });
+  const respuesta = await consultar(ruta);
   if (respuesta.status === 404) return null;
-  if (!respuesta.ok) throw new Error(`${ruta}: ${respuesta.status}`);
+  if (!respuesta.ok) throw new Error('No se pudo cargar el detalle.');
   return (await respuesta.json()) as T;
 }
 
@@ -171,7 +179,9 @@ function reemplazarEvento(evento: EventoNucleo): void {
   solicitudes.delete(`/eventos/${evento.id}`);
   almacen.mutar((anterior) => ({
     ...anterior,
-    eventos: anterior.eventos.some((e) => e.id === evento.id)
+    eventos: evento.vigente === false
+      ? anterior.eventos.filter((e) => e.id !== evento.id)
+      : anterior.eventos.some((e) => e.id === evento.id)
       ? anterior.eventos.map((e) => (e.id === evento.id ? evento : e))
       : [...anterior.eventos, evento],
   }));
@@ -260,15 +270,17 @@ export const repositorio: Repositorio = {
         body: JSON.stringify({ nota: nota ?? null }),
       });
       reemplazarEvento(evento);
+      void hidratar();
       return evento;
     },
 
-    async editar(id: number, cambios: CambiosEdicion): Promise<EventoNucleo> {
+    async editar(id: number, cambios: CambiosEdicion, firma: FirmaEdicion): Promise<EventoNucleo> {
       const evento = await pedir<EventoNucleo>(`/eventos/${id}/editar`, {
         method: 'POST',
-        body: JSON.stringify({ cambios }),
+        body: JSON.stringify({ cambios, firma }),
       });
       reemplazarEvento(evento);
+      void hidratar();
       return evento;
     },
 
@@ -278,14 +290,17 @@ export const repositorio: Repositorio = {
         body: JSON.stringify({ veredicto, nota: nota ?? null }),
       });
       reemplazarEvento(evento);
+      void hidratar();
       return evento;
     },
 
-    async combinar(idOrigen: number, idDestino: number): Promise<EventoNucleo> {
+    async combinar(idOrigen: number, idDestino: number, firma: FirmaEdicion): Promise<EventoNucleo> {
       const destino = await pedir<EventoNucleo>(`/eventos/${idOrigen}/combinar`, {
         method: 'POST',
-        body: JSON.stringify({ idDestino }),
+        body: JSON.stringify({ idDestino, firma }),
       });
+      solicitudes.delete(`/eventos/${idOrigen}`);
+      solicitados.delete(`/eventos/${idOrigen}`);
       reemplazarEvento(destino);
       // El origen quedó `desmentido` del otro lado; se relee entero en vez de
       // adivinar su nueva situación acá.
@@ -300,6 +315,7 @@ export const repositorio: Repositorio = {
       body: JSON.stringify(carga),
     });
     if (resultado.evento) reemplazarEvento(resultado.evento);
+    void hidratar();
     return resultado;
   },
 

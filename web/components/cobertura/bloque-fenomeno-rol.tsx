@@ -27,7 +27,7 @@ export function BloqueFenomenoRol({ filas }: { filas: FilaCoberturaFenomenoRol[]
         </p>
       </div>
 
-      <div className="overflow-x-auto">
+      <div role="region" aria-label="Fenómeno y rol" tabIndex={0} className="overflow-x-auto">
         <table className="w-full text-[11px]">
           <thead>
             <tr className="border-b border-border">

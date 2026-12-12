@@ -45,7 +45,7 @@ export function BloqueEventosSinUbicacion({ datos }: { datos: CoberturaEventosSi
             />
           </div>
 
-          <div className="overflow-x-auto">
+          <div role="region" aria-label="Partes sin ubicación" tabIndex={0} className="overflow-x-auto">
             <table className="w-full text-[11px]">
               <thead>
                 <tr className="border-b border-border">

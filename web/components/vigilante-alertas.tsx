@@ -1,5 +1,6 @@
 "use client";
 
+import { consultarTablero } from "@/lib/nucleo/consulta-tablero";
 import * as React from "react";
 
 import { useAvisos } from "@/components/ui/avisos";
@@ -117,7 +118,7 @@ export function VigilanteAlertas() {
     async function mirar() {
       let datos: { sin_responder: number; alertas: AlertaPendiente[] };
       try {
-        const r = await fetch("/api/alertas/pendientes", { cache: "no-store" });
+        const r = await consultarTablero("/api/alertas/pendientes", { cache: "no-store" });
         if (!r.ok) return;
         datos = await r.json();
       } catch {

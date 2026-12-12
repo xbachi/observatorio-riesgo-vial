@@ -239,8 +239,8 @@ function colorPorEstadoAmenaza(tokens: TokensMapa): ExpressionSpecification {
  * tramo de `red_vial`, no un hecho puntual, y tiene que leerse como una banda
  * difusa detrás de la ruta, nunca como una línea nítida.
  */
-function anchoBandaPorRangoEstadoAmenaza(multiplicador: number): ExpressionSpecification {
-  return ['interpolate', ['linear'], ['get', 'rango_estado'], 1, 8 * multiplicador, 4, 14 * multiplicador] as ExpressionSpecification;
+function anchoBandaPorRangoEstadoAmenaza(multiplicador: number, delta: number): ExpressionSpecification {
+  return ['interpolate', ['linear'], ['get', 'rango_estado'], 1, 8 * multiplicador + delta, 4, 14 * multiplicador + delta] as ExpressionSpecification;
 }
 
 /**
@@ -248,17 +248,17 @@ function anchoBandaPorRangoEstadoAmenaza(multiplicador: number): ExpressionSpeci
  * `interpolate` sobre `zoom`): la banda también crece con el zoom, para
  * seguir leyéndose ancha tanto en el país entero como sobre una ciudad.
  */
-function anchoBandaAmenaza(): ExpressionSpecification {
+function anchoBandaAmenaza(delta = 0): ExpressionSpecification {
   return [
     'interpolate',
     ['linear'],
     ['zoom'],
     4,
-    anchoBandaPorRangoEstadoAmenaza(0.7),
+    anchoBandaPorRangoEstadoAmenaza(0.7, delta),
     8,
-    anchoBandaPorRangoEstadoAmenaza(1),
+    anchoBandaPorRangoEstadoAmenaza(1, delta),
     14,
-    anchoBandaPorRangoEstadoAmenaza(1.9),
+    anchoBandaPorRangoEstadoAmenaza(1.9, delta),
   ] as ExpressionSpecification;
 }
 
@@ -428,7 +428,7 @@ function capasAmenazas(tokens: TokensMapa): AddLayerObject[] {
       type: 'line',
       source: 'amenazas',
       layout: { 'line-cap': 'round' },
-      paint: { 'line-color': color, 'line-width': ['+', anchoBanda, 12] as ExpressionSpecification, 'line-opacity': 0.12 },
+      paint: { 'line-color': color, 'line-width': anchoBandaAmenaza(12), 'line-opacity': 0.12 },
     },
     {
       id: IDS_CAPAS.amenazasLinea,

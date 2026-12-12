@@ -84,7 +84,7 @@ export function Explorador3D() {
 
   return (
     <ProveedorCesium value={estado}>
-      <div className="flex h-[calc(100svh-var(--altura-cabecera,0px))] min-h-0 w-full">
+      <div className="flex h-full min-h-0 w-full">
         <div className="relative min-w-0 flex-1">
           <Mapa3D
             alCambiarCamara={(pitch, heading) => setCamara({ pitch, heading })}
@@ -115,6 +115,7 @@ export function Explorador3D() {
         </div>
 
         <aside className="hidden w-80 shrink-0 border-l border-border/60 lg:block">
+          <h2 className="sr-only">Capas</h2>
           <ScrollArea className="h-full">
             <PanelCapas />
           </ScrollArea>

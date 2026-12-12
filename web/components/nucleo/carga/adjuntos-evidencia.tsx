@@ -8,15 +8,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import type { EvidenciaAdjunta, TipoEvidenciaAdjunta } from '@/data';
+import { esEnlaceWeb } from '@/lib/nucleo/normalizar';
 import { formatearNumero } from '@/lib/formato';
 
 import { TituloBloque } from './titulo-bloque';
 
-function tipoPorMime(mime: string): TipoEvidenciaAdjunta {
-  if (mime === 'application/pdf') return 'pdf';
-  if (mime.startsWith('image/')) return 'imagen';
-  if (mime.startsWith('video/')) return 'video';
-  return 'texto';
+function tipoDeArchivo({ type, name }: File): TipoEvidenciaAdjunta | null {
+  if (type === 'application/pdf' || (!type && /\.pdf$/i.test(name))) return 'pdf';
+  if (type.startsWith('image/') || (!type && /\.(jpe?g|png|webp|heic|gif)$/i.test(name))) return 'imagen';
+  if (type.startsWith('video/') || (!type && /\.(mp4|mov|webm)$/i.test(name))) return 'video';
+  return null;
 }
 
 function iconoPorTipo(tipo: TipoEvidenciaAdjunta) {
@@ -47,34 +48,32 @@ interface AdjuntosEvidenciaProps {
   onCambiar: (evidencia: EvidenciaAdjunta[]) => void;
 }
 
-/**
- * Archivos (blob URL local), URL y texto libre.
- *
- * NADA se sube: del adjunto sólo persiste lo que se puede escribir en el
- * `metadatos` jsonb del `raw_documents` —nombre, tipo, URL, texto—. Un archivo
- * elegido acá vive en un blob URL que muere con la pestaña, así que la carga
- * guarda su nombre y no su contenido. Subir archivos de verdad es otra
- * conversación (dónde viven, quién los borra, qué pasa con los datos
- * personales de una foto).
- */
+/** Del archivo sólo se conserva una referencia (nombre, tipo y tamaño). */
 export function AdjuntosEvidencia({ evidencia, onCambiar }: AdjuntosEvidenciaProps) {
   const [urlNueva, setUrlNueva] = useState('');
+  const [urlInvalida, marcarInvalida] = useState(false);
   const [textoNuevo, setTextoNuevo] = useState('');
 
+  const [avisoArchivo, avisarArchivo] = useState('');
+
   function agregarArchivos(archivos: FileList) {
-    const nuevos: EvidenciaAdjunta[] = Array.from(archivos).map((file) => ({
-      tipo: tipoPorMime(file.type),
-      nombre: file.name,
-      url: URL.createObjectURL(file),
-      texto: null,
-      tamano_bytes: file.size,
-    }));
-    onCambiar([...evidencia, ...nuevos]);
+    const nuevos: EvidenciaAdjunta[] = [];
+    for (const file of Array.from(archivos)) {
+      const tipo = tipoDeArchivo(file);
+      if (tipo) nuevos.push({ tipo, nombre: file.name, url: null, texto: null, tamano_bytes: file.size });
+    }
+    avisarArchivo(nuevos.length < archivos.length ? 'Sólo se agregaron referencias de PDF, imagen o video.' : '');
+    if (nuevos.length) onCambiar([...evidencia, ...nuevos]);
   }
 
   function agregarUrl() {
     const valor = urlNueva.trim();
-    if (!valor) return;
+    if (!esEnlaceWeb(valor)) {
+      marcarInvalida(true);
+      document.getElementById('carga-adjunto-url')?.focus();
+      return;
+    }
+    marcarInvalida(false);
     onCambiar([...evidencia, { tipo: 'url', nombre: nombreDeUrl(valor), url: valor, texto: null, tamano_bytes: null }]);
     setUrlNueva('');
   }
@@ -87,8 +86,6 @@ export function AdjuntosEvidencia({ evidencia, onCambiar }: AdjuntosEvidenciaPro
   }
 
   function quitar(indice: number) {
-    const item = evidencia[indice];
-    if (item && item.url && item.tipo !== 'url') URL.revokeObjectURL(item.url);
     onCambiar(evidencia.filter((_, i) => i !== indice));
   }
 
@@ -97,7 +94,8 @@ export function AdjuntosEvidencia({ evidencia, onCambiar }: AdjuntosEvidenciaPro
       <TituloBloque>Evidencia adjunta</TituloBloque>
 
       <div className="flex flex-col gap-1">
-        <Label htmlFor="carga-adjunto-archivo">Archivo</Label>
+        <Label htmlFor="carga-adjunto-archivo">Referencia de archivo</Label>
+        <p className="text-xs text-muted-foreground">Se guardan el nombre, el tipo y el tamaño. El archivo queda en tu equipo.</p>
         <Input
           id="carga-adjunto-archivo"
           type="file"
@@ -109,12 +107,15 @@ export function AdjuntosEvidencia({ evidencia, onCambiar }: AdjuntosEvidenciaPro
           }}
           className="file:mr-2 file:h-6 file:rounded-md file:border file:border-input file:bg-transparent file:px-2 file:text-xs"
         />
+        {avisoArchivo && <p role="alert" className="text-xs text-destructive">{avisoArchivo}</p>}
       </div>
 
       <div className="flex items-end gap-2">
         <div className="flex flex-1 flex-col gap-1">
           <Label htmlFor="carga-adjunto-url">URL</Label>
-          <Input id="carga-adjunto-url" type="url" placeholder="https://…" value={urlNueva} onChange={(e) => setUrlNueva(e.target.value)} />
+          <Input id="carga-adjunto-url" type="url" placeholder="https://…" value={urlNueva} aria-invalid={urlInvalida}
+            onChange={(e) => { setUrlNueva(e.target.value); marcarInvalida(false); }} />
+          {urlInvalida && <p className="text-xs text-destructive" role="alert">Ingresá un enlace que empiece por https:// o http://.</p>}
         </div>
         <Button type="button" variant="outline" size="sm" onClick={agregarUrl} className="gap-1">
           <Plus className="size-3.5" aria-hidden={true} />

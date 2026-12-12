@@ -302,7 +302,8 @@ export function formatearNumero(valor: number | null | undefined, decimales = 0)
 
 /** Etiqueta cualitativa de la confianza: Alta ≥ 0,8 · Media ≥ 0,5 · Baja. */
 export function nivelConfianza(valor: number | null | undefined) {
-  const v = valor ?? 0;
+  if (valor == null || !Number.isFinite(valor)) return "Sin dato";
+  const v = valor;
   if (v >= 0.8) return "Alta";
   if (v >= 0.5) return "Media";
   return "Baja";
@@ -310,7 +311,8 @@ export function nivelConfianza(valor: number | null | undefined) {
 
 /** Confianza como porcentaje entero: "85 %". */
 export function formatearConfianza(valor: number | null | undefined) {
-  const v = Math.max(0, Math.min(1, valor ?? 0));
+  if (valor == null || !Number.isFinite(valor)) return "Sin dato";
+  const v = Math.max(0, Math.min(1, valor));
   return `${formatearNumero(v * 100, 0)} %`;
 }
 

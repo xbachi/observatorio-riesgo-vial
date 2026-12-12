@@ -97,7 +97,7 @@ function Disparadores() {
           key={a.titulo}
           type="button"
           onClick={() => avisar(a)}
-          className="rounded-full border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-neutral-50"
+          className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
         >
           {a.estado}
         </button>
@@ -112,23 +112,24 @@ function esperar(ms: number) {
 
 export default function LaboratorioPage() {
   return (
-    <div className="flex min-h-[80vh] flex-col items-center space-y-16 bg-neutral-100 py-16">
+    <div className="flex min-h-full min-w-0 flex-col items-center gap-10 bg-background px-3 py-8 text-foreground [&>section]:max-w-full">
+      <h1 className="text-xl font-semibold">Laboratorio</h1>
       <section className="flex flex-col items-center gap-3">
-        <h2 className="text-xs font-medium tracking-wide text-neutral-500 uppercase">
+        <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
           Tabs expandibles
         </h2>
         <TabsExpandibles tabs={TABS} />
       </section>
 
-      <section className="flex w-[480px] flex-col items-center gap-3">
-        <h2 className="text-xs font-medium tracking-wide text-neutral-500 uppercase">
+      <section className="flex w-full max-w-[480px] flex-col items-center gap-3">
+        <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
           Acordeón líquido
         </h2>
         <AcordeonLiquido items={ITEMS} />
       </section>
 
       <section className="flex flex-col items-center gap-3">
-        <h2 className="text-xs font-medium tracking-wide text-neutral-500 uppercase">
+        <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
           Dropdown morfante
         </h2>
         <DropdownMorfante
@@ -143,17 +144,17 @@ export default function LaboratorioPage() {
       </section>
 
       <section className="flex flex-col items-center gap-3">
-        <h2 className="text-xs font-medium tracking-wide text-neutral-500 uppercase">
+        <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
           Avisos de alerta nueva
         </h2>
         <Disparadores />
       </section>
 
       <section className="flex flex-col items-center gap-3">
-        <h2 className="text-xs font-medium tracking-wide text-neutral-500 uppercase">
+        <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
           Botones multi-estado
         </h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-center gap-3">
           <BotonMultiEstado
             etiqueta="Marcar despachado"
             onAccion={() => esperar(1200)}

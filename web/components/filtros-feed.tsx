@@ -26,8 +26,8 @@ export function FiltrosFeed({
   return (
     <form
       method="get"
-      action="/feed"
-      className="card-app grid grid-cols-2 gap-2 p-3 md:grid-cols-4 lg:grid-cols-8"
+      action="/feed#partes"
+      className="card-app grid grid-cols-2 gap-3 p-3 md:grid-cols-4 xl:grid-cols-6 [&>label]:min-w-0"
     >
       <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
         Corredor
@@ -45,7 +45,7 @@ export function FiltrosFeed({
         </select>
       </label>
 
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Tipo
         <select
           name="tipo"
@@ -61,7 +61,7 @@ export function FiltrosFeed({
         </select>
       </label>
 
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Severidad
         <select
           name="severidad"
@@ -90,7 +90,7 @@ export function FiltrosFeed({
               `activo` a secas, que no es lo mismo: dejaba entrar eventos que
               un humano ya había marcado como incorrectos. Los valores del enum
               siguen abajo, para pedir el histórico de uno en particular. */}
-          <option value={ESTADO_VIGENTE}>Está pasando</option>
+          <option value={ESTADO_VIGENTE}>Vigentes y programados</option>
           <option value="todos">Todos (incluye vencidos)</option>
           {ESTADOS_EVENTO.map((e) => (
             <option key={e} value={e}>
@@ -100,7 +100,7 @@ export function FiltrosFeed({
         </select>
       </label>
 
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Qué es
         <select
           name="naturaleza"
@@ -116,7 +116,7 @@ export function FiltrosFeed({
         </select>
       </label>
 
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Provincia
         <Input
           type="text"
@@ -127,7 +127,7 @@ export function FiltrosFeed({
         />
       </label>
 
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Ruta
         <Input
           type="text"
@@ -138,7 +138,7 @@ export function FiltrosFeed({
         />
       </label>
 
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Desde (actualización)
         <Input
           type="date"
@@ -148,7 +148,7 @@ export function FiltrosFeed({
         />
       </label>
 
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Hasta (actualización)
         <Input
           type="date"
@@ -158,30 +158,28 @@ export function FiltrosFeed({
         />
       </label>
 
-      <label className="flex flex-col gap-1 text-xs text-neutral-600">
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         Confianza mínima
         <Input
           type="number"
           name="confianza"
           min="0"
           max="1"
-          step="0.05"
+          step="any"
           placeholder="0.00"
           defaultValue={valores.confianza ?? ""}
           className="h-8"
         />
       </label>
 
-      <div className="flex flex-col justify-end gap-2">
-        <label className="flex items-center gap-1.5 text-[11px] text-foreground">
-          <input
-            type="checkbox"
-            name="futuros"
-            value="1"
-            defaultChecked={valores.futuros === "1"}
-            className="size-3.5 accent-ring"
-          />
-          Solo lo que todavía no pasó
+      <div className="col-span-2 flex flex-wrap items-end justify-between gap-2">
+        <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+          Inicio
+          <select name="futuros" defaultValue={valores.futuros} className={CLASES_SELECT}>
+            <option value="">Cualquier inicio</option>
+            <option value="1">Sólo futuros</option>
+            <option value="0">En curso o sin inicio declarado</option>
+          </select>
         </label>
         <div className="flex gap-1.5">
           <button
@@ -191,7 +189,7 @@ export function FiltrosFeed({
             Filtrar
           </button>
           <Link
-            href="/feed"
+            href="/feed#partes"
             className={buttonVariants({
               variant: "outline",
               size: "sm",

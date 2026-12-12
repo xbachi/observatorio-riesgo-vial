@@ -1,5 +1,6 @@
 "use client";
 
+import { consultarTablero } from "@/lib/nucleo/consulta-tablero";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -86,7 +87,7 @@ export function useSituacion({ inicial, filtrosIniciales, catalogo }: Inicio) {
     if (!pedir) return;
     const c = new AbortController();
     const tiempo = window.setTimeout(() => c.abort("timeout"), 30000);
-    fetch(`/api/nucleo/situacion?${consulta}`, { signal: c.signal, headers: { Accept: formatos() }, cache: "no-store" })
+    consultarTablero(`/api/nucleo/situacion?${consulta}`, { signal: c.signal, headers: { Accept: formatos() }, cache: "no-store" })
       .then(async (r) => {
         const valor: Situacion = await contenido(r);
         if (!valor.corte || !Array.isArray(valor.casos)) throw Error();
@@ -171,7 +172,7 @@ export function useCapas({ capas: visibles, filtros: f, datos }: Consulta): Lect
     void Promise.all(faltan.map(async (k) => {
       try {
         const previa = guardadas.current.get(k);
-        const r = await fetch(`/api/nucleo/situacion/capas/${k}?${consulta}`, {
+        const r = await consultarTablero(`/api/nucleo/situacion/capas/${k}?${consulta}`, {
           signal: c.signal, headers: { Accept: formatos(), ...(previa ? { "X-Version-Capa": previa.version } : {}) },
         });
         const version = r.headers.get("X-Version-Capa");

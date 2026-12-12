@@ -117,7 +117,7 @@ export function BloqueEventosSinTramo({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div role="region" aria-label="Partes sin tramo" tabIndex={0} className="overflow-x-auto">
             <table className="w-full text-[11px]">
               <thead>
                 <tr className="border-b border-border">

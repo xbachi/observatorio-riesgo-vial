@@ -44,12 +44,12 @@ const ICONO_METODO: Record<MetodoIngesta, LucideIcon> = {
 /** Fondo de fila por estado: el caso clave (`ok_sin_dato_nuevo`) comparte el mismo tratamiento que `atrasada`/`sin_cerrar` — ninguna se ve como `sana`. */
 const CLASE_FILA_POR_ESTADO: Record<EstadoSalud, string> = {
   sana: '',
-  ok_sin_dato_nuevo: 'bg-(--salud-atencion-suave)',
-  atrasada: 'bg-(--salud-atencion-suave)',
-  sin_cerrar: 'bg-(--salud-atencion-suave)',
-  caida: 'bg-(--salud-error-suave)',
-  pausada: 'opacity-70',
-  apagada: 'opacity-70',
+  ok_sin_dato_nuevo: 'bg-(--salud-atencion-suave) [&_.text-muted-foreground]:text-foreground',
+  atrasada: 'bg-(--salud-atencion-suave) [&_.text-muted-foreground]:text-foreground',
+  sin_cerrar: 'bg-(--salud-atencion-suave) [&_.text-muted-foreground]:text-foreground',
+  caida: 'bg-(--salud-error-suave) [&_.text-muted-foreground]:text-foreground',
+  pausada: 'bg-muted/30',
+  apagada: 'bg-muted/30',
 };
 
 function detalleEstado(f: FuenteNucleo): string | undefined {

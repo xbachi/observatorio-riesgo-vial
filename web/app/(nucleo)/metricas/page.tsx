@@ -117,7 +117,7 @@ export default async function PaginaMetricas({
               href={`/metricas?dias=${d}`}
               className={
                 d === dias
-                  ? "transicion-rapida rounded-(--radio-control) bg-accent px-2 py-0.5 text-(--mapa-seleccion)"
+                  ? "transicion-rapida rounded-(--radio-control) bg-accent px-2 py-1 font-semibold text-foreground"
                   : "transicion-rapida rounded-(--radio-control) px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
               }
             >
@@ -222,12 +222,12 @@ export default async function PaginaMetricas({
               Eventos por día (apilados por tipo)
             </CardTitle>
             <p className="text-[11px] text-muted-foreground">
-              Según <code className="font-mono">primera_vez_visto</code> ·{" "}
+              Primera detección en hora argentina · días inicial y final parciales ·{" "}
               {formatearNumero(resumen.total)} evento(s) en el rango
             </p>
           </CardHeader>
           <CardContent className="px-4">
-            <BarrasEventosPorDia datos={porDia} dias={dias} />
+            <BarrasEventosPorDia datos={porDia.filas} fechas={porDia.fechas} />
 
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <TablaEje
@@ -374,7 +374,7 @@ function TablaEje({
       {filas.length === 0 ? (
         <p className="text-xs text-muted-foreground">Sin datos todavía</p>
       ) : (
-        <Table className="text-xs">
+        <Table aria-label={titulo} className="text-xs">
           <TableHeader>
             <TableRow className="bg-muted">
               <TableHead className="h-7">{encabezado}</TableHead>

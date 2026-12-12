@@ -45,29 +45,33 @@ export default async function PaginaLogin({
   }
 
   return (
-    <div className="mx-auto mt-24 max-w-sm rounded-md border border-neutral-200 bg-white p-5">
-      <h1 className="text-base font-semibold tracking-tight">
-        Observatorio de Riesgo Vial
-      </h1>
-      <p className="mt-1 text-xs text-neutral-500">
-        Ingresá la contraseña del dashboard.
-      </p>
-      <form action={ingresar} className="mt-4 space-y-3">
-        <input type="hidden" name="volver" value={destino} />
-        <Input
-          type="password"
-          name="password"
-          placeholder="Contraseña"
-          autoFocus
-          required
-        />
-        {huboError ? (
-          <p className="text-xs text-red-600">Contraseña incorrecta.</p>
-        ) : null}
-        <button type="submit" className={buttonVariants({ className: "w-full" })}>
-          Ingresar
-        </button>
-      </form>
+    <div className="px-4 pt-[min(12dvh,6rem)] pb-4">
+      <div className="mx-auto max-w-sm rounded-md border border-border bg-card p-5">
+        <h1 className="text-base font-semibold tracking-tight">
+          Observatorio de Riesgo Vial
+        </h1>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Ingresá la contraseña del dashboard.
+        </p>
+        <form action={ingresar} className="mt-4 space-y-3">
+          <input type="hidden" name="volver" value={destino} />
+          <Input
+            type="password"
+            name="password"
+            aria-label="Contraseña"
+            autoComplete="current-password"
+            placeholder="Contraseña"
+            autoFocus
+            required
+          />
+          {huboError ? (
+            <p role="alert" className="text-xs text-destructive">Contraseña incorrecta.</p>
+          ) : null}
+          <button type="submit" className={buttonVariants({ className: "w-full" })}>
+            Ingresar
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

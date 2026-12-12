@@ -1,3 +1,4 @@
+import { idPositivo } from "@/lib/nucleo/normalizar";
 import { NextResponse } from "next/server";
 import {
   listarObservacionesDeEvento,
@@ -13,9 +14,9 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const eventoId = Number(id);
+  const eventoId = idPositivo(id);
 
-  if (!Number.isInteger(eventoId) || eventoId <= 0) {
+  if (eventoId === null) {
     return NextResponse.json({ error: "Id inválido" }, { status: 400 });
   }
 

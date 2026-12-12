@@ -75,8 +75,9 @@ function textoTooltip(capa: CapaSeleccion, props: Record<string, unknown>): stri
       return `${ruta} · ${String(props.situacion)} · ${String(props.severidad)} · ${fenomeno}`;
     }
     case 'amenaza': {
+      if (props.forzada_por_cierre === true) return `Cierre oficial · ${String(props.ventana_horas)} h`;
       const probabilidad = typeof props.probabilidad === 'number' ? `${Math.round(props.probabilidad * 100)} %` : 'sin dato';
-      return `${String(props.estado)} · ${String(props.ventana_horas)} h · ${probabilidad}`;
+      return `Estimación · ${String(props.estado)} · ${String(props.ventana_horas)} h · ${probabilidad}`;
     }
     case 'observacion':
       return `${String(props.fuente_clave)} · ${String(props.tipo)}`;
@@ -254,8 +255,11 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
       return;
     }
     el.style.display = 'block';
-    el.style.transform = `translate3d(${punto.x + 14}px, ${punto.y + 14}px, 0)`;
     el.textContent = textoTooltip(seleccion.capa, rasgo.properties as Record<string, unknown>);
+    const host = contenedorRef.current;
+    const x = Math.max(4, Math.min(punto.x + 14, (host?.clientWidth ?? 0) - el.offsetWidth - 4));
+    const y = Math.max(4, Math.min(punto.y + 14, (host?.clientHeight ?? 0) - el.offsetHeight - 4));
+    el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
   }
 
   function ocultarTooltip(): void {
@@ -268,7 +272,8 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
       mapa.getCanvas().style.cursor = 'pointer';
       const seleccion = primeraCapaConPrioridad(e.features ?? []);
       aplicarHover(mapa, seleccion);
-      actualizarTooltip(seleccion, e.point, e.features?.[0]);
+      const rasgo = e.features?.find((r) => seleccion && CAPA_POR_SOURCE[r.source] === seleccion.capa && Number(r.id) === seleccion.id);
+      actualizarTooltip(seleccion, e.point, rasgo);
       encolarOnHover(seleccion);
     });
 
@@ -286,10 +291,11 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
     });
 
     let temporizador: ReturnType<typeof setTimeout> | null = null;
-    mapa.on('moveend', () => {
+    function actualizarVista() {
+      if (!estadoRef.current.onMoverVista || !mapa.getContainer().clientWidth) return;
       if (temporizador) clearTimeout(temporizador);
       temporizador = setTimeout(() => {
-        if (mapaRef.current !== mapa) return;
+        if (mapaRef.current !== mapa || !mapa.getContainer().clientWidth) return;
         const bounds = mapa.getBounds();
         const caja: Caja = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
         const rasgos = mapa.queryRenderedFeatures({ layers: CAPAS_INTERACTIVAS_EVENTOS });
@@ -301,7 +307,11 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
         const vista: VistaMapa = { caja, zoom: mapa.getZoom(), idsVisibles };
         estadoRef.current.onMoverVista?.(vista);
       }, 120);
-    });
+    }
+    // También tras la carga inicial, un filtro o un cambio de capa sin mover el mapa.
+    mapa.on('moveend', actualizarVista);
+    mapa.on('idle', actualizarVista);
+    mapa.once('remove', () => { if (temporizador) clearTimeout(temporizador); });
   }
 
   async function alCargar(mapa: MapaLibre): Promise<void> {
@@ -335,6 +345,7 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
       setListo(true);
       estadoRef.current.onListo?.();
     } catch (error) {
+      if (mapaRef.current === mapa) setErrorMapa('No se pudieron dibujar las capas. Consultá la lista o abrí la ficha.');
       console.error('[mapa-nucleo] no se pudieron agregar las fuentes/capas:', error);
     }
   }
@@ -389,7 +400,7 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
     // El contenedor puede cambiar de tamaño después del montaje (grid que
     // termina de acomodarse, Sheet, cambio de columna); sin esto el canvas
     // queda con el tamaño del primer layout y deja bandas sin pintar.
-    const observador = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => mapa.resize()) : null;
+    const observador = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(([e]) => { if (e.contentRect.width && e.contentRect.height) mapa.resize(); }) : null;
     if (observador && contenedorRef.current) observador.observe(contenedorRef.current);
 
     mapaRef.current = mapa;

@@ -32,6 +32,8 @@ export interface VistaMapa {
 export interface ModoDibujo {
   tipo: 'punto' | 'linea' | 'poligono';
   coordenadas: Posicion[];
+  /** Coordenadas escritas. Se marca el punto sin aceptar clics como entrada. */
+  soloLectura?: boolean;
   onCambio(coordenadas: Posicion[]): void;
 }
 

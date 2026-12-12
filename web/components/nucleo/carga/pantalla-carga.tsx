@@ -2,15 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { conZona } from '@/data/seguimiento';
 import { anunciar } from '@/components/nucleo/cascara/anunciador';
 import type { RefMapaNucleo } from '@/components/nucleo/mapa';
 import { repositorio, TAXONOMIA_POR_TIPO, useInstantanea } from '@/data';
 import type { CargaManual, Posicion, ResultadoCarga as ResultadoCargaTipo } from '@/data';
 
 import { FormularioCarga } from './formulario-carga';
-import { MapaCarga } from './mapa-carga';
 import { ResultadoCarga } from './resultado-carga';
-import { ResumenPrevio } from './resumen-previo';
 import { borradorVacio, ubicacionDesdeVertices, VERTICES_DIBUJO_VACIO, type BorradorCarga, type ModoUbicacion, type VerticesDibujo } from './tipos-carga';
 import { validarCarga } from './validar-carga';
 
@@ -56,8 +55,8 @@ function convertirParaEnvio(borrador: BorradorCarga): CargaManual {
     categoria: taxonomia.categoria,
     subcategoria: taxonomia.subcategoria,
     ubicacion: borrador.ubicacion!,
-    ocurrido_desde: borrador.ocurrido_desde ? new Date(borrador.ocurrido_desde).toISOString() : null,
-    ocurrido_hasta: borrador.ocurrido_hasta ? new Date(borrador.ocurrido_hasta).toISOString() : null,
+    ocurrido_desde: borrador.ocurrido_desde ? new Date(conZona(borrador.ocurrido_desde)!).toISOString() : null,
+    ocurrido_hasta: borrador.ocurrido_hasta ? new Date(conZona(borrador.ocurrido_hasta)!).toISOString() : null,
     severidad: borrador.severidad,
     descripcion: borrador.descripcion.trim(),
     causa: borrador.causa?.trim() || null,
@@ -90,6 +89,10 @@ export function PantallaCarga() {
 
   const mapaRef = useRef<RefMapaNucleo>(null);
   const resultadoRef = useRef<HTMLDivElement>(null);
+  const falloRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (errorEnvio) falloRef.current?.focus();
+  }, [errorEnvio]);
 
   useEffect(() => {
     if (resultado) resultadoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -97,10 +100,22 @@ export function PantallaCarga() {
 
   function actualizarCarga(cambios: Partial<BorradorCarga>) {
     setCarga((actual) => ({ ...actual, ...cambios }));
+    setErrorEnvio(null);
+    setErrores((actuales) => {
+      const siguientes = { ...actuales };
+      for (const campo of Object.keys(cambios)) {
+        delete siguientes[campo];
+        if (campo === 'origen') {
+          if (cambios.origen?.nombre.trim()) delete siguientes.origen_nombre;
+          if (cambios.origen?.tipo) delete siguientes.origen_tipo;
+        }
+      }
+      return siguientes;
+    });
   }
 
   function cambiarUbicacion(ubicacion: BorradorCarga['ubicacion']) {
-    setCarga((actual) => ({ ...actual, ubicacion }));
+    actualizarCarga({ ubicacion });
   }
 
   function cambiarModoUbicacion(modo: ModoUbicacion) {
@@ -112,11 +127,13 @@ export function PantallaCarga() {
   }
 
   function cambiarVerticesDibujo(modo: 'pin' | 'linea' | 'poligono', coordenadas: Posicion[]) {
+    if (enviando) return;
     setVerticesDibujo((actual) => ({ ...actual, [modo]: coordenadas }));
-    setCarga((actual) => ({ ...actual, ubicacion: ubicacionDesdeVertices(modo, coordenadas) }));
+    actualizarCarga({ ubicacion: ubicacionDesdeVertices(modo, coordenadas) });
   }
 
   async function manejarEnviar() {
+    if (enviando || resultado) return;
     const erroresValidacion = validarCarga(carga, instantanea.ahora);
     setErrores(erroresValidacion);
     const cantidad = Object.keys(erroresValidacion).length;
@@ -160,17 +177,17 @@ export function PantallaCarga() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto grid max-w-[1600px] grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_480px]">
+      <div className="mx-auto flex max-w-[1600px] flex-col gap-5 p-3 sm:p-5">
         <div className="animar-aparecer flex flex-col gap-1 xl:col-span-2">
           <h1 className="text-[22px] font-semibold text-foreground">Carga manual</h1>
           <p className="text-[13px] text-muted-foreground">
-            Crea una observación con la misma forma que las automáticas y la guarda en la base, bajo la fuente <span className="dato-mono">manual</span>. Los adjuntos no se
-            suben: sólo se guarda la URL o el texto que pegues.
+            Crea una observación con la misma forma que las automáticas y la guarda en la base, bajo la fuente <span className="dato-mono">manual</span>. Podés adjuntar enlaces, notas y referencias de archivos locales.
           </p>
         </div>
 
         <div className="flex flex-col gap-5">
-          <FormularioCarga
+          {!resultado && <FormularioCarga
+            ahora={instantanea.ahora}
             borrador={carga}
             onCambiar={actualizarCarga}
             onEnviar={manejarEnviar}
@@ -182,13 +199,16 @@ export function PantallaCarga() {
             onCambiarVerticesDibujo={cambiarVerticesDibujo}
             onCambiarUbicacion={cambiarUbicacion}
             refMapa={mapaRef}
-          />
+          />}
 
           {errorEnvio !== null && (
-            <div role="alert" className="card-app flex flex-col gap-1 border-(--salud-error) p-4">
+            <div ref={falloRef} tabIndex={-1} role="alert" className="card-app flex flex-col gap-1 border-(--salud-error) p-4">
               <p className="text-[13px] font-medium text-(--salud-error)">No se pudo guardar la carga</p>
               <p className="dato-mono text-[12px] break-words text-muted-foreground">{errorEnvio}</p>
-              <p className="text-[12px] text-muted-foreground">El formulario quedó como estaba: podés reintentar sin volver a cargar nada.</p>
+              {errorEnvio.startsWith('La sesión') && (
+                <a className="op-link" target="_blank" rel="noopener" href="/login">Ingresar en otra pestaña</a>
+              )}
+              <p className="text-[12px] text-muted-foreground">Conservamos los datos en esta pestaña para que puedas reintentar.</p>
             </div>
           )}
 
@@ -199,10 +219,6 @@ export function PantallaCarga() {
           )}
         </div>
 
-        <div className="animar-escalonado flex flex-col gap-5 xl:sticky xl:top-5 xl:self-start">
-          <MapaCarga ubicacion={carga.ubicacion} modo={modoUbicacion} verticesDibujo={verticesDibujo} onCambioDibujo={cambiarVerticesDibujo} refMapa={mapaRef} />
-          <ResumenPrevio borrador={carga} ahora={instantanea.ahora} />
-        </div>
       </div>
     </div>
   );

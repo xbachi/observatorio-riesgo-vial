@@ -10,6 +10,7 @@
  * participar de cada render. El mapa expone su API por `ref`, igual que
  * `mapa-nucleo.tsx`, y este contexto sólo guarda esa referencia.
  */
+import { consultarTablero } from "@/lib/nucleo/consulta-tablero";
 import {
   createContext,
   useCallback,
@@ -164,7 +165,7 @@ export function useEstadoCesium(): EstadoCesium {
   const recargarArchivos = useCallback(async () => {
     setCargandoArchivos(true);
     try {
-      const respuesta = await fetch(RUTA_CAPAS);
+      const respuesta = await consultarTablero(RUTA_CAPAS);
       const cuerpo = await respuesta.json();
       if (!respuesta.ok) throw new Error(cuerpo?.error ?? `HTTP ${respuesta.status}`);
       setArchivos((cuerpo.capas as CapaApi[]).map(deApi));
@@ -200,7 +201,7 @@ export function useEstadoCesium(): EstadoCesium {
       }),
     );
     try {
-      const respuesta = await fetch(`${RUTA_CAPAS}/${id}`, {
+      const respuesta = await consultarTablero(`${RUTA_CAPAS}/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ visible: !previoVisible }),
@@ -220,7 +221,7 @@ export function useEstadoCesium(): EstadoCesium {
   const removerArchivo = useCallback(async (id: number) => {
     // Acá NO se es optimista: borrar no tiene deshacer. Primero se confirma que
     // la base lo borró, después se saca de la pantalla.
-    const respuesta = await fetch(`${RUTA_CAPAS}/${id}`, { method: 'DELETE' });
+    const respuesta = await consultarTablero(`${RUTA_CAPAS}/${id}`, { method: 'DELETE' });
     if (!respuesta.ok) {
       const cuerpo = await respuesta.json().catch(() => null);
       throw new Error(cuerpo?.error ?? `no se pudo borrar (HTTP ${respuesta.status})`);

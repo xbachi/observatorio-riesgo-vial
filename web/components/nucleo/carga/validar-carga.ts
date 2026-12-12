@@ -3,6 +3,7 @@
  * que el operador tipeó. Cero regla de negocio — eso lo decide el backend al
  * recibir el `CargaManual`.
  */
+import { conZona } from '@/data/seguimiento';
 import type { BorradorCarga } from './tipos-carga';
 
 export function validarCarga(borrador: BorradorCarga, ahoraIso: string): Record<string, string> {
@@ -14,8 +15,8 @@ export function validarCarga(borrador: BorradorCarga, ahoraIso: string): Record<
   if (!borrador.ubicacion) errores.ubicacion = 'Definí una ubicación completa.';
 
   if (borrador.ocurrido_desde && borrador.ocurrido_hasta) {
-    const desde = new Date(borrador.ocurrido_desde).getTime();
-    const hasta = new Date(borrador.ocurrido_hasta).getTime();
+    const desde = new Date(conZona(borrador.ocurrido_desde)!).getTime();
+    const hasta = new Date(conZona(borrador.ocurrido_hasta)!).getTime();
     if (Number.isFinite(desde) && Number.isFinite(hasta) && hasta < desde) {
       errores.ocurrido_hasta = 'El fin no puede ser anterior al inicio.';
     }
@@ -25,7 +26,7 @@ export function validarCarga(borrador: BorradorCarga, ahoraIso: string): Record<
     if (!borrador.ocurrido_desde) {
       errores.ocurrido_desde = 'Una predicción necesita un inicio estimado.';
     } else {
-      const desde = new Date(borrador.ocurrido_desde).getTime();
+      const desde = new Date(conZona(borrador.ocurrido_desde)!).getTime();
       const ahora = new Date(ahoraIso).getTime();
       if (Number.isFinite(desde) && desde <= ahora) {
         errores.ocurrido_desde = 'El inicio de una predicción tiene que ser futuro.';
