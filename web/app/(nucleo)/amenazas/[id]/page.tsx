@@ -74,15 +74,17 @@ export default async function PaginaAmenaza({
   params, searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ volver?: string; parte?: string; ficha?: string }>;
+  searchParams: Promise<{ volver?: string; parte?: string; ficha?: string; lista?: string }>;
 }) {
   const { id } = await params;
-  const { volver, parte, ficha } = await searchParams;
+  const { volver, parte, ficha, lista } = await searchParams;
+  const consulta = typeof lista === "string" && lista.length <= 1800 ? new URLSearchParams(lista) : null;
+  const vueltaLista = consulta?.get("informativas") === "1" ? `/amenazas?${consulta}#informativas` : undefined;
   const origen = typeof parte === "string" && idPositivo(parte);
   const filtros = new URLSearchParams(typeof ficha === "string" && ficha.length <= 4000 ? ficha : "");
   const vueltaFicha = origen ? `/eventos/${origen}${filtros.size ? `?${filtros}` : ""}#calculos` : undefined;
   const retorno = origen ? `?${new URLSearchParams({ parte: String(origen), ficha: filtros.toString() })}` :
-    volver ? `?volver=${encodeURIComponent(volver)}` : "";
+    volver ? `?volver=${encodeURIComponent(volver)}` : vueltaLista ? `?lista=${encodeURIComponent(consulta!.toString())}` : "";
   const amenazaId = idPositivo(id);
   if (amenazaId === null) notFound();
 
@@ -130,7 +132,7 @@ export default async function PaginaAmenaza({
 
   return (
     <div className="op-pagina op-calculo">
-      <ContextoCalculo a={amenaza} evidencia={evidencia} volver={volver} vueltaFicha={vueltaFicha}/>
+      <ContextoCalculo a={amenaza} evidencia={evidencia} volver={volver} vueltaFicha={vueltaFicha} vueltaLista={vueltaLista}/>
       {hayHidrologia ? <AvisoHidrico /> : null}
 
       {/* ------------------------------------------------------------ Riesgo */}

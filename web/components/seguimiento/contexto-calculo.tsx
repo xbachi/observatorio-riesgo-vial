@@ -55,11 +55,12 @@ function AlcanceClima({ a }: { a: AmenazaDetalle }) {
   );
 }
 
-export function ContextoCalculo({ a, evidencia, volver, vueltaFicha }: {
+export function ContextoCalculo({ a, evidencia, volver, vueltaFicha, vueltaLista }: {
   a: AmenazaDetalle;
   evidencia: FilaEvidencia[];
   volver?: string;
   vueltaFicha?: string;
+  vueltaLista?: string;
 }) {
   const hoy = a.vigencia === "vigente";
   const partes = evidencia.filter((e) => e.senal === "cierre_confirmado" && (e.aporte ?? 0) > 0 && !e.en_sombra);
@@ -68,8 +69,8 @@ export function ContextoCalculo({ a, evidencia, volver, vueltaFicha }: {
   return <>
     <header className="op-cabecera">
       <div>
-        <Link prefetch={false} href={vueltaFicha ?? (volver ? volverAlMapa(volver) : base)} className="op-link">
-          <ArrowLeft size={15} className="inline" aria-hidden/> {vueltaFicha ? "Volver al parte" : volver ? "Volver al mapa" : "Volver a amenazas"}
+        <Link prefetch={false} href={vueltaFicha ?? (volver ? volverAlMapa(volver) : vueltaLista ?? base)} className="op-link">
+          <ArrowLeft size={15} className="inline" aria-hidden/> {vueltaFicha ? "Volver al parte" : volver ? "Volver al mapa" : vueltaLista ? "Volver a informativos" : "Volver a amenazas"}
         </Link>
         <h1>{nombreRuta(a.ruta)} · {a.km_oficial === false && "≈ "}{formatearKm(a.km_desde,a.km_hasta)}</h1>
         <p>{a.provincia || "Provincia sin asignar"} · Tramo #{a.tramo_id} · Horizonte de {formatearVentana(a.ventana_horas)}</p>

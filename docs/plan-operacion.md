@@ -20,6 +20,7 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 | 12 | Entregas parciales, interrupciones y pausas del proveedor | La ficha distingue qué llegó y qué falta. Un cálculo conserva el motivo de la cobertura parcial |
 | 13 | Avisos, impactos y cálculos informativos | [Rastrear un aviso](auditoria-logica/avisos.md) hasta los cálculos, la firma y las métricas. Separar un pronóstico de un impacto observado |
 | 14 | Zonas del SMN y partes coincidentes | [Alcance de un aviso](auditoria-logica/zonas.md), rutas dentro del área y regreso desde el cálculo a la selección original |
+| 15 | Informativos por ruta | [Consultar tramos](auditoria-logica/informativos.md) por provincia y kilómetro, diferenciar huecos y rastrear los dos máximos |
 
 ## Condiciones de operación
 
@@ -191,3 +192,7 @@ En **Métricas**, abrir los partes con horas de emisión inconsistentes. En **C�
 ### PR 14 · Consultar el alcance de un aviso
 
 La migración 156 incorpora las áreas CAP a la portada y a la capa del SMN. En **Situación**, buscar una zona o una ruta, abrir el contorno, revisar los documentos coincidentes y consultar los cálculos por ruta. La **Revisión** sigue siendo individual. La [prueba de zonas](auditoria-logica/zonas.md) distingue qué parte de la ubicación proviene del catálogo y qué parte es una referencia visual.
+
+### PR 15 · Informativos por ruta
+
+El [listado de cálculos](auditoria-logica/informativos.md) separa los sectores discontinuos, conserva provincia y progresiva y se puede recorrer por páginas. Permite distinguir el tramo que aporta la mayor estimación del que aporta el mayor riesgo. La exposición y el aforo mostrados con el riesgo corresponden al mismo tramo.

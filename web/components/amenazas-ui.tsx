@@ -73,12 +73,14 @@ export function AvisoHidrico() {
 // Selector de ventana
 // ---------------------------------------------------------------------------
 
-export function SelectorVentana({ ventana, alertas }: { ventana: number; alertas?: string }) {
+export function SelectorVentana({ ventana, alertas, consulta }: {
+  ventana: number; alertas?: "historico" | "pendientes"; consulta?: string;
+}) {
   return (
     <nav className="op-pestanas" aria-label="Horizonte del motor">
       {VENTANAS_AMENAZA.map((v) => (
         <Link key={v} prefetch={false} aria-current={v === ventana ? "page" : undefined}
-          href={`/amenazas?ventana=${v}${alertas === "historico" ? "&alertas=historico" : ""}`}>
+          href={`/amenazas?ventana=${v}${alertas ? `&alertas=${alertas}` : ""}${consulta ? `&${consulta}#informativas` : ""}`}>
           {formatearVentana(v)}
         </Link>
       ))}
@@ -636,7 +638,7 @@ export function ContadoresAmenazas({
     {
       titulo: "Informativo",
       valor: conteo.info,
-      detalle: "hay algo cerca, sin impacto previsto",
+      detalle: "estimación por debajo de Atención",
       clases: "border-neutral-200 bg-white text-neutral-500",
     },
   ];
