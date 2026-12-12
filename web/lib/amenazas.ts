@@ -699,16 +699,14 @@ export type GrupoAmenaza = {
   // con los tramos rurales del medio. Promediar escondería justamente el punto
   // por el que hay que empezar.
   riesgo_max: number | null;
-  exposicion_max: number | null;
-  tmda_max: number | null;
+  mayorProbabilidad: FilaAmenaza;
+  mayorRiesgo: FilaAmenaza | null;
   /** Cuántos tramos del grupo NO tienen dato de tránsito. Se muestra. */
   tramos_sin_exposicion: number;
 };
 
-/** El máximo de una lista que puede tener nulos, sin convertirlos en 0. */
-function maximoConNulos(valores: Array<number | null>): number | null {
-  const numeros = valores.filter((v): v is number => v !== null && v !== undefined);
-  return numeros.length > 0 ? Math.max(...numeros) : null;
+function conMayorRiesgo(actual: FilaAmenaza | null, otra: FilaAmenaza) {
+  return otra.riesgo !== null && (actual?.riesgo == null || otra.riesgo > actual.riesgo) ? otra : actual;
 }
 
 /** Tolerancia al comparar kilómetros (los tramos vienen de `numeric`). */
@@ -716,13 +714,13 @@ const EPSILON_KM = 0.001;
 
 function ambitoVial(fila: FilaAmenaza) {
   const provincial = /^RP/i.test(fila.ruta) || fila.jurisdiccion?.toLowerCase() === "provincial";
-  const zona = provincial ? (fila.provincia?.trim().toLowerCase() || fila.tramo_id) : "";
-  return [fila.ruta, fila.jurisdiccion, zona, fila.ventana_horas].join("|");
+  const zona = provincial || !fila.km_oficial ? (fila.provincia?.trim().toLowerCase() || fila.tramo_id) : "";
+  return [fila.ruta, fila.jurisdiccion, zona, fila.km_oficial, fila.ventana_horas].join("|");
 }
 
 export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
   const ordenadas = [...filas].sort(
-    (a, b) => ambitoVial(a).localeCompare(ambitoVial(b)) || a.km_desde - b.km_desde,
+    (a, b) => ambitoVial(a).localeCompare(ambitoVial(b)) || a.km_desde - b.km_desde || a.tramo_id - b.tramo_id,
   );
 
   const grupos: GrupoAmenaza[] = [];
@@ -738,7 +736,10 @@ export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
     if (continua) {
       ultimo.km_hasta = Math.max(ultimo.km_hasta, f.km_hasta);
       ultimo.tramos.push(f);
-      ultimo.probabilidad_max = Math.max(ultimo.probabilidad_max, f.probabilidad);
+      if (f.probabilidad > ultimo.probabilidad_max) {
+        ultimo.probabilidad_max = f.probabilidad;
+        ultimo.mayorProbabilidad = f;
+      }
       ultimo.probabilidad_min = Math.min(ultimo.probabilidad_min, f.probabilidad);
       for (const s of f.senales) {
         if (!ultimo.senales.includes(s)) ultimo.senales.push(s);
@@ -749,9 +750,8 @@ export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
       if (new Date(f.estado_desde) < new Date(ultimo.estado_desde)) {
         ultimo.estado_desde = f.estado_desde;
       }
-      ultimo.riesgo_max = maximoConNulos([ultimo.riesgo_max, f.riesgo]);
-      ultimo.exposicion_max = maximoConNulos([ultimo.exposicion_max, f.exposicion]);
-      ultimo.tmda_max = maximoConNulos([ultimo.tmda_max, f.tmda]);
+      ultimo.mayorRiesgo = conMayorRiesgo(ultimo.mayorRiesgo, f);
+      ultimo.riesgo_max = ultimo.mayorRiesgo?.riesgo ?? null;
       if (f.exposicion === null) ultimo.tramos_sin_exposicion += 1;
       if (f.cobertura_degradada) ultimo.tramos_cobertura_degradada += 1;
       continue;
@@ -772,8 +772,8 @@ export function agruparAmenazas(filas: FilaAmenaza[]): GrupoAmenaza[] {
       provincias: f.provincia ? [f.provincia] : [],
       tramos_cobertura_degradada: f.cobertura_degradada ? 1 : 0,
       riesgo_max: f.riesgo,
-      exposicion_max: f.exposicion,
-      tmda_max: f.tmda,
+      mayorProbabilidad: f,
+      mayorRiesgo: f.riesgo !== null ? f : null,
       tramos_sin_exposicion: f.exposicion === null ? 1 : 0,
     });
   }
@@ -874,68 +874,49 @@ export function formatearTmda(valor: number | null | undefined) {
   return `${valor.toLocaleString("es-AR")} veh/día`;
 }
 
-/**
- * Resumen por ruta, para la sección INFO. Ahí no interesa el tramo puntual sino
- * "en qué rutas hay ruido de fondo y cuánto", así que se agrupa por ruta entera
- * y se guarda el tramo de mayor probabilidad para poder entrar a ver el detalle.
+/** Resúmenes informativos. El área administrativa siempre queda explícita.
+ * Una ruta puede tener tramos sin señal entre el primero y el último.
+ * Los máximos de riesgo y probabilidad pueden corresponder a tramos distintos.
  */
 export type ResumenRuta = {
-  ruta: string;
-  tramos: number;
-  probabilidad_max: number;
-  senales: string[];
-  provincias: string[];
-  /** Id de la amenaza más probable de la ruta: el enlace al detalle. */
-  amenaza_id: number;
-  km_desde: number;
+  clave: string;
+  tramos: FilaAmenaza[];
+  sectores: number;
   km_hasta: number;
-  /** `null` = ninguno de los tramos de la ruta tiene dato de tránsito. */
-  riesgo_max: number | null;
+  mayorProbabilidad: FilaAmenaza;
+  mayorRiesgo: FilaAmenaza | null;
+  senales: string[];
+  parciales: number;
+  sinControl: number;
 };
 
 export function resumirPorRuta(filas: FilaAmenaza[]): ResumenRuta[] {
   const porRuta = new Map<string, ResumenRuta>();
-  for (const f of filas) {
-    const clave = ambitoVial(f);
-    const actual = porRuta.get(clave);
-    if (!actual) {
-      porRuta.set(clave, {
-        ruta: f.ruta,
-        tramos: 1,
-        probabilidad_max: f.probabilidad,
-        senales: [...f.senales],
-        provincias: f.provincia ? [f.provincia] : [],
-        amenaza_id: f.id,
-        km_desde: f.km_desde,
-        km_hasta: f.km_hasta,
-        riesgo_max: f.riesgo,
-      });
-      continue;
+  const ordenar = new Intl.Collator("es-AR", { numeric: true });
+  for (const f of [...filas].sort((a,b) => a.km_desde - b.km_desde || a.tramo_id - b.tramo_id)) {
+    const clave = `${ambitoVial(f)}|${f.provincia ?? ""}`;
+    let grupo = porRuta.get(clave);
+    if (!grupo) {
+      grupo = { clave, tramos: [], sectores: 0, km_hasta: f.km_hasta, mayorProbabilidad: f,
+        mayorRiesgo: null, senales: [], parciales: 0, sinControl: 0 };
+      porRuta.set(clave, grupo);
     }
-    actual.riesgo_max = maximoConNulos([actual.riesgo_max, f.riesgo]);
-    actual.tramos += 1;
-    actual.km_desde = Math.min(actual.km_desde, f.km_desde);
-    actual.km_hasta = Math.max(actual.km_hasta, f.km_hasta);
-    if (f.probabilidad > actual.probabilidad_max) {
-      actual.probabilidad_max = f.probabilidad;
-      actual.amenaza_id = f.id;
-    }
-    for (const s of f.senales) {
-      if (!actual.senales.includes(s)) actual.senales.push(s);
-    }
-    if (f.provincia && !actual.provincias.includes(f.provincia)) {
-      actual.provincias.push(f.provincia);
+    if (!grupo.tramos.length || f.km_desde > grupo.km_hasta + EPSILON_KM) grupo.sectores++;
+    grupo.tramos.push(f);
+    grupo.km_hasta = Math.max(grupo.km_hasta, f.km_hasta);
+    if (f.probabilidad > grupo.mayorProbabilidad.probabilidad) grupo.mayorProbabilidad = f;
+    grupo.mayorRiesgo = conMayorRiesgo(grupo.mayorRiesgo, f);
+    if (f.cobertura_degradada) grupo.parciales++;
+    if (f.cobertura_degradada == null) grupo.sinControl++;
+    for (const senal of f.senales) {
+      if (!grupo.senales.includes(senal)) grupo.senales.push(senal);
     }
   }
-
-  return [...porRuta.values()]
-    .map((r) => ({ ...r, senales: [...r.senales].sort() }))
-    .sort(
-      (a, b) =>
-        b.probabilidad_max - a.probabilidad_max ||
-        b.tramos - a.tramos ||
-        a.ruta.localeCompare(b.ruta),
-    );
+  for (const g of porRuta.values()) g.senales.sort();
+  return [...porRuta.values()].sort((a,b) =>
+    b.mayorProbabilidad.probabilidad - a.mayorProbabilidad.probabilidad ||
+    b.tramos.length - a.tramos.length || ordenar.compare(a.clave, b.clave) ||
+    a.tramos[0].tramo_id - b.tramos[0].tramo_id);
 }
 
 /** Conteo por estado, con los forzados por cierre separados de los calculados. */
@@ -957,7 +938,7 @@ export function contarAmenazas(filas: FilaAmenaza[]): ConteoAmenazas {
     warning: 0,
     watch: 0,
     info: 0,
-    rutas: new Set(filas.map((f) => f.ruta)).size,
+    rutas: new Set(filas.map(ambitoVial)).size,
   };
   for (const f of filas) {
     if (f.forzada_por_cierre) c.forzadas += 1;

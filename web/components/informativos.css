@@ -1,0 +1,57 @@
+.inf-panel { scroll-margin-block-start: 4.5rem; min-width: 0; }
+.inf-panel > summary { cursor: pointer; font-weight: 630; padding: 1rem; }
+.inf-panel > summary span { color: var(--vt-sub); font-weight: 450; }
+.inf-contenido { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding: 0 1rem 1rem; }
+.inf-filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .7rem; }
+.inf-filtros label {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  flex: 1 1 10rem;
+  gap: .25rem;
+  min-width: 0;
+  color: var(--vt-sub);
+  font-size: .8125rem;
+}
+.inf-filtros label:nth-of-type(2) { flex-basis: 14rem; }
+.inf-filtros label:nth-of-type(3) { flex: 0 1 8rem; }
+.inf-filtros a { display: inline-flex; min-height: 38px; align-items: center; }
+.inf-paginas { font-size: .8125rem; font-variant-numeric: tabular-nums; justify-content: flex-end; }
+.inf-paginas a, .inf-fila a { text-decoration: underline; text-underline-offset: 3px; }
+.inf-fila a:hover { text-decoration-thickness: 2px; }
+.inf-paginas a { color: var(--vt-azul); }
+.inf-contenido h3 { font-weight: 640; }
+.inf-lista { border-block: 1px solid var(--vt-borde); }
+.inf-fila {
+  display: grid;
+  grid-template-columns: minmax(160px,1.35fr) minmax(115px,1fr) minmax(100px,.55fr) minmax(85px,.5fr) 114px;
+  align-items: center;
+  padding: .8rem .35rem;
+  gap: 1rem;
+  font-size: .8125rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.inf-fila + .inf-fila { border-top: 1px solid var(--vt-borde); }
+.inf-fila:focus-within, .inf-fila:hover { background-color: var(--muted); }
+.inf-fila small { display: block; font-size: .75rem; color: var(--vt-sub); }
+.inf-fila a { display: inline-flex; align-items: center; min-height: 26px; }
+.inf-fila .inf-abrir { min-height: 40px; justify-content: flex-end; text-decoration: none; }
+@media (max-width: 860px) {
+  .inf-fila { grid-template-columns: 1fr 1fr max-content; gap: .5rem; padding-inline: 0; }
+  .inf-fila > div:nth-child(-n+2) { grid-column: 1 / -1; }
+  .inf-fila > div:first-child { font-size: .875rem; }
+  .inf-fila > div:first-child small { display: inline; margin-left: .5rem; }
+  .inf-fila .inf-abrir { align-self: end; }
+  .inf-filtros input, .inf-filtros select { font-size: 1rem; }
+}
+@media (max-width: 480px) {
+  .inf-filtros label:nth-of-type(2) { flex-basis: 100%; }
+  .inf-filtros label:nth-of-type(3) { flex: 1 1 6rem; }
+  .inf-paginas { justify-content: space-between; width: 100%; }
+  .inf-paginas a { gap: 2px; padding-inline: 0; }
+  .inf-contenido .op-filtros { gap: .25rem; }
+  .inf-contenido { gap: .55rem; }
+  .inf-fila { grid-template-columns: 1fr 1fr; }
+  .inf-fila .inf-abrir { grid-column: 1 / -1; justify-self: start; font-size: .875rem; }
+}

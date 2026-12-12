@@ -1435,6 +1435,7 @@ export type FilaAmenaza = {
   ruta: string;
   km_desde: number;
   km_hasta: number;
+  km_oficial: boolean;
   provincia: string | null;
   jurisdiccion: string | null;
   ventana_horas: number;
@@ -1589,7 +1590,7 @@ export async function listarAmenazas(ventana: number): Promise<FilaAmenaza[]> {
     SELECT
       v.id::int                 AS id,
       v.tramo_id::int           AS tramo_id,
-      r.ruta,
+      r.ruta, r.km_oficial,
       r.km_desde::float8        AS km_desde,
       r.km_hasta::float8        AS km_hasta,
       r.provincia,
@@ -1608,7 +1609,7 @@ export async function listarAmenazas(ventana: number): Promise<FilaAmenaza[]> {
       ${RIESGO}
     FROM vig v
     JOIN red_vial r ON r.id = v.tramo_id
-    ORDER BY r.ruta, r.km_desde
+    ORDER BY r.ruta, r.km_desde, r.id
   `;
 }
 
@@ -1732,7 +1733,6 @@ export async function metaAmenazas(ventana: number): Promise<MetaAmenazas> {
 }
 
 export type AmenazaDetalle = FilaAmenaza & {
-  km_oficial: boolean;
   alerta: { id: number; vigencia: string; respondida: boolean } | null;
   omision: string | null;
   /** El jsonb completo: `{senal: {aporte, veces, detalles: [...]}}`. */
@@ -1807,7 +1807,7 @@ export async function amenazasDelTramo(
     SELECT
       v.id::int              AS id,
       v.tramo_id::int        AS tramo_id,
-      r.ruta,
+      r.ruta, r.km_oficial,
       r.km_desde::float8     AS km_desde,
       r.km_hasta::float8     AS km_hasta,
       r.provincia,

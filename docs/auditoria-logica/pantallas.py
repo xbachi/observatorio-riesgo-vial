@@ -51,7 +51,7 @@ def visita(ctx, ruta, vacia, axe):
     p.on("response", estado)
     try:
         respuesta = p.goto(ruta, wait_until="networkidle", timeout=35000)
-        if urlparse(p.url).path != ruta or not respuesta:
+        if urlparse(p.url).path != urlparse(ruta).path or not respuesta:
             errores.append("Se desvió la navegación")
         if respuesta and respuesta.ok and not p.locator("h1").count():
             errores.append("Falta el título principal")

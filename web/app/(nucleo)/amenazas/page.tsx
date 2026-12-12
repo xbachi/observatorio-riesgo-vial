@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Informativos } from "@/components/informativos";
+import { filtrosInfo } from "@/lib/informativos";
 import {
   AvisoAmenazas,
   AvisoHidrico,
@@ -23,12 +25,9 @@ import {
   contarPorSenal,
   esGrupoHidrico,
   etiquetaGrupo,
-  formatearRiesgo,
   priorizar,
-  resumirPorRuta,
   type GrupoAmenaza,
   type ListaPriorizada,
-  type ResumenRuta,
 } from "@/lib/amenazas";
 import {
   alertasExpiradasSinResponder,
@@ -103,9 +102,7 @@ export default async function PaginaAmenazas({
     cierres.priorizados.length + inferencias.priorizados.length;
   const gruposSinExposicion =
     cierres.sin_exposicion.length + inferencias.sin_exposicion.length;
-  const informativas = resumirPorRuta(
-    filas.filter((f) => !f.forzada_por_cierre && f.estado === "INFO"),
-  );
+  const informativas = filas.filter(f => !f.forzada_por_cierre && f.estado === "INFO");
 
   return (
     <div className="op-pagina op-amenazas">
@@ -113,7 +110,8 @@ export default async function PaginaAmenazas({
         <div><h1>Amenazas y alertas</h1>
           <p>Evaluación por tramo · {formatearVentana(ventana)} · {meta.ultima ? formatearHace(meta.ultima) : "Sin evaluación"}</p>
         </div>
-        <SelectorVentana ventana={ventana} alertas={historico ? "historico" : undefined}/>
+        <SelectorVentana ventana={ventana} alertas={historico ? "historico" : pendientes ? "pendientes" : undefined}
+          consulta={params.informativas === "1" ? filtrosInfo(params).toString() : undefined}/>
       </header>
       <div className="op-contexto">
         <AvisoAmenazas meta={meta}/>
@@ -155,11 +153,14 @@ export default async function PaginaAmenazas({
       </section>
       <h2>Señales del motor · {formatearVentana(ventana)}</h2>
       {filas.length === 0 ? (
+        <>
         <EstadoVacio
           titulo={`Sin señales vigentes a ${formatearVentana(ventana)}`}
           detalle={meta.corridas ? "Revisá la vigencia, el alcance de la última evaluación y la disponibilidad de las fuentes." :
             "Todavía no hay una evaluación registrada para este horizonte."}
         />
+        {params.informativas === "1" && <Informativos filas={[]} ventana={ventana} params={params} />}
+        </>
       ) : (
         <>
           <ContadoresAmenazas conteo={conteo} ventana={ventana} />
@@ -204,22 +205,8 @@ export default async function PaginaAmenazas({
 
           {hayHidrologia ? <AvisoHidrico /> : null}
 
-          {/* ------------------------------------------- Ruido de fondo INFO */}
-          {conteo.info > 0 && (
-            <div className="card-app p-4">
-              <details className="space-y-3 scroll-mt-20" id="informativas" open={params.informativas === "1"}>
-                <summary className="cursor-pointer text-sm font-semibold text-muted-foreground hover:text-foreground">
-                  Informativo ({formatearNumero(conteo.info)} tramos)
-                </summary>
-                <div className="space-y-3 pt-2">
-                  <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    Cálculos vigentes de todo el país, agrupados por ruta. Ninguno alcanza el nivel Atención.
-                  </p>
-                  <TablaInformativas filas={informativas} />
-                </div>
-              </details>
-            </div>
-          )}
+          {(informativas.length > 0 || params.informativas === "1") &&
+            <Informativos filas={informativas} ventana={ventana} params={params} />}
 
           {/* ------------------------------------------------ De qué está hecho */}
           <div className="card-app p-4">
@@ -334,17 +321,17 @@ function TablaGrupos({
               forzada={g.forzada_por_cierre}
             />
             <Link
-              href={`/amenazas/${g.tramos[0].id}`}
+              prefetch={false} href={`/amenazas/${(g.mayorRiesgo ?? g.mayorProbabilidad).id}`}
+              title={g.mayorRiesgo ? "Abrir el tramo de mayor riesgo" : "Abrir el tramo de mayor probabilidad"}
               className="text-sm font-medium text-neutral-900 underline decoration-neutral-300 underline-offset-2 hover:decoration-neutral-900"
             >
               {g.ruta}
             </Link>
             <span className="text-xs text-neutral-600">
-              {formatearKm(g.km_desde, g.km_hasta)}
+              {!g.tramos[0].km_oficial && "≈ "}{formatearKm(g.km_desde, g.km_hasta)}
             </span>
             <span className="text-[11px] text-neutral-500">
-              {g.tramos.length} {g.tramos.length === 1 ? "tramo" : "tramos"} de
-              10 km
+              {g.tramos.length} {g.tramos.length === 1 ? "tramo" : "tramos"}
             </span>
             {g.provincias.length > 0 ? (
               <span className="text-[11px] text-neutral-500">
@@ -360,14 +347,9 @@ function TablaGrupos({
             {g.tramos_cobertura_degradada > 0 ? (
               <span
                 className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800"
-                title={
-                  `${g.tramos_cobertura_degradada} de ${g.tramos.length} ` +
-                  "tramos se calcularon con alguna fuente que llevaba más ciclos " +
-                  "de los tolerados sin traer datos. No baja el estado ni cambia " +
-                  "la probabilidad: la declara."
-                }
+                title="Alguna fuente llegó incompleta, estaba atrasada o faltó durante la evaluación. Consultá el cálculo."
               >
-                a ciegas {g.tramos_cobertura_degradada}/{g.tramos.length}
+                Cobertura parcial {g.tramos_cobertura_degradada}/{g.tramos.length}
               </span>
             ) : null}
             <Probabilidad
@@ -380,9 +362,19 @@ function TablaGrupos({
                 haría imposible verificar la probabilidad contra la realidad. */}
             <Riesgo
               valor={g.riesgo_max}
-              exposicion={g.exposicion_max}
-              tmda={g.tmda_max}
+              exposicion={g.mayorRiesgo?.exposicion ?? null}
+              tmda={g.mayorRiesgo?.tmda ?? null}
+              vulnerabilidad={g.mayorRiesgo?.vulnerabilidad}
             />
+            {!g.forzada_por_cierre && g.mayorRiesgo && g.mayorRiesgo.id !== g.mayorProbabilidad.id &&
+              <span className="op-referencia">
+                Mayor estimación en{" "}
+                <Link prefetch={false} className="op-link" href={`/amenazas/${g.mayorProbabilidad.id}`}>
+                  el tramo #{g.mayorProbabilidad.tramo_id}</Link>
+                {" · "}Mayor riesgo en{" "}
+                <Link prefetch={false} className="op-link" href={`/amenazas/${g.mayorRiesgo.id}`}>
+                  el tramo #{g.mayorRiesgo.tramo_id}</Link>
+              </span>}
             {g.tramos_sin_exposicion > 0 && g.riesgo_max !== null ? (
               <span
                 className="text-[11px] text-neutral-400"
@@ -410,10 +402,10 @@ function TablaGrupos({
                 {g.tramos.map((t) => (
                   <Link
                     key={t.id}
-                    href={`/amenazas/${t.id}`}
+                    prefetch={false} href={`/amenazas/${t.id}`}
                     className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[10px] text-neutral-700 hover:bg-neutral-100"
                   >
-                    {formatearKm(t.km_desde, t.km_hasta)}
+                    {!t.km_oficial && "≈ "}{formatearKm(t.km_desde, t.km_hasta)}
                   </Link>
                 ))}
               </div>
@@ -424,57 +416,6 @@ function TablaGrupos({
           </span>
         </div>
       ))}
-    </div>
-  );
-}
-
-/** Las informativas, en gris y por ruta: existen, pero no piden atención. */
-function TablaInformativas({ filas }: { filas: ResumenRuta[] }) {
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-xs text-neutral-500">
-        <thead>
-          <tr className="border-b border-neutral-200 text-left">
-            <th className="py-1 font-medium">Ruta</th>
-            <th className="py-1 font-medium">Tramo cubierto</th>
-            <th className="py-1 text-right font-medium">Tramos</th>
-            <th className="py-1 text-right font-medium">Probabilidad máx.</th>
-            <th className="py-1 text-right font-medium">Riesgo máx.</th>
-            <th className="py-1 font-medium">Fenómenos</th>
-          </tr>
-        </thead>
-        <tbody>
-          {filas.map((r) => (
-            <tr key={r.ruta} className="border-b border-neutral-100">
-              <td className="py-1">
-                <Link
-                  href={`/amenazas/${r.amenaza_id}`}
-                  className="underline decoration-neutral-300 underline-offset-2 hover:text-neutral-900"
-                >
-                  {r.ruta}
-                </Link>
-              </td>
-              <td className="py-1">{formatearKm(r.km_desde, r.km_hasta)}</td>
-              <td className="py-1 text-right tabular-nums">{r.tramos}</td>
-              <td className="py-1 text-right tabular-nums">
-                {formatearProbabilidadAmenaza(r.probabilidad_max)}
-              </td>
-              <td className="py-1 text-right tabular-nums">
-                {r.riesgo_max === null ? (
-                  <span title="Ningún tramo de esta ruta tiene estación de conteo de la DNV.">
-                    —
-                  </span>
-                ) : (
-                  formatearRiesgo(r.riesgo_max)
-                )}
-              </td>
-              <td className="py-1">
-                <EtiquetasFenomenos claves={r.senales} max={3} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }
