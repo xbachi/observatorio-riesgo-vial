@@ -12,6 +12,7 @@ default:
 # ritmo minimo entre bboxes evita ráfagas contra su API y el timeout sube un
 # poco porque el endpoint de incidentes puede tardar mas que el default.
 tomtom:
+  reintentar_429: false
   intervalo_min_s: 0.25
   timeout_s: 35
 
@@ -23,6 +24,36 @@ pasos_ar:
 # El GetCapabilities + CAP del SMN puede demorar bastante en horas pico.
 smn_cap:
   timeout_s: 120
+  max_intentos: 2
+  intervalo_min_s: 1.0
+  reintentar_429: false
+
+shn:
+  timeout_s: 45
+  max_intentos: 2
+  reintentar_429: false
+
+# Grillas de Open-Meteo. Conservar su pausa por minuto y evitar dormir
+# una vez agotado el último intento. La API de inundación no reintenta 429.
+clima:
+  timeout_s: 90
+  max_intentos: 2
+  espera_min_429_s: 62
+
+clima_ensemble:
+  timeout_s: 120
+  max_intentos: 2
+  espera_min_429_s: 62
+
+calidad_aire:
+  timeout_s: 90
+  max_intentos: 2
+  espera_min_429_s: 62
+
+inundacion:
+  timeout_s: 60
+  max_intentos: 2
+  reintentar_429: false
 
 # GeoServer WFS de DNV: paginas de hasta 10.000 features, timeout generoso.
 sigvial:
@@ -46,6 +77,7 @@ conae:
 # sin token, timeout generoso porque `datosProno` puede tardar segun cuantos
 # dias de horizonte tenga la calibracion.
 ina_pronostico:
+  reintentar_429: false
   timeout_s: 60
   intervalo_min_s: 0.5
 
@@ -136,6 +168,7 @@ dlq:
 # minimo es el punto; el timeout sube porque cada pagina trae un ano de
 # lecturas (~285 kB).
 pna_web:
+  reintentar_429: false
   intervalo_min_s: 1.0
   timeout_s: 45
 
@@ -143,6 +176,7 @@ pna_web:
 # que pna_web. `http://` redirige a `https://` con 301; la fuente pide https
 # directo, asi que no hace falta follow_redirects para eso.
 dmh_py:
+  reintentar_429: false
   intervalo_min_s: 1.0
   timeout_s: 45
 

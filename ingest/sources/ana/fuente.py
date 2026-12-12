@@ -27,6 +27,7 @@ import yaml
 
 from core.db import DIR_INGEST
 from core.modelos import Observacion
+from core.calidad import BalanceDescarga
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
@@ -125,6 +126,9 @@ def pedir_estacion(codigo: str, desde: date, hasta: date) -> tuple[str, str]:
         try:
             with httpx.Client(timeout=TIMEOUT_S) as cliente:
                 respuesta = cliente.get(URL_DATOS, params=parametros)
+            if respuesta.status_code == 429 or (
+                    respuesta.status_code == 503 and respuesta.headers.get("Retry-After")):
+                respuesta.raise_for_status()
             if respuesta.status_code >= 500:
                 ultimo_error = ErrorAna(f"ANA respondio {respuesta.status_code}")
                 log.warning("ANA %s en %s (intento %d)", respuesta.status_code, codigo, intento + 1)
@@ -224,6 +228,7 @@ class FuenteAna(FuenteBase):
         hasta = datetime.now(TZ_ANA).date()
         desde = hasta - timedelta(days=self.dias_ventana)
 
+        self.balance_descarga = BalanceDescarga(previstos=len(estaciones))
         for estacion in estaciones:
             codigo = str(estacion["codigo"])
             try:
@@ -231,14 +236,12 @@ class FuenteAna(FuenteBase):
             except SinDatosAna as exc:
                 # La estacion existe pero no publica: no es un fallo de la
                 # corrida. Se loguea y se sigue con las demas.
+                self.balance_descarga.sin_datos += 1
                 self._sin_datos.append(codigo)
                 log.warning("ana %s sin datos: %s", codigo, exc)
                 continue
-            except ErrorAna as exc:
-                # Una estacion caida no tira la corrida entera: el runner marca
-                # `parcial` si el fallo llega hasta el, pero preferimos seguir
-                # bajando el resto. Si se cayo TODO el servicio, todas las
-                # estaciones entran por aca y `nota()` lo deja documentado.
+            except (ErrorAna, httpx.HTTPStatusError) as exc:
+                self.balance_descarga.fallo(exc)
                 self._con_error.append(codigo)
                 log.exception("ana %s fallo", codigo)
                 continue

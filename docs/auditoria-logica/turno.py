@@ -339,9 +339,29 @@ def recorrido(p):
     print("RN 9, observación sin hora y reapertura por un documento renovado correctas.")
 
 
+def entrega(p):
+    fuente = sql("SELECT id FROM fuentes_nucleo WHERE clave='smn_cap' AND estado_datos='incompleta'")
+    assert fuente.isdecimal(), fuente
+    for ancho in [1366, 390]:
+        p.set_viewport_size({"width": ancho, "height": 865})
+        ir(p, f"/fuentes/{fuente}")
+        p.wait_for_load_state("networkidle")
+        zona = p.get_by_role("region", name="Calidad de la entrega")
+        expect(zona).to_contain_text("Entrega parcial")
+        expect(zona).to_contain_text("El proveedor limitó la descarga (429)")
+        expect(zona.get_by_role("time")).to_contain_text("ART")
+        for nombre, valor in [
+            ("Documentos recibidos", "1 de 3"), ("Registros útiles", "1"),
+            ("Enlaces repetidos", "1"), ("Descargas fallidas", "1"), ("Por descargar", "1"),
+        ]:
+            expect(zona.locator("dt", has_text=nombre).locator("+ dd")).to_have_text(valor)
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    print("Entrega parcial y hora de pausa verificadas en la ficha móvil y de escritorio.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("escenario", choices=["recorrido", "piloto"])
+    parser.add_argument("escenario", choices=["recorrido", "piloto", "entrega"])
     parser.add_argument("--puerto", type=int)
     args = parser.parse_args()
     es_piloto = args.escenario == "piloto"
@@ -356,7 +376,9 @@ def main():
         ctx.on("page", lambda pagina: pagina.on("pageerror", lambda exc: errores.append(str(exc))))
         ctx.route("https://tile.openstreetmap.org/**", lambda r: r.abort())
         p = ctx.new_page()
-        if es_piloto:
+        if args.escenario == "entrega":
+            entrega(p)
+        elif es_piloto:
             piloto(ctx, p)
         else:
             recorrido(p)

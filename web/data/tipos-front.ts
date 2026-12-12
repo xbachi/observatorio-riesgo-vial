@@ -155,6 +155,21 @@ export interface FuenteNucleo extends Fuente, Omit<SaludFuente, 'source_id'> {
     mediciones_repetidas: number;
     horas_celda_incompletas: number;
     fallos_pendientes: number;
+    clase_fallo?: ClaseFallo | null;
+    interrumpida?: boolean;
+    pausa_hasta?: string | null;
+    descarga?: {
+      indices_esperados: number | null;
+      indices_leidos: number;
+      previstos: number | null;
+      ya_vistos: number;
+      duplicados: number;
+      fallidos: number;
+      sin_datos: number;
+      pendientes: number | null;
+      ilegibles: number;
+      cuota_agotada: boolean;
+    } | null;
   } | null;
   /** @requerimiento-backend */
   metodo_ingesta: MetodoIngesta;

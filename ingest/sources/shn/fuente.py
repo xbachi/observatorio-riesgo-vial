@@ -65,7 +65,8 @@ from __future__ import annotations
 import logging
 from typing import Iterable
 
-import httpx
+from core.calidad import BalanceDescarga
+from core.http import cliente
 
 from core.db import obtener_conexion
 from core.modelos import ExtraidoPor, NaturalezaVentana, Observacion, Severidad, TipoEvento
@@ -76,8 +77,6 @@ from .cap import BoletinCap, Ciclo, ErrorCap, parsear
 log = logging.getLogger(__name__)
 
 CLAVE = "shn"
-TIMEOUT_S = 45.0
-REINTENTOS = 2
 
 # HTTPS y User-Agent de navegador, las dos cosas obligatorias.
 #
@@ -208,6 +207,7 @@ class FuenteShn(FuenteBase):
     persistir_extra_en_reproceso = False
 
     def __init__(self) -> None:
+        self._cliente = None
         self._zonas_vacias: list[str] = []
         self._zonas_con_aviso: list[str] = []
         self._cerrados: list[int] = []
@@ -216,22 +216,16 @@ class FuenteShn(FuenteBase):
     # ---------------------------------------------------------------- descarga
 
     def _bajar(self, url: str) -> str:
-        ultimo_error: Exception | None = None
-        for intento in range(1, REINTENTOS + 1):
-            try:
-                r = httpx.get(
-                    url,
-                    headers=ENCABEZADOS,
-                    timeout=TIMEOUT_S,
-                    follow_redirects=True,  # http -> https, ver el comentario de UA
-                )
-                r.raise_for_status()
-                return r.text
-            except Exception as exc:
-                ultimo_error = exc
-                log.warning("shn: intento %d/%d falló para %s: %s",
-                            intento, REINTENTOS, url, exc)
-        raise RuntimeError(f"no se pudo bajar {url}: {ultimo_error}")
+        if self._cliente is None:
+            self._cliente = cliente(CLAVE, follow_redirects=True, headers=ENCABEZADOS)
+        r = self._cliente.get(url)
+        r.raise_for_status()
+        return r.text
+
+    def finalizar(self) -> None:
+        if self._cliente is not None:
+            self._cliente.close()
+            self._cliente = None
 
     def _ultimo_metadato(self, zona: str) -> dict | None:
         """Metadatos del crudo anterior de esta zona. None si no hay o si falla.
@@ -258,10 +252,12 @@ class FuenteShn(FuenteBase):
             con.close()
 
     def descargar(self, corredor: str | None = None) -> Iterable[DocumentoCrudo]:
+        self.balance_descarga = BalanceDescarga(previstos=len(ZONAS))
         for zona, cfg in ZONAS.items():
             try:
                 xml = self._bajar(cfg["url"])
             except Exception as exc:
+                self.balance_descarga.fallo(exc)
                 self._fallos.append(f"{zona}: {exc}")
                 log.exception("shn: no se pudo bajar la zona %s", zona)
                 continue
@@ -269,6 +265,8 @@ class FuenteShn(FuenteBase):
             try:
                 boletin = parsear(xml)
             except ErrorCap as exc:
+                self.balance_descarga.ilegibles += 1
+                self.balance_descarga.clase_fallo = "SCHEMA"
                 # El crudo se guarda igual: es evidencia y `reprocess` puede
                 # volver sobre él cuando el parser mejore.
                 self._fallos.append(f"{zona}: {exc}")

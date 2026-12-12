@@ -30,12 +30,13 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
-import httpx
 import yaml
 
 from core.cuotas import reservar_llamada_persistida
 from core.db import DIR_INGEST
 from core.modelos import Observacion
+from core.calidad import BalanceDescarga
+from core.http import cliente as cliente_http
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
@@ -47,8 +48,6 @@ ARCHIVO_PUNTOS = DIR_INGEST / "config" / "puntos_hidro_pronostico.yaml"
 
 URL_FLOOD = "https://flood-api.open-meteo.com/v1/flood"
 
-TIMEOUT_S = 60.0
-REINTENTOS = 1
 
 # El control forecast y los estadisticos del ensamble de 50 miembros vienen en
 # la MISMA llamada sin costo extra (809 bytes en vez de 587), asi que se piden
@@ -181,31 +180,10 @@ def pedir_pronostico(puntos: list[dict], dias: int) -> tuple[str, str]:
         "daily": ",".join(VARIABLES),
         "forecast_days": str(dias),
     }
-    url = f"{URL_FLOOD}?{httpx.QueryParams(parametros)}"
-
-    ultimo_error: Exception | None = None
-    for intento in range(REINTENTOS + 1):
-        try:
-            with httpx.Client(timeout=TIMEOUT_S) as cliente:
-                respuesta = cliente.get(URL_FLOOD, params=parametros)
-            if respuesta.status_code >= 500:
-                ultimo_error = ErrorInundacion(f"Open-Meteo respondio {respuesta.status_code}")
-                log.warning("open-meteo flood %s (intento %d)", respuesta.status_code, intento + 1)
-                continue
-            if respuesta.status_code >= 400:
-                # 400 con `reason` es error nuestro de parametros: no se reintenta.
-                raise ErrorInundacion(
-                    f"Open-Meteo respondio {respuesta.status_code}: "
-                    f"{(respuesta.text or '')[:300]}"
-                )
-            return respuesta.text, url
-        except (httpx.TimeoutException, httpx.TransportError) as exc:
-            ultimo_error = exc
-            log.warning("open-meteo flood sin respuesta (intento %d): %s", intento + 1, exc)
-
-    raise ErrorInundacion(
-        f"Open-Meteo flood fallo tras {REINTENTOS + 1} intentos: {ultimo_error}"
-    )
+    with cliente_http("inundacion") as cliente:
+        respuesta = cliente.get(URL_FLOOD, params=parametros)
+        respuesta.raise_for_status()
+        return respuesta.text, str(respuesta.url)
 
 
 # --------------------------------------------------------------------- parseo
@@ -304,11 +282,14 @@ class FuenteInundacion(FuenteBase):
 
         # Sin tope configurado (`TOPE_MENSUAL_OPEN_METEO`) esto es un no-op
         # que no toca la base -- ver `core.cuotas.reservar_llamada_persistida`.
+        self.balance_descarga = BalanceDescarga(previstos=1)
         if not reservar_llamada_persistida(CLAVE_CUOTA):
+            self.balance_descarga.cuota_agotada = True
             log.warning("tope mensual de %s alcanzado: no se descarga inundacion", CLAVE_CUOTA)
             return
 
-        crudo, url = pedir_pronostico(puntos, self.dias)
+        with self.balance_descarga.solicitud():
+            crudo, url = pedir_pronostico(puntos, self.dias)
         log.info("inundacion -> %d puntos x %d dias en una llamada", len(puntos), self.dias)
         yield DocumentoCrudo(
             url=url,

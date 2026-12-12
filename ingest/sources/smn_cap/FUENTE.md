@@ -1,5 +1,10 @@
 # FUENTE: `smn_cap` — Feeds CAP públicos del SMN (sin token)
 
+## Entrega por lotes
+
+El 12/12/2026 se detectaron 319 referencias. Puede haber más enlaces que en las muestras iniciales. La [verificación de recepción](../../../docs/auditoria-logica/entregas.md) distingue índices, documentos y observaciones. Se priorizan los avisos a corto plazo y se corta el lote cuando el servidor limita la descarga. Ver `config/politicas_http.yaml` para la cadencia y los reintentos.
+
+
 | | |
 |---|---|
 | Feeds ingeridos | `ssl.smn.gob.ar/feeds/CAP/rss_alertaCAP_nuevo_2026.xml` (avisos, CAP)<br>`ssl.smn.gob.ar/feeds/CAP/avisocortoplazo/rss_acpCAP.xml` (corto plazo, CAP) |

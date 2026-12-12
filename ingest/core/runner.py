@@ -6,12 +6,13 @@ import hashlib
 import json
 import logging
 import time
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
-from core.calidad import CoberturaCorrida
+from core.calidad import BalanceDescarga, CoberturaCorrida
 from core.db import DIR_INGEST, obtener_conexion
 from core.dedup import (
     cerrar_ausentes_del_snapshot,
@@ -27,7 +28,8 @@ from core.dlq import (
     resolver_fallos_parseo,
     tiene_fallo_pendiente,
 )
-from core.http import clasificar_fallo
+from core.http import ClaseFallo, clasificar_fallo, pausa_indicada
+from core.salud_fuentes import MOTIVO_PROVEEDOR, respetar_pausa_proveedor
 from core.modelos import Observacion
 from core.revisiones import marcar_contexto
 
@@ -108,6 +110,7 @@ class FuenteBase:
     # Una fuente de partes puede responder sin novedades. En una serie que
     # promete mediciones en cada entrega, cero filas es una anomalía.
     requiere_mediciones: bool = False
+    balance_descarga: BalanceDescarga | None = None
 
     def cobertura_serie(
         self, doc: DocumentoCrudo, extra: dict | None, inicio: datetime
@@ -362,6 +365,8 @@ def _registrar_dry_run_con_costo(
     duracion_ms: int,
     costo: float,
     nota: str | None,
+    estado: str,
+    error_mensaje: str | None,
 ) -> None:
     """Deja constancia de un `--dry-run` que igual gastó plata en el LLM.
 
@@ -378,7 +383,7 @@ def _registrar_dry_run_con_costo(
     tocar la base.
     """
     fila = {
-        "estado": "ok",
+        "estado": estado,
         "items_encontrados": contadores.get("encontrados", 0),
         "items_nuevos": contadores.get("nuevos", 0),
         "items_repetidos": contadores.get("repetidos", 0),
@@ -392,14 +397,14 @@ def _registrar_dry_run_con_costo(
                 INSERT INTO ingestion_runs
                     (source_id, corredor, dry_run, iniciada_en, terminada_en, estado,
                      items_encontrados, items_nuevos, items_repetidos,
-                     duracion_ms, costo_llm_usd, nota)
-                SELECT id, %s, true, now(), now(), %s::estado_run, %s, %s, %s, %s, %s, %s
+                     duracion_ms, costo_llm_usd, nota, error_mensaje)
+                SELECT id, %s, true, now(), now(), %s::estado_run, %s, %s, %s, %s, %s, %s, %s
                   FROM sources WHERE clave = %s
                 """,
                 (
                     corredor, fila["estado"], fila["items_encontrados"],
                     fila["items_nuevos"], fila["items_repetidos"],
-                    duracion_ms, costo, texto_nota, clave,
+                    duracion_ms, costo, texto_nota, error_mensaje, clave,
                 ),
             )
         con.commit()
@@ -724,6 +729,8 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
     raws_procesados: set[int] = set()
     inicio_utc = datetime.now(timezone.utc)
     cobertura = CoberturaCorrida(inicio_utc)
+    fuente.balance_descarga = None
+    interrupcion: BaseException | None = None
     cerrados_por_ausencia: list[int] = []
 
     # Las fuentes con LLM se construyen antes de saber el flag real de la
@@ -735,6 +742,13 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
     try:
         with con.cursor() as cur:
             source = _fila_fuente(cur, fuente.clave)
+            if (source.get("pausada_motivo") == MOTIVO_PROVEEDOR
+                    and source.get("pausada_hasta") and source["pausada_hasta"] > inicio_utc):
+                return {
+                    "run_id": None, "estado": "error", "clase_fallo": "CIRCUIT_OPEN",
+                    "error": f"{MOTIVO_PROVEEDOR} hasta {source['pausada_hasta'].isoformat()}",
+                    "duracion_ms": 0, "costo_llm_usd": 0.0, **contadores,
+                }
             if not dry_run:
                 cur.execute(
                     """
@@ -752,11 +766,13 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                 with con.cursor() as cur:
                     cobertura.recibir(fuente, doc)
                     resultado = _procesar_documento(cur, fuente, source, run_id, doc, dry_run)
+                    # Recibir es distinto de persistir. Aplicar los contadores
+                    # de lectura sólo si el documento llega a confirmarse.
+                    medida = copy(cobertura)
                     if resultado["resultado"] != "fallo_parseo":
-                        cobertura.medir(fuente, doc, resultado)
+                        medida.medir(fuente, doc, resultado)
 
                     if resultado["resultado"] == "repetido":
-                        contadores["repetidos"] += 1
                         if resultado.get("ambiguos"):
                             # Una copia anterior tampoco prueba la desaparición
                             # de otros elementos del último snapshot.
@@ -776,6 +792,8 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                             )
                             ids_vistos.update(f["id_externo"] for f in cur.fetchall())
                         con.commit()
+                        cobertura = medida
+                        contadores["repetidos"] += 1
                         continue
 
                     if resultado["resultado"] == "fallo_parseo":
@@ -813,23 +831,23 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                         if getattr(obs, "id_externo", None)
                     )
                     extra = resultado["extra"]
-                    if extra:
-                        for nombre, valor in extra.items():
-                            contadores_extra[nombre] = contadores_extra.get(nombre, 0) + valor
-
                     if dry_run:
                         for obs in resultado["observaciones"]:
                             resumen_dry.append(
                                 (doc.url, str(obs.tipo), obs.ruta, obs.descripcion_original)
                             )
-                        contadores["nuevos"] += 1
-                        con.rollback()
-                        continue
-
-                    contadores["nuevos"] += 1
-                con.commit()
+                if dry_run:
+                    con.rollback()
+                else:
+                    con.commit()
+                cobertura = medida
+                contadores["nuevos"] += 1
+                for nombre, valor in (extra or {}).items():
+                    contadores_extra[nombre] = contadores_extra.get(nombre, 0) + valor
             except Exception as exc:  # una falla por documento no tira la corrida
                 con.rollback()
+                if clasificar_fallo(exc) == ClaseFallo.RATE_LIMIT or pausa_indicada(exc):
+                    raise
                 estado = "parcial"
                 clase_fallo = clasificar_fallo(exc).value
                 error_mensaje = f"{type(exc).__name__}: {exc}"
@@ -844,7 +862,10 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
         # pudimos mirar. Y no se ejecuta en `--dry-run`, que no escribe hechos.
         defecto = cobertura.defecto(fuente)
         if estado == "ok" and defecto:
-            estado = "parcial"
+            balance = fuente.balance_descarga
+            estado = ("error" if balance and not cobertura.documentos
+                      and not balance.indices_leidos and balance.clase_fallo else "parcial")
+            clase_fallo = balance.clase_fallo if balance else None
             error_mensaje = defecto
 
         if (
@@ -901,10 +922,22 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
 
     except Exception as exc:
         con.rollback()
-        estado = "error"
+        estado = "parcial" if contadores["nuevos"] or contadores["repetidos"] else "error"
         clase_fallo = clasificar_fallo(exc).value
-        error_mensaje = f"{type(exc).__name__}: {exc}"
-        log.exception("Fallo la corrida de %s", fuente.clave)
+        cobertura.pausa_hasta = pausa_indicada(exc)
+        if clase_fallo == ClaseFallo.RATE_LIMIT or cobertura.pausa_hasta:
+            error_mensaje = ("El proveedor limitó la descarga (429)"
+                             if clase_fallo == ClaseFallo.RATE_LIMIT
+                             else "El proveedor pidió pausar la descarga")
+            log.warning("%s: %s", fuente.clave, error_mensaje)
+        else:
+            error_mensaje = f"{type(exc).__name__}: {exc}"
+            log.exception("Fallo la corrida de %s", fuente.clave)
+    except BaseException as exc:
+        # KeyboardInterrupt/SystemExit no pasan por Exception. No confirmar
+        # con el UPDATE final la transacción que estaba a medio escribir.
+        con.rollback()
+        interrupcion = exc
     finally:
         contadores.update(contadores_extra)
         if cerrados_por_ausencia:
@@ -913,8 +946,16 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
             fuente.finalizar()
         except Exception:
             log.exception("Fallo el cierre de %s", fuente.clave)
+        except BaseException as exc:
+            interrupcion = interrupcion or exc
+        if interrupcion is not None:
+            cobertura.interrumpida = True
+            estado = "parcial" if contadores["nuevos"] or contadores["repetidos"] else "error"
+            error_mensaje = f"Corrida interrumpida ({type(interrupcion).__name__})"
+            clase_fallo = None
         duracion_ms = int((time.monotonic() - inicio) * 1000)
         costo = getattr(getattr(fuente, "llm", None), "costo_acumulado_usd", 0.0) or 0.0
+        detalle_cobertura = cobertura.detalle(fuente) | {"clase_fallo": clase_fallo}
         nota = _nota_de_fuente(fuente)
         if dry_run and getattr(cliente_llm, "presupuesto_dry_run_agotado", False):
             aviso = (
@@ -925,7 +966,7 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
             nota = f"{nota} — {aviso}" if nota else aviso
         if dry_run and costo:
             _registrar_dry_run_con_costo(
-                con, fuente.clave, corredor, contadores, duracion_ms, costo, nota
+                con, fuente.clave, corredor, contadores, duracion_ms, costo, nota, estado, error_mensaje
             )
         if not dry_run and run_id is not None:
             try:
@@ -945,15 +986,19 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                             estado, contadores["encontrados"], contadores["nuevos"],
                             contadores["repetidos"], error_mensaje, duracion_ms, costo,
                             nota, clase_fallo, cobertura.documentos, cobertura.esperados,
-                            cobertura.registros, json.dumps(cobertura.detalle(fuente)), run_id,
+                            cobertura.registros, json.dumps(detalle_cobertura), run_id,
                         ),
                     )
+                    if cobertura.pausa_hasta:
+                        respetar_pausa_proveedor(cur, fuente.clave, cobertura.pausa_hasta)
                 con.commit()
             except Exception:
                 con.rollback()
                 log.exception("No se pudo cerrar la corrida %s", run_id)
         con.close()
 
+    if interrupcion is not None:
+        raise interrupcion
     if dry_run:
         _imprimir_resumen_dry_run(fuente.clave, corredor, resumen_dry)
 
@@ -962,6 +1007,8 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
         "estado": estado,
         "error": error_mensaje,
         "clase_fallo": clase_fallo,
+        "pausa_hasta": cobertura.pausa_hasta,
+        "detalle_cobertura": detalle_cobertura,
         "duracion_ms": duracion_ms,
         "costo_llm_usd": costo,
         **contadores,

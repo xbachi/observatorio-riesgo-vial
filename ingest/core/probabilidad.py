@@ -6600,8 +6600,13 @@ def fuentes_degradadas(
         info = atrasos.get(clave)
         if info is None or not info.get("frecuencia_minutos"):
             continue
-        if info.get("serie_incompleta"):
-            ciegas[clave] = dict(info) | {"motivo": "serie_incompleta"}
+        # La edad del último éxito no describe lo que faltó en el lote
+        # más reciente. Sólo usar entregas cerradas y nunca los dry-run.
+        if info.get("entrega_parcial") or info.get("serie_incompleta"):
+            motivo = ("interrumpida" if info.get("interrumpida")
+                      else "serie_incompleta" if info.get("serie_incompleta")
+                      else "entrega_parcial")
+            ciegas[clave] = dict(info) | {"motivo": motivo}
             continue
         ciclos = info.get("atraso_ciclos_ok")
         if ciclos is None:
@@ -6717,10 +6722,14 @@ def _leer_atraso_fuentes(cur) -> dict[str, dict]:
                ultima_corrida, atraso_min, atraso_ciclos,
                ultima_corrida_ok, atraso_ciclos_ok,
                corridas, corridas_ok, corridas_fallidas,
-               coalesce(ult.incompleta, false) AS serie_incompleta
+               coalesce(ult.parcial, false) AS entrega_parcial,
+               coalesce(ult.serie, false) AS serie_incompleta,
+               coalesce(ult.interrumpida, false) AS interrumpida
           FROM cobertura_fuentes c
           LEFT JOIN LATERAL (
-              SELECT r.estado = 'parcial' AND r.detalle_cobertura @> '{"serie":true}' AS incompleta
+              SELECT r.estado = 'parcial' AS parcial,
+                     r.estado = 'parcial' AND r.detalle_cobertura @> '{"serie":true}' AS serie,
+                     r.detalle_cobertura @> '{"interrumpida":true}' AS interrumpida
                 FROM ingestion_runs r
                WHERE r.source_id = c.source_id AND NOT r.dry_run AND r.terminada_en IS NOT NULL
                ORDER BY r.iniciada_en DESC, r.id DESC LIMIT 1
@@ -6982,18 +6991,14 @@ def calcular_amenazas(
             # sana con el viejo. Sin los dos numeros al lado, el que lee el log no
             # puede distinguir "el scheduler no la llama" de "la llama y revienta".
             log.warning(
-                "cobertura degradada: la fuente '%s' lleva %s ciclos sin traer datos "
-                "(frecuencia %s min, ultimo dato %s, motivo %s; el proceso corrio "
-                "hace %s ciclos, ultima corrida %s, %s fallidas); las amenazas que "
-                "alimenta se calculan a ciegas",
+                "cobertura degradada: fuente '%s', %s (frecuencia %s min). "
+                "Último dato: %s. Última corrida: %s. Fallidas: %s",
                 clave,
-                info.get("atraso_ciclos_ok"),
-                info.get("frecuencia_minutos"),
-                info.get("ultima_corrida_ok"),
-                info.get("motivo"),
-                info.get("atraso_ciclos"),
-                info.get("ultima_corrida"),
-                info.get("corridas_fallidas"),
+                info.get("motivo") or "sin diagnóstico",
+                info.get("frecuencia_minutos") or "sin informar",
+                info.get("ultima_corrida_ok") or "sin registro",
+                info.get("ultima_corrida") or "sin registro",
+                info.get("corridas_fallidas") or 0,
             )
 
         for ventana in ventanas:
@@ -7666,7 +7671,7 @@ def compactar_info(a: Amenaza) -> tuple[dict, dict]:
     * los `detalles` de `clima_lluvia` con las 4 claves que lee la verificacion
       del pronostico de lluvia, que no filtra por estado.
 
-    En `procedencia` se conservan las abstenciones de cierre. NO se recorta nada de WATCH
+    En `procedencia` se conservan las abstenciones de cierre y los faltantes de cobertura. NO se recorta nada de WATCH
     o peor, ni las filas de cierre (`procedencia.cierre`), que son auditoria.
     `composicion` y `riesgo_detalle` no se tocan: el gate compara `composicion`.
     """
@@ -7690,7 +7695,7 @@ def compactar_info(a: Amenaza) -> tuple[dict, dict]:
     # INFO. Es precisamente el motivo para que lo revise una persona.
     procedencia = {k: v for k, v in (a.procedencia or {}).items() if k == "cierres_no_forzados"}
     cobertura = (a.procedencia or {}).get("cobertura") or {}
-    if cobertura.get("clima"):
+    if cobertura.get("clima") or cobertura.get("degradada"):
         procedencia["cobertura"] = cobertura
     return compacto, procedencia
 

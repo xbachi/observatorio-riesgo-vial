@@ -35,6 +35,7 @@ from selectolax.parser import HTMLParser
 from core.db import obtener_conexion
 from core.http import cliente
 from core.modelos import Observacion
+from core.calidad import BalanceDescarga
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
@@ -424,6 +425,7 @@ class FuentePnaWeb(FuenteBase):
                 "`cli.py catalogos cargar --catalogo pna_puertos` (migración 098)"
             )
 
+        self.balance_descarga = BalanceDescarga(previstos=len(puertos))
         with cliente(self.clave, follow_redirects=True) as http:
             for puerto in puertos:
                 id_externo = str(puerto["id_externo"])
@@ -432,7 +434,8 @@ class FuentePnaWeb(FuenteBase):
                 try:
                     respuesta = http.get(URL_BASE, params=params)
                     respuesta.raise_for_status()
-                except Exception:
+                except Exception as exc:
+                    self.balance_descarga.fallo(exc)
                     # Un puerto caído no tira la corrida: el resto se baja igual.
                     self._con_error.append(id_externo)
                     log.exception("pna_web: falló el puerto %s", id_externo)

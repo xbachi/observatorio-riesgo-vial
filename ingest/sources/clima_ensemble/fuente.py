@@ -79,11 +79,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-import httpx
 
 from core.cuotas import reservar_llamada_persistida
 from core.db import obtener_conexion
 from core.modelos import Observacion
+from core.calidad import BalanceDescarga
+from core.http import cliente as cliente_http
 from core.runner import DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
@@ -92,8 +93,6 @@ CLAVE_CUOTA = "open_meteo"
 
 URL_BASE = "https://ensemble-api.open-meteo.com/v1/ensemble"
 
-TIMEOUT_S = 120.0
-REINTENTOS = 1
 TZ_ART = "America/Argentina/Buenos_Aires"
 
 # ECMWF IFS025 y no ICON ni GFS: es el que más miembros da (50 contra 39 y 30,
@@ -126,7 +125,6 @@ LOTE_PUNTOS = 50
 TOPE_POR_MINUTO = 600
 MARGEN_RITMO = 0.85
 SEGUNDOS_POR_PUNTO = 60.0 / (TOPE_POR_MINUTO * MARGEN_RITMO)
-ESPERA_429_S = 62.0
 
 
 class ErrorEnsemble(RuntimeError):
@@ -183,24 +181,10 @@ def _parametros(puntos: list[tuple[float, float]]) -> dict:
 def pedir_ensemble(puntos: list[tuple[float, float]]) -> tuple[str, str]:
     """Un pedido con todos los puntos del lote. Devuelve `(json_crudo, url)`."""
     parametros = _parametros(puntos)
-    url = f"{URL_BASE}?{httpx.QueryParams(parametros)}"
-    ultimo: Exception | None = None
-    for intento in range(REINTENTOS + 1):
-        try:
-            with httpx.Client(timeout=TIMEOUT_S) as cli:
-                r = cli.get(URL_BASE, params=parametros)
-            if r.status_code == 429:
-                # El tope es por MINUTO: esperar el minuto entero es lo único
-                # que lo despeja. Mismo criterio que `clima`.
-                log.warning("clima_ensemble: 429, se espera %.0f s", ESPERA_429_S)
-                time.sleep(ESPERA_429_S)
-                ultimo = ErrorEnsemble(f"429: {r.text[:200]}")
-                continue
-            r.raise_for_status()
-            return r.text, url
-        except Exception as exc:  # noqa: BLE001 - se reenvuelve abajo
-            ultimo = exc
-    raise ErrorEnsemble(f"ensemble falló tras {REINTENTOS + 1} intentos: {ultimo}")
+    with cliente_http("clima_ensemble") as cliente:
+        respuesta = cliente.get(URL_BASE, params=parametros)
+        respuesta.raise_for_status()
+        return respuesta.text, str(respuesta.url)
 
 
 # --------------------------------------------------------------------- parseo
@@ -421,6 +405,7 @@ class FuenteClimaEnsemble(FuenteBase):
     """Un `DocumentoCrudo` por lote de celdas; sólo `ensemble_clima`."""
 
     clave = "clima_ensemble"
+    requiere_mediciones = True
     itera_corredores = False  # la grilla es nacional
 
     def __init__(self, todas: bool = False) -> None:
@@ -440,6 +425,7 @@ class FuenteClimaEnsemble(FuenteBase):
             celdas = celdas_a_pedir(cur, todas=self.todas)
         self.celdas = len(celdas)
         if not celdas:
+            self.balance_descarga = BalanceDescarga(previstos=0)
             # Un día sin lluvia pronosticada NO es un fallo: es la respuesta.
             # Se emite un documento vacío para que la corrida quede en `ok` con
             # la nota explicando por qué no hay filas, en vez de un error.
@@ -451,18 +437,21 @@ class FuenteClimaEnsemble(FuenteBase):
         log.info("clima_ensemble: %d celdas en %d lotes de hasta %d",
                  len(celdas), len(lotes), LOTE_PUNTOS)
 
+        self.balance_descarga = BalanceDescarga(previstos=len(lotes))
         for n, lote in enumerate(lotes):
             arranque = time.monotonic()
             # Cada coordenada cuenta como una llamada para la cuota del
             # proveedor. Si no hay tope configurado esto es un no-op que no
             # toca la base (ver `core.cuotas.reservar_llamada_persistida`).
             if not all(reservar_llamada_persistida(CLAVE_CUOTA) for _ in lote):
-                self.sin_cuota += len(lote)
+                self.balance_descarga.cuota_agotada = True
+                self.sin_cuota += sum(map(len, lotes[n:]))
                 log.warning("clima_ensemble: cuota %s agotada, se corta en el lote %d",
                             CLAVE_CUOTA, n)
                 break
             puntos = [(c["lat"], c["lon"]) for c in lote]
-            crudo, url = pedir_ensemble(puntos)
+            with self.balance_descarga.solicitud():
+                crudo, url = pedir_ensemble(puntos)
             yield DocumentoCrudo(
                 url=url,
                 contenido_texto=crudo,
@@ -491,6 +480,11 @@ class FuenteClimaEnsemble(FuenteBase):
         return []
 
     # ----------------------------------------------------------- persistencia
+
+    def filas(self, doc: DocumentoCrudo) -> list:
+        if not doc.contenido_texto:
+            return []
+        return parsear(doc.contenido_texto, (doc.metadatos or {}).get("pedidos")).acumulados
 
     def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
         if not doc.contenido_texto:

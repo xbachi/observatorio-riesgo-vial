@@ -28,6 +28,7 @@ import httpx
 import core.http as http_pol
 from core.db import obtener_conexion
 from core.modelos import Observacion
+from core.calidad import BalanceDescarga
 from core.runner import SQL_CAPTURADO_EN, DocumentoCrudo, FuenteBase
 
 log = logging.getLogger(__name__)
@@ -310,10 +311,12 @@ class FuenteInaPronostico(FuenteBase):
         hoy = datetime.now(TZ_ART).date()
         hasta = hoy + timedelta(days=DIAS_VENTANA)
 
+        self.balance_descarga = BalanceDescarga(previstos=len(objetivo))
         for serie in objetivo:
             try:
                 crudo, url = pedir_datos_prono(serie["seriesid"], serie["calid"], hoy, hasta)
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
+                self.balance_descarga.fallo(exc)
                 etiqueta = f"{serie['sitecode']}:{serie['calid']}"
                 self._series_con_error.append(etiqueta)
                 log.warning(

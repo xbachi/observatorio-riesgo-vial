@@ -15,9 +15,10 @@ function Cobertura({ datos }: Consulta) {
   if (!datos) return null;
   const c = datos.cobertura;
   const anterior = !c.vigente_hasta || Date.parse(c.vigente_hasta) <= Date.parse(datos.corte);
-  const alerta = !c.tramos || anterior || c.evaluados < c.tramos || c.clima_completo < c.evaluados;
+  const alerta = !c.tramos || anterior || c.evaluados < c.tramos || c.clima_completo < c.evaluados || c.degradados > 0;
   const estado = !c.tramos ? "Sin red" : !c.evaluado_en ? "Sin cálculo" : anterior ? "Cálculo vencido" :
-    c.evaluados < c.tramos ? "Evaluación parcial" : c.clima_completo < c.evaluados ? "Clima parcial" : "Cobertura";
+    c.evaluados < c.tramos ? "Evaluación parcial" : c.clima_completo < c.evaluados ? "Clima parcial" :
+    c.degradados > 0 ? "Datos parciales" : "Cobertura";
   return (
     <Popover>
       <PopoverTrigger className="vt-boton-texto vt-cobertura" aria-label="Consultar cobertura del motor" data-alerta={alerta}>

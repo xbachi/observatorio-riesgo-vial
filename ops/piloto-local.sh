@@ -110,6 +110,7 @@ if [[ "$modo" == --verificar ]]; then
   (cd ingest; PYTHONPATH=. "$python" ../docs/auditoria-logica/actualizacion.py)
   export DATABASE_URL="$raiz_pg/observatorio_auditoria"
   (cd ingest; migrar; "$python" -m pytest -q --tb=short ../docs/auditoria-logica/escenarios.py)
+  (cd ingest; "$python" -m pytest -q --tb=short tests/test_entregas.py)
   export DATABASE_URL="$raiz_pg/observatorio_e2e"
   (cd ingest; migrar)
   iniciar_web
@@ -117,6 +118,8 @@ if [[ "$modo" == --verificar ]]; then
   python3 docs/auditoria-logica/turno.py recorrido --puerto "$puerto"
   (cd ingest; PYTHONPATH=. "$python" ../docs/auditoria-logica/recorrido.py --respuesta)
   psql -Xq -d observatorio_e2e -v ON_ERROR_STOP=1 -f docs/auditoria-logica/medir.sql >/dev/null
+  (cd ingest; PYTHONPATH=. "$python" ../docs/auditoria-logica/proveedor.py)
+  python3 docs/auditoria-logica/turno.py entrega --puerto "$puerto"
   detener_web
   export DATABASE_URL="$raiz_pg/$PGDATABASE"
 fi

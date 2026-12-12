@@ -80,6 +80,7 @@ from core.modelos import (
     Severidad,
     TipoEvento,
 )
+from core.http import ClaseFallo, clasificar_fallo, pausa_indicada
 from core.runner import DocumentoCrudo, FuenteBase
 
 from ..siname.cliente import ClienteSiname, consultar_geojson
@@ -432,7 +433,10 @@ class FuenteSmnAcp(FuenteBase):
         try:
             meta = cliente.get(URL_CAPA)
             ultima_edicion = (meta.get("editingInfo") or {}).get("lastEditDate")
-        except Exception:
+        except Exception as exc:
+            if (clasificar_fallo(exc) in {ClaseFallo.RATE_LIMIT, ClaseFallo.AUTH}
+                    or pausa_indicada(exc)):
+                raise
             log.warning("smn_acp: no se pudo leer editingInfo de la capa", exc_info=True)
             ultima_edicion = None
 
