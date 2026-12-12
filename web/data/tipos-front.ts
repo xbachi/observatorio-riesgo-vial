@@ -80,6 +80,8 @@ export const SUBCATEGORIAS_POR_CATEGORIA: Record<CategoriaAmenaza, readonly Subc
 // ---------------------------------------------------------------------------
 
 export interface EventoNucleo extends Evento {
+  /** Ubicación de contexto que no se incorpora al editar el parte. */
+  referencia_en_red?: { geom: GeometriaGeoJSON; caja: Caja; tramos: number } | null;
   control_area?: string | null;
   zona_smn?: { id: number; nombre: string } | null;
   /** Vigencia operativa de la ficha y las respuestas de escritura. */

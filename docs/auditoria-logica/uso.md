@@ -45,3 +45,14 @@ Se bloquearon las descargas HTTPS del navegador de prueba. Esto deja fuera la di
 - **Playas.** La antigüedad procede de `actualizado`, nunca de la última descarga. El umbral existente es de siete días. Las cifras de origen se conservan incluso si la cantidad de plazas libres no coincide con la diferencia entre capacidad y ocupación. Una fecha futura o ausente no demuestra disponibilidad. Se ensayan los filtros en una lista móvil y la tabla en escritorio.
 
 El archivo de prueba que se elimina es exclusivamente el generado por el ensayo. La capa opcional de servicios no se necesita para ejecutar el piloto.
+
+
+## Comprobación adicional de las fichas
+
+El 12 de diciembre de 2026 se volvió a probar el tablero después de que las secuencias de la base avanzaran en transacciones revertidas. Cinco direcciones de ensayo suponían que las primeras filas seguían teniendo identificadores 1 y 2. El [recorrido](pantallas.py) obtiene ahora el cierre de Uspallata, el conflicto de Rosario, el documento, la fuente y el cálculo de las API del propio piloto. La base vacía conserva su lista de fichas ausentes esperadas.
+
+El mapa de un parte con cálculos mezclaba una explicación sin etiqueta con los pares de datos de una lista de definiciones. Se corrigió el marcado de esa lista y se indica el número de tramos vigentes visibles en la página, agrupando los horizontes de una misma traza.
+
+La migración 159 permite consultar una **referencia por kilómetro** aunque todavía no se haya calculado una amenaza. El tablero indica que la marca es una referencia del tramo. La ficha muestra la traza de la red, manteniendo vacía la geometría del documento. Los kilómetros aproximados de la red provincial quedan fuera de esta localización. El alcance en un tramo no prueba que cada metro esté afectado.
+
+Desde el cálculo se puede ir a la observación numerada del parte. El navegador la enfoca aunque los datos aparezcan después de abrir la página. Una observación existente sin crudo adjunto se identifica como tal. Si se retiró la observación, la ficha conserva la referencia histórica del cálculo. El [ensayo del puente](puentes.py) comprueba el identificador, la visibilidad y el foco, la referencia vial, la falta del documento y la integridad del evento original.

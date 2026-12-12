@@ -582,7 +582,7 @@ function BloqueFenomeno({
               {fraseModulador(m)}
               {m.confirmacion ? (
                 <Link
-                  href={`/eventos/${m.confirmacion.event_id}`}
+                  href={`/eventos/${m.confirmacion.event_id}#observacion-${m.confirmacion.observation_id}`}
                   className="ml-1 font-medium underline underline-offset-2"
                 >
                   Ver parte #{m.confirmacion.event_id} · observación #{m.confirmacion.observation_id}
@@ -825,6 +825,16 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
             {e.fuente_clave ? ` (${e.fuente_clave})` : ""}
           </span>
         ) : null}
+        {e.obs_id && e.obs_evento_id ? (
+          <Link className="text-foreground underline underline-offset-2"
+            href={`/eventos/${e.obs_evento_id}#observacion-${e.obs_id}`}>
+            Abrir observación #{e.obs_id} en el parte #{e.obs_evento_id}
+          </Link>
+        ) : e.evento_id ? (
+          <Link className="text-foreground underline underline-offset-2" href={`/eventos/${e.evento_id}`}>
+            Abrir parte #{e.evento_id}
+          </Link>
+        ) : null}
         {e.raw_document_id !== null ? (
           <Link
             href={`/raw/${e.raw_document_id}`}
@@ -832,11 +842,11 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
           >
             ver documento crudo #{e.raw_document_id}
           </Link>
+        ) : e.obs_id ? (
+          <span className="text-neutral-600">Observación sin documento de origen vinculado</span>
         ) : e.observation_id_declarado !== null ? (
-          <span className="text-neutral-500">
-            la observación #{e.observation_id_declarado} ya no existe: el
-            documento crudo sigue en `raw_documents`, que es inmutable, pero se
-            perdió el puntero
+          <span className="text-neutral-600">
+            La observación #{e.observation_id_declarado} ya no está disponible.
           </span>
         ) : null}
       </div>

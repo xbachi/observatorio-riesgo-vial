@@ -15,8 +15,9 @@ interface FilaObservacionProps {
 /** Una observación de la evidencia: quién la dijo, cuándo, cómo se extrajo y el link al crudo. */
 export function FilaObservacion({ observacion: o, fuente, documento }: FilaObservacionProps) {
   return (
-    <div className="flex flex-col gap-1 rounded-[var(--radio-control)] bg-muted/50 p-3 text-[13px] transition-colors hover:bg-muted">
+    <div id={`observacion-${o.id}`} tabIndex={-1} className="focus:ring-2 focus:ring-foreground flex flex-col gap-1 rounded-[var(--radio-control)] bg-muted/50 p-3 text-[13px] transition-colors hover:bg-muted">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="dato-mono text-[11px] text-muted-foreground">Observación #{o.id}</span>
         {o.severidad && <InsigniaSeveridad severidad={o.severidad} compacta />}
         <span className="text-foreground">{etiqueta(o.tipo)}</span>
         <HoraParte parte={o} modo="ambos" className="dato-mono text-[11px] text-muted-foreground" />

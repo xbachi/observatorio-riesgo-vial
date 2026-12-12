@@ -32,7 +32,7 @@ export function EvidenciaObservaciones({ observaciones, documentos, fuentes, can
     .sort((a, b) => a.primeraHora - b.primeraHora);
 
   return (
-    <div className="card-app flex flex-col gap-4 p-5">
+    <div id="evidencia" tabIndex={-1} className="card-app flex flex-col gap-4 p-5">
       <TituloBloque>
         Evidencia · {observaciones.length} {observaciones.length === 1 ? 'observación' : 'observaciones'} · {cantidadFuentes} {cantidadFuentes === 1 ? 'linaje independiente' : 'linajes independientes'}
       </TituloBloque>

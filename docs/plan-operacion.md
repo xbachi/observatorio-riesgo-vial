@@ -23,6 +23,7 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 | 15 | Informativos por ruta | [Consultar tramos](auditoria-logica/informativos.md) por provincia y kilómetro, diferenciar huecos y rastrear los dos máximos |
 | 16 | Partes de autoridad y puentes | [Verificar el respaldo](auditoria-logica/puentes.md) por ruta, kilómetro y ventana, con y sin coordenadas |
 | 17 | Frecuencia, verificación y evaluación histórica | [Revisar el tramo correcto](auditoria-logica/antecedentes.md), conservar firmas y descartar antecedentes espurios |
+| 18 | Referencias en el mapa y navegación a la evidencia | [Abrir la observación](auditoria-logica/uso.md#comprobación-adicional-de-las-fichas) y consultar un tramo oficial aun sin coordenadas |
 
 ## Condiciones de operación
 
@@ -206,3 +207,7 @@ La migración 157 permite distinguir una señal de la ruta vecina de un hecho en
 ### PR 17 · Revisión de consecuencias
 
 La migración 158 y las reglas 13 aplican la ubicación del hecho al historial. Un parte corregido invalida la versión que se iba a firmar. La ficha distingue los kilómetros cubiertos por cada verificación.
+
+### PR 18 · Ubicación y procedencia en la ficha
+
+La migración 159 agrega una referencia derivada de la red al mapa y a la ficha sin alterar el documento. El recorrido de pantallas se adapta a los identificadores de la base de ensayo.

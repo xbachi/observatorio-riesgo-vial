@@ -35,6 +35,34 @@ REGLAS = """async () => {
 }"""
 
 
+def rutas_de_piloto(ctx):
+    """Descubrir las fichas del piloto aun con secuencias ya avanzadas."""
+    def leer(ruta):
+        respuesta = ctx.request.get("/api/nucleo/" + ruta, max_redirects=0)
+        if respuesta.status != 200:
+            raise RuntimeError(f"No se pudo leer {ruta} (HTTP {respuesta.status})")
+        return respuesta.json()
+
+    estado = leer("instantanea")
+    fuente = next((f for f in estado["fuentes"] if f["clave"] == "demo_piloto"), None)
+    if not fuente or not estado["amenazas"]:
+        raise RuntimeError("Hace falta un piloto vigente o la opción --vacia para una base vacía")
+    eventos = {e["localidad"]: e["id"] for e in estado["eventos"]}
+    if not {"Rosario", "Uspallata"} <= eventos.keys():
+        raise RuntimeError("Faltan los casos de Rosario o Uspallata del piloto")
+    ficha = leer(f"eventos/{eventos['Uspallata']}")
+    documento = next(d["id"] for d in ficha["documentos"] if d["source_id"] == fuente["id"])
+    rutas = {
+        "/amenazas/1": f"/amenazas/{estado['amenazas'][0]['id']}",
+        "/eventos/1": f"/eventos/{eventos['Uspallata']}",
+        "/eventos/2": f"/eventos/{eventos['Rosario']}",
+        "/fuentes/66": f"/fuentes/{fuente['id']}",
+        "/documentos/1": f"/documentos/{documento}",
+        "/raw/1": f"/raw/{documento}",
+    }
+    return [rutas.get(r, r) for r in RUTAS]
+
+
 def visita(ctx, ruta, vacia, axe):
     p = ctx.new_page()
     errores = []
@@ -82,6 +110,7 @@ def main():
     if not args.vacia and (not axe or not axe.is_file()):
         parser.error("Instalá las dependencias de web con pnpm o indicá --axe")
     fallos = visitas = 0
+    rutas = RUTAS if args.vacia else None
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
         for w, h, tema, auditar in VACIA if args.vacia else PANTALLAS:
@@ -91,7 +120,10 @@ def main():
                                       is_mobile=w < 760, reduced_motion="reduce")
             ctx.add_init_script(f"localStorage.setItem('nucleo:tema','{tema}')")
             ctx.route("https://**", lambda r: r.abort())
-            for ruta in RUTAS:
+            if rutas is None:
+                rutas = rutas_de_piloto(ctx)
+                print("Fichas del piloto", [r for r in rutas if r.count("/") == 2])
+            for ruta in rutas:
                 errores = visita(ctx, ruta, args.vacia, axe if auditar else None)
                 visitas += 1
                 if errores:

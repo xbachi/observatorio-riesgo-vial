@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Repeat } from 'lucide-react';
 
 import { InsigniaSalud } from '@/components/nucleo/comunes';
@@ -27,6 +27,26 @@ interface GrupoOriginadoraProps {
 /** Un linaje independiente de evidencia: la originadora y, colapsadas, sus repetidoras. */
 export function GrupoOriginadora({ linaje, originadora, observacionesPropias, repetidoras, documentos }: GrupoOriginadoraProps) {
   const [abierto, setAbierto] = useState(repetidoras.length <= 3);
+  // Un enlace al respaldo puede apuntar a una fuente colapsada.
+  const repetidas = repetidoras.flatMap(r => r.observaciones.map(o => o.id)).join(',');
+  const propias = observacionesPropias.map(o => o.id).join(',');
+  useEffect(() => {
+    function ubicar() {
+      const id = /^#observacion-([1-9][0-9]*)$/.exec(location.hash)?.[1];
+      if (!id) return;
+      const repetida = repetidas.split(',').includes(id);
+      if (!repetida && !propias.split(',').includes(id)) return;
+      if (repetida) setAbierto(true);
+      requestAnimationFrame(() => {
+        const fila = document.getElementById(`observacion-${id}`);
+        fila?.focus({ preventScroll: true });
+        fila?.scrollIntoView({ block: 'center' });
+      });
+    }
+    ubicar();
+    window.addEventListener('hashchange', ubicar);
+    return () => window.removeEventListener('hashchange', ubicar);
+  }, [propias, repetidas]);
   const documentoPorId = new Map(documentos.map((d) => [d.id, d]));
 
   function documentoDe(o: ObservacionNucleo): DocumentoCrudo | null {

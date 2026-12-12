@@ -219,6 +219,8 @@ export async function obtenerDetalleEvento(
 ): Promise<DetalleEvento | null> {
   const [evento] = await sql`
     SELECT e.*, (${eventoEstaPasando("e")}) AS vigente,
+           CASE WHEN original.geom IS NULL AND e.km_desde IS NOT NULL
+                THEN referencia_en_red(e.id) END AS referencia_en_red,
            (SELECT a.control_area FROM avisos_cap_territorio a WHERE a.evento_id=e.id) AS control_area,
            CASE WHEN e.ruta IS NULL AND ST_Dimension(original.geom::geometry)=2
                 THEN rotulo_zona_smn(original.geom::geometry) END AS zona_smn,

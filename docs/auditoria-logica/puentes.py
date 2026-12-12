@@ -49,8 +49,21 @@ if __name__ == "__main__":
         p.route("https://**", lambda r: r.abort())
         ir(p, f"/amenazas/{calculo}")
         expect(p.locator("main")).to_contain_text("rutas ra informó agua sobre calzada")
+        expect(p.locator("main")).to_contain_text("Observación sin documento de origen vinculado")
+        expect(p.locator("main")).not_to_contain_text("ya no existe")
         p.get_by_role("link", name=f"Ver parte #{evento} · observación").click()
-        p.wait_for_url(f"**/eventos/{evento}")
+        p.wait_for_url(f"**/eventos/{evento}#observacion-*")
+        observacion = p.locator("#" + urlparse(p.url).fragment)
+        expect(observacion).to_contain_text("Agua en el acceso al puente de ensayo")
+        expect(observacion).to_be_focused()
+        expect(observacion).to_be_in_viewport()
+        expect(p.locator("main")).to_contain_text("Ubicación aproximada por ruta y kilómetro oficial")
+        expect(p.locator("main")).to_contain_text("RN997 · km 205 · 1 tramo")
+        vista = p.request.get("/api/nucleo/situacion?ventana=24&buscar=RN997").json()
+        caso = next(c for c in vista["casos"] if str(c["evento_id"]) == evento)
+        assert caso["por_tramo"] and caso["lon"] is not None
+        ficha = p.request.get(f"/api/nucleo/eventos/{evento}").json()["evento"]
+        assert ficha["geom"] is None and ficha["referencia_en_red"]["tramos"] == 1
         assert urlparse(p.url).path == f"/eventos/{evento}"
         expect(p.locator("main")).to_contain_text("Agua en el acceso al puente de ensayo")
         browser.close()
