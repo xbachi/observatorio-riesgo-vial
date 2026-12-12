@@ -66,7 +66,7 @@ export function AvisoAmenazas({ meta }: { meta: MetaAmenazas }) {
       </p>
       <p className="text-[11px] leading-relaxed text-muted-foreground">
         Cada fila es una <strong>conclusión del modelo</strong> sobre un tramo de 10 km, derivada de eventos, alertas meteorológicas e hidrología. <strong>Ninguna autoridad afirmó nada de esto.</strong> Los hechos reportados —«RN9 cortada, Vialidad Nacional, hace 4 minutos»— viven en el{" "}
-        <Link href="/" className="underline underline-offset-2">
+        <Link href="/feed" className="underline underline-offset-2">
           feed de eventos
         </Link>
         . La única excepción: los <strong>cierres confirmados por autoridad vial</strong>, que son hechos y van aparte.

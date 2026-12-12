@@ -29,7 +29,6 @@ import type {
   FiltrosEventos,
   FuenteNucleo,
   Instantanea,
-  NombreEscenario,
   ObservacionNucleo,
   ResultadoCarga,
   SaludSistema,
@@ -142,10 +141,15 @@ async function hidratar(): Promise<void> {
 
 function programarRefresco(): void {
   if (temporizador !== null || typeof window === 'undefined') return;
-  temporizador = setInterval(() => void hidratar().catch(() => {}), MS_REFRESCO);
+  const refrescar = () => {
+    if (location.pathname !== "/" && document.visibilityState === "visible") {
+      void hidratar().catch(() => {});
+    }
+  };
+  temporizador = setInterval(refrescar, MS_REFRESCO);
   // Volver a la pestaña después de un rato es el momento en que el dato viejo
   // más se nota; el intervalo solo dejaría hasta 60 s de desfasaje visible.
-  window.addEventListener('focus', () => void hidratar().catch(() => {}));
+  window.addEventListener('focus', refrescar);
 }
 
 /** Actualiza un evento ya presente en la instantánea (respuesta de una mutación). */
@@ -168,7 +172,7 @@ export const repositorio: Repositorio = {
    * `nombre` se ignora a propósito: con datos reales no hay escenarios. El
    * selector de escenario sólo se muestra con `NUCLEO_DATOS=mock`.
    */
-  async cargarEscenario(_nombre: NombreEscenario): Promise<void> {
+  async cargarEscenario(): Promise<void> {
     await hidratar();
     programarRefresco();
   },

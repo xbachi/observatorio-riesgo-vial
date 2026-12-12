@@ -42,3 +42,11 @@ Riesgo_Logistico_SINAME_Master_Bundle_v3.zip
 # `data/eval/` (el set gold) SÍ se versiona: NO es regenerable sin volver a
 # pagar la extracción, y está auditado a mano.
 ingest/data/corpus/
+
+# Material de trabajo y capturas locales de revisión de la interfaz
+.impeccable/review/
+.impeccable/surfaces/
+.impeccable/mocks/
+.impeccable/build/
+.impeccable/reference/
+.impeccable/config.local.json

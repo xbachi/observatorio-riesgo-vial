@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useRef } from "react";
 
 import { NOMBRES_ESCENARIO, USA_MOCK, repositorio, type NombreEscenario } from "@/data";
 import { useParametroUrl } from "@/lib/nucleo/url";
@@ -35,11 +36,20 @@ function escenarioRecordado(): NombreEscenario | null {
  * 1000, que sólo existe en `quinientos`, aparecía como inexistente.
  */
 export function ProveedorNucleo() {
+  const portada = usePathname() === "/";
+  const desdePortada = useRef(false);
   const [escenarioUrl] = useParametroUrl("escenario", null);
 
   useEffect(() => {
     if (!USA_MOCK) {
-      if (!repositorio.instantanea().cargando) return;
+      // La portada ya tiene su propia instantánea. Evita otra descarga nacional
+      // de eventos, amenazas y documentos hasta abrir la primera ficha.
+      if (portada) {
+        desdePortada.current = true;
+        return;
+      }
+      if (!desdePortada.current && !repositorio.instantanea().cargando) return;
+      desdePortada.current = false;
       void repositorio.cargarEscenario("base");
       return;
     }
@@ -51,7 +61,7 @@ export function ProveedorNucleo() {
     }
     if (repositorio.instantanea().escenario === nombre && !repositorio.instantanea().cargando) return;
     repositorio.cargarEscenario(nombre);
-  }, [escenarioUrl]);
+  }, [escenarioUrl, portada]);
 
   return null;
 }

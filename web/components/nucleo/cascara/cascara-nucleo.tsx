@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -9,6 +10,7 @@ import { aplicarTema, leerTemaGuardado, quitarTemaDelDocumento } from "@/lib/nuc
 import { useParametroUrl } from "@/lib/nucleo/url";
 
 export function CascaraNucleo({ children, demo }: { children: React.ReactNode; demo: boolean }) {
+  const portada = usePathname() === "/";
   const [vertical] = useParametroUrl("vertical", null);
 
   useEffect(() => {
@@ -20,14 +22,14 @@ export function CascaraNucleo({ children, demo }: { children: React.ReactNode; d
   }, []);
 
   return (
-    <div data-nucleo data-vertical={vertical ?? undefined}>
+    <div data-nucleo data-simulacion={demo || undefined} data-vertical={vertical ?? undefined}>
       <TooltipProvider>
-        {demo && (
+        {demo && !portada && (
           <p className="shrink-0 border-b border-border bg-muted px-4 py-2 text-sm text-foreground">
             Demo con datos simulados. Usá el tablero solo para pruebas.
           </p>
         )}
-        <div className="flex min-h-0 flex-1">
+        <div className="area-nucleo flex min-h-0 flex-1">
           <RailNucleo />
           {/*
             El scroll de TODAS las pantallas vive acá y no en cada página.
@@ -42,7 +44,7 @@ export function CascaraNucleo({ children, demo }: { children: React.ReactNode; d
             `h-full`) no generan overflow, así que no les aparece barra: el
             `auto` sólo se nota cuando hay algo que scrollear.
           */}
-          <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</div>
         </div>
         <Anunciador />
       </TooltipProvider>

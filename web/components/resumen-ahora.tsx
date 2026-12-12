@@ -16,7 +16,6 @@ import {
   colorSeveridad,
   etiqueta,
   formatearEn,
-  formatearFechaHora,
   formatearHace,
   glosaNaturaleza,
   ubicacionEvento,
@@ -129,7 +128,7 @@ function TarjetaNaturaleza({ naturaleza }: { naturaleza: ResumenNaturaleza }) {
         {filas.map(({ clave, n }) => (
           <li key={clave}>
             <Link
-              href={`/?naturaleza=${clave}&estado=${ESTADO_VIGENTE}`}
+              href={`/feed?naturaleza=${clave}&estado=${ESTADO_VIGENTE}`}
               className="transicion-rapida flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-muted"
               title={glosaNaturaleza(clave)}
             >
@@ -174,7 +173,7 @@ function TarjetaFronteras({ fronteras }: { fronteras: ResumenFronteras }) {
             {fronteras.con_demora} con demora · {fronteras.provincias} provincia(s)
           </p>
           <Link
-            href={`/?tipo=frontera_cerrada&estado=${ESTADO_VIGENTE}`}
+            href={`/feed?tipo=frontera_cerrada&estado=${ESTADO_VIGENTE}`}
             className="text-[11px] text-ring hover:underline"
           >
             Ver pasos cerrados
@@ -200,7 +199,7 @@ function TarjetaCorredor({
 
   return (
     <Link
-      href={`/?corredor=${id}&estado=${ESTADO_VIGENTE}`}
+      href={`/feed?corredor=${id}&estado=${ESTADO_VIGENTE}`}
       /*
        * El corredor con eventos graves se marca con un BORDE, no lavando la
        * tarjeta entera. Hoy los tres corredores tienen graves, así que el
@@ -291,7 +290,7 @@ function TarjetaGraves({ graves }: { graves: EventoGrave[] }) {
           {graves.map((e) => (
             <li key={e.id}>
               <Link
-                href={`/?evento=${e.id}`}
+                href={`/feed?evento=${e.id}`}
                 className="transicion-rapida flex flex-col gap-0.5 rounded px-1.5 py-0.5 hover:bg-muted"
               >
                 <span className="flex items-center gap-1 flex-wrap">
@@ -364,7 +363,7 @@ function TarjetaProximos({ proximos }: { proximos: ResumenProximos }) {
             · {formatearEn(proximos.proximo_desde)}
           </p>
           <Link
-            href="/?futuros=1&estado=todos"
+            href="/feed?futuros=1&estado=todos"
             className="text-[11px] text-ring hover:underline"
           >
             Ver lo que todavía no pasó
