@@ -47,8 +47,7 @@ export async function GET(peticion: Request) {
         forzada_por_cierre: a.forzada_por_cierre,
       })),
     });
-  } catch (error) {
-    const mensaje = error instanceof Error ? error.message : "error desconocido";
-    return NextResponse.json({ error: mensaje }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "No se pudieron leer las alertas." }, { status: 503 });
   }
 }

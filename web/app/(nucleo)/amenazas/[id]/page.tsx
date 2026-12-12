@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ContextoCalculo } from "@/components/seguimiento/contexto-calculo";
 import { notFound } from "next/navigation";
 import {
   AvisoHidrico,
@@ -9,7 +10,6 @@ import {
   ComposicionAmenaza,
   Corroboracion,
   EtiquetasFenomenos,
-  Probabilidad,
 } from "@/components/amenazas-ui";
 import {
   esGrupoHidrico,
@@ -70,13 +70,15 @@ export const dynamic = "force-dynamic";
  * peor que admitir el hueco.
  */
 export default async function PaginaAmenaza({
-  params,
+  params, searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ volver?: string }>;
 }) {
   const { id } = await params;
+  const { volver } = await searchParams;
   const amenazaId = Number(id);
-  if (!Number.isInteger(amenazaId) || amenazaId <= 0) notFound();
+  if (!Number.isSafeInteger(amenazaId) || amenazaId <= 0) notFound();
 
   const amenaza = await obtenerAmenaza(amenazaId);
   if (!amenaza) notFound();
@@ -91,7 +93,7 @@ export default async function PaginaAmenaza({
       // al cálculo ni lo confirman: `impactos` no toca el motor. Contestan otra
       // pregunta —"¿alguien ya miró qué pasó acá?"— y por eso van en su propio
       // bloque, lejos de la evidencia.
-      verificacionesDeTramo(amenaza.tramo_id, new Date(amenaza.desde)),
+      verificacionesDeTramo(amenaza.tramo_id, new Date(amenaza.desde), new Date(amenaza.hasta)),
     ]);
 
   // El desglose viene indexado por FENÓMENO (reglas v3). Cada fila de
@@ -121,70 +123,8 @@ export default async function PaginaAmenaza({
   const corroborados = grupos.filter((g) => desglose[g]?.corroborada);
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-lg font-semibold tracking-tight">
-          {amenaza.ruta} {formatearKm(amenaza.km_desde, amenaza.km_hasta)}
-        </h1>
-        <Link
-          href={`/amenazas?ventana=${amenaza.ventana_horas}`}
-          className="text-xs text-blue-700 underline"
-        >
-          ← Volver a amenazas
-        </Link>
-      </div>
-
-      {/* Qué clase de afirmación es esto. Va antes que el número. */}
-      <div
-        className={cn(
-          "rounded-md border p-3",
-          amenaza.forzada_por_cierre
-            ? "border-red-300 bg-red-50"
-            : "border-violet-300 bg-violet-50",
-        )}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <BadgeEstadoAmenaza
-            estado={amenaza.estado}
-            forzada={amenaza.forzada_por_cierre}
-          />
-          <Probabilidad
-            valor={amenaza.probabilidad}
-            forzada={amenaza.forzada_por_cierre}
-            estado={amenaza.estado}
-          />
-          <span className="text-xs text-neutral-700">
-            en la ventana de {formatearVentana(amenaza.ventana_horas)}
-          </span>
-        </div>
-        <p
-          className={cn(
-            "mt-1.5 text-[11px] leading-relaxed",
-            amenaza.forzada_por_cierre ? "text-red-950" : "text-violet-950",
-          )}
-        >
-          {amenaza.forzada_por_cierre ? (
-            <>
-              <strong>Es un hecho, no una inferencia.</strong> Una autoridad
-              vial reportó este tramo cerrado y el motor fuerza el estado
-              crítico sin pasar por el cálculo, con probabilidad 1,00 fija. No
-              hay estimación que interpretar acá: la evidencia de abajo es el
-              parte que lo dice.
-            </>
-          ) : (
-            <>
-              <strong>Es una inferencia nuestra, no un hecho reportado.</strong>{" "}
-              Nadie afirmó que este tramo esté cortado. El número sale de
-              combinar las señales de abajo con reglas explícitas{" "}
-              <strong>sin calibrar</strong>: no hay verdad de campo contra la
-              cual ajustarlas y la historia acumulada es de{" "}
-              {formatearNumero(meta.dias_historia, 2)} días. Se muestra
-              redondeado a múltiplos de 5 puntos por eso mismo.
-            </>
-          )}
-        </p>
-      </div>
-
+    <div className="op-pagina op-calculo">
+      <ContextoCalculo a={amenaza} evidencia={evidencia} volver={volver}/>
       {hayHidrologia ? <AvisoHidrico /> : null}
 
       {/* ------------------------------------------------------------ Riesgo */}
@@ -199,7 +139,7 @@ export default async function PaginaAmenaza({
         <Campo titulo="Ventana evaluada">
           {formatearFechaHora(amenaza.desde)} → {formatearFechaHora(amenaza.hasta)}
         </Campo>
-        <Campo titulo="Calculado">
+        <Campo titulo="Último cambio guardado">
           {formatearFechaHora(amenaza.calculado_en)}{" "}
           <span className="text-neutral-500">
             ({formatearHace(amenaza.calculado_en)})
@@ -227,27 +167,15 @@ export default async function PaginaAmenaza({
       <Card className="gap-3 py-4">
         <CardHeader className="px-4">
           <CardTitle className="text-sm">
-            De dónde salió este número ({grupos.length}{" "}
-            {grupos.length === 1 ? "fenómeno" : "fenómenos"}
-            {corroborados.length > 0
-              ? `, ${corroborados.length} corroborado${corroborados.length === 1 ? "" : "s"}`
-              : ""}
-            )
+            Evidencia del cálculo · {grupos.length} {grupos.length === 1 ? "grupo" : "grupos"}
+            {corroborados.length > 0 && ` · corroborados ${corroborados.length}`}
           </CardTitle>
-          <p className="text-[11px] leading-relaxed text-neutral-500">
-            Las lecturas que hablan del <strong>mismo fenómeno</strong> no se
-            suman entre sí: se toma la más alta. El alerta de nieve del SMN y
-            nuestra clasificación de su propio pronóstico son la misma nevada, y
-            sumarlas como si fueran evidencia independiente inflaba el número.
-            Lo que sí cambia el peso es que <strong>miradas independientes</strong>{" "}
-            confirmen el fenómeno —un pronóstico y una observación, un pronóstico
-            y el parte de una vialidad—; y a la inversa, un pronóstico que ya
-            debería estar ocurriendo y que nadie confirma pesa menos. Recién{" "}
-            <strong>entre fenómenos distintos</strong> se combina con noisy-OR,
-            así que los aportes <strong>no suman</strong> la probabilidad final.
-            Umbrales: Atención ≥ {UMBRALES_AMENAZA.watch} · Alerta ≥{" "}
-            {UMBRALES_AMENAZA.warning} · Crítico ≥ {UMBRALES_AMENAZA.critical}.
-          </p>
+          {!amenaza.forzada_por_cierre && <p className="op-referencia">
+            Para cada fenómeno se conserva la señal de mayor peso y se evalúa su corroboración.
+            Los fenómenos se combinan con la regla noisy-OR.
+            Umbrales de atención ≥ {UMBRALES_AMENAZA.watch}, alerta ≥{" "}
+            {UMBRALES_AMENAZA.warning} y crítico ≥ {UMBRALES_AMENAZA.critical}.
+          </p>}
         </CardHeader>
         <CardContent className="space-y-3 px-4">
           {/* De qué está hecho el número, antes del desglose y después del
@@ -274,8 +202,7 @@ export default async function PaginaAmenaza({
             </p>
           ) : grupos.length === 0 ? (
             <p className="text-xs text-neutral-500">
-              La amenaza no registró señales. No debería pasar: el motor solo
-              persiste tramos con al menos una.
+              No hay señales registradas para esta versión. Revisá la vigencia del cálculo.
             </p>
           ) : (
             grupos.map((clave) => (
@@ -308,7 +235,7 @@ export default async function PaginaAmenaza({
             {hermanas.map((h) => (
               <Link
                 key={h.id}
-                href={`/amenazas/${h.id}`}
+                href={`/amenazas/${h.id}${volver ? `?volver=${encodeURIComponent(volver)}` : ""}`}
                 className={cn(
                   "rounded-md border px-2.5 py-1.5",
                   h.id === amenaza.id
@@ -513,29 +440,19 @@ function BloqueRiesgo({ amenaza }: { amenaza: AmenazaDetalle }) {
         Cuánto importa este tramo
       </p>
       <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-600">
-        <strong>Riesgo = probabilidad × exposición × vulnerabilidad</strong>{" "}
-        (doctrina OMM, WMO-No. 1150). El estado de arriba{" "}
-        <strong>no sale de acá</strong>: sale sólo de la probabilidad, que es la
-        única de las tres magnitudes que algún día se va a poder verificar
-        contra lo que efectivamente pasó.
+        El índice de prioridad combina el nivel de la señal, la exposición al tránsito y la vulnerabilidad.
+        Se utiliza para ordenar tramos con datos comparables.
       </p>
-
       {amenaza.riesgo === null ? (
         <p className="mt-2 rounded border border-neutral-200 bg-neutral-50 p-2 text-[11px] leading-relaxed text-neutral-700">
-          <strong>Este tramo no tiene riesgo calculado.</strong> No hay estación
-          de conteo de la DNV que lo cubra, así que no sabemos cuánto transita
-          por acá. <strong>Eso no es cero</strong>: un cero mandaría el tramo al
-          fondo de cualquier ranking afirmando que no pasa nadie, que es
-          justamente lo que no sabemos. El tramo se prioriza por probabilidad y
-          la lista lo dice.
+          <strong>Sin índice calculado.</strong> Verificá la disponibilidad de datos de tránsito.
+          El tramo conserva su nivel y se lista por separado.
         </p>
       ) : (
         <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-xs md:grid-cols-4">
-          <Campo titulo="Probabilidad">
-            {formatearProbabilidadAmenaza(amenaza.probabilidad)}
-            <span className="block text-[10px] text-neutral-500">
-              P(tramo no transitable)
-            </span>
+          <Campo titulo="Origen">
+            {amenaza.forzada_por_cierre ? "Parte oficial" :
+              `Estimación · ${formatearProbabilidadAmenaza(amenaza.probabilidad)}`}
           </Campo>
           <Campo titulo="Exposición">
             {formatearExposicion(amenaza.exposicion)}
@@ -545,10 +462,10 @@ function BloqueRiesgo({ amenaza }: { amenaza: AmenazaDetalle }) {
             </span>
           </Campo>
           <Campo titulo="Vulnerabilidad">
-            {(amenaza.vulnerabilidad ?? base).toFixed(2)}
+            {amenaza.vulnerabilidad == null ? "Sin dato" : amenaza.vulnerabilidad.toFixed(2)}
             <span className="block text-[10px] text-neutral-500">
               {motivos.length === 0
-                ? `base ${base.toFixed(2)}: no sabemos nada malo de este tramo`
+                ? `base ${base.toFixed(2)} · sin modificadores registrados`
                 : `base ${base.toFixed(2)} + ${motivos.length} motivo${
                     motivos.length === 1 ? "" : "s"
                   }`}
@@ -578,12 +495,8 @@ function BloqueRiesgo({ amenaza }: { amenaza: AmenazaDetalle }) {
       ) : null}
 
       <p className="mt-2 text-[10px] leading-relaxed text-neutral-500">
-        La exposición es el percentil de TMDA dentro de la distribución de los
-        tramos que <em>sí</em> tienen aforo publicado, que son casi todos de la
-        red nacional troncal: un percentil 50 quiere decir «la mitad de los
-        tramos nacionales medidos transita menos que este», no «la mitad de la
-        red argentina». Ni la exposición ni la vulnerabilidad están calibradas
-        contra impacto real.
+        La exposición compara el tránsito medio diario anual (TMDA) del tramo con los tramos que tienen aforo publicado.
+        La exposición y la vulnerabilidad requieren validación contra impactos de campo.
       </p>
     </div>
   );

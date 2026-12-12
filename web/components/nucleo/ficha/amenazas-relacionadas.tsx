@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
 import { AlertOctagon, AlertTriangle, Eye, Info } from 'lucide-react';
 
@@ -31,7 +32,7 @@ interface AmenazasRelacionadasProps {
 export function AmenazasRelacionadas({ amenazas }: AmenazasRelacionadasProps) {
   return (
     <div className="card-app flex flex-col gap-3 p-4">
-      <TituloBloque>Amenazas del motor que usan este evento</TituloBloque>
+      <TituloBloque>Cálculos vinculados al parte</TituloBloque>
       {amenazas.length === 0 ? (
         <p className="text-[12px] text-muted-foreground">Ninguna amenaza referencia este evento.</p>
       ) : (
@@ -42,14 +43,17 @@ export function AmenazasRelacionadas({ amenazas }: AmenazasRelacionadasProps) {
               <li key={a.id} className="flex flex-wrap items-center gap-1.5 rounded-[var(--radio-control)] bg-muted/40 p-2.5 text-[12px] transition-colors hover:bg-muted">
                 <Badge variant="outline" className={cn('gap-1 border-transparent', CLASES_POR_ESTADO[a.estado])}>
                   <Icono className="size-3" aria-hidden="true" />
-                  {etiquetaEstadoAmenaza(a.estado)}
+                  {a.forzada_por_cierre ? "Parte oficial" : etiquetaEstadoAmenaza(a.estado)}
                 </Badge>
                 <span className="dato-mono text-muted-foreground">{formatearVentana(a.ventana_horas)}</span>
-                <span className="dato-mono text-muted-foreground">{formatearProbabilidadAmenaza(a.probabilidad)}</span>
+                {!a.forzada_por_cierre && <span className="dato-mono text-muted-foreground">
+                  Estimación {formatearProbabilidadAmenaza(a.probabilidad)}</span>}
                 <span className="text-foreground">
                   {a.ruta ?? '—'} {formatearKm(a.km_desde, a.km_hasta)}
                 </span>
-                {a.forzada_por_cierre && <Badge variant="outline">forzada por cierre confirmado</Badge>}
+                <Badge variant="outline">{a.vigencia === "vigente" ? "Vigente" :
+                  a.vigencia ? `Histórico · ${a.vigencia.replaceAll("_"," ")}` : "Vigencia desconocida"}</Badge>
+                <Link prefetch={false} href={`/amenazas/${a.id}`} className="op-link">Ver cálculo</Link>
                 {a.cobertura_degradada === true && <Badge variant="outline">cobertura degradada</Badge>}
               </li>
             );

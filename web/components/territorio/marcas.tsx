@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import type { Capa, Caso, DatoDeCapa, PuntoCaso } from "@/data/territorio";
 import { Simbolo } from "./bandeja";
 import { INFO_CAPA, valor } from "./capas";
-import { NIVEL, cantidad, esFuturo, fechaCorta, lugar, nombreRuta, tipoCaso } from "./formatos";
+import { NIVEL, cantidad, esFuturo, fechaCorta, forma, lugar, nombreRuta, tipoCaso } from "./formatos";
 import type { Grupo, XY } from "./proyeccion";
 
 interface PuntoLectura { lat: number; lon: number; capa: Capa; dato: DatoDeCapa }
@@ -40,21 +40,27 @@ export function MarcaCaso({ grupo, casos, corte, foco, seleccion, resaltar, abri
   const { miembros: items, x, y } = grupo;
   const elegido = items.find((m) => m.id === seleccion);
   const destacado = items.find((m) => m.id === foco);
-  const p = destacado ?? elegido ?? items.reduce(masImportante);
+  const principal = items.reduce(masImportante);
+  const p = destacado ?? elegido ?? principal;
+  const categoria = {
+    cierre: "Cierre oficial", revision: "Por revisar", modelo: "Estimación del motor", parte: "Parte o anuncio",
+  }[forma(principal)];
   const c = casos.get(p.id);
   const texto = descripcion(p, c);
   const rotulo = c && (destacado || elegido || (!compacto && p.clase === "oficial"));
   const multi = items.length > 1;
   const props = {
-    className: "vt-marca", style: ventana(x, y), "data-marca": p.id, "data-nivel": p.nivel,
+    className: "vt-marca", style: ventana(x, y), "data-marca": p.id, "data-nivel": principal.nivel,
     "data-resaltada": !!(destacado || elegido || abierto), "data-multiple": multi,
-    "aria-label": multi ? `Abrir grupo de ${items.length} casos · ${texto}` : `Localizar ${texto}`,
+    "aria-label": multi ? `Abrir grupo de ${items.length} casos · ${categoria} · ${descripcion(principal, casos.get(principal.id))}` :
+      `Localizar ${categoria} · ${texto}`,
     onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === "mouse") resaltar(p.id); },
     onPointerLeave: () => resaltar(), onFocus: () => resaltar(p.id), onBlur: () => resaltar(),
   };
   const contenido = (
     <>
-      {multi ? <b>{items.length}</b> : <Simbolo caso={p} />}
+      <Simbolo caso={principal} />
+      {multi && <b aria-hidden>{items.length}</b>}
       {rotulo && <span className="vt-callout" data-lado={lado}>
         {nombreRuta(c.ruta) || tipoCaso(c)}
         {destacado || elegido ? (c.ruta ? ` · ${tipoCaso(c)}` : "") :

@@ -71,7 +71,19 @@ export interface Caso extends Omit<PuntoCaso, "lat" | "lon"> {
   por_tramo: boolean;
 }
 
+export interface VinculoTramo {
+  tramo: number;
+  amenaza: number;
+  ruta: string;
+  km_desde: number;
+  km_hasta: number;
+  km_oficial: boolean;
+  clave: string;
+}
+
 export interface Situacion {
+  vinculos: Record<number, VinculoTramo>;
+  seguimiento: { abiertos: number; vencidos: number; visibles: string[] };
   simulacion: boolean;
   corte: string;
   ventana: Horizonte;

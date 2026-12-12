@@ -1,4 +1,4 @@
-import { EstadoVacio } from "@/components/nucleo/comunes";
+import Link from "next/link";
 import { TarjetaRevision } from "@/components/tarjeta-revision";
 import { TarjetaImpacto } from "@/app/(nucleo)/revision/tarjeta-impacto";
 import {
@@ -25,13 +25,16 @@ export const dynamic = "force-dynamic";
 const CASOS_IMPACTO = 12;
 const RESERVA_MUESTRA = 4;
 
-export default async function PaginaRevision() {
-  const [pendientes, colaPendientes, casos, totalImpactos] = await Promise.all([
-    listarPendientesRevision(),
+export default async function PaginaRevision({ searchParams }: { searchParams: Promise<{ pagina?: string }> }) {
+  const { pagina: elegida } = await searchParams;
+  const [colaPendientes, casos, totalImpactos] = await Promise.all([
     contarPendientesRevision(),
     listarColaImpactos(CASOS_IMPACTO, RESERVA_MUESTRA),
     contarColaImpactos(),
   ]);
+  const paginas = Math.max(1,Math.ceil(colaPendientes.total/TOPE_PENDIENTES_REVISION));
+  const pagina = Math.min(paginas,/^[1-9]\d{0,6}$/.test(elegida ?? "") ? Number(elegida) : 1);
+  const pendientes = await listarPendientesRevision((pagina-1)*TOPE_PENDIENTES_REVISION);
   const cerradosEnCola = colaPendientes.total - colaPendientes.abiertos;
   const observaciones = await listarObservacionesDeEventos(
     pendientes.map((e) => e.id),
@@ -47,13 +50,20 @@ export default async function PaginaRevision() {
   const alertados = casos.filter((c) => c.alertado).length;
 
   return (
-    <div className="space-y-6">
+    <div className="op-pagina op-revision">
+      <header className="op-cabecera">
+        <div>
+          <h1>Revisión del turno</h1>
+          <p>Registrá por separado el impacto observado en la ruta y la calidad de cada parte.</p>
+        </div>
+        <Link prefetch={false} className="vt-boton" href="/seguimiento">Ver seguimiento</Link>
+      </header>
       <section className="space-y-3">
         <div className="flex items-baseline justify-between">
-          <h1 className="text-lg font-semibold tracking-tight">
+          <h2>
             ¿Qué pasó en la ruta? — {casos.length} caso
             {casos.length === 1 ? "" : "s"}
-          </h1>
+          </h2>
           <p className="text-xs text-muted-foreground">
             {alertados} llegaron a alerta · {casos.length - alertados} de muestra
             aleatoria
@@ -63,21 +73,17 @@ export default async function PaginaRevision() {
           </p>
         </div>
         <p className="max-w-4xl text-xs text-muted-foreground">
-          Cada firma acá es una fila del catálogo histórico que vincula la
-          magnitud del fenómeno con la consecuencia real sobre la calzada. Es lo
-          único del sistema que no se puede reconstruir después: la cola está
-          topeada en {CASOS_IMPACTO} casos para que entre en media hora, con{" "}
-          {RESERVA_MUESTRA} lugares reservados para la muestra aleatoria. La
-          muestra no es opcional: sin ella sólo se medirían los falsos positivos
-          y nunca los falsos negativos.
+          La muestra reserva hasta {RESERVA_MUESTRA} de {CASOS_IMPACTO} lugares para tramos sin alerta vinculada
+          dentro del catálogo de hechos. No cubre incidentes ausentes de las fuentes.
+          Cada firma alcanza solo al tramo seleccionado.
         </p>
 
         {casos.length === 0 ? (
-          <EstadoVacio variante="sin-datos" />
+          <p className="text-sm text-muted-foreground">Sin tramos por verificar en el catálogo.</p>
         ) : (
           <div className="grid gap-3 xl:grid-cols-2">
             {casos.map((c) => (
-              <TarjetaImpacto key={c.hecho_id} caso={c} />
+              <TarjetaImpacto key={`${c.hecho_id}-${c.tramo_id}-${c.version}`} caso={c} />
             ))}
           </div>
         )}
@@ -86,35 +92,40 @@ export default async function PaginaRevision() {
       <section className="space-y-3">
         <div className="flex items-baseline justify-between">
           <h2 className="text-lg font-semibold tracking-tight">
-            ¿Acertó la fuente? —{" "}
+            Partes por revisar ·{" "}
             {colaPendientes.total > pendientes.length
               ? `${pendientes.length} de ${colaPendientes.total} pendientes`
               : `${pendientes.length} pendiente${pendientes.length === 1 ? "" : "s"}`}
           </h2>
           <p className="text-xs text-muted-foreground">
-            Confianza entre 0,30 y 0,70 o estado dudoso, sin revisar
+            Cambios de versión, conflictos y partes de menor confianza
             {colaPendientes.total > pendientes.length
               ? ` · tope de ${TOPE_PENDIENTES_REVISION} por página`
               : ""}
             {cerradosEnCola > 0
-              ? ` · ${cerradosEnCola} ya cerrados (van al final)`
+              ? ` · ${cerradosEnCola} fuera de vigencia`
               : ""}
           </p>
         </div>
 
         {pendientes.length === 0 ? (
-          <EstadoVacio variante="sin-datos" />
+          <p className="text-sm text-muted-foreground">No hay partes pendientes de revisión.</p>
         ) : (
           <div className="grid gap-3 xl:grid-cols-2">
             {pendientes.map((e) => (
               <TarjetaRevision
-                key={e.id}
+                key={e.version}
                 evento={e}
                 observaciones={porEvento.get(e.id) ?? []}
               />
             ))}
           </div>
         )}
+        {paginas > 1 && <nav className="op-linea" aria-label="Páginas de revisión">
+          {pagina>1 && <Link prefetch={false} className="vt-boton" href={`/revision?pagina=${pagina-1}`}>Anterior</Link>}
+          Página {pagina} de {paginas}
+          {pagina<paginas && <Link prefetch={false} className="vt-boton" href={`/revision?pagina=${pagina+1}`}>Siguiente</Link>}
+        </nav>}
       </section>
     </div>
   );

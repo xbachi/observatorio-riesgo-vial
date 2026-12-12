@@ -41,6 +41,7 @@ const MS_REFRESCO = 60_000;
 async function pedir<T>(ruta: string, init?: RequestInit): Promise<T> {
   const respuesta = await fetch(`${BASE}${ruta}`, {
     cache: 'no-store',
+    signal: AbortSignal.timeout(30000),
     ...init,
     headers: init?.body ? { 'content-type': 'application/json', ...init?.headers } : init?.headers,
   });
@@ -59,7 +60,7 @@ async function pedir<T>(ruta: string, init?: RequestInit): Promise<T> {
 
 /** 404 ⇒ `null` (no existe), cualquier otro error se propaga. */
 async function pedirOpcional<T>(ruta: string): Promise<T | null> {
-  const respuesta = await fetch(`${BASE}${ruta}`, { cache: 'no-store' });
+  const respuesta = await fetch(`${BASE}${ruta}`, { cache: 'no-store', signal: AbortSignal.timeout(25000) });
   if (respuesta.status === 404) return null;
   if (!respuesta.ok) throw new Error(`${ruta}: ${respuesta.status}`);
   return (await respuesta.json()) as T;
@@ -77,48 +78,52 @@ async function pedirOpcional<T>(ruta: string): Promise<T | null> {
 const detallesEvento = new Map<number, DetalleEvento | null>();
 const detallesFuente = new Map<number, DetalleFuente | null>();
 const detallesDocumento = new Map<number, DetalleDocumento | null>();
-const enVuelo = new Set<string>();
+// Renovar en segundo plano sin desmontar formularios a mitad de una nota.
+// Un fallo se informa y se reintenta en la próxima recarga, sin convertirlo en 404.
+let corte = 0;
+const solicitados = new Map<string, number>();
+const solicitudes = new Map<string, symbol>();
 
-/** Guarda el detalle y despierta a los suscriptores sin tocar la instantánea. */
-function guardar<T>(mapa: Map<number, T | null>, id: number, valor: T | null): void {
-  mapa.set(id, valor);
+function guardar<T>(mapa: Map<number,T | null>, id: number, valor: T | null): void {
+  mapa.set(id,valor);
+  if (mapa.size>80) {
+    const viejo = mapa.keys().next().value!;
+    mapa.delete(viejo);
+    const ruta = Object.is(mapa,detallesEvento) ? "eventos" : Object.is(mapa,detallesFuente) ? "fuentes" : "documentos";
+    solicitados.delete(`/${ruta}/${viejo}`);
+  }
   almacen.mutar((anterior) => anterior);
 }
 
-function traerUnaVez(clave: string, trabajo: () => Promise<void>): void {
-  if (enVuelo.has(clave)) return;
-  enVuelo.add(clave);
-  void trabajo().finally(() => enVuelo.delete(clave));
+function detalle<T>(mapa: Map<number,T | null>, id: number, ruta: string) {
+  const clave = `/${ruta}/${id}`;
+  if (solicitados.get(clave) !== corte) {
+    solicitados.set(clave,corte);
+    const token = Symbol();
+    solicitudes.set(clave,token);
+    void pedirOpcional<T>(clave).then((valor) => {
+      if (solicitudes.get(clave) === token) guardar(mapa,id,valor);
+    }).catch(() => {
+      if (solicitudes.get(clave) === token) {
+        almacen.mutar((s) => ({ ...s, errorCarga: "No se pudo actualizar el detalle. Puede haber datos anteriores." }));
+      }
+    }).finally(() => {
+      if (solicitudes.get(clave) === token) solicitudes.delete(clave);
+    });
+  }
+  return mapa.get(id);
 }
 
-/**
- * Estos tres tienen la firma `(inst, id)` del mock para que `hooks.ts` no
- * sepa contra qué backend está corriendo. `inst` no se usa para derivar nada
- * —la instantánea no trae las partes— pero sí importa que el hook dependa de
- * `inst.version`: es lo que lo vuelve a ejecutar cuando el fetch aterriza.
- */
 export function armarDetalleEvento(_inst: Instantanea, id: number): DetalleEvento | null | undefined {
-  if (detallesEvento.has(id)) return detallesEvento.get(id);
-  traerUnaVez(`evento:${id}`, async () => {
-    guardar(detallesEvento, id, await pedirOpcional<DetalleEvento>(`/eventos/${id}`));
-  });
-  return undefined;
+  return detalle(detallesEvento,id,"eventos");
 }
 
 export function armarDetalleFuente(_inst: Instantanea, id: number): DetalleFuente | null | undefined {
-  if (detallesFuente.has(id)) return detallesFuente.get(id);
-  traerUnaVez(`fuente:${id}`, async () => {
-    guardar(detallesFuente, id, await pedirOpcional<DetalleFuente>(`/fuentes/${id}`));
-  });
-  return undefined;
+  return detalle(detallesFuente,id,"fuentes");
 }
 
 export function armarDetalleDocumento(_inst: Instantanea, id: number): DetalleDocumento | null | undefined {
-  if (detallesDocumento.has(id)) return detallesDocumento.get(id);
-  traerUnaVez(`documento:${id}`, async () => {
-    guardar(detallesDocumento, id, await pedirOpcional<DetalleDocumento>(`/documentos/${id}`));
-  });
-  return undefined;
+  return detalle(detallesDocumento,id,"documentos");
 }
 
 export { filtrarYOrdenar };
@@ -129,20 +134,28 @@ export { filtrarYOrdenar };
 
 let temporizador: ReturnType<typeof setInterval> | null = null;
 
+let pedido = 0;
 async function hidratar(): Promise<void> {
-  const instantanea = await pedir<Instantanea>('/instantanea');
-  // Una recarga de la instantánea invalida los detalles: si un evento cambió
-  // de estado, su ficha abierta tiene que enterarse.
-  detallesEvento.clear();
-  detallesFuente.clear();
-  detallesDocumento.clear();
-  almacen.mutar(() => ({ ...instantanea, cargando: false }));
+  const numero = ++pedido;
+  try {
+    const instantanea = await pedir<Instantanea>('/instantanea');
+    if (numero !== pedido) return;
+    corte++;
+    solicitados.clear();
+    solicitudes.clear();
+    almacen.mutar(() => ({ ...instantanea, cargando: false }));
+  } catch {
+    if (numero !== pedido) return;
+    almacen.mutar((s) => ({ ...s, errorCarga: s.cargando ?
+      "No se pudo cargar el tablero." : "No se pudo actualizar el tablero. Se conservan los datos anteriores." }));
+  }
 }
 
 function programarRefresco(): void {
   if (temporizador !== null || typeof window === 'undefined') return;
   const refrescar = () => {
-    if (location.pathname !== "/" && document.visibilityState === "visible") {
+    if (location.pathname !== "/" && !/^\/(amenazas|metricas|revision|seguimiento|cobertura)(\/|$)/.test(location.pathname)
+        && document.visibilityState === "visible") {
       void hidratar().catch(() => {});
     }
   };
@@ -154,13 +167,14 @@ function programarRefresco(): void {
 
 /** Actualiza un evento ya presente en la instantánea (respuesta de una mutación). */
 function reemplazarEvento(evento: EventoNucleo): void {
+  solicitados.delete(`/eventos/${evento.id}`);
+  solicitudes.delete(`/eventos/${evento.id}`);
   almacen.mutar((anterior) => ({
     ...anterior,
     eventos: anterior.eventos.some((e) => e.id === evento.id)
       ? anterior.eventos.map((e) => (e.id === evento.id ? evento : e))
       : [...anterior.eventos, evento],
   }));
-  detallesEvento.delete(evento.id);
 }
 
 // ---------------------------------------------------------------------------
@@ -183,6 +197,7 @@ export const repositorio: Repositorio = {
 
   async obtenerEvento(id: number): Promise<DetalleEvento | null> {
     const detalle = await pedirOpcional<DetalleEvento>(`/eventos/${id}`);
+    solicitudes.delete(`/eventos/${id}`);
     guardar(detallesEvento, id, detalle);
     return detalle;
   },

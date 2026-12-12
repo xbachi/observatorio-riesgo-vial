@@ -42,6 +42,10 @@ function cambiar(f: Filtros, capas: Capa[], guardar = false) {
   const url = new URL(window.location.href);
   const p = parametrosDe(f);
   if (capas.length) p.set("capas", capas.join(","));
+  // Una estimación puede reunir varios tramos. La selección es local a la
+  // ficha y no cambia la consulta ni se hereda al abrir un caso distinto.
+  const tramo = url.searchParams.get("tramo");
+  if (f.caso && f.caso === url.searchParams.get("caso") && tramo) p.set("tramo", tramo);
   for (const k of ["escenario", "vertical", "dev"]) {
     if (url.searchParams.has(k)) p.set(k, url.searchParams.get(k)!);
   }

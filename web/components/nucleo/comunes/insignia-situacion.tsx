@@ -40,7 +40,7 @@ function estiloPorSituacion(situacion: Situacion, clave: ClaveSeveridad): string
     case 'SIN_CONFIRMAR':
       return cn('border', BORDE_POR_SEVERIDAD[clave], 'bg-card text-foreground');
     case 'EN_CONFLICTO':
-      return cn('patron-conflicto border', BORDE_POR_SEVERIDAD[clave], 'bg-card/90 text-foreground');
+      return 'border border-(--conflicto) bg-card text-foreground';
     case 'VENCIDO':
       return 'border border-(--situacion-vencido) bg-card text-muted-foreground line-through';
     case 'REVOCADO':

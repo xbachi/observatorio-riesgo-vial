@@ -1,7 +1,7 @@
 'use client';
 
 import type { CoberturaPorRuta } from '@/lib/consultas';
-import { formatearNumero, formatearPorcentaje } from '@/lib/formato';
+import { formatearNumero } from '@/lib/formato';
 
 export function TablaRutasPeor({ rutas }: { rutas: CoberturaPorRuta[] }) {
   return (

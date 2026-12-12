@@ -1,22 +1,11 @@
 'use client';
 
-import { useState } from 'react';
-import { BotonMultiEstado } from '@/components/ui/boton-multiestado';
-import { useAvisos } from '@/components/ui/avisos';
-import { Textarea } from '@/components/ui/textarea';
+import Link from 'next/link';
+import { Dictamen } from '@/components/seguimiento/dictamen';
 import { MarcaTiempo } from '@/components/nucleo/comunes';
-import { guardarConsecuencia } from '@/app/(nucleo)/revision/acciones';
-import {
-  AYUDA_CONSECUENCIA,
-  CLASES_CONSECUENCIA,
-  CONSECUENCIAS,
-  ETIQUETA_CONSECUENCIA,
-  etiquetaConsecuencia,
-  etiquetaFenomeno,
-  type Consecuencia,
-} from '@/app/(nucleo)/revision/consecuencias';
+import { etiquetaConsecuencia, etiquetaFenomeno } from './consecuencias';
 import type { CasoImpacto } from '@/lib/consultas';
-import { etiqueta, formatearFechaHora } from '@/lib/formato';
+import { etiqueta, formatearFechaHora, formatearKm } from '@/lib/formato';
 
 function formatearMagnitud(magnitud: number | null, unidad: string | null) {
   if (magnitud === null || magnitud === undefined) return 'sin dato';
@@ -25,35 +14,6 @@ function formatearMagnitud(magnitud: number | null, unidad: string | null) {
 }
 
 export function TarjetaImpacto({ caso }: { caso: CasoImpacto }) {
-  const [notas, setNotas] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const { avisar } = useAvisos();
-
-  async function decidir(consecuencia: Consecuencia) {
-    setError(null);
-    try {
-      await guardarConsecuencia(caso.hecho_id, consecuencia, notas);
-      avisar({
-        estado: 'INFO',
-        clave: `impacto-${caso.hecho_id}`,
-        titulo: `Consecuencia firmada: ${ETIQUETA_CONSECUENCIA[consecuencia]}`,
-        detalle: 'Es la fila del catálogo que no se puede recuperar después.',
-      });
-    } catch (e) {
-      const mensaje = e instanceof Error ? e.message : 'No se pudo guardar';
-      setError(mensaje);
-      avisar({
-        estado: 'WARNING',
-        clave: `impacto-error-${caso.hecho_id}`,
-        titulo: 'No se firmó la consecuencia',
-        detalle: mensaje,
-      });
-      throw e;
-    }
-  }
-
-  const derivada = caso.consecuencia as Consecuencia;
-
   return (
     <div className="card-app flex flex-col gap-3 p-3">
       {/* Encabezado compacto */}
@@ -66,14 +26,7 @@ export function TarjetaImpacto({ caso }: { caso: CasoImpacto }) {
             color: caso.alertado ? 'var(--sev-critica-texto)' : 'var(--sev-desconocida-texto)',
           }}
         >
-          {caso.alertado ? (
-            <>
-              Alerta
-              {caso.prob_alerta !== null ? ` · ${caso.prob_alerta.toFixed(2)}` : ''}
-            </>
-          ) : (
-            'Muestra'
-          )}
+          {caso.alertado ? 'Con alerta' : 'Muestra sin alerta'}
         </div>
 
         {/* Severidad */}
@@ -109,7 +62,7 @@ export function TarjetaImpacto({ caso }: { caso: CasoImpacto }) {
         </dd>
         <dt className="text-muted-foreground">Cobertura</dt>
         <dd className="text-foreground">
-          {caso.tramos} tramo{caso.tramos === 1 ? '' : 's'} · {caso.filas} fila{caso.filas === 1 ? '' : 's'}
+          {caso.km_oficial === false ? '≈ ' : ''}{formatearKm(caso.km_desde,caso.km_hasta)} · tramo #{caso.tramo_id}
         </dd>
       </dl>
 
@@ -134,41 +87,17 @@ export function TarjetaImpacto({ caso }: { caso: CasoImpacto }) {
         </div>
       )}
 
-      {/* Derivada automáticamente */}
-      <p className="text-[11px] text-muted-foreground">
-        Derivado del tipo:
-        <span className="ml-1 font-medium text-foreground">{etiquetaConsecuencia(derivada)}</span>
-        — es lo que dijo la fuente, no lo que pasó.
+      <p className="op-referencia">
+        Período del hecho · {formatearFechaHora(caso.desde)} a {formatearFechaHora(caso.hasta)} ART
       </p>
-
-      {/* Notas */}
-      <Textarea
-        value={notas}
-        onChange={(e) => setNotas(e.target.value)}
-        placeholder="Nota (opcional): cómo se verificó"
-        rows={2}
-        className="text-xs"
-      />
-
-      {/* Error */}
-      {error && <p className="text-xs text-(--sev-critica)">{error}</p>}
-
-      {/* Botonera de consecuencias */}
-      <div className="flex flex-wrap gap-1.5">
-        {CONSECUENCIAS.map((c) => (
-          <BotonMultiEstado
-            key={c}
-            tamano="sm"
-            etiqueta={ETIQUETA_CONSECUENCIA[c]}
-            titulo={AYUDA_CONSECUENCIA[c]}
-            etiquetaCargando="Firmando…"
-            etiquetaHecho="Firmado"
-            etiquetaError="No se firmó"
-            clasesListo={`border-0 ${CLASES_CONSECUENCIA[c]} ${c === derivada ? 'ring-1 ring-foreground ring-offset-1' : ''}`}
-            onAccion={() => decidir(c)}
-          />
-        ))}
-      </div>
+      <Link prefetch={false} className="op-link" href={`/eventos/${caso.hecho_id}`}>
+        Consultar parte #{caso.hecho_id} y fuentes
+      </Link>
+      <details className="op-desglose">
+        <summary>Clasificación automática del parte</summary>
+        <p>{etiquetaConsecuencia(caso.consecuencia)} · Requiere verificación en ruta.</p>
+      </details>
+      <Dictamen clase="impacto" id={caso.hecho_id} tramo={caso.tramo_id} version={caso.version}/>
     </div>
   );
 }

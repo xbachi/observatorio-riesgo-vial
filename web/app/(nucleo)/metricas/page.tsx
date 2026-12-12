@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ValidacionModelo } from "@/components/seguimiento/validacion-modelo";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -49,7 +50,7 @@ export default async function PaginaMetricas({
   const diasCrudo = Array.isArray(params.dias) ? params.dias[0] : params.dias;
   const parseado = Number(diasCrudo);
   const dias =
-    Number.isFinite(parseado) && parseado > 0 && parseado <= 365
+    Number.isInteger(parseado) && parseado > 0 && parseado <= 365
       ? Math.floor(parseado)
       : 30;
 
@@ -105,7 +106,7 @@ export default async function PaginaMetricas({
   const tomtom = contadores.find((c) => c.source_clave === "tomtom");
 
   return (
-    <div className="space-y-4">
+    <div className="op-pagina op-metricas">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-lg font-semibold tracking-tight">Métricas</h1>
         <div className="flex items-center gap-1.5 text-xs">
@@ -126,26 +127,22 @@ export default async function PaginaMetricas({
         </div>
       </div>
 
-      {/* (b) Anticipación: métrica principal */}
+      <ValidacionModelo dias={dias} />
       <Card className="gap-3 border-border bg-card py-4">
         <CardHeader className="px-4">
           <CardTitle className="text-sm">
-            Anticipación (últimos {dias} días)
+            Ventaja del primer anuncio de cada parte · últimos {dias} días
           </CardTitle>
-          <p className="text-[11px] text-muted-foreground">
-            Cuántas horas antes de que empiece el fenómeno nos enteramos:{" "}
-            <code className="font-mono">
-              ocurrido_desde − primera_vez_visto
-            </code>
-            , solo sobre ventanas <strong>anunciadas</strong> o{" "}
-            <strong>pronosticadas</strong>
+          <p className="op-referencia">
+            Tiempo entre la recepción de la primera observación con horario anunciado o pronosticado y el inicio que esa
+            misma fuente declaró. Esta métrica describe la información que llegó al observatorio.
           </p>
         </CardHeader>
         <CardContent className="px-4">
           {anticipacion.evaluados === 0 ? (
             <EstadoVacio
               titulo="Sin datos suficientes todavía"
-              detalle="Ninguna observación del rango declara una ventana anunciada o pronosticada, así que no hay nada que medir. No es 0 %: es que todavía no hay con qué."
+              detalle="Sin partes con inicio anunciado o pronosticado recibidos en este período."
             />
           ) : (
             <div className="grid gap-4 sm:grid-cols-5">
@@ -189,23 +186,9 @@ export default async function PaginaMetricas({
             </div>
           )}
 
-          <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-            <strong className="font-medium">Qué mide:</strong> las horas de
-            ventaja entre el momento en que vimos el dato por primera vez y el
-            momento en que el fenómeno empieza, contando solo los casos donde
-            la fuente dice cuándo <em>va a</em> pasar algo que todavía no pasó.
-          </p>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-            Quedan afuera a propósito las ventanas{" "}
-            <strong>observadas</strong> (el fenómeno ya está ocurriendo cuando
-            lo vemos, medir anticipación ahí da negativo por definición) y las{" "}
-            <strong>sin declarar</strong> (solo tienen la fecha del parte en{" "}
-            <code className="font-mono">publicado_en</code>; restarla mide el
-            retraso de publicación, no la anticipación). Mezclar ambas cosas era
-            lo que hacía la versión anterior de esta métrica —calculada sobre
-            el campo deprecado <code className="font-mono">vigencia_desde</code>
-            — y por eso daba 0,4 %. Es el mismo cálculo que{" "}
-            <code className="font-mono">cli.py stats</code>.
+          <p className="op-referencia mt-3">
+            El promedio, la mediana y el máximo incluyen solo adelantos positivos.
+            Se excluyen partes descartados y unificados.
           </p>
 
           {porNaturaleza.length > 0 ? (
@@ -231,7 +214,7 @@ export default async function PaginaMetricas({
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* (a) Eventos por día + por corredor */}
         <Card className="gap-3 py-4">
           <CardHeader className="px-4">
@@ -246,7 +229,7 @@ export default async function PaginaMetricas({
           <CardContent className="px-4">
             <BarrasEventosPorDia datos={porDia} dias={dias} />
 
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <TablaEje
                 titulo="Por provincia"
                 encabezado="Provincia"
@@ -282,11 +265,11 @@ export default async function PaginaMetricas({
           {/* (d) Tasa de acierto */}
           <Card className="gap-3 py-4">
             <CardHeader className="px-4">
-              <CardTitle className="text-sm">Tasa de acierto</CardTitle>
+              <CardTitle className="text-sm">Calidad de la lectura de partes</CardTitle>
               <p className="text-[11px] text-muted-foreground">
                 Veredictos humanos registrados en el rango.{" "}
                 {acierto.revisados === 0
-                  ? "Todavía no hay ninguno: sin revisión humana no hay con qué calibrar."
+                  ? "Todavía no hay veredictos para este período."
                   : acierto.revisados < MINIMO_PARA_TASA
                     ? `Con ${acierto.revisados} veredicto${acierto.revisados === 1 ? "" : "s"} no se publica una tasa: se muestra la fracción.`
                     : null}
@@ -294,7 +277,7 @@ export default async function PaginaMetricas({
             </CardHeader>
             <CardContent className="grid grid-cols-4 gap-3 px-4">
               <Metrica
-                titulo="Acierto"
+                titulo="Lecturas correctas"
                 valor={
                   porcentajeAcierto !== null
                     ? formatearPorcentaje(porcentajeAcierto, 1)

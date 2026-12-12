@@ -7,6 +7,7 @@ import type { LucideIcon } from 'lucide-react';
 
 import { EstadoVacio, InsigniaSalud, MarcaTiempo } from '@/components/nucleo/comunes';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { estadoDeDatos } from './estado-datos';
 import type { EstadoSalud, FuenteNucleo, MetodoIngesta } from '@/data';
 import { etiqueta, formatearFechaHora, formatearHace, formatearNumero, truncar } from '@/lib/formato';
 import { cn } from '@/lib/utils';
@@ -130,7 +131,22 @@ export function TablaFuentes({ fuentes, ahora, orden, filtro }: TablaFuentesProp
   }
 
   return (
-    <div className="card-app animar-aparecer overflow-hidden">
+    <div className="card-app animar-aparecer overflow-hidden op-fuentes">
+      <ul className="op-fuentes-movil">
+        {ordenadas.map((f) => <li key={f.id}>
+          <Link prefetch={false} href={`/fuentes/${f.id}`}>
+            <strong>{f.nombre}</strong>
+            <span className="op-linea">
+              <InsigniaSalud estado={f.estado_salud}/>
+              <span>{estadoDeDatos(f)}</span>
+              {f.registros_utiles != null && <span>{formatearNumero(f.registros_utiles,0)} útiles</span>}
+            </span>
+            <span className="op-referencia">
+              {f.clave} · Último dato nuevo <MarcaTiempo valor={f.ultimo_dato_nuevo_en} modo="relativo" vacio="sin registro"/>
+            </span>
+          </Link>
+        </li>)}
+      </ul>
       <Table className="text-[12px]">
         <TableCaption className="sr-only">Estado de fuentes al {formatearFechaHora(ahora)}</TableCaption>
         <TableHeader>
@@ -138,9 +154,10 @@ export function TablaFuentes({ fuentes, ahora, orden, filtro }: TablaFuentesProp
             <TableHead scope="col" className="pl-4" aria-sort={orden === 'nombre' ? 'ascending' : 'none'}>
               Fuente
             </TableHead>
+            <TableHead scope="col">Datos recibidos</TableHead>
             <TableHead scope="col">Categoría</TableHead>
             <TableHead scope="col">Método</TableHead>
-            <TableHead scope="col">Última ingesta</TableHead>
+            <TableHead scope="col">Última corrida exitosa</TableHead>
             <TableHead scope="col" aria-sort={orden === 'dato_nuevo' ? 'descending' : 'none'}>
               Último dato nuevo
             </TableHead>
@@ -190,6 +207,14 @@ export function TablaFuentes({ fuentes, ahora, orden, filtro }: TablaFuentesProp
                       )}
                     </span>
                   </Link>
+                </TableCell>
+                <TableCell>
+                  <span className={f.estado_datos === 'error' || f.estado_datos === 'incompleta' ? 'op-alerta' : ''}>
+                    {estadoDeDatos(f)}
+                  </span>
+                  {f.registros_utiles != null && <span className="block text-xs text-muted-foreground">
+                    {formatearNumero(f.registros_utiles,0)} {f.registros_utiles === 1 ? 'registro útil' : 'registros útiles'}
+                  </span>}
                 </TableCell>
                 <TableCell>{etiqueta(f.categoria_confianza)}</TableCell>
                 <TableCell>

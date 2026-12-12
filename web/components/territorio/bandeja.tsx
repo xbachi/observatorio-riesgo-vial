@@ -2,12 +2,14 @@
 
 import { useEffect, useRef } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Bitacora } from "@/components/seguimiento/bitacora";
 import {
   ArrowLeft, ArrowRight, ArrowUpDown, ChevronLeft, ChevronRight, Clock3, Crosshair,
   MapPinOff, ShieldQuestion, X,
 } from "lucide-react";
 import type { Caso, PuntoCaso } from "@/data/territorio";
-import { formatearFechaHora, formatearProbabilidadAmenaza } from "@/lib/formato";
+import { formatearFechaHora, formatearKm, formatearProbabilidadAmenaza } from "@/lib/formato";
 import {
   CLASE, NIVEL, cantidad, esFuturo, fechaCorta, forma, lugar, n, nombreRuta,
   origenCaso, tiempoRelativo, tipoCaso, tramo,
@@ -63,6 +65,51 @@ export function BandaCaso({ c, corte }: { c: Caso; corte: string }) {
   );
 }
 
+function Acciones({ consulta: q, localizar }: Pick<Manejo, "consulta" | "localizar">) {
+  const params = useSearchParams();
+  const elegido = Number(params.get("tramo"));
+  const volver = encodeURIComponent(params.toString());
+  function elegir(id: string) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tramo", id);
+    history.replaceState(null, "", url);
+  }
+  const c = q.caso, d = q.datos;
+  if (!c || !d) return null;
+  const opciones = (c.tramos ?? []).map((t) => d.vinculos[t]).filter(Boolean);
+  const tramo = opciones.find((t) => t.tramo === elegido) ??
+    opciones.find((t) => t.amenaza === c.amenaza_id) ?? opciones[0];
+  const clave = c.evento_id ? c.id : tramo?.clave;
+  const abiertos = d.seguimiento.visibles;
+  return (
+    <>
+      {tramo && opciones.length > 1 && <label className="op-tramos">
+        Tramo para revisar
+        <select value={tramo.tramo} onChange={(e) => elegir(e.target.value)}>
+          {opciones.map((t) => (
+            <option key={t.tramo} value={t.tramo}>
+              {nombreRuta(t.ruta)} · {t.km_oficial === false ? "≈ " : ""}{formatearKm(t.km_desde,t.km_hasta)}
+              {abiertos.includes(t.clave) ? " · En seguimiento" : ""}
+            </option>
+          ))}
+        </select>
+      </label>}
+      <div className="vt-acciones">
+        {c.evento_id && <Link prefetch={false} className="vt-boton vt-primario" href={`/eventos/${c.evento_id}?volver=${volver}`}>
+          Ver parte y fuentes <ArrowRight size={16}/></Link>}
+        {tramo && <Link prefetch={false} className={`vt-boton${c.evento_id ? "" : " vt-primario"}`}
+          href={`/amenazas/${tramo.amenaza}?volver=${volver}`}>Ver evidencia del cálculo <ArrowRight size={16}/></Link>}
+        {c.lat != null && <button className="vt-boton" onClick={() => localizar(c)}>
+          <Crosshair size={16}/> Acercar mapa</button>}
+      </div>
+      {clave && <div className="op-informe">
+        <Bitacora clave={clave} amenaza={c.evento_id ? null : tramo?.amenaza}
+          activo={abiertos.includes(clave)} alGuardar={q.actualizar}/>
+      </div>}
+    </>
+  );
+}
+
 export function Bandeja({ consulta, abrir, enfasis, resaltar, localizar }: Manejo) {
   const { datos: d, filtros, caso, filtrar, seleccionar, limpiar } = consulta;
   const lista = useRef<HTMLDivElement>(null);
@@ -82,6 +129,7 @@ export function Bandeja({ consulta, abrir, enfasis, resaltar, localizar }: Manej
   }, [seleccionadoId]);
   if (!d) return null;
   const clase = filtros.clase;
+  const abiertos = new Set(d.seguimiento.visibles);
   const atras = () => seleccionar(undefined);
 
   if (caso) {
@@ -126,14 +174,7 @@ export function Bandeja({ consulta, abrir, enfasis, resaltar, localizar }: Manej
               caso.por_tramo ? "Referencia del tramo" : "Punto o zona del parte"}</dd>
           </dl>
           {caso.degradada && <p className="vt-aviso">Faltan datos de una o más fuentes para esta evaluación.</p>}
-          <div className="vt-acciones">
-            {caso.evento_id && <Link prefetch={false} className="vt-boton vt-primario" href={`/eventos/${caso.evento_id}`}>
-              Ver parte y fuentes <ArrowRight size={16} /></Link>}
-            {caso.amenaza_id && <Link prefetch={false} className={`vt-boton${caso.evento_id ? "" : " vt-primario"}`}
-              href={`/amenazas/${caso.amenaza_id}`}>Ver evidencia del cálculo <ArrowRight size={16} /></Link>}
-            {caso.lat != null && <button className="vt-boton" onClick={() => localizar(caso)}>
-              <Crosshair size={16}/> Acercar mapa</button>}
-          </div>
+          <Acciones consulta={consulta} localizar={localizar}/>
         </div>
       </section>
     );
@@ -180,7 +221,13 @@ export function Bandeja({ consulta, abrir, enfasis, resaltar, localizar }: Manej
             className="vt-fila" onClick={() => abrir(c.id)}
             onPointerEnter={(e) => { if (e.pointerType === "mouse") resaltar(c.id); }}
             onPointerLeave={() => resaltar()} onFocus={() => resaltar(c.id)} onBlur={() => resaltar()}>
-            <Simbolo caso={c} /><BandaCaso c={c} corte={d.corte} /><ChevronRight aria-hidden size={17} />
+            <Simbolo caso={c} />
+            <span className="min-w-0">
+              <BandaCaso c={c} corte={d.corte} />
+              {(abiertos.has(c.id) || c.tramos?.some((t) => abiertos.has(d.vinculos[t]?.clave))) &&
+                <span className="op-referencia">En seguimiento</span>}
+            </span>
+            <ChevronRight aria-hidden size={17} />
           </button>
         ))}
       </div>

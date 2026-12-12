@@ -479,3 +479,122 @@ def test_marca_del_tramo_dentro_del_rectangulo_incluso_en_el_borde(cur, oeste, e
     assert [p["id"] for p in vista["puntos"]] == [c["id"] for c in vista["casos"]]
     assert oeste <= vista["puntos"][0]["lon"] <= este
     assert vista["puntos"][0]["lat"] == -31.4
+
+
+def seguir(cur, clave, amenaza=None, anterior=None, abierto=True, revisar=None):
+    cur.execute("SELECT registrar_seguimiento(%s,%s,%s,%s,'turno A','llamar a la base',%s) AS version",
+                (clave, amenaza, anterior, abierto, revisar))
+    return cur.fetchone()["version"]
+
+
+def test_se_guarda_el_seguimiento_cuando_se_retira_el_parte(cur):
+    _, _, e = viaje(cur, .5)
+    clave = f"e-{e}"
+    version = seguir(cur, clave, revisar=datetime.now(timezone.utc) + HORA)
+    cur.execute("SELECT accesos_territoriales(situacion_territorial()) -> 'seguimiento' AS s")
+    assert cur.fetchone()["s"] == {"abiertos": 1, "vencidos": 0, "visibles": [clave]}
+    cur.execute("UPDATE events SET estado='desmentido' WHERE id=%s", (e,))
+    cur.execute("SELECT cambio, vigencia, abierto FROM seguimiento_actual")
+    assert cur.fetchone() == {"cambio": True, "vigencia": "retirado", "abierto": True}
+    cerrada = seguir(cur, clave, anterior=version, abierto=False)
+    seguir(cur, clave, anterior=cerrada)
+    cur.execute("SELECT abierto, anterior FROM seguimiento_cambios ORDER BY id")
+    assert [(r["abierto"], r["anterior"]) for r in cur.fetchall()] == [
+        (True, None), (False, version), (True, cerrada)]
+    cur.execute("SELECT estado FROM events WHERE id=%s", (e,))
+    assert cur.fetchone()["estado"] == "desmentido"
+
+
+def test_se_puede_seguir_el_segundo_tramo_aunque_se_reagrupe(cur):
+    ahora = datetime.now(timezone.utc)
+    a = aviso(cur, tramo(cur, 10, geom="LINESTRING(-64.4 -31.4,-64.3 -31.4)"),
+              ahora, evidencias=[PRONOSTICO])
+    t = tramo(cur, 20, geom="LINESTRING(-64.3 -31.4,-64.2 -31.4)")
+    b = aviso(cur, t, ahora, evidencias=[PRONOSTICO])
+    cur.execute("SELECT accesos_territoriales(situacion_territorial()) AS s")
+    d = cur.fetchone()["s"]
+    assert d["total"] == 1
+    assert {v["amenaza"] for v in d["vinculos"].values()} == {a, b}
+    clave = d["vinculos"][str(t)]["clave"]
+    seguir(cur, clave, b)
+    nuevo = aviso(cur, t, ahora + timedelta(milliseconds=1), cierre=True)
+    cur.execute("SELECT clave,cambio,calculo_actual,amenaza_id FROM seguimiento_actual")
+    assert cur.fetchone() == {"clave": clave, "cambio": True, "calculo_actual": nuevo, "amenaza_id": b}
+
+
+@pytest.mark.parametrize("causa", ["ajeno", "otro_turno", "sin_abrir", "pasado"])
+def test_seguimiento_rechaza_inconsistencias(cur, causa):
+    from psycopg import DatabaseError
+    t = tramo(cur)
+    a = aviso(cur, t, datetime.now(timezone.utc), cierre=True)
+    clave = f"t-24-{t}"
+    if causa == "otro_turno":
+        seguir(cur, clave, a)
+    if causa == "ajeno":
+        clave = f"t-6-{t}"
+    plazo = datetime.now(timezone.utc) - HORA if causa == "pasado" else None
+    with pytest.raises(DatabaseError) as falla:
+        seguir(cur, clave, a, abierto=causa != "sin_abrir", revisar=plazo)
+    assert falla.value.sqlstate == ("P0152" if causa == "otro_turno" else "22023")
+
+
+def test_una_pestana_vieja_no_pisa_la_decision_de_otro_operador(cur):
+    from psycopg import DatabaseError
+    ahora = datetime.now(timezone.utc)
+    aviso(cur, tramo(cur), ahora, cierre=True)
+    assert emitir(cur, ahora)["emitidas"] == 1
+    cur.execute("SELECT id FROM alertas")
+    aid = cur.fetchone()["id"]
+    alertas.responder(cur, aid, "demora", "turno B")
+    with pytest.raises(DatabaseError) as falla:
+        cur.execute("""SELECT * FROM responder_alerta_revisada(
+                       %s,NULL,'sin_accion','turno A',NULL,NULL,'{}')""", (aid,))
+    assert falla.value.sqlstate == "P0152"
+
+
+def test_verificar_un_tramo_no_firma_el_resto_ni_los_futuros(cur):
+    _, _, e = viaje(cur, .5)
+    otro = tramo(cur, 340)
+    cur.execute("SELECT id FROM red_vial WHERE id<>%s", (otro,))
+    t = cur.fetchone()["id"]
+    for tramo_id, tiempo, fenomeno in [(t, -1, "nieve"), (t, -1, "lluvia"),
+                                        (t, 3, "rafaga"), (otro, -1, "lluvia")]:
+        cur.execute("""INSERT INTO impactos(hecho_id,tramo_id,desde,hasta,fenomeno,consecuencia)
+                       VALUES (%s,%s,now()+%s*interval '1 h',now()+interval '5 h',%s,'precaucion')""",
+                    (e, tramo_id, tiempo, fenomeno))
+    cur.execute("SELECT version FROM tramos_a_verificar WHERE hecho_id=%s AND tramo_id=%s", (e, t))
+    version = cur.fetchone()["version"]
+    cur.execute("SELECT verificar_tramo(%s,%s,%s,'corte_parcial','turno A','informe') AS n", (e, t, version))
+    assert cur.fetchone()["n"] == 2
+    cur.execute("SELECT tramo_id,filas FROM tramos_a_verificar")
+    assert cur.fetchall() == [{"tramo_id": otro, "filas": 1}]
+    cur.execute("SELECT verificado_por,consecuencia FROM impactos WHERE fenomeno='rafaga'")
+    assert cur.fetchone() == {"verificado_por": None, "consecuencia": "precaucion"}
+    cur.execute("UPDATE events SET estado='desmentido' WHERE id=%s", (e,))
+    cur.execute("SELECT count(*) AS n FROM tramos_a_verificar")
+    assert cur.fetchone()["n"] == 0
+
+
+def test_reaparicion_requiere_revision_incluso_despues_del_veredicto(cur):
+    _, _, e = viaje(cur, .5)
+    cur.execute("""UPDATE events SET revisado_por_humano=true,veredicto_humano='incorrecto',
+                   estado='desmentido' WHERE id=%s""", (e,))
+    cur.execute("SELECT motivo,version FROM control_partes WHERE id=%s", (e,))
+    anterior = cur.fetchone()
+    assert anterior["motivo"] is None
+    cur.execute("INSERT INTO revision_partes(event_id,motivo) VALUES (%s,'nuevo_tras_desmentido')", (e,))
+    cur.execute("SELECT motivo,version FROM control_partes WHERE id=%s", (e,))
+    actual = cur.fetchone()
+    assert actual["motivo"] == "nuevo_tras_desmentido" and actual["version"] != anterior["version"]
+
+
+def test_otro_parte_anterior_no_adelanta_la_hora_del_anuncio(cur):
+    _, _, evento = viaje(cur, .5)
+    cur.execute("UPDATE events SET primera_vez_visto=now()-interval '3 days' WHERE id=%s", (evento,))
+    cur.execute("""UPDATE observations SET creado_en=now()-interval '10 minutes',
+                   ocurrido_desde=now()+interval '20 minutes' WHERE event_id=%s""", (evento,))
+    cur.execute("SELECT horas FROM primera_ventana_informada WHERE id=%s", (evento,))
+    assert float(cur.fetchone()["horas"]) == 0.5
+    cur.execute("UPDATE events SET estado='desmentido' WHERE id=%s", (evento,))
+    cur.execute("SELECT count(*) AS n FROM primera_ventana_informada WHERE id=%s", (evento,))
+    assert cur.fetchone()["n"] == 0

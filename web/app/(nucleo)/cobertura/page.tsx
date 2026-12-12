@@ -7,7 +7,6 @@ import {
   eventosRecuperadosPorFrontera,
   estacionesSinIngesta,
 } from '@/lib/consultas';
-import { formatearNumero } from '@/lib/formato';
 
 import { HeaderCobertura } from '@/components/cobertura/header-cobertura';
 import { BloqueCpasRed } from '@/components/cobertura/bloque-capas-red';
@@ -66,7 +65,7 @@ export default async function PaginaCobertura() {
         <BloqueEventosSinTramo datos={sinTramo} recuperados={recuperadosFrontera} />
         <BloqueFenomenoRol filas={fenomenoRol} />
 
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <TablaRutasPeor rutas={peoresRutas} />
           <TablaProvincias sinProvincia={sinProvincia} conProvincia={conProvincia} total={total} />
         </div>

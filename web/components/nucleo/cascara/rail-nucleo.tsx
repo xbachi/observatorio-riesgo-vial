@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
-  Box, ChartNoAxesColumn, ClipboardCheck, Ellipsis, FilePlus2, FlaskConical, Info, LayoutDashboard,
+  BookMarked, Box, ChartNoAxesColumn, ClipboardCheck, Ellipsis, FilePlus2, FlaskConical, Info, LayoutDashboard,
   Map, NotebookText, Radar, Radio, ScanSearch, TriangleAlert, Truck, type LucideIcon,
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -20,7 +20,7 @@ const PRINCIPALES: Destino[] = [
   ["/revision", "Revisión", ClipboardCheck], ["/feed", "Partes", NotebookText],
 ];
 const CONSULTA: Destino[] = [
-  ["/mapa", "Mapa", Map], ["/fuentes", "Fuentes", Radio],
+  ["/seguimiento", "Seguimiento", BookMarked], ["/mapa", "Mapa", Map], ["/fuentes", "Fuentes", Radio],
   ["/cobertura", "Cobertura", ScanSearch], ["/metricas", "Métricas", ChartNoAxesColumn],
 ];
 const OTRAS: Destino[] = [
@@ -72,7 +72,7 @@ export function RailNucleo() {
 
   function enlace([href, etiqueta, Icono]: Destino) {
     return (
-      <Link key={href} href={href} prefetch={false} aria-current={actual(href) ? "page" : undefined}
+      <Link key={href} href={href === "/amenazas" && pendientes > 0 && !actual(href) ? "/amenazas?alertas=pendientes" : href} prefetch={false} aria-current={actual(href) ? "page" : undefined}
         onClick={() => abrir(false)} title={etiqueta} className="nav-destino">
         <span>
           <Icono size={20} strokeWidth={1.8} aria-hidden />

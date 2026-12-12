@@ -3,6 +3,8 @@ import { sql } from "@/lib/db";
 
 import "./nucleo.css";
 import "./verticales/logistica.css";
+import "@/components/territorio/territorio.css";
+import "@/components/seguimiento/operacion.css";
 
 import { CascaraNucleo } from "@/components/nucleo/cascara/cascara-nucleo";
 import { ProveedorNucleo } from "@/components/nucleo/cascara/proveedor-nucleo";

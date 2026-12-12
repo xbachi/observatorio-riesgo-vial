@@ -1,7 +1,6 @@
 'use client';
 
 import type { FilaCoberturaFenomenoRol } from '@/lib/consultas';
-import { etiquetaGrupo, etiquetaRol, FUENTE_POR_SENAL } from '@/lib/amenazas';
 import { formatearNumero } from '@/lib/formato';
 
 export function BloqueFenomenoRol({ filas }: { filas: FilaCoberturaFenomenoRol[] }) {

@@ -60,6 +60,11 @@ export function Encabezado({ q }: { q: Consulta }) {
       <header className="vt-cabecera">
         <h1>Situación vial</h1>
         <span className="vt-simulacion" data-visible={d?.simulacion}><FlaskConical size={14} aria-hidden />Datos simulados</span>
+        {!!d?.seguimiento.abiertos && <Link prefetch={false} href="/seguimiento"
+          className="op-plazos" data-vencidos={d.seguimiento.vencidos > 0}>
+          {n(d.seguimiento.abiertos)} en seguimiento{d.seguimiento.vencidos > 0 &&
+          ` · ${n(d.seguimiento.vencidos)} fuera de plazo`}
+        </Link>}
         <div className="vt-control-tiempo">
           <Cobertura {...q} />
           {corte && <time dateTime={corte} title={`Última consulta en hora argentina · ${formatearFechaHora(corte)}`}>

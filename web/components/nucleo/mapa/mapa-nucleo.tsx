@@ -289,6 +289,7 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
     mapa.on('moveend', () => {
       if (temporizador) clearTimeout(temporizador);
       temporizador = setTimeout(() => {
+        if (mapaRef.current !== mapa) return;
         const bounds = mapa.getBounds();
         const caja: Caja = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
         const rasgos = mapa.queryRenderedFeatures({ layers: CAPAS_INTERACTIVAS_EVENTOS });
@@ -306,7 +307,9 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
   async function alCargar(mapa: MapaLibre): Promise<void> {
     const inicial = estadoRef.current;
     try {
-      await registrarSimbolos(mapa, inicial.tokens, inicial.tokens.halo);
+      const activo = () => mapaRef.current === mapa;
+      await registrarSimbolos(mapa, inicial.tokens, inicial.tokens.halo, activo);
+      if (!activo()) return;
       registrarPatrones(mapa, inicial.tokens);
 
       mapa.addSource('eventos', { type: 'geojson', data: comoDatos(inicial.colecciones.eventos) });
@@ -443,9 +446,14 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
     const mapa = mapaRef.current;
     if (!mapa || !listo) return;
     aplicarTemaRaster(mapa, tema);
-    void registrarSimbolos(mapa, tokens, tokens.halo);
+    let vigente = true;
+    const activo = () => vigente && mapaRef.current === mapa;
+    void registrarSimbolos(mapa, tokens, tokens.halo, activo).catch((error) => {
+      if (activo()) console.error('[mapa-nucleo] no se pudieron repintar los símbolos', error);
+    });
     registrarPatrones(mapa, tokens);
     repintarCapas(mapa, tokens, tratamiento);
+    return () => { vigente = false; };
   }, [tokens, tema, tratamiento, listo]);
 
   // (e) `seleccionado` → filtro de halo + feature-state, limpiando el anterior.

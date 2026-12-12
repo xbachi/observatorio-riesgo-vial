@@ -16,7 +16,6 @@ import type { CausaSinTramo, CoberturaEventosSinTramo, EventoRecuperadoPorFronte
  */
 const RADIO_GEOM_M = 2000;
 import { formatearNumero } from '@/lib/formato';
-import { EstadoVacio } from '@/components/estado-vacio';
 
 const GLOSA_CAUSA: Record<CausaSinTramo, React.ReactNode> = {
   sin_continuidad_vial: (

@@ -41,7 +41,7 @@ function Leyenda() {
         <span><Simbolo caso={{ clase: "parte", nivel: "atencion", pendiente: false }}/>Parte o anuncio</span>
         <span><Simbolo caso={{ clase: "estimacion", nivel: "alto", pendiente: false }}/>Estimación del motor</span>
         <span><Simbolo caso={{ clase: "parte", nivel: "revisar", pendiente: true }}/>Por revisar</span>
-        <p>El número reúne casos cercanos. El color representa la mayor prioridad del grupo.</p>
+        <p>El número indica cuántos casos hay juntos. El símbolo y su color corresponden al caso de mayor prioridad.</p>
         <div className="vt-escala-niveles">
           <span data-nivel="critico">Crítico</span><span data-nivel="alto">Alto</span>
           <span data-nivel="atencion">Atención</span><span data-nivel="informativo">Informativo</span>
@@ -83,7 +83,7 @@ export function MapaTerritorial({
     const lista = puntos ?? [];
     const caso = lista.find((punto) => punto.id === filtros.caso);
     const elegido = caso ? [caso, ...lista.filter((m) => m !== caso)] : lista;
-    return agrupar(elegido, p, p.ancho < 540 ? 29 : 32);
+    return agrupar(elegido, p, p.ancho < 540 ? 35 : 38);
   }, [puntos, filtros.caso, p]);
   const casos = useMemo(() => new Map(d?.casos.map((c) => [c.id, c])), [d]);
   const seleccionado = consulta.caso;

@@ -40,46 +40,15 @@ import {
 } from "@/lib/formato";
 import { cn } from "@/lib/utils";
 
-// ---------------------------------------------------------------------------
-// Aviso permanente: qué es esta pantalla y qué NO es
-// ---------------------------------------------------------------------------
-
-/**
- * El cartel que separa esta pantalla del feed de eventos. No es decoración ni
- * un descargo legal: es la única defensa contra el malentendido que arruinaría
- * la métrica de anticipación del proyecto. Un evento es un hecho que alguien
- * reportó; una amenaza es una conclusión nuestra. Si el lector confunde una con
- * otra, todo lo demás da igual.
- *
- * Va arriba de todo y sin poder cerrarse, y repite los tres límites reales:
- * los umbrales no están calibrados, no hay verdad de campo, y la historia se
- * mide en horas.
- */
 export function AvisoAmenazas({ meta }: { meta: MetaAmenazas }) {
   return (
-    <div
-      className="card-app space-y-2 border-l-4 p-4"
-      style={{ borderColor: `var(--capa-prediccion)` }}
-    >
-      <p className="text-xs font-semibold text-foreground">
-        Esto no son hechos reportados: son inferencias nuestras
-      </p>
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
-        Cada fila es una <strong>conclusión del modelo</strong> sobre un tramo de 10 km, derivada de eventos, alertas meteorológicas e hidrología. <strong>Ninguna autoridad afirmó nada de esto.</strong> Los hechos reportados —«RN9 cortada, Vialidad Nacional, hace 4 minutos»— viven en el{" "}
-        <Link href="/feed" className="underline underline-offset-2">
-          feed de eventos
-        </Link>
-        . La única excepción: los <strong>cierres confirmados por autoridad vial</strong>, que son hechos y van aparte.
-      </p>
-      <div className="rounded border-l-2 p-3" style={{ borderColor: `var(--sev-media)`, backgroundColor: `var(--sev-media-suave)` }}>
-        <p className="text-[11px] font-medium text-foreground">
-          <strong>Los umbrales no están calibrados.</strong>
-        </p>
-        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-          Los pesos nunca se ajustaron contra datos: no hay verdad de campo y la historia es de {formatearNumero(meta.dias_historia, 2)} días. Por eso las probabilidades se redondean a múltiplos de 5 puntos.
-        </p>
-      </div>
-    </div>
+    <p className="op-referencia">
+      Las estimaciones combinan las señales disponibles con <strong>umbrales sin calibrar</strong>.
+      {" "}Los cierres informados por autoridades se muestran aparte.{" "}
+      {meta.corridas === 1 ? "Una evaluación registrada. " : meta.corridas > 1 &&
+        <>Historial · {formatearNumero(meta.corridas,0)} evaluaciones en {formatearNumero(meta.dias_historia, 2)} días. </>}
+      <Link href="/feed" className="op-link" prefetch={false}>Consultar partes</Link>
+    </p>
   );
 }
 
@@ -104,34 +73,16 @@ export function AvisoHidrico() {
 // Selector de ventana
 // ---------------------------------------------------------------------------
 
-/**
- * La misma evidencia leída a distintos plazos. La ventana de 7 días no está
- * escondida a propósito: es la única donde hoy entra la señal hidrológica,
- * porque la onda de una crecida tarda días en llegar y con 24 h de horizonte
- * ninguna estación califica.
- */
-export function SelectorVentana({ ventana }: { ventana: number }) {
+export function SelectorVentana({ ventana, alertas }: { ventana: number; alertas?: string }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-xs text-muted-foreground">Ventana:</span>
+    <nav className="op-pestanas" aria-label="Horizonte del motor">
       {VENTANAS_AMENAZA.map((v) => (
-        <Link
-          key={v}
-          href={`/amenazas?ventana=${v}`}
-          className={cn(
-            "transicion-rapida rounded-full border px-2.5 py-0.5 text-xs",
-            v === ventana
-              ? "border-transparent bg-card text-foreground shadow-md"
-              : "border-border text-muted-foreground hover:text-foreground hover:border-foreground",
-          )}
-        >
+        <Link key={v} prefetch={false} aria-current={v === ventana ? "page" : undefined}
+          href={`/amenazas?ventana=${v}${alertas === "historico" ? "&alertas=historico" : ""}`}>
           {formatearVentana(v)}
         </Link>
       ))}
-      <span className="text-[11px] text-muted-foreground">
-        · a 7 días entra la hidrología
-      </span>
-    </div>
+    </nav>
   );
 }
 
@@ -321,60 +272,14 @@ export function AvisoRiesgo({
       ? (100 * cobertura.con_tmda) / cobertura.tramos
       : 0;
   return (
-    <div className="rounded-md border border-neutral-300 bg-neutral-50 p-3 text-[11px] leading-relaxed text-neutral-700">
-      <p className="text-xs font-medium text-neutral-900">
-        Dos preguntas distintas: qué tan probable es, y cuánto importa
-      </p>
-      <p className="mt-1">
-        El <strong>estado</strong> (Informativo/Atención/Alerta/Crítico) sale{" "}
-        <strong>sólo de la probabilidad</strong>, que es lo único que algún día
-        se va a poder verificar contra la realidad. El <strong>orden</strong>{" "}
-        sale del <strong>riesgo</strong> ={" "}
-        <em>probabilidad × exposición × vulnerabilidad</em> (doctrina OMM,
-        WMO-No. 1150): un corte confirmado sobre un tramo por el que pasan 7.800
-        camiones por día y uno sobre un tramo por el que pasan 50 tienen la
-        misma probabilidad y no son el mismo problema.
-      </p>
-      <p className="mt-1">
-        La exposición es el <strong>percentil de TMDA</strong> (tránsito medio
-        diario anual{cobertura.anio ? ` ${cobertura.anio}` : ""}) de la DNV. Hoy
-        cubre{" "}
-        <strong>
-          {formatearNumero(cobertura.con_tmda)} de los{" "}
-          {formatearNumero(cobertura.tramos)} tramos
-        </strong>{" "}
-        de la red ({formatearNumero(pct, 1)} %). El techo estructural son los{" "}
-        {formatearNumero(cobertura.km_oficial)} tramos con progresiva oficial:
-        el aforo se mapea por kilómetro y la red provincial no tiene progresiva
-        contra la cual mapearlo.
-      </p>
-      <p className="mt-1">
-        {total === 0 ? (
-          <>
-            En esta ventana no hay ningún grupo por encima de Informativo que
-            ordenar.
-          </>
-        ) : sinExposicion === 0 ? (
-          <>
-            Los <strong>{priorizados}</strong>{" "}
-            {priorizados === 1 ? "grupo" : "grupos"} de esta ventana tienen dato
-            de tránsito y van ordenados por riesgo.
-          </>
-        ) : (
-          <>
-            <strong>
-              {sinExposicion} de {total}
-            </strong>{" "}
-            {sinExposicion === 1 ? "grupo va" : "grupos van"} en una lista
-            aparte, ordenada por probabilidad:{" "}
-            <strong>
-              sin dato de tránsito no hay prioridad que calcular, y eso no es
-              prioridad cero
-            </strong>
-            .
-          </>
-        )}
-      </p>
+    <div className="op-cobertura">
+      <strong>Orden de prioridad.</strong> El riesgo combina la probabilidad, la exposición
+      al tránsito y la vulnerabilidad. Se usa el percentil del tránsito medio diario anual
+      de la DNV{cobertura.anio ? ` (${cobertura.anio})` : ""}. Hay datos para{" "}
+      {formatearNumero(cobertura.con_tmda, 0)} de {formatearNumero(cobertura.tramos, 0)} tramos
+      {cobertura.tramos > 0 && ` (${formatearNumero(pct, 1)} %)`}.
+      {sinExposicion > 0 && <> <strong>{sinExposicion} de {total} grupos</strong>{" "}
+        se muestran aparte por falta de aforo. Su prioridad queda sin calcular.</>}
     </div>
   );
 }
@@ -663,67 +568,26 @@ export function CoberturaAmenazaBloque({
 }: {
   cobertura: CoberturaAmenaza | null;
 }) {
-  if (cobertura === null) {
-    return (
-      <p className="text-[11px] leading-relaxed text-neutral-500">
-        Cobertura de las fuentes: <strong>no evaluada</strong>. Esta amenaza se
-        calculó antes de que el motor mirara el atraso de sus fuentes, así que no
-        se puede afirmar que estuvieran al día — y eso no es lo mismo que decir
-        que lo estaban.
-      </p>
-    );
+  if (!cobertura?.fuentes_evaluadas.length) {
+    return <p className="op-referencia">No hay una evaluación de cobertura de fuentes guardada para este cálculo.</p>;
   }
-  if (!cobertura.degradada) {
-    return (
-      <p className="text-[11px] leading-relaxed text-neutral-500">
-        Cobertura de las fuentes:{" "}
-        <strong>
-          {cobertura.fuentes_evaluadas.length}{" "}
-          {cobertura.fuentes_evaluadas.length === 1 ? "fuente" : "fuentes"} al día
-        </strong>
-        . Ninguna de las que sostienen estas señales superaba los{" "}
-        {formatearNumero(cobertura.tope_ciclos, 0)} ciclos de atraso cuando se
-        hizo la cuenta.
-      </p>
-    );
-  }
-  return (
-    <div className="rounded-md border border-slate-300 bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-800">
-      <p className="font-medium">
-        Se calculó a ciegas: {cobertura.fuentes.length} de{" "}
-        {cobertura.fuentes_evaluadas.length}{" "}
-        {cobertura.fuentes_evaluadas.length === 1 ? "fuente" : "fuentes"} sin
-        publicar
-      </p>
+  return <div className={cobertura.degradada ? "vt-aviso" : "op-referencia"}>
+    <strong>{cobertura.degradada ? "Cobertura parcial" : "Sin faltantes detectados en el alcance evaluado"}</strong>
+    {" · "}Fuentes evaluadas · {cobertura.fuentes_evaluadas.join(", ")}.
+    {cobertura.fuentes.length > 0 && (
       <ul className="mt-1.5 space-y-1">
         {cobertura.fuentes.map((f) => (
           <li key={f.clave}>
-            <span className="font-medium">{f.clave}</span>: {fraseFuenteCiega(f)}
-            {f.fenomenos.length > 0 ? (
-              <span className="text-slate-600">
-                {" "}
-                — alimenta {f.fenomenos.map(etiquetaGrupo).join(", ")}
-              </span>
-            ) : null}
-            {f.senales.length > 0 ? (
-              <span className="text-slate-500">
-                {" "}
-                ({f.senales.map(etiquetaSenal).join(", ")})
-              </span>
-            ) : null}
+            <strong>{f.clave}</strong> · {fraseFuenteCiega(f)}
+            {f.fenomenos.length > 0 && ` · ${f.fenomenos.map(etiquetaGrupo).join(", ")}`}
+            {f.senales.length > 0 && ` (${f.senales.map(etiquetaSenal).join(", ")})`}
           </li>
         ))}
       </ul>
-      <p className="mt-1.5 text-slate-600">
-        <strong>El estado no cambió por esto.</strong> El motor declara el hueco,
-        no lo castiga: la probabilidad de arriba es la misma que sería con todas
-        las fuentes al día. Lo que no se puede saber es qué habrían dicho estas
-        fuentes si hubieran corrido — y su silencio se lee igual que “no pasa
-        nada”. Umbral: más de {formatearNumero(cobertura.tope_ciclos, 0)} ciclos
-        de su propia frecuencia.
-      </p>
-    </div>
-  );
+    )}
+    {cobertura.tope_ciclos != null && <> Límite de atraso · {formatearNumero(cobertura.tope_ciclos,0)} ciclos por fuente.</>}
+    {" "}<Link prefetch={false} href="/fuentes" className="op-link">Comprobar fuentes</Link>
+  </div>;
 }
 
 // ---------------------------------------------------------------------------
@@ -807,46 +671,21 @@ export function NotaMetodologica({
   conteo: ConteoAmenazas;
 }) {
   return (
-    <div className="rounded-md border border-neutral-200 bg-white p-3 text-[11px] leading-relaxed text-neutral-600">
-      <p className="font-medium text-neutral-800">Cómo se calcula</p>
+    <div className="op-cobertura">
+      <strong>Cómo se calcula.</strong> Para cada fenómeno se toma la señal de mayor peso
+      y se ajusta por la evidencia independiente disponible. Entre fenómenos se combinan las
+      probabilidades con <em>noisy-OR</em>. {notaPeso()}
       <p className="mt-1">
-        Cada señal aporta una probabilidad, pero <strong>no todas son
-        independientes</strong>. Las que hablan del <strong>mismo fenómeno</strong>{" "}
-        —el alerta de nieve del SMN y nuestra clasificación del pronóstico contra
-        los umbrales del propio SMN son la misma nevada mirada dos veces— se
-        combinan tomando <strong>la más alta</strong>, no sumándolas, y después
-        se ajustan según cuántas <em>miradas independientes</em> las confirman:
-        un pronóstico que una observación corrobora pesa más; un pronóstico que
-        ya debería estar ocurriendo y que nadie confirma pesa menos. Recién{" "}
-        <strong>entre fenómenos distintos</strong> se combina con <em>noisy-OR</em>{" "}
-        (nada de sumar), con techo 0,99: la certeza queda reservada al cierre
-        confirmado por autoridad. El estado sale de los umbrales{" "}
-        <strong>Atención ≥ {UMBRALES_AMENAZA.watch}</strong> ·{" "}
-        <strong>Alerta ≥ {UMBRALES_AMENAZA.warning}</strong> ·{" "}
-        <strong>Crítico ≥ {UMBRALES_AMENAZA.critical}</strong>, definidos en{" "}
-        <code className="rounded bg-neutral-100 px-1">
-          ingest/config/reglas_probabilidad.yaml
-        </code>
-        .
+        Atención desde {formatearProbabilidadAmenaza(UMBRALES_AMENAZA.watch)} ·{" "}
+        Alerta desde {formatearProbabilidadAmenaza(UMBRALES_AMENAZA.warning)} ·{" "}
+        Crítico desde {formatearProbabilidadAmenaza(UMBRALES_AMENAZA.critical)}.
       </p>
       <p className="mt-1">
-        <strong>De qué está hecho cada número.</strong> No todas las señales
-        valen lo mismo como afirmación, y eso viaja con el dato: cada fenómeno
-        lleva un sello que dice si el corte que decidió su nivel lo publicó un
-        organismo y con qué base. Un naranja del NEA sale de un{" "}
-        <em>percentil climatológico</em> («llovió más que casi nunca») y uno de
-        Chubut de un umbral <em>calibrado contra impacto real</em> («hubo
-        consecuencias»): el SMN sólo calibró contra impacto en la Patagonia. Se
-        ve en cada amenaza, al lado del fenómeno. {notaPeso()}
-      </p>
-      <p className="mt-1">
-        Ventana de {formatearVentana(ventana)} · reglas versión{" "}
-        {meta.version_reglas ?? "—"} · último cálculo{" "}
-        {formatearFechaHora(meta.ultima)} ·{" "}
-        {formatearNumero(conteo.total)} tramos con al menos una señal sobre los
-        20.345 de la red. Un tramo sin ninguna evidencia no genera fila: la
-        ausencia acá significa &laquo;no sabemos nada de ese tramo&raquo;, no
-        &laquo;está despejado&raquo;.
+        Ventana de {formatearVentana(ventana)} · reglas {meta.version_reglas ?? "—"} ·
+        último cálculo {formatearFechaHora(meta.ultima)} ·{" "}
+        {formatearNumero(conteo.total, 0)} tramos con señal vigente
+        {meta.evaluados != null && <> · {formatearNumero(meta.evaluados, 0)} evaluados en la última corrida</>}.
+        La falta de señales no acredita que una ruta esté despejada.
       </p>
     </div>
   );

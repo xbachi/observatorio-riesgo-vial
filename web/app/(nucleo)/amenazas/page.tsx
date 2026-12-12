@@ -40,6 +40,7 @@ import {
   rendimientoAlertas,
 } from "@/lib/consultas";
 import {
+  UMBRALES_AMENAZA,
   esVentanaValida,
   formatearFechaHora,
   formatearHace,
@@ -55,23 +56,6 @@ const VENTANA_POR_DEFECTO = 24;
 
 type Busqueda = Record<string, string | string[] | undefined>;
 
-/**
- * Amenazas: la inferencia propia, separada del feed de eventos.
- *
- * ORDEN DE LA PANTALLA, y por qué es ese:
- *   1. El aviso de que esto no son hechos. Va primero porque es lo único que
- *      impide que una conclusión nuestra se lea como un parte de Vialidad.
- *   2. Los cierres confirmados por autoridad, en su propia sección y sin
- *      probabilidad. Son hechos: no comparten lista con las estimaciones.
- *   3. Las inferencias por encima de Informativo, ordenadas por gravedad.
- *   4. Informativo, plegado y en gris. Son ~3.300 de ~3.500 filas y casi todo
- *      es ruido de fondo: si compitieran visualmente, taparían el 1 que
- *      importa.
- *
- * Con la distribución real de hoy (135 críticos, todos forzados por cierre; 1
- * en Atención; 0 en Alerta) la sección 3 queda casi vacía. Eso no se maquilla:
- * la pantalla lo dice.
- */
 export default async function PaginaAmenazas({
   searchParams,
 }: {
@@ -81,35 +65,28 @@ export default async function PaginaAmenazas({
   const cruda = Array.isArray(params.ventana) ? params.ventana[0] : params.ventana;
   const pedida = Number(cruda);
   const ventana = esVentanaValida(pedida) ? pedida : VENTANA_POR_DEFECTO;
-  // Por defecto sólo las alertas VIGENTES. El histórico está a un clic y nunca
-  // se borra: ver la nota del bloque de alertas más abajo.
-  const alertasCrudo = Array.isArray(params.alertas)
-    ? params.alertas[0]
-    : params.alertas;
-  const historicoAlertas = alertasCrudo === "historico";
-
-  const TOPE_ALERTAS = 15;
-  const [
-    filas,
-    meta,
-    cobertura,
-    alertas,
-    conteoAlertas,
-    marcador,
-    vencidasSinResponder,
-  ] = await Promise.all([
+  const historico = params.alertas === "historico";
+  const pendientes = params.alertas === "pendientes";
+  const entero = (v?: string | string[]) => typeof v === "string" && /^[1-9]\d{0,14}$/.test(v) ? Number(v) : null;
+  const aviso = entero(params.aviso);
+  const tamano = 15;
+  const [filas,meta,cobertura,conteoAlertas,marcador,vencidasSinResponder] = await Promise.all([
     listarAmenazas(ventana),
     metaAmenazas(ventana),
     coberturaExposicion(),
-    listarAlertas(TOPE_ALERTAS, false, historicoAlertas, ventana),
-    // El conteo va aparte y SIN `LIMIT`: contar sobre las 15 tarjetas
-    // devolvía siempre «15 sin responder» hubiera 15 o 60.
-    contarAlertas(historicoAlertas, ventana),
+    contarAlertas(historico, pendientes ? null : ventana),
     rendimientoAlertas(),
-    alertasExpiradasSinResponder(),
+    alertasExpiradasSinResponder(ventana),
   ]);
-  const sinResponder = conteoAlertas.sin_responder;
-  const hayMasAlertas = conteoAlertas.total > alertas.length;
+  const total = pendientes ? conteoAlertas.sin_responder : conteoAlertas.total;
+  const paginas = Math.max(1,Math.ceil(total/tamano));
+  const pagina = Math.min(paginas,entero(params.pagina) ?? 1);
+  const inicio = (pagina-1)*tamano;
+  const alertas = aviso
+    ? await listarAlertas(1,false,true,null,0,aviso,true)
+    : await listarAlertas(tamano,pendientes,historico,pendientes ? null : ventana,inicio,null,true);
+  const ir = (p: number) => `/amenazas?ventana=${ventana}&pagina=${p}${historico ?
+    "&alertas=historico" : pendientes ? "&alertas=pendientes" : ""}`;
 
   const conteo = contarAmenazas(filas);
   const porSenal = contarPorSenal(filas);
@@ -131,86 +108,57 @@ export default async function PaginaAmenazas({
   );
 
   return (
-    <div className="space-y-2">
-      <div className="mb-4 flex flex-col gap-1">
-        <h1 className="text-sm font-semibold text-foreground">Amenazas</h1>
-        <p className="text-[11px] text-muted-foreground">
-          Inferencia propia por tramo de 10 km · ventana de {formatearVentana(ventana)} · calculado {formatearHace(meta.ultima)}
-        </p>
-      </div>
-
-      <AvisoAmenazas meta={meta} />
-      {/* El porcentaje de red sin mirada se calcula acá y no se escribe en el
-          componente: `filas` son los tramos que la corrida vigente alcanzó a
-          mirar en esta ventana y `cobertura.tramos` es la red entera. */}
-      <LeyendaAlertas tramos={cobertura.tramos} tramosMirados={filas.length} />
-
-      {/* ------------------------------------------------------- Alertas
-          Va PRIMERO, antes de cualquier lista, y no es una preferencia de
-          diseño: es lo único de esta pantalla que le pide algo a una persona.
-          El resto se mira; esto se contesta, y de esas respuestas sale la única
-          verdad de campo que el sistema va a tener. */}
-      <div className="card-app space-y-3 p-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold text-foreground">
-            Alertas{" "}
-            <span className="font-normal text-muted-foreground">
-              {historicoAlertas ? "· histórico" : "· vigentes"}
-            </span>
-          </h2>
-          <Link
-            href={
-              historicoAlertas
-                ? `/amenazas?ventana=${ventana}`
-                : `/amenazas?ventana=${ventana}&alertas=historico`
-            }
-            className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
-          >
-            {historicoAlertas ? "vigentes" : "histórico"}
-          </Link>
+    <div className="op-pagina op-amenazas">
+      <header className="op-cabecera">
+        <div><h1>Amenazas y alertas</h1>
+          <p>Evaluación por tramo · {formatearVentana(ventana)} · {meta.ultima ? formatearHace(meta.ultima) : "Sin evaluación"}</p>
         </div>
-        {sinResponder > 0 && (
-          <div
-            className="rounded border-l-4 p-3 text-[11px] leading-relaxed"
-            style={{
-              borderColor: `var(--sev-critica)`,
-              backgroundColor: `var(--sev-critica-suave)`,
-              color: `var(--foreground)`,
-            }}
-          >
-            <strong>{sinResponder}</strong> {sinResponder === 1 ? "alerta sin responder" : "alertas sin responder"} · responderlas escribe la verdad de campo que hoy está en cero
-          </div>
-        )}
-        <MarcadorAlertas r={marcador} />
-        <div className="space-y-2">
-          {alertas.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              {historicoAlertas
-                ? "No hay alertas emitidas."
-                : "No hay alertas vigentes. Una ausencia de alerta no autoriza el despacho: significa que con los datos hoy ningún tramo cruza el umbral de Atención, no que las rutas estén bien."}
-            </p>
-          ) : (
-            alertas.map((a) => <TarjetaAlerta key={a.id} a={a} />)
-          )}
-        </div>
-        {hayMasAlertas && (
-          <p className="text-[11px] text-muted-foreground">
-            Mostrando {alertas.length} de {conteoAlertas.total}
-          </p>
-        )}
-        {vencidasSinResponder > 0 && (
-          <p className="text-[11px] text-muted-foreground">
-            {vencidasSinResponder} {vencidasSinResponder === 1 ? "alerta venció" : "alertas vencieron"} sin respuesta — verdad de campo que se perdió
-          </p>
-        )}
+        <SelectorVentana ventana={ventana} alertas={historico ? "historico" : undefined}/>
+      </header>
+      <div className="op-contexto">
+        <AvisoAmenazas meta={meta}/>
+        <LeyendaAlertas tramos={cobertura.tramos} meta={meta}/>
       </div>
-
-      <SelectorVentana ventana={ventana} />
-
+      <section aria-label="Bandeja de alertas" className="op-bandeja">
+        <div className="op-filtros">
+          <h2>{aviso ? `Alerta #${aviso}` : pendientes ? "Alertas pendientes · todos los horizontes" :
+            `Alertas · ${formatearVentana(ventana)}`}</h2>
+          <nav aria-label="Filtrar alertas" className="op-pestanas">
+            <Link prefetch={false} href={`/amenazas?ventana=${ventana}`}
+              aria-current={!aviso && !pendientes && !historico ? "page" : undefined}>Vigentes</Link>
+            <Link prefetch={false} href={`/amenazas?ventana=${ventana}&alertas=pendientes`}
+              aria-current={!aviso && pendientes ? "page" : undefined}>Todas las pendientes</Link>
+            <Link prefetch={false} href={`/amenazas?ventana=${ventana}&alertas=historico`}
+              aria-current={!aviso && historico ? "page" : undefined}>Histórico</Link>
+          </nav>
+        </div>
+        {!aviso && <p className="op-referencia">
+          <b>{formatearNumero(conteoAlertas.sin_responder,0)}</b> sin responder
+          {total > 0 && ` · Mostrando ${inicio+1} a ${inicio+alertas.length} de ${total}`}
+          {!pendientes && !historico && vencidasSinResponder > 0 && <>
+            {" · "}<Link prefetch={false} className="op-link" href={`/amenazas?ventana=${ventana}&alertas=historico`}>
+              {vencidasSinResponder} sin respuesta fuera de vigencia</Link></>}
+        </p>}
+        <div className="op-lista">
+          {alertas.length === 0 ? <p className="op-sin-avisos">
+            {aviso ? "No se encontró el aviso solicitado." : pendientes ? "No hay alertas vigentes por responder." :
+              historico ? "No hay alertas registradas para este horizonte." :
+                "Sin alertas vigentes para este horizonte. Revisá la cobertura y las señales del motor."}
+          </p> : alertas.map((a) => <TarjetaAlerta key={a.id} a={a}/>)}
+        </div>
+        {!aviso && paginas > 1 && <nav aria-label="Páginas de alertas" className="op-linea">
+          {pagina > 1 && <Link prefetch={false} className="vt-boton" href={ir(pagina-1)}>Anterior</Link>}
+          <span>Página {pagina} de {paginas}</span>
+          {pagina < paginas && <Link prefetch={false} className="vt-boton" href={ir(pagina+1)}>Siguiente</Link>}
+        </nav>}
+        <MarcadorAlertas r={marcador}/>
+      </section>
+      <h2>Señales del motor · {formatearVentana(ventana)}</h2>
       {filas.length === 0 ? (
         <EstadoVacio
-          titulo={`Sin amenazas calculadas a ${formatearVentana(ventana)}`}
-          detalle="La tabla `amenazas` no tiene filas para esta ventana: todavía no corrió `cli.py amenazas calcular`."
+          titulo={`Sin señales vigentes a ${formatearVentana(ventana)}`}
+          detalle={meta.corridas ? "Revisá la vigencia, el alcance de la última evaluación y la disponibilidad de las fuentes." :
+            "Todavía no hay una evaluación registrada para este horizonte."}
         />
       ) : (
         <>
@@ -227,7 +175,7 @@ export default async function PaginaAmenazas({
             <div>
               <h2 className="text-sm font-semibold text-foreground">Cierres confirmados por autoridad vial</h2>
               <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                <strong>No es una estimación.</strong> Una fuente con potestad sobre la calzada reportó cierre. Se muestran aparte porque son hechos, no inferencias, y por eso no llevan porcentaje.
+                Consultá la fecha del parte y el horario de cada cierre antes de decidir.
               </p>
             </div>
             <SeccionPriorizada
@@ -242,14 +190,14 @@ export default async function PaginaAmenazas({
             <div>
               <h2 className="text-sm font-semibold text-foreground">Inferencias del modelo</h2>
               <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-                Tramos donde el cálculo superó Atención sin confirmación de autoridad. <strong>Nadie reportó esto.</strong>
+                Tramos desde el nivel Atención sin un cierre confirmado por la autoridad vial.
               </p>
             </div>
             <SeccionPriorizada
               lista={inferencias}
               ventana={ventana}
               vacio={`Ningún tramo llega a Atención (${formatearProbabilidadAmenaza(
-                0.4,
+                UMBRALES_AMENAZA.watch,
               )}) en esta ventana.`}
             />
           </div>

@@ -4,6 +4,7 @@ import { ExternalLink, Repeat } from 'lucide-react';
 import { InsigniaSalud, MarcaTiempo } from '@/components/nucleo/comunes';
 import { Badge } from '@/components/ui/badge';
 import type { FuenteNucleo, Licencia } from '@/data';
+import { AlcanceFuente } from './estado-datos';
 import { etiqueta, formatearEn, formatearFechaHora, formatearNumero } from '@/lib/formato';
 import { cn } from '@/lib/utils';
 
@@ -104,6 +105,7 @@ export function EncabezadoFuente({ fuente, originadora }: EncabezadoFuenteProps)
         </div>
       </div>
 
+      <AlcanceFuente fuente={fuente} />
       <TituloBloque>Frecuencia y estado</TituloBloque>
       <dl className="dato-mono grid grid-cols-2 gap-x-4 gap-y-3 rounded-[var(--radio-control)] bg-muted/40 p-3 text-[12px] sm:grid-cols-3">
         <div className="flex flex-col gap-0.5">
