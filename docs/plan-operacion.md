@@ -27,3 +27,18 @@ Se mantienen los conectores y la autenticación existentes. La demo y las prueba
 - La vista larga combina fuentes con alcances distintos. Ver las horas válidas de cada variable en `procedencia.cobertura.clima`. La cobertura parcial se informa aunque un acumulado alcance el umbral. El punto de inicio es la hora de evaluación. A la mitad de una hora, una serie de 48 horas que incluye la hora en curso deja 47 marcas futuras.
 - La antigüedad para la frecuencia histórica comienza con el primer antecedente vencido y admisible de cada tramo. Es tiempo transcurrido. Las interrupciones del proveedor dentro de ese plazo no se pueden reconstruir por tramo con los registros anteriores.
 - Para un cálculo en vivo se descartan mediciones futuras, reanálisis de la grilla y emisiones o capturas posteriores al corte. Las fuentes que actualizan una misma clave en sitio pueden haber sobrescrito versiones anteriores. Una reconstrucción histórica completa exige conservar los crudos y sus versiones.
+
+### PR 03 · Vigencia de un cálculo
+
+La frecuencia actual de `job_amenazas` es 30 minutos. Se adoptó un margen operativo inicial de tres ciclos en `retencion.vigencia_motor_minutos`. Para las filas previas a la migración 148 se usa el menor valor entre 90 minutos desde su escritura y su horizonte original. Al activar la versión nueva, ejecutar un cálculo completo antes de habilitar el tablero operativo.
+
+| Dato | Interpretación |
+|---|---|
+| `calculado_en` | Instante de la escritura histórica, incluido un registro periódico de control |
+| `evaluado_en` | Último cálculo que incluyó ese tramo y esa ventana |
+| `vigente_hasta` | Límite para usar la evaluación en vivo si no cambia la evidencia |
+| `horizonte_hasta` | Fin del intervalo evaluado. El alcance real por variable puede ser menor |
+| `sin_senal` o `retirada` | El cálculo dejó de aportar evidencia. Para establecer una reapertura hace falta otro parte |
+| `evidencia_superada` | La evidencia se corrigió, venció o aguarda revisión. Consultar el parte original |
+
+`motor_ventanas` registra cada ventana completa y `motor_alcances` conserva los conjuntos de tramos como rangos de identificadores. Dos corridas con igual alcance comparten los rangos. La vista `estado_actual_tramo` conserva el motivo de salida. `amenazas_vigentes` publica únicamente las estimaciones y cierres con respaldo operativo. La tabla `amenaza_vigente` es de uso interno para la compresión.

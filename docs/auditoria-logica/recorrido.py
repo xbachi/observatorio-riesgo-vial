@@ -150,6 +150,8 @@ def main(con, web):
     web.post(url + "/confirmar", json={"nota": "Verificado el nuevo parte oficial"}).raise_for_status()
     filas = consultar(con, web, "La fuente publica total")
     cierre, = [f for f in filas if f["forzada_por_cierre"]]
+    assert cierre["origen"] == "parte_oficial" and cierre["vigencia"] == "vigente"
+    assert cierre["evaluado_en"] and cierre["vigente_hasta"]
     print("Ficha del cierre", texto(web, f"/amenazas/{cierre['id']}")[:750])
     prueba = con.execute("""SELECT o.tipo, o.raw_document_id FROM amenaza_evidencia ae
                            JOIN observations o ON o.id=ae.observation_id
@@ -161,8 +163,10 @@ def main(con, web):
     assert con.execute("""SELECT id FROM revision_partes WHERE event_id=%s
                         AND motivo='reaparicion' AND resuelta_en IS NULL""", (evento,)).fetchone()
     web.post(url + "/descartar", json={"veredicto": "incorrecto", "nota": "prueba"}).raise_for_status()
-    consultar(con, web, "Desmentido antes de recalcular", recalcular=False)
-    consultar(con, web, "Desmentido después de recalcular")
+    assert not consultar(con, web, "Desmentido antes de recalcular", recalcular=False)
+    assert not consultar(con, web, "Desmentido después de recalcular")
+    assert con.execute("""SELECT vigencia FROM estado_actual_tramo
+                 WHERE tramo_id=%s AND ventana_horas=24""", (tramos["RN9"],)).fetchone()["vigencia"] == "retirada"
     ingresar(FuenteRutasRA(), parte("Corte Total", marca + " nuevo"))
     consultar(con, web, "Nuevo parte de cierre para el mismo identificador")
     assert con.execute("""SELECT id FROM revision_partes WHERE event_id=%s

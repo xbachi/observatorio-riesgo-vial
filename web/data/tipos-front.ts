@@ -154,6 +154,11 @@ export interface FuenteNucleo extends Fuente, Omit<SaludFuente, 'source_id'> {
 }
 
 export interface AmenazaNucleo extends Amenaza {
+  evaluado_en?: string | null;
+  vigente_hasta?: string | null;
+  horizonte_hasta?: string;
+  vigencia?: string;
+  origen?: "parte_oficial" | "estimacion";
   /** @requerimiento-backend LineString del tramo (JOIN red_vial) */
   geom: GeometriaGeoJSON | null;
   /** @requerimiento-backend */

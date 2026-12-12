@@ -791,7 +791,7 @@ export type FilaMedicionAhora = {
  * el 2026-08-19 la climatología figuraba como «crecida · prior_crecida · ina ·
  * 632 tramos» bajo el título "lo que las fuentes midieron".
  *
- * `calculado` es `max(amenazas.calculado_en)`: cuándo el MOTOR miró la
+ * `calculado` es `max(evaluado_en)`: cuándo el MOTOR miró la
  * medición, no cuándo se midió. La pantalla lo rotula así.
  */
 export async function medicionAhora(
@@ -806,7 +806,7 @@ export async function medicionAhora(
            round(max((ae.detalle->>'magnitud')::numeric), 1)::float8 AS magnitud_max,
            max(ae.detalle->>'nivel_intensidad')                    AS peor_nivel,
            max(ae.detalle->>'umbral_aplicado')                     AS umbral,
-           max(av.calculado_en)                                    AS calculado
+           max(av.evaluado_en)                                     AS calculado
       FROM av
       JOIN amenaza_evidencia ae ON ae.amenaza_id = av.id
      WHERE ae.aporte > 0
@@ -1440,20 +1440,15 @@ export async function contarPendientesRevision(): Promise<PendientesRevision> {
 // mismo; los eventos aparecen solo como EVIDENCIA de una amenaza, colgados de
 // `amenaza_evidencia`.
 
-/**
- * `amenaza_vigente` guarda la última fila por tramo y ventana. El JOIN por ID
- * recupera los campos del listado sin recorrer el histórico ni leer los JSON
- * de detalle.
- */
+/** La vista 148 comparte con el motor la vigencia de cada par tramo y ventana. */
 function vigentesDeVentana(ventana: number) {
   return sql`
-    SELECT a.id, a.tramo_id, a.ventana_horas, a.calculado_en, a.desde, a.hasta,
-           a.probabilidad, a.estado, a.forzada_por_cierre, a.cobertura_degradada,
-           a.senales_nombres, a.version_reglas,
-           a.exposicion, a.vulnerabilidad, a.riesgo
-    FROM amenaza_vigente v
-    JOIN amenazas a ON a.id = v.amenaza_id
-    WHERE v.ventana_horas = ${ventana}
+    SELECT id, tramo_id, ventana_horas, calculado_en, desde, hasta,
+           evaluado_en, vigente_hasta,
+           probabilidad, estado, forzada_por_cierre, cobertura_degradada,
+           senales_nombres, version_reglas, exposicion, vulnerabilidad, riesgo
+      FROM amenazas_vigentes
+     WHERE ventana_horas = ${ventana}
   `;
 }
 
@@ -1485,6 +1480,10 @@ export type FilaAmenaza = {
   desde: Date;
   hasta: Date;
   calculado_en: Date;
+  evaluado_en: Date;
+  vigente_hasta: Date | null;
+  vigencia: "vigente" | "desactualizada" | "retirada" | "reemplazada" |
+    "sin_senal" | "evidencia_superada" | "futura";
   /**
    * Inicio de la racha actual en este estado (ver nota en la consulta). En el
    * LISTADO (`listarAmenazas`) sólo se calcula para las filas que lo muestran
@@ -1605,9 +1604,7 @@ const RIESGO = sql`
  * filas chicas (sin el jsonb de señales) y agrupar por ruta y por tramos
  * contiguos en SQL sería mucho menos legible que hacerlo en TypeScript.
  *
- * Las vigentes salen de `vigentesDeVentana` y no de la vista, y el "desde
- * cuándo" sólo se calcula para las filas que lo muestran: ver las notas de
- * cada uno. Entre las dos cosas la consulta pasó de 6,6–7,5 s a 1,1–1,8 s.
+ * Se computa la duración del estado sólo para las filas que la muestran.
  */
 export async function listarAmenazas(ventana: number): Promise<FilaAmenaza[]> {
   return sql<FilaAmenaza[]>`
@@ -1628,7 +1625,7 @@ export async function listarAmenazas(ventana: number): Promise<FilaAmenaza[]> {
       ${NOMBRES_SENALES}        AS senales,
       v.desde,
       v.hasta,
-      v.calculado_en,
+      v.calculado_en, v.evaluado_en, v.vigente_hasta, 'vigente' AS vigencia,
       ${ESTADO_DESDE_SI_SE_MUESTRA} AS estado_desde,
       v.version_reglas,
       ${RIESGO}
@@ -1671,6 +1668,9 @@ export type MetaAmenazas = {
   ultima: Date | null;
   version_reglas: string | null;
   dias_historia: number;
+  vigente_hasta: Date | null;
+  evaluados: number | null;
+  sin_resultado: number | null;
 };
 
 /**
@@ -1699,6 +1699,9 @@ export async function metaAmenazas(ventana: number): Promise<MetaAmenazas> {
       primera: Date | null;
       ultima: Date | null;
       version_reglas: string | null;
+      vigente_hasta: Date | null;
+      evaluados: number | null;
+      sin_resultado: number | null;
     }[]
   >`
     WITH RECURSIVE corridas AS (
@@ -1716,15 +1719,23 @@ export async function metaAmenazas(ventana: number): Promise<MetaAmenazas> {
                LIMIT 1)
         FROM corridas c
        WHERE c.calculado_en IS NOT NULL
+    ), completas AS (
+      SELECT calculado_en AS instante FROM corridas WHERE calculado_en <= statement_timestamp()
+      UNION
+      SELECT evaluado_en FROM motor_ventanas
+       WHERE ventana_horas = ${ventana} AND evaluado_en <= statement_timestamp()
+    ), resumen AS (
+      SELECT count(*)::int AS corridas, min(instante) AS primera, max(instante) AS ultima
+        FROM completas
     )
-    SELECT
-      count(c.calculado_en)::int AS corridas,
-      min(c.calculado_en)        AS primera,
-      max(c.calculado_en)        AS ultima,
-      (SELECT a.version_reglas FROM amenazas a
-        WHERE a.ventana_horas = ${ventana}
-        ORDER BY a.calculado_en DESC LIMIT 1) AS version_reglas
-    FROM corridas c
+    SELECT r.*, m.vigente_hasta, m.tramos_evaluados AS evaluados,
+           m.tramos_evaluados - m.con_resultado AS sin_resultado,
+           coalesce(m.version_reglas, (
+             SELECT a.version_reglas FROM amenazas a WHERE a.ventana_horas = ${ventana}
+               AND a.calculado_en = r.ultima LIMIT 1
+           )) AS version_reglas
+      FROM resumen r LEFT JOIN ultima_evaluacion_ventana m
+        ON m.ventana_horas = ${ventana} AND m.evaluado_en = r.ultima
   `;
   const f = filas[0];
   const dias =
@@ -1737,6 +1748,9 @@ export async function metaAmenazas(ventana: number): Promise<MetaAmenazas> {
     ultima: f?.ultima ?? null,
     version_reglas: f?.version_reglas ?? null,
     dias_historia: dias,
+    vigente_hasta: f?.vigente_hasta ?? null,
+    evaluados: f?.evaluados ?? null,
+    sin_resultado: f?.sin_resultado ?? null,
   };
 }
 
@@ -1780,14 +1794,17 @@ export async function obtenerAmenaza(
       v.senales              AS senales_detalle,
       v.riesgo_detalle,
       v.procedencia,
-      v.desde,
-      v.hasta,
-      v.calculado_en,
+      coalesce(actual.evaluado_en, v.desde) AS desde,
+      coalesce(actual.horizonte_hasta, v.hasta) AS hasta,
+      v.calculado_en, coalesce(actual.evaluado_en, v.calculado_en) AS evaluado_en,
+      actual.vigente_hasta, coalesce(actual.vigencia, 'reemplazada') AS vigencia,
       ${ESTADO_DESDE}        AS estado_desde,
       v.version_reglas,
       ${RIESGO}
     FROM vig v
     JOIN red_vial r ON r.id = v.tramo_id
+    LEFT JOIN estado_actual_tramo actual ON actual.tramo_id = v.tramo_id
+      AND actual.ventana_horas = v.ventana_horas AND actual.amenaza_id = v.id
   `;
   return filas[0] ?? null;
 }
@@ -1816,7 +1833,7 @@ export async function amenazasDelTramo(
       ${NOMBRES_SENALES}     AS senales,
       v.desde,
       v.hasta,
-      v.calculado_en,
+      v.calculado_en, v.evaluado_en, v.vigente_hasta, 'vigente' AS vigencia,
       ${ESTADO_DESDE}        AS estado_desde,
       v.version_reglas,
       ${RIESGO}
@@ -2824,9 +2841,9 @@ export async function coberturaFenomenoRol(
     await sql`SET LOCAL statement_timeout = '45s'`;
     return sql<FilaCoberturaFenomenoRol[]>`
       WITH vig AS (
-          SELECT amenaza_id AS id, calculado_en
-            FROM amenaza_vigente
-           WHERE calculado_en >= now() - make_interval(hours => ${horas})
+          SELECT amenaza_id AS id, evaluado_en AS calculado_en
+            FROM estado_actual_tramo
+           WHERE vigencia = 'vigente' AND evaluado_en >= now() - make_interval(hours => ${horas})
       )
       SELECT ae.fenomeno,
              coalesce(ae.rol, 'sin_rol')                 AS rol,
