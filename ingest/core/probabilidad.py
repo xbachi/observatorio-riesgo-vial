@@ -806,6 +806,41 @@ def factor_por_puntos(
     return max(float(piso), min(float(techo), f))
 
 
+def confirmacion_puente(
+    eventos: list[dict], desde: datetime, hasta: datetime, ruta: str | None, tramo_id: int, cfg: dict
+) -> dict | None:
+    """Respaldo localizado de una afectación actual sobre el tramo con puente.
+
+    El listado de fuentes del evento incluye versiones superadas. Sólo el
+    parte individual puede acreditar el hecho. Un corte programado conserva
+    su propia regla de cierre, sin certificar presencia de agua.
+    """
+    tipos = cfg.get("puentes", {}).get("tipos_confirmacion") or []
+    autoridades = cfg.get("cierre_confirmado", {}).get("autoridades_viales") or []
+    for e in eventos:
+        p = e.get("parte_cierre")
+        if not p or not p.get("id") or not e.get("id") or e.get("estado", "activo") != "activo":
+            continue
+        if p.get("tramo_id", tramo_id) != tramo_id:
+            continue
+        if e.get("tipo") not in tipos or abstencion_cierre(e, cfg):
+            continue
+        if p.get("tipo") != e["tipo"] or p.get("clave") not in autoridades:
+            continue
+        if p.get("event_id", e.get("id")) != e.get("id"):
+            continue
+        if not rutas_compatibles(e.get("ruta"), ruta) or not rutas_compatibles(p.get("ruta"), ruta):
+            continue
+        if any(f.get("naturaleza_ventana") == "anunciada" for f in (p, e)):
+            continue
+        if respaldo_en_ventana([p], e, desde, hasta):
+            return {
+                "event_id": e["id"], "observation_id": p["id"], "fuente": p["clave"],
+                "tipo": p["tipo"], "raw_document_id": p.get("raw_document_id"),
+            }
+    return None
+
+
 def modulador_puente(tiene_puente: bool, confirmado: bool, cfg: dict) -> Modulador | None:
     """La trampa del puente como modulador (v4). Ver `moduladores.puente`.
 
@@ -1092,8 +1127,12 @@ def abstencion_cierre(evento: dict, cfg: dict) -> str | None:
         return "contradiccion"
     if evento.get("revision_pendiente"):
         return "revision_pendiente"
-    if "parte_cierre" in evento and not evento["parte_cierre"]:
+    if evento.get("naturaleza_ventana") == "pronosticada":
         return "sin_parte_vigente"
+    if "parte_cierre" in evento:
+        parte = evento["parte_cierre"]
+        if not parte or parte.get("naturaleza_ventana") == "pronosticada":
+            return "sin_parte_vigente"
     return None
 
 
@@ -3533,11 +3572,9 @@ def evaluar_tramo(
         # saturado no corta nada por si solo.
         return None
 
-    tipos_conf = set(cfg.get("puentes", {}).get("tipos_confirmacion") or [])
-    autoridades = set(cfg.get("cierre_confirmado", {}).get("autoridades_viales") or [])
-    confirmado = any(
-        e.get("tipo") in tipos_conf and set(e.get("fuentes") or []) & autoridades
-        for e in eventos
+    respaldo = (
+        confirmacion_puente(eventos, desde, hasta, ruta_tramo, tramo_id, cfg)
+        if tiene_puente else None
     )
     # v4: la trampa del puente, la precipitacion antecedente y el humo entran
     # por la misma puerta. Se resuelven aca (dato -> factor) y actuan adentro de
@@ -3545,10 +3582,13 @@ def evaluar_tramo(
     moduladores = resolver_moduladores(
         cfg,
         tiene_puente=tiene_puente,
-        confirmado=confirmado,
+        confirmado=respaldo is not None,
         antecedente=antecedente,
         humo=humo,
     )
+    for modulador in moduladores:
+        if respaldo and modulador.nombre == "puente":
+            modulador.detalle["confirmacion"] = respaldo
 
     # ANTES de combinar: la procedencia tiene que estar resuelta cuando
     # `combinar_aportes` arma el desglose que se persiste, porque ese desglose es
@@ -4168,20 +4208,14 @@ def _ids_eventos_matcheados(cur, tol: float) -> set[int]:
         f"""
         SELECT DISTINCT e.id
           FROM events e
-          JOIN evento_tramo et ON et.event_id = e.id
+          JOIN tramos_por_geometria et ON et.event_id = e.id
          WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
         UNION
         SELECT DISTINCT e.id
-          FROM events e
-          JOIN red_vial r
-            ON r.km_oficial
-           AND r.ruta = e.ruta
-           AND coalesce(e.km_hasta, e.km_desde) >= r.km_desde - %s
-           AND e.km_desde < r.km_hasta + %s
+          FROM events e JOIN tramos_por_km(%s::numeric) k ON k.event_id=e.id
          WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
-           AND e.ruta IS NOT NULL AND e.km_desde IS NOT NULL
         """,
-        (tol, tol),
+        (tol,),
     )
     return {f["id"] for f in cur.fetchall()}
 
@@ -4274,7 +4308,7 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
         f"""
         SELECT et.tramo_id AS tramo_id, e.id AS event_id
           FROM events e
-          JOIN evento_tramo et ON et.event_id = e.id
+          JOIN tramos_por_geometria et ON et.event_id = e.id
          WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
         """
     )
@@ -4283,17 +4317,11 @@ def matchear_eventos_tramos(cur, cfg: dict) -> tuple[dict[int, list[tuple[int, s
     # Refuerzo por progresiva: SOLO sobre tramos con km_oficial (red nacional).
     cur.execute(
         f"""
-        SELECT r.id AS tramo_id, e.id AS event_id
-          FROM events e
-          JOIN red_vial r
-            ON r.km_oficial
-           AND r.ruta = e.ruta
-           AND coalesce(e.km_hasta, e.km_desde) >= r.km_desde - %s
-           AND e.km_desde < r.km_hasta + %s
+        SELECT k.tramo_id, e.id AS event_id
+          FROM events e JOIN tramos_por_km(%s::numeric) k ON k.event_id=e.id
          WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
-           AND e.ruta IS NOT NULL AND e.km_desde IS NOT NULL
         """,
-        (tol, tol),
+        (tol,),
     )
     por_km = {(f["tramo_id"], f["event_id"]) for f in cur.fetchall()}
 
@@ -6166,11 +6194,12 @@ def _leer_tramos_con_puente(cur, cfg: dict) -> set[int]:
         """
         SELECT DISTINCT r.id
           FROM red_vial r
-          JOIN puentes_limitados p
-            ON (p.geom IS NOT NULL AND r.geom IS NOT NULL
-                AND ST_DWithin(r.geom, p.geom, %s))
-            OR (r.km_oficial AND p.km IS NOT NULL AND r.ruta = p.ruta
-                AND p.km >= r.km_desde AND p.km < r.km_hasta)
+          JOIN puentes_limitados p ON codigo_via(p.ruta) = codigo_via(r.ruta)
+           AND provincia_compatible(r.ruta,p.provincia,r.provincia)
+           AND CASE WHEN r.km_oficial AND p.km IS NOT NULL
+                    THEN p.km >= r.km_desde AND p.km < r.km_hasta
+                    ELSE ST_DWithin(r.geom, p.geom, %s)
+               END
         """,
         (radio,),
     )
@@ -6887,14 +6916,15 @@ def calcular_amenazas(
                 por_causa[CAUSA_SIN_CONTINUIDAD_VIAL],
                 metricas["eventos_recuperados_por_frontera"],
             )
-        # DONDE afirma cada cierre, para que el bloqueo duro no salte a la otra
-        # punta del footprint del evento (A-8). Una sola consulta por corrida:
-        # no depende de la ventana ni del tramo, y los pares ya vienen acotados
-        # por `evento_tramo`.
+        # La lectura también sirve para agua y cortes parciales. Esos pares
+        # no entran en el conteo de cierres totales y de frontera.
         partes_cierre = leer_partes_cierre(cur, cfg, ahora)
+        cc = cfg.get("cierre_confirmado", {})
+        tipos_cierre = set(cc.get("tipos_cierre_vial", [])) | set(cc.get("tipos_cierre_frontera", []))
+        cierres = {par for par, partes in partes_cierre.items() if partes[0]["tipo"] in tipos_cierre}
         resumen["cierres_localizados"] = {
-            "eventos_con_afirmacion_ubicable": len({eid for eid, _ in partes_cierre}),
-            "pares_localizados": len(partes_cierre),
+            "eventos_con_afirmacion_ubicable": len({eid for eid, _ in cierres}),
+            "pares_localizados": len(cierres),
         }
         puentes = _leer_tramos_con_puente(cur, cfg)
         dias_por_tramo: dict[int, float] = {}
@@ -7690,6 +7720,9 @@ def compactar_info(a: Amenaza) -> tuple[dict, dict]:
         ]
         if lluvia:
             item["detalles"] = lluvia
+        puentes = [m for m in grupo.get("moduladores") or [] if m.get("modulador") == "puente"]
+        if puentes:
+            item["moduladores"] = puentes
         compacto[clave] = item
     # Una discrepancia o una edición no puede desaparecer al compactar un
     # INFO. Es precisamente el motivo para que lo revise una persona.

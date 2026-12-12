@@ -74,6 +74,12 @@ def huella_evidencia(amenaza) -> str | None:
             a.senal != "tasa_base" and (amenaza.estado != "INFO" or a.senal.startswith("clima_"))
         )
     ]
+    # La observación que justifica quitar el límite de un puente puede ser
+    # distinta de la última observación que se usó para puntuar el evento.
+    for nombre, grupo in (amenaza.senales or {}).items():
+        for m in grupo.get("moduladores", []) if isinstance(grupo, dict) else []:
+            if m.get("modulador") == "puente":
+                aportes.append(("puente", nombre, m.get("aplicado"), m.get("confirmacion")))
     if not aportes:
         return None
     cobertura = (amenaza.procedencia or {}).get("cobertura") or {}

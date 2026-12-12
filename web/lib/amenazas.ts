@@ -357,6 +357,7 @@ export type Modulador = {
   aplicado: boolean;
   motivo: string | null;
   tope_conjunto?: number | null;
+  confirmacion?: { event_id: number; observation_id: number; fuente: string; tipo: string };
   [detalle: string]: unknown;
 };
 
@@ -370,8 +371,14 @@ function parseModulador(v: unknown): Modulador | null {
   ) {
     return null;
   }
+  const c = m.confirmacion as Record<string, unknown> | null;
+  const confirmacion = c && typeof c.event_id === "number" && typeof c.observation_id === "number"
+    && typeof c.fuente === "string" && typeof c.tipo === "string"
+    ? { event_id: c.event_id, observation_id: c.observation_id, fuente: c.fuente, tipo: c.tipo }
+    : undefined;
   return {
     ...m,
+    confirmacion,
     modulador: m.modulador,
     fenomeno: m.fenomeno,
     factor: m.factor,
@@ -411,7 +418,7 @@ function parseObservacionNegativa(v: unknown): ObservacionNegativa | null {
 }
 
 const ETIQUETAS_MODULADOR: Record<string, string> = {
-  puente: "puente en el tramo",
+  puente: "puente con límite de peso en el tramo",
   precipitacion_antecedente: "precipitación antecedente (CONAE)",
   humo_observado: "humo/polvo observado (SMN)",
 };
@@ -449,6 +456,12 @@ function detalleModulador(m: Modulador): string | null {
  */
 export function fraseModulador(m: Modulador): string {
   const etiqueta = etiquetaModulador(m.modulador);
+  if (!m.aplicado && m.modulador === "puente" && m.motivo === "confirmado_por_autoridad") {
+    const c = m.confirmacion;
+    return c
+      ? `Sin atenuación por puente. ${c.fuente.replace(/_/g, " ")} informó ${c.tipo.replace(/_/g, " ")}`
+      : "Sin atenuación por puente. El cálculo anterior no identifica el parte que lo confirmó.";
+  }
   if (!m.aplicado) {
     const motivo = m.motivo ? m.motivo.replace(/_/g, " ") : "condición no cumplida";
     return `no aplicado: ${motivo}`;

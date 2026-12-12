@@ -122,6 +122,7 @@ if [[ "$modo" == --verificar ]]; then
   python3 docs/auditoria-logica/turno.py entrega --puerto "$puerto"
   python3 docs/auditoria-logica/avisos.py --puerto "$puerto"
   python3 docs/auditoria-logica/informativos.py --puerto "$puerto"
+  python3 docs/auditoria-logica/puentes.py --puerto "$puerto" --python "$python"
   detener_web
   export DATABASE_URL="$raiz_pg/$PGDATABASE"
 fi

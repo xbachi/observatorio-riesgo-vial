@@ -1498,21 +1498,56 @@ def test_tramo_con_puente_e_inundacion_sin_confirmar_no_llega_a_watch(cfg):
 
 def test_tramo_con_puente_pero_corte_confirmado_por_autoridad(cfg):
     """Con confirmacion de autoridad la atenuacion no aplica: ahi si hay corte."""
+    agua = evento(tipo="agua_sobre_calzada", parte_cierre={
+        "id": 10, "event_id": 1, "tipo": "agua_sobre_calzada", "clave": "vialidad_nacional",
+        "ruta": "RN9", "naturaleza_ventana": "observada", "raw_document_id": 30,
+    })
     amenaza = evaluar_tramo(
         tramo_id=1,
-        eventos=[evento(tipo="agua_sobre_calzada", fuentes=["vialidad_nacional"])],
+        eventos=[agua],
         clima=clima(mm_12h=200.0, mm_24h=200.0), subida_rio=None, tasa_base=(0, 0.0),
         tiene_puente=True, ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9",
         zona=ZONA_NEA,
     )
     sin_puente = evaluar_tramo(
         tramo_id=1,
-        eventos=[evento(tipo="agua_sobre_calzada", fuentes=["vialidad_nacional"])],
+        eventos=[agua],
         clima=clima(mm_12h=200.0, mm_24h=200.0), subida_rio=None, tasa_base=(0, 0.0),
         tiene_puente=False, ventana_horas=6, desde=AHORA, cfg=cfg, ruta_tramo="RN9",
         zona=ZONA_NEA,
     )
     assert amenaza.probabilidad == sin_puente.probabilidad
+    assert amenaza.senales["lluvia"]["moduladores"][0]["confirmacion"] == {
+        "event_id": 1, "observation_id": 10, "fuente": "vialidad_nacional",
+        "tipo": "agua_sobre_calzada", "raw_document_id": 30,
+    }
+
+
+@pytest.mark.parametrize(("cambios", "observacion"), [
+    ({}, None), ({"ruta": "RN15"}, {}), ({}, {"ruta": "RP9"}),
+    ({"ocurrido_desde": AHORA + timedelta(days=5)}, {}),
+    ({}, {"ocurrido_hasta": AHORA}), ({"naturaleza_ventana": "pronosticada"}, {}),
+    ({"estado": "dudoso"}, {}), ({"revision_pendiente": True}, {}),
+    ({"contradicciones": ["abierta"]}, {}), ({}, {"clave": "pasos_gna"}),
+    ({}, {"tipo": "obras"}), ({}, {"event_id": 2}), ({}, {"tramo_id": 2}),
+    ({}, {"naturaleza_ventana": "pronosticada"}), ({}, {"naturaleza_ventana": "anunciada"}),
+])
+def test_mencion_sin_respaldo_no_confirma_un_puente(cfg, cambios, observacion):
+    from core.probabilidad import compactar_info
+
+    parte = {"id": 10, "tipo": "agua_sobre_calzada", "clave": "vialidad_nacional", "ruta": "RN9"}
+    e = evento(tipo="agua_sobre_calzada", **cambios)
+    if observacion is not None:
+        e["parte_cierre"] = parte | observacion
+    amenaza = evaluar_tramo(
+        tramo_id=1, eventos=[e], clima=clima(mm_12h=200, mm_24h=200),
+        subida_rio=None, tasa_base=(0, 0), tiene_puente=True, ventana_horas=6,
+        desde=AHORA, cfg=cfg, ruta_tramo="RN9", zona=ZONA_NEA,
+    )
+    assert amenaza.estado == "INFO"
+    grupo = compactar_info(amenaza)[0]["lluvia"]
+    assert grupo["moduladores"][0]["aplicado"] is True
+    assert grupo["moduladores"][0]["confirmado"] is False
 
 
 # ---------------------------------------------------------------------------
