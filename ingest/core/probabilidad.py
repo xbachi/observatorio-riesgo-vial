@@ -29,6 +29,7 @@ from pathlib import Path
 
 import yaml
 
+from core.partes import leer_partes_cierre, respaldo_en_ventana, rutas_compatibles
 from sources.smn.umbrales import (
     NIVELES,
     VERDE,
@@ -1007,30 +1008,15 @@ def factor_solape(
     return max(piso, min(1.0, horas / total))
 
 
-def rutas_compatibles(ruta_a: str | None, ruta_b: str | None) -> bool:
-    """True si dos designaciones de ruta pueden ser la misma vía.
-
-    Compara solo la parte numerica: `AU158` y `RN158` son la autopista y la ruta
-    del mismo corredor y conviven como tramos distintos en `red_vial`, asi que
-    tratarlas como rutas ajenas descartaria matches correctos. Si a alguna le
-    falta el numero, devuelve True: no se puede decidir y el filtro no debe
-    inventar una negativa.
-    """
-    if not ruta_a or not ruta_b:
-        return True
-    num_a = "".join(c for c in str(ruta_a) if c.isdigit())
-    num_b = "".join(c for c in str(ruta_b) if c.isdigit())
-    if not num_a or not num_b:
-        return True
-    return num_a == num_b
-
-
 #: Motivos por los que un cierre afirmado por autoridad NO fuerza CRITICAL en
 #: un tramo (A-8). Vocabulario cerrado: viaja en `procedencia.cierres_no_forzados`
 #: y en las metricas de la corrida, y una nota al pie libre no se puede contar.
 ABSTENCION_GEOMETRIA_DISPERSA = "geometria_dispersa"
 ABSTENCION_OBSERVACION_LEJOS = "observacion_lejos"
-ABSTENCIONES_CIERRE = (ABSTENCION_GEOMETRIA_DISPERSA, ABSTENCION_OBSERVACION_LEJOS)
+ABSTENCIONES_CIERRE = (
+    ABSTENCION_GEOMETRIA_DISPERSA, ABSTENCION_OBSERVACION_LEJOS,
+    "contradiccion", "revision_pendiente", "sin_parte_vigente",
+)
 
 
 def abstencion_cierre(evento: dict, cfg: dict) -> str | None:
@@ -1041,7 +1027,8 @@ def abstencion_cierre(evento: dict, cfg: dict) -> str | None:
     pueda DECLARAR la abstencion en la amenaza —un CRITICAL que no se forzo por
     una guarda tiene que poder auditarse— sin duplicar la regla.
 
-    Dos guardas, las dos medidas el 2026-08-19 (A-8):
+    La corrida exige un parte vigente localizado, sin contradicción ni
+    revisión pendiente. Además conserva las guardas geométricas originales:
 
     * `geometria_dispersa`: evento SIN `ruta` cuya geometria abarca mas de
       `cierre_confirmado.extension_maxima_km` (diagonal de la caja). Un paso
@@ -1053,7 +1040,7 @@ def abstencion_cierre(evento: dict, cfg: dict) -> str | None:
     * `observacion_lejos`: el evento tiene observaciones de autoridad que
       afirman el cierre CON geometria, y ninguna esta a menos del radio de
       match de ESTE tramo (`cierre_localizado` = False, lo resuelve
-      `calcular_amenazas` con `_leer_cierres_localizados`). La afirmacion se
+      `leer_partes_cierre` para cada par evento y tramo). La afirmacion se
       hizo en un lugar; fuerza ahi y no en el resto del footprint. `None` en
       esa clave significa "no hay nada que localizar" y no abstiene.
     """
@@ -1064,6 +1051,12 @@ def abstencion_cierre(evento: dict, cfg: dict) -> str | None:
         return ABSTENCION_GEOMETRIA_DISPERSA
     if evento.get("cierre_localizado") is False:
         return ABSTENCION_OBSERVACION_LEJOS
+    if evento.get("contradicciones") or evento.get("estado") == "dudoso":
+        return "contradiccion"
+    if evento.get("revision_pendiente"):
+        return "revision_pendiente"
+    if "parte_cierre" in evento and not evento["parte_cierre"]:
+        return "sin_parte_vigente"
     return None
 
 
@@ -1149,7 +1142,7 @@ def abstenciones_de_cierre(
     se cuenta por motivo en las metricas de la corrida (vocabulario cerrado,
     `ABSTENCIONES_CIERRE`).
 
-    Solo las DOS guardas nuevas. La incompatibilidad de ruta no entra: no es una
+    La incompatibilidad de ruta no entra: no es una
     abstencion sino la afirmacion de que el cierre es de OTRA via, ya declarada
     en el YAML desde antes y sin caso ambiguo que auditar.
     """
@@ -1420,6 +1413,8 @@ def aporte_evento(
         valor *= float(prob)
         detalle["probabilidad_ocurrencia"] = float(prob)
 
+    if evento.get("revision_pendiente"):
+        detalle["revision_pendiente"] = True
     if evento.get("contradicciones"):
         # La penalidad ya viene aplicada dentro de `confianza`; se anota para que
         # la amenaza no esconda que hay fuentes discrepando.
@@ -3368,15 +3363,21 @@ def evaluar_tramo(
                     "event_id": e.get("id"),
                     "tipo": e.get("tipo"),
                     "ruta": e.get("ruta"),
-                    "fuentes": sorted(set(e.get("fuentes") or [])),
-                    "resumen": (e.get("resumen") or "")[:200],
+                    "fuentes": [p["clave"]] if p else sorted(set(e.get("fuentes") or [])),
+                    "resumen": ((p or {}).get("descripcion_original") or e.get("resumen") or "")[:200],
                     "metodo_match": e.get("metodo_match"),
-                    "observation_ids": e.get("observaciones") or [],
+                    "observation_ids": [p["id"]] if p else (e.get("observaciones") or []),
+                    "raw_document_id": p["raw_document_id"] if p else None,
+                    "naturaleza": (p or e).get("naturaleza_ventana"),
+                    "ocurrido_desde": (p or e).get("ocurrido_desde"),
+                    "ocurrido_hasta": (p or e).get("ocurrido_hasta"),
+                    "publicado_en": (p or e).get("publicado_en"),
                 },
                 event_id=e.get("id"),
-                observation_id=e.get("ultima_observacion"),
+                observation_id=p["id"] if p else e.get("ultima_observacion"),
             )
             for e in cierres
+            for p in (e.get("parte_cierre"),)
         ]
         # Sin fenomeno a proposito: el cierre confirmado no es una lectura de un
         # fenomeno sino un hecho de autoridad, y su probabilidad esta forzada.
@@ -3606,6 +3607,8 @@ def _leer_eventos_activos(cur) -> dict[int, dict]:
                e.ultima_actualizacion,
                e.naturaleza_ventana::text  AS naturaleza_ventana,
                e.contradicciones,
+               EXISTS (SELECT FROM revision_partes rp
+                        WHERE rp.event_id=e.id AND rp.resuelta_en IS NULL) AS revision_pendiente,
                -- Cuanto abarca la geometria del evento, en km (diagonal de su
                -- caja). Lo lee `abstencion_cierre`: un cierre sin ruta cuya
                -- geometria abarca cientos de km no es un hecho localizado sino
@@ -3642,87 +3645,11 @@ def _leer_eventos_activos(cur) -> dict[int, dict]:
             fila["probabilidad_ocurrencia"] = float(fila["probabilidad_ocurrencia"])
         if fila.get("extension_km") is not None:
             fila["extension_km"] = float(fila["extension_km"])
+        # Quien use este evento fuera de la corrida tampoco puede atribuir
+        # un cierre sin resolver antes la observación de ese tramo y ventana.
+        fila["parte_cierre"] = None
         eventos[fila["id"]] = fila
     return eventos
-
-
-def _leer_cierres_localizados(cur, cfg: dict) -> tuple[set[tuple[int, int]], set[int]]:
-    """Donde esta, tramo por tramo, la OBSERVACION que afirma cada cierre.
-
-    Devuelve `(pares, eventos)`:
-      * `pares`   — {(event_id, tramo_id)}: el tramo esta a menos del radio con
-                    que matcheo el evento (`evento_match.radio_aplicado_m`, o
-                    `matching.radio_geom_m` si no hay fila) de ALGUNA observacion
-                    de una autoridad con potestad de cerrar, del tipo que cierra
-                    y con geometria propia.
-      * `eventos` — {event_id} de los eventos que tienen al menos una observacion
-                    asi. Para un evento fuera de este conjunto no hay nada que
-                    localizar y la decision vuelve a la geometria del evento.
-
-    Por que existe (A-8, 2026-08-19): `es_cierre_confirmado` decidia con la
-    geometria AGREGADA del evento, y la dedup venia fusionando pasos a cientos de
-    km en un solo evento `MultiPoint` (el 10223 "San Francisco", Catamarca, con
-    un punto en San Sebastian, Tierra del Fuego). Como los pasos vienen con
-    `ruta` NULL, `rutas_compatibles(None, x)` es True y la unica guarda del
-    bloqueo duro no protegia: CRITICAL forzado en la RN3 fueguina por un paso
-    catamarqueno. La afirmacion de cierre la hace UNA observacion en UN lugar,
-    y ahi es donde puede forzar; el resto del footprint del evento entra al
-    calculo normal con su peso.
-
-    Solo cuenta para pares matcheados por geometria: un par que entro por
-    progresiva (`metodo_match` `km` o `geom+km`) ya esta localizado por la
-    ruta y el km, y exigirle ademas cercania al punto de la observacion
-    rechazaria un corte reportado "del km 100 al 150" en los tramos lejos del
-    punto. Quien aplica esa distincion es `calcular_amenazas`, que conoce el
-    metodo de cada par.
-
-    Costo: 70 observaciones x 274 pares en la base de hoy, `ST_DWithin` de
-    punto contra traza sobre pares ya acotados por `evento_tramo` — no es un
-    cruce contra `red_vial` entera.
-    """
-    cc = cfg.get("cierre_confirmado", {})
-    viales = sorted(set(cc.get("autoridades_viales") or []))
-    frontera = sorted(set(cc.get("autoridades_frontera") or []) | set(viales))
-    tipos_vial = sorted(set(cc.get("tipos_cierre_vial") or []))
-    tipos_frontera = sorted(set(cc.get("tipos_cierre_frontera") or []))
-    radio = int(cfg.get("matching", {}).get("radio_geom_m", 2000))
-    cur.execute(
-        f"""
-        WITH afirman AS (
-            SELECT DISTINCT o.event_id, o.geom
-              FROM observations o
-              JOIN sources s ON s.id = o.source_id
-              JOIN events  e ON e.id = o.event_id
-             WHERE e.estado IN {SQL_ESTADOS_QUE_ALIMENTAN}
-               AND o.geom IS NOT NULL
-               AND (   (o.tipo::text = ANY(%(tipos_vial)s)     AND s.clave = ANY(%(viales)s))
-                    OR (o.tipo::text = ANY(%(tipos_frontera)s) AND s.clave = ANY(%(frontera)s)))
-        )
-        SELECT a.event_id,
-               et.tramo_id,
-               bool_or(ST_DWithin(a.geom, r.geom,
-                                  coalesce(em.radio_aplicado_m, %(radio)s))) AS cerca
-          FROM afirman a
-          JOIN evento_tramo et ON et.event_id = a.event_id
-          JOIN red_vial r      ON r.id = et.tramo_id
-          LEFT JOIN evento_match em ON em.event_id = a.event_id
-         GROUP BY a.event_id, et.tramo_id
-        """,
-        {
-            "tipos_vial": tipos_vial,
-            "viales": viales,
-            "tipos_frontera": tipos_frontera,
-            "frontera": frontera,
-            "radio": radio,
-        },
-    )
-    pares: set[tuple[int, int]] = set()
-    eventos: set[int] = set()
-    for f in cur.fetchall():
-        eventos.add(f["event_id"])
-        if f["cerca"]:
-            pares.add((f["event_id"], f["tramo_id"]))
-    return pares, eventos
 
 
 # Eventos que NO pueden entrar a ninguno de los dos indices de
@@ -6821,10 +6748,10 @@ def calcular_amenazas(
         # punta del footprint del evento (A-8). Una sola consulta por corrida:
         # no depende de la ventana ni del tramo, y los pares ya vienen acotados
         # por `evento_tramo`.
-        pares_cierre, eventos_con_cierre_ubicado = _leer_cierres_localizados(cur, cfg)
+        partes_cierre = leer_partes_cierre(cur, cfg, ahora)
         resumen["cierres_localizados"] = {
-            "eventos_con_afirmacion_ubicable": len(eventos_con_cierre_ubicado),
-            "pares_localizados": len(pares_cierre),
+            "eventos_con_afirmacion_ubicable": len({eid for eid, _ in partes_cierre}),
+            "pares_localizados": len(partes_cierre),
         }
         puentes = _leer_tramos_con_puente(cur, cfg)
         base_por_tramo, dias_historia = _leer_tasa_base(cur, cfg)
@@ -6993,23 +6920,9 @@ def calcular_amenazas(
                     evento = eventos.get(event_id)
                     if evento is None:
                         continue
-                    # `cierre_localizado` es del PAR, no del evento: el mismo
-                    # `MultiPoint` de pasos esta localizado sobre el tramo del
-                    # paso que lo reporto y no sobre los otros. Por eso se
-                    # resuelve aca y no en `_leer_eventos_activos`.
-                    del_tramo.append(
-                        evento
-                        | {
-                            "metodo_match": metodo,
-                            "cierre_localizado": localizacion_de_cierre(
-                                event_id,
-                                tramo_id,
-                                metodo,
-                                pares_cierre,
-                                eventos_con_cierre_ubicado,
-                            ),
-                        }
-                    )
+                    partes = partes_cierre.get((event_id, tramo_id), [])
+                    parte = respaldo_en_ventana(partes, evento, ahora, hasta)
+                    del_tramo.append(evento | {"metodo_match": metodo, "parte_cierre": parte})
                 amenaza = evaluar_tramo(
                     tramo_id=tramo_id,
                     eventos=del_tramo,
@@ -7642,7 +7555,7 @@ def compactar_info(a: Amenaza) -> tuple[dict, dict]:
     * los `detalles` de `clima_lluvia` con las 4 claves que lee la verificacion
       del pronostico de lluvia, que no filtra por estado.
 
-    `procedencia` queda en `{}` como tras la purga. NO se recorta nada de WATCH
+    En `procedencia` se conservan las abstenciones de cierre. NO se recorta nada de WATCH
     o peor, ni las filas de cierre (`procedencia.cierre`), que son auditoria.
     `composicion` y `riesgo_detalle` no se tocan: el gate compara `composicion`.
     """
@@ -7662,7 +7575,9 @@ def compactar_info(a: Amenaza) -> tuple[dict, dict]:
         if lluvia:
             item["detalles"] = lluvia
         compacto[clave] = item
-    return compacto, {}
+    # Una discrepancia o una edición no puede desaparecer al compactar un
+    # INFO. Es precisamente el motivo para que lo revise una persona.
+    return compacto, {k: v for k, v in (a.procedencia or {}).items() if k == "cierres_no_forzados"}
 
 
 def horas_de_latido(estado: str, ret: dict) -> float:
