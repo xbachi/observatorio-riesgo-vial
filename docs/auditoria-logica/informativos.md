@@ -3,7 +3,7 @@
 ## Qué puede hacer el experto
 
 1. Abrir **Amenazas** y desplegar **Informativos por ruta**, o entrar por el desglose de cobertura del mapa. El horizonte es el mismo y la consulta comienza a escala nacional.
-2. Elegir ruta y provincia. Los códigos completos distinguen RN 3 de RN 33 y RP 3. También se aceptan espacios, guion y ceros iniciales. Un kilómetro filtra las progresivas oficiales. Para consultar las aproximadas hace falta incluirlas expresamente. Un valor compartido por los extremos de dos tramos puede devolver ambos.
+2. Elegir ruta y provincia. Los códigos completos distinguen RN 3 de RN 33 y RP 3. También se aceptan espacios, guion y ceros iniciales. Un kilómetro filtra las progresivas oficiales. Para consultar las aproximadas hace falta incluirlas expresamente. Si el valor coincide con el límite entre tramos, se muestra el que empieza en ese kilómetro.
 3. Revisar la cantidad de sectores separados, la cobertura de las fuentes y los tramos sin aforo. El riesgo es un índice de prioridad. La estimación redondeada todavía necesita calibración con resultados de campo. Cada máximo permite abrir el cálculo del tramo que lo determina.
 4. Abrir la cantidad de tramos de un grupo para ver el detalle en orden de kilómetro. Al volver del cálculo se conservan la ruta, provincia, kilómetro, grupo, página y horizonte. Si cambiaron los resultados, reiniciar desde el enlace que mantiene los filtros.
 

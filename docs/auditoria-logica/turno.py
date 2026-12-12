@@ -208,15 +208,31 @@ def revisar(p, rosario):
          WHERE e.localidad='Rosario' AND current_database()='observatorio_piloto'""")
     ir(p, "/revision")
     firmas = p.locator("form.op-dictamen").filter(has_text="Consecuencia observada")
-    expect(firmas).to_have_count(2)
+    # La misma ruta pasa por Tucumán. El antecedente espurio del km 1280
+    # sigue en el archivo pero sólo el de Rosario puede llegar a la firma.
+    expect(firmas).to_have_count(1)
+    assert sql("""SELECT r.km_desde::int FROM tramos_a_verificar v
+                  JOIN red_vial r ON r.id=v.tramo_id""") == "330"
     f = firmas.first
     f.get_by_label("Responsable").fill("Piloto 4")
     f.get_by_label("Consecuencia observada").select_option("corte_parcial")
     f.get_by_label("Cómo se comprobó").fill("Observación de prueba")
+    sql("""UPDATE events SET resumen=resumen||' (actualizado)'
+           WHERE localidad='Rosario' AND current_database()='observatorio_piloto'""")
     boton(f, "Verificar este tramo").click()
-    expect(firmas).to_have_count(1)
+    expect(f.get_by_role("alert")).to_contain_text("Otro operador")
     assert sql("SELECT count(*) FROM tramos_a_verificar") == "1"
+    boton(f, "Actualizar versión").click()
+    expect(f.get_by_role("alert")).to_contain_text("El parte cambió")
+    expect(f.get_by_label("Cómo se comprobó")).to_have_value("Observación de prueba")
+    boton(f, "Revisé los cambios, conservar borrador").click()
+    boton(f, "Verificar este tramo").click()
+    expect(firmas).to_have_count(0)
+    assert sql("SELECT count(*) FROM tramos_a_verificar") == "0"
+    assert sql("""SELECT count(*) FROM impactos i JOIN red_vial r ON r.id=i.tramo_id
+                 WHERE r.ruta='RN9' AND r.km_desde=1280 AND i.verificado_en IS NULL""") == "1"
     ir(p, f"/eventos/{rosario}")
+    expect(p.get_by_text("Santa Fe · km 330–340 · tramo #")).to_be_visible()
     f = p.locator("form.op-dictamen").first
     f.get_by_label("Responsable").fill("Piloto 4")
     f.get_by_label("Veredicto").select_option("correcto")

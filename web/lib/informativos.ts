@@ -56,7 +56,7 @@ export function consultarInformativos(filas: FilaAmenaza[], ventana: number, p: 
     km && !/^\d{1,6}([.,]\d{1,3})?$/.test(km) ? "Ingresá un kilómetro válido, por ejemplo 175,5." : null;
   const coinciden = error ? [] : filas.filter((f) =>
     (!provincia || f.provincia === provincia) && correspondeRuta(f.ruta, buscada) &&
-    (punto == null || (punto >= f.km_desde && punto <= f.km_hasta)));
+    (punto == null || (punto >= f.km_desde && punto < f.km_hasta)));
   const aproximados = coinciden.filter(f => !f.km_oficial).length;
   const incluirAprox = filtros.has("aproxInfo");
   const seleccion = !km || incluirAprox ? coinciden : coinciden.filter(f => f.km_oficial);

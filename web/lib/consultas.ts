@@ -1,5 +1,7 @@
 import { ESTADO_VIGENTE, eventoEstaPasando } from "@/lib/vigencia";
 import { sql } from "@/lib/db";
+import type { VerificacionDeHecho } from "@/data/tipos";
+export type { VerificacionDeHecho } from "@/data/tipos";
 
 /**
  * Todas las consultas SQL del dashboard, en un solo lugar y a mano
@@ -1147,7 +1149,7 @@ export type EventosPorProvincia = {
  * TRES DECISIONES, y las tres cambian el número que sale:
  *
  * 1. **La provincia sale de la GEOMETRÍA, no del texto de la fuente.** Se
- *    resuelve por `evento_tramo` → `red_vial.provincia`, que la migración 095
+ *    resuelve por `tramos_del_hecho` → `red_vial.provincia`, que la migración 095
  *    calculó contra los polígonos del IGN (20.282 de 20.345 tramos). El
  *    `events.provincia` que escribe cada fuente queda de reserva, sólo para los
  *    eventos sin tramo matcheado. Motivo medido el 2026-08-20: leyendo el texto
@@ -1191,7 +1193,7 @@ export async function eventosPorProvincia(
     -- Una fila por (evento, provincia) distinta que tocan sus tramos.
     geo AS (
       SELECT et.event_id, r.provincia
-        FROM evento_tramo et
+        FROM tramos_del_hecho et
         JOIN red_vial r ON r.id = et.tramo_id
        WHERE et.event_id IN (SELECT id FROM ev)
          AND r.provincia IS NOT NULL
@@ -2923,7 +2925,7 @@ export async function listarColaImpactos(
            e.ruta,
            e.resumen,
            e.severidad::text          AS severidad,
-           e.provincia,
+           coalesce(red.provincia,e.provincia) AS provincia,
            o.desde,
            o.hasta,
            o.consecuencia::text       AS consecuencia,
@@ -2965,17 +2967,6 @@ export async function listarColaImpactos(
   `;
 }
 
-export type VerificacionDeHecho = {
-  verificado_por: string;
-  verificado_en: string;
-  consecuencia: string;
-  origen: string;
-  tramos: number;
-  fenomenos: string[];
-  rutas: string[];
-  nota: string | null;
-};
-
 export type VerificacionHumana = {
   id: number;
   tramo_id: number;
@@ -2990,23 +2981,7 @@ export type VerificacionHumana = {
   nota: string | null;
 };
 
-/**
- * Quién firmó qué pasó, sobre un hecho.
- *
- * `impactos.verificado_por/verificado_en` se escriben desde el dashboard
- * (`firmarConsecuenciaEnDb`) y hasta ahora no los leía nadie: la firma existía
- * en la base y no en la pantalla. Una consecuencia que un humano MIRÓ y una que
- * salió del pipeline no son la misma afirmación, y la única forma de que eso se
- * note es publicarlo al lado del hecho.
- *
- * Una lista vacía significa "sin verificación humana" y la UI lo dice con esas
- * palabras: la ausencia se declara, no se oculta.
- *
- * Devuelve una fila POR FIRMA y no por `impacto`: `firmarConsecuenciaEnDb`
- * escribe todas las filas del hecho en un solo UPDATE, así que 27 tramos × 5
- * fenómenos son 135 filas con el mismo firmante, el mismo instante y la misma
- * consecuencia. Eso no es más información, es la misma afirmación repetida.
- */
+/** Una firma por acción. Conservar también las firmas históricas de varios tramos. */
 export async function verificacionesDeEvento(
   eventoId: number,
 ): Promise<VerificacionDeHecho[]> {
@@ -3014,6 +2989,11 @@ export async function verificacionesDeEvento(
     SELECT i.verificado_por, i.verificado_en,
            i.consecuencia::text AS consecuencia, i.origen::text AS origen,
            COUNT(DISTINCT i.tramo_id)::int AS tramos,
+           CASE WHEN COUNT(DISTINCT i.tramo_id)=1 THEN min(i.tramo_id)::int END AS tramo_id,
+           CASE WHEN COUNT(DISTINCT i.tramo_id)=1 THEN min(r.km_desde)::float8 END AS km_desde,
+           CASE WHEN COUNT(DISTINCT i.tramo_id)=1 THEN max(r.km_hasta)::float8 END AS km_hasta,
+           CASE WHEN COUNT(DISTINCT i.tramo_id)=1 THEN bool_and(r.km_oficial) END AS km_oficial,
+           CASE WHEN COUNT(DISTINCT i.tramo_id)=1 THEN min(r.provincia) END AS provincia,
            ARRAY(SELECT DISTINCT x FROM unnest(array_agg(i.fenomeno)) x
                   ORDER BY x) AS fenomenos,
            ARRAY(SELECT DISTINCT x FROM unnest(array_agg(r.ruta)) x

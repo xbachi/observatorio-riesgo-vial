@@ -2,7 +2,7 @@ import { BadgeCheck, CircleDashed } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import type { VerificacionDeHecho } from '@/data';
-import { etiqueta, formatearFechaHora } from '@/lib/formato';
+import { etiqueta, formatearFechaHora, formatearKm } from '@/lib/formato';
 
 import { TituloBloque } from './titulo-bloque';
 
@@ -10,24 +10,7 @@ interface VerificacionAnalistaProps {
   verificaciones: VerificacionDeHecho[];
 }
 
-/**
- * Quién firmó qué pasó (`impactos.verificado_por/verificado_en`).
- *
- * Tercera capa, y no se mezcla con las otras dos: no es lo que reportó una
- * fuente (`events`) ni lo que calculó el motor (`amenazas`), sino el registro de
- * que un humano MIRÓ y dijo qué consecuencia tuvo sobre la calzada. Es la única
- * de las tres que mira hacia atrás.
- *
- * Una entrada = UNA FIRMA, con el alcance al lado (cuántos tramos, qué
- * fenómenos). El veredicto es sobre el hecho y toca todas sus filas de
- * `impactos` de un solo UPDATE: el evento 131279 tiene 135, todas con el mismo
- * firmante y el mismo instante. Listarlas de a una no agrega información,
- * repite la misma afirmación hasta enterrarla.
- *
- * La ausencia se DICE. Un bloque vacío se leería como "no aplica"; "sin
- * verificación humana" se lee como lo que es: nadie lo revisó todavía, y la
- * consecuencia que figura salió del pipeline.
- */
+/** Una acción puede firmar varios fenómenos de un mismo tramo. */
 export function VerificacionAnalista({ verificaciones }: VerificacionAnalistaProps) {
   return (
     <div className="card-app flex flex-col gap-3 p-4">
@@ -57,6 +40,12 @@ export function VerificacionAnalista({ verificaciones }: VerificacionAnalistaPro
                 )}
                 {v.origen !== 'corroborado' && <Badge variant="outline">{etiqueta(v.origen)}</Badge>}
               </span>
+              {v.tramo_id && (
+                <span className="dato-mono">
+                  {v.provincia ? `${v.provincia} · ` : ''}
+                  {v.km_oficial === false ? '≈ ' : ''}{formatearKm(v.km_desde, v.km_hasta)} · tramo #{v.tramo_id}
+                </span>
+              )}
               <span className="flex flex-wrap gap-1">
                 {v.fenomenos.map((f) => (
                   <span
@@ -70,7 +59,7 @@ export function VerificacionAnalista({ verificaciones }: VerificacionAnalistaPro
               <span className="dato-mono text-[11px] text-muted-foreground">
                 {v.verificado_por} · {formatearFechaHora(v.verificado_en)}
               </span>
-              {v.nota && <span className="whitespace-pre-wrap text-muted-foreground">{v.nota}</span>}
+              {v.nota && <span className="whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-foreground">{v.nota}</span>}
             </li>
           ))}
         </ul>

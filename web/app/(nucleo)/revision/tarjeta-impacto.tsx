@@ -62,6 +62,7 @@ export function TarjetaImpacto({ caso }: { caso: CasoImpacto }) {
         </dd>
         <dt className="text-muted-foreground">Cobertura</dt>
         <dd className="text-foreground">
+          {caso.provincia ? `${caso.provincia} · ` : ''}
           {caso.km_oficial === false ? '≈ ' : ''}{formatearKm(caso.km_desde,caso.km_hasta)} · tramo #{caso.tramo_id}
         </dd>
       </dl>

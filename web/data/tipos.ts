@@ -299,20 +299,13 @@ export interface VerificacionHumana {
   nota: string | null;
 }
 
-/**
- * La misma firma, vista DESDE EL HECHO y no desde el tramo.
- *
- * `firmarConsecuenciaEnDb` escribe todas las filas de `impactos` del hecho en
- * un solo UPDATE —el veredicto es sobre el hecho, no sobre cada fenómeno—, así
- * que un evento de 27 tramos × 5 fenómenos deja 135 filas con el MISMO firmante,
- * el MISMO instante y la MISMA consecuencia. Listarlas una por una no es más
- * información: es la misma afirmación repetida 135 veces, y entierra el dato
- * (quién firmó y qué dijo) bajo el scroll.
- *
- * Por eso el evento agrega y el tramo no: en la pantalla de una amenaza la
- * pregunta es por ESE tramo y las filas son pocas.
- */
+/** Una firma por acción, con ubicación si alcanza un solo tramo. */
 export interface VerificacionDeHecho {
+  tramo_id?: number | null;
+  km_desde?: number | null;
+  km_hasta?: number | null;
+  km_oficial?: boolean | null;
+  provincia?: string | null;
   verificado_por: string;
   verificado_en: string;
   consecuencia: string;

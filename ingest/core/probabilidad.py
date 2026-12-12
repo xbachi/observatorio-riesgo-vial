@@ -6220,16 +6220,10 @@ def _leer_tasa_base(
 
     DOS DECISIONES MEDIDAS, NO DE GUSTO (2026-08-19):
 
-    1. Se lee el match PERSISTIDO (`evento_tramo`, migracion 074), no un
-       `ST_DWithin` contra `red_vial`. El join espacial sobre TODOS los
-       eventos cerrados (608, geometrias de hasta 12.634 vertices) tardaba
-       24-28 s cada 30 min —al borde del `statement_timeout` de 30 s— y el
-       19/08 a las 11:06 un `QueryCanceled` aca tiro la corrida ENTERA de
-       amenazas. Con `evento_tramo` el mismo resultado (7.218 tramos, conteo
-       identico) sale en 0,07 s. Es ademas el mismo match que usa el motor para
-       los eventos vivos: un evento que matcheo a un tramo cuando estaba activo
-       es el que se cuenta como historia de ESE tramo cuando vence, y no otro
-       calculado con otro radio.
+    1. `tramos_del_hecho` reutiliza el match espacial persistido y el km
+       oficial. A diferencia de los eventos activos, el contexto atenuado de
+       otra vía no puede sumar un incidente histórico en este tramo. Volver a
+       cruzar todas las geometrías con la red agotaba el timeout de 30 s.
     2. Se CORTOCIRCUITA por `dias_minimos` ANTES de consultar. Si la historia
        no alcanza, `aporte_tasa_base` devuelve `None` para todos los tramos y
        el conteo es trabajo inutil: ni siquiera entra al calculo. Devolver `{}`
@@ -6256,7 +6250,7 @@ def _leer_tasa_base(
         """
         SELECT et.tramo_id, count(DISTINCT et.event_id) AS n,
                min(e.primera_vez_visto) AS inicio
-          FROM evento_tramo et
+          FROM tramos_del_hecho et
           JOIN hechos_viales_evaluables e ON e.id = et.event_id
          WHERE e.estado = 'vencido' AND e.primera_vez_visto <= %s
            AND e.ultima_actualizacion <= %s
