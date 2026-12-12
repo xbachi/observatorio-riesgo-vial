@@ -93,6 +93,9 @@ def leer_partes_cierre(cur, cfg: dict, corte: datetime) -> dict[tuple[int, int],
     cc = cfg.get("cierre_confirmado", {})
     viales = set(cc.get("autoridades_viales") or [])
     fronteras = set(cc.get("autoridades_frontera") or []) | viales
+    tipos_viales = set(cc.get("tipos_cierre_vial", [])) | set(
+        cfg.get("puentes", {}).get("tipos_confirmacion", [])
+    )
     cur.execute("""
         WITH ultimas AS MATERIALIZED (
             SELECT DISTINCT ON (o.event_id, o.source_id, o.id_externo)
@@ -121,22 +124,22 @@ def leer_partes_cierre(cur, cfg: dict, corte: datetime) -> dict[tuple[int, int],
                r.id AS tramo_id, r.ruta AS ruta_tramo, r.provincia AS provincia_tramo,
                CASE WHEN r.km_oficial AND o.km_desde IS NOT NULL AND o.ruta IS NOT NULL THEN
                    r.km_desde <= greatest(o.km_desde, o.km_hasta)
-                   AND r.km_hasta >= least(o.km_desde, o.km_hasta)
+                   AND r.km_hasta > least(o.km_desde, o.km_hasta)
                    ELSE ST_DWithin(o.geom,r.geom,coalesce(em.radio_aplicado_m,%(radio)s))
                END AS cerca
-          FROM partes o JOIN evento_tramo et ON et.event_id=o.event_id
+          FROM partes o JOIN tramos_del_hecho et ON et.event_id=o.event_id
           JOIN red_vial r ON r.id=et.tramo_id
           LEFT JOIN evento_match em ON em.event_id=o.event_id
          ORDER BY o.visto_en DESC,o.id DESC
     """, {
-        "tipos": list(cc.get("tipos_cierre_vial", [])) + list(cc.get("tipos_cierre_frontera", [])),
+        "tipos": sorted(tipos_viales | set(cc.get("tipos_cierre_frontera", []))),
         "fuentes": sorted(fronteras), "corte": corte,
         "radio": int(cfg.get("matching", {}).get("radio_geom_m", 2000)),
     })
     salida = {}
     vigencias = {}
     for p in cur.fetchall():
-        permitidas = viales if p["tipo"] in cc.get("tipos_cierre_vial", []) else fronteras
+        permitidas = viales if p["tipo"] in tipos_viales else fronteras
         if p["clave"] not in permitidas or not p["cerca"]:
             continue
         if not rutas_compatibles(p["ruta"], p["ruta_tramo"]):
@@ -155,9 +158,13 @@ def leer_partes_cierre(cur, cfg: dict, corte: datetime) -> dict[tuple[int, int],
 
 def respaldo_en_ventana(partes: list[dict], evento: dict, desde: datetime, hasta: datetime) -> dict | None:
     """Seleccionar un parte que afirma el hecho en el intervalo que se evalúa."""
+    if evento.get("naturaleza_ventana") == "pronosticada":
+        return None
     for p in partes:
-        inicio = max(desde, evento.get("ocurrido_desde") or desde, p["ocurrido_desde"] or desde)
-        fin = min(hasta, evento.get("ocurrido_hasta") or hasta, p["ocurrido_hasta"] or hasta)
+        if p.get("naturaleza_ventana") == "pronosticada":
+            continue
+        inicio = max(desde, evento.get("ocurrido_desde") or desde, p.get("ocurrido_desde") or desde)
+        fin = min(hasta, evento.get("ocurrido_hasta") or hasta, p.get("ocurrido_hasta") or hasta)
         if inicio < fin:
             return p
     return None

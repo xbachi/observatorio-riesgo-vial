@@ -2570,23 +2570,12 @@ export async function coberturaEventosSinTramo(
         FROM events e
        WHERE e.estado IN ('activo', 'dudoso')
     ),
-    -- Las dos vías de matchear_eventos_tramos, como pruebas de existencia:
-    -- alcanza UN tramo para que el evento no sea un huérfano. La geométrica es
-    -- ahora una lectura de evento_tramo; la del km sigue en vivo porque va por
-    -- ix_red_vial_ruta_km y cuesta milisegundos.
+    -- Mismos pares por proximidad y progresiva que usa el motor.
     matcheados AS (
-      SELECT v.id
-        FROM vivos v
-       WHERE EXISTS (SELECT 1 FROM evento_tramo et WHERE et.event_id = v.id)
+      SELECT v.id FROM vivos v JOIN tramos_por_geometria et ON et.event_id = v.id
       UNION
-      SELECT v.id
-        FROM vivos v
-       WHERE v.ruta IS NOT NULL AND v.km_desde IS NOT NULL
-         AND EXISTS (SELECT 1 FROM red_vial r
-                      WHERE r.km_oficial AND r.ruta = v.ruta
-                        AND COALESCE(v.km_hasta, v.km_desde)
-                              >= r.km_desde - ${TOLERANCIA_KM_REFUERZO}
-                        AND v.km_desde < r.km_hasta + ${TOLERANCIA_KM_REFUERZO})
+      SELECT v.id FROM vivos v
+      JOIN tramos_por_km(${TOLERANCIA_KM_REFUERZO}::numeric) k ON k.event_id = v.id
     ),
     -- Tienen ubicación y aun así no llegaron. Los que no tienen NINGUNA de las
     -- dos son el otro hueco (coberturaEventosSinUbicacion) y no entran acá.

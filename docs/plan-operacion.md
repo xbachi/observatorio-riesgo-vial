@@ -21,6 +21,7 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 | 13 | Avisos, impactos y cálculos informativos | [Rastrear un aviso](auditoria-logica/avisos.md) hasta los cálculos, la firma y las métricas. Separar un pronóstico de un impacto observado |
 | 14 | Zonas del SMN y partes coincidentes | [Alcance de un aviso](auditoria-logica/zonas.md), rutas dentro del área y regreso desde el cálculo a la selección original |
 | 15 | Informativos por ruta | [Consultar tramos](auditoria-logica/informativos.md) por provincia y kilómetro, diferenciar huecos y rastrear los dos máximos |
+| 16 | Partes de autoridad y puentes | [Verificar el respaldo](auditoria-logica/puentes.md) por ruta, kilómetro y ventana, con y sin coordenadas |
 
 ## Condiciones de operación
 
@@ -196,3 +197,7 @@ La migración 156 incorpora las áreas CAP a la portada y a la capa del SMN. En 
 ### PR 15 · Informativos por ruta
 
 El [listado de cálculos](auditoria-logica/informativos.md) separa los sectores discontinuos, conserva provincia y progresiva y se puede recorrer por páginas. Permite distinguir el tramo que aporta la mayor estimación del que aporta el mayor riesgo. La exposición y el aforo mostrados con el riesgo corresponden al mismo tramo.
+
+### PR 16 · Evidencia localizada
+
+La migración 157 permite distinguir una señal de la ruta vecina de un hecho en el tramo. En el cálculo hídrico, revisar la fuente y el número de la observación que justifica mantener o levantar la atenuación por puente.

@@ -576,7 +576,20 @@ function BloqueFenomeno({
       {grupo && grupo.moduladores.length > 0 ? (
         <p className="mt-1.5 rounded border border-neutral-200 bg-white px-2 py-1 text-[11px] leading-relaxed text-neutral-700">
           <strong>Moduladores:</strong>{" "}
-          {grupo.moduladores.map(fraseModulador).join(" · ")}
+          {grupo.moduladores.map((m, indice) => (
+            <span key={`${m.modulador}-${indice}`}>
+              {indice > 0 ? " · " : null}
+              {fraseModulador(m)}
+              {m.confirmacion ? (
+                <Link
+                  href={`/eventos/${m.confirmacion.event_id}`}
+                  className="ml-1 font-medium underline underline-offset-2"
+                >
+                  Ver parte #{m.confirmacion.event_id} · observación #{m.confirmacion.observation_id}
+                </Link>
+              ) : null}
+            </span>
+          ))}
           {grupo.aporte_sin_modular !== null ? (
             <span className="ml-1 tabular-nums text-neutral-500">
               ({formatearAporte(grupo.aporte_sin_modular)} →{" "}

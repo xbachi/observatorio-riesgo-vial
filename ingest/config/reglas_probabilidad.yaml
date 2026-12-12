@@ -79,7 +79,9 @@
 #      y deja rastro en `amenazas.senales`.
 # v11 separa los avisos de precipitación y crecida del agua constatada
 # sobre la calzada. Se mantienen los pesos. La tasa base usa hechos viales.
-version: "11"
+# v12 exige un parte vial vigente en el tramo para levantar la atenuación
+# de un puente. Las progresivas oficiales prevalecen sobre la cercanía.
+version: "12"
 
 # Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
 # y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.

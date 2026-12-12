@@ -790,3 +790,27 @@ def test_cap_invalido_se_ve_sin_punto_y_no_produce_enlaces(cur):
     caso, = d["casos"]
     assert caso["control_area"] == "sin_area" and caso["area_aviso"] is None
     assert caso["rutas_zona"] is None and caso["coincidentes"][0]["evento"] == evento
+
+
+def test_parte_en_km_limite_sin_coordenadas_llega_al_tablero(cur):
+    tramo(cur, 330)
+    siguiente = tramo(cur, 340)
+    cur.execute("UPDATE red_vial SET km_oficial=true")
+    cur.execute("""INSERT INTO events(tipo,ruta,km_desde,estado,naturaleza_ventana,
+                                      confianza,ocurrido_desde,resumen)
+                   VALUES ('corte_total','RN9',340,'activo','observada',0.9,
+                           now() - interval '1h','Corte en km 340') RETURNING id""")
+    eid = cur.fetchone()["id"]
+    cur.execute("""INSERT INTO observations(source_id,event_id,tipo,ruta,km_desde,
+                        descripcion_original,naturaleza_ventana,ocurrido_desde)
+                 SELECT s.id,e.id,e.tipo,e.ruta,e.km_desde,e.resumen,e.naturaleza_ventana,e.ocurrido_desde
+                   FROM events e CROSS JOIN sources s WHERE e.id=%s AND s.clave='rutas_ra'""", (eid,))
+    ahora = datetime.now(timezone.utc)
+    calcular(cur, ahora, [24])
+    cur.execute("""SELECT tramo_id FROM amenaza_vigente WHERE forzada_por_cierre""")
+    assert [r["tramo_id"] for r in cur.fetchall()] == [siguiente]
+    cur.execute("SELECT situacion_territorial(24) AS datos")
+    datos = cur.fetchone()["datos"]
+    assert datos["total"] == datos["oficiales"] == 1, datos
+    assert datos["casos"][0]["evento_id"] == eid and datos["casos"][0]["tramos"] == [siguiente]
+    assert datos["puntos"][0]["id"] == datos["casos"][0]["id"]
