@@ -327,56 +327,88 @@ def reconstruir_eventos(
 # ---------------------------------------------------------------------------
 
 
-def _amenazas_vigentes_en(cur, tramos: list[int], instante: datetime) -> list[dict]:
-    """La ultima amenaza de cada (tramo, ventana_horas) con `calculado_en <= instante`.
-
-    Es el equivalente de la vista `amenazas_vigentes` pero:
-      (a) acotado a los tramos del itinerario, y
-      (b) resuelto contra `instante` y no contra "la ultima corrida en
-          absoluto" — asi sirve tanto para prospectiva (instante = ahora) como
-          para retrospectiva (instante = T). No se usa `amenazas_vigentes`
-          porque esa vista quedo congelada en la lista de columnas de la
-          migracion 056 y no incluye `composicion`/`cobertura_degradada`
-          (agregadas por 061/072 sin un `CREATE OR REPLACE` posterior): leer
-          `amenazas` directo es ademas la unica forma de no perder esas
-          columnas.
+def _amenazas_vigentes_en(
+    cur, tramos: list[int], instante: datetime, *, en_vivo: bool = False,
+) -> list[dict]:
+    """En vivo consume la misma vista que la API. Para una consulta al pasado
+    se selecciona primero la última fila conocida y recién después se aplican
+    los retiros y el alcance de la última evaluación disponible en ese corte.
+    Las filas previas a motor_ventanas conservan su horizonte documentado.
     """
     if not tramos:
         return []
+    if en_vivo:
+        cur.execute(
+            """
+            SELECT id, tramo_id, ventana_horas, calculado_en, desde, hasta,
+                   evaluado_en, vigente_hasta, probabilidad, estado::text AS estado,
+                   forzada_por_cierre, version_reglas, exposicion, vulnerabilidad,
+                   riesgo, composicion, cobertura_degradada
+              FROM amenazas_vigentes
+             WHERE tramo_id = ANY(%(tramos)s) AND evaluado_en <= %(instante)s
+            """,
+            {"tramos": tramos, "instante": instante},
+        )
+        return cur.fetchall()
     cur.execute(
         """
-        SELECT DISTINCT ON (tramo_id, ventana_horas)
-               id, tramo_id, ventana_horas, calculado_en, desde, hasta,
-               probabilidad, estado::text AS estado, forzada_por_cierre,
-               version_reglas, exposicion, vulnerabilidad, riesgo,
-               composicion, cobertura_degradada
-          FROM amenazas
-         WHERE tramo_id = ANY(%(tramos)s) AND calculado_en <= %(instante)s
-         ORDER BY tramo_id, ventana_horas, calculado_en DESC
+        WITH ultimas AS (
+            SELECT DISTINCT ON (tramo_id, ventana_horas)
+                   id, tramo_id, ventana_horas, calculado_en, desde, hasta,
+                   probabilidad, estado::text AS estado, forzada_por_cierre,
+                   version_reglas, exposicion, vulnerabilidad, riesgo,
+                   composicion, cobertura_degradada, procedencia
+              FROM amenazas
+             WHERE tramo_id = ANY(%(tramos)s) AND calculado_en <= %(instante)s
+             ORDER BY tramo_id, ventana_horas, calculado_en DESC, id DESC
+        ), evaluaciones AS (
+            SELECT DISTINCT ON (ventana_horas)
+                   ventana_horas, evaluado_en, vigente_hasta, alcance
+              FROM motor_ventanas
+             WHERE evaluado_en <= %(instante)s AND finalizado_en <= %(instante)s
+             ORDER BY ventana_horas, evaluado_en DESC
+        )
+        SELECT u.id, u.tramo_id, u.ventana_horas, u.calculado_en,
+               coalesce(m.evaluado_en, u.desde) AS desde,
+               coalesce(m.evaluado_en + make_interval(hours => u.ventana_horas), u.hasta) AS hasta,
+               coalesce(m.evaluado_en, u.calculado_en) AS evaluado_en,
+               coalesce(m.vigente_hasta, u.hasta) AS vigente_hasta,
+               u.probabilidad, u.estado, u.forzada_por_cierre, u.version_reglas, u.exposicion,
+               u.vulnerabilidad, u.riesgo, u.composicion, u.cobertura_degradada
+          FROM ultimas u
+          LEFT JOIN evaluaciones m ON m.ventana_horas=u.ventana_horas AND m.evaluado_en >= u.calculado_en
+          LEFT JOIN motor_alcances h ON h.huella=m.alcance
+         WHERE NOT coalesce(u.procedencia ? 'cierre', false)
+           AND coalesce(m.vigente_hasta, u.hasta) > %(instante)s
+           AND (m.evaluado_en IS NULL OR h.con_resultado @> u.tramo_id)
+           AND NOT EXISTS (SELECT FROM motor_ventanas pendiente
+                            WHERE pendiente.ventana_horas = u.ventana_horas
+                              AND pendiente.evaluado_en = u.calculado_en
+                              AND pendiente.finalizado_en > %(instante)s)
         """,
         {"tramos": tramos, "instante": instante},
     )
     return cur.fetchall()
 
 
-def _cobertura_de_tramos(cur, tramos: list[int]) -> dict[int, dict]:
-    """`{tramo_id: fila de cobertura_red}` para los tramos del itinerario.
-
-    De aca sale `tuvo_senal` (el 82,7 % de la red sin ninguna fuente que la
-    observe) y `km_oficial`/`tiene_tmda` (por que `riesgo` es NULL: sin
-    progresiva oficial no hay como cruzar el TMDA).
-    """
+def _cobertura_de_tramos(cur, tramos: list[int], instante: datetime) -> dict[int, dict]:
+    """La geografía identifica el tramo. Sólo una señal conocida a T cuenta."""
     if not tramos:
         return {}
     cur.execute(
         """
-        SELECT tramo_id, ruta, km_desde, km_hasta, provincia, jurisdiccion,
-               km_oficial, tiene_tmda, tuvo_senal, eventos_cerca,
-               amenazas_calculadas, amenazas_no_info, ultima_amenaza
-          FROM cobertura_red
-         WHERE tramo_id = ANY(%(tramos)s)
+        SELECT r.id AS tramo_id, r.ruta, r.km_desde, r.km_hasta, r.provincia,
+               r.jurisdiccion, r.km_oficial,
+               EXISTS (SELECT FROM amenazas a WHERE a.tramo_id = r.id
+                        AND a.calculado_en <= %(instante)s AND a.senales <> '{}'::jsonb
+                        AND NOT coalesce(a.procedencia ? 'cierre', false)
+                        AND NOT EXISTS (SELECT FROM motor_ventanas m
+                             WHERE m.ventana_horas = a.ventana_horas
+                               AND m.evaluado_en = a.calculado_en
+                               AND m.finalizado_en > %(instante)s)) AS tuvo_senal
+          FROM red_vial r WHERE r.id = ANY(%(tramos)s)
         """,
-        {"tramos": tramos},
+        {"tramos": tramos, "instante": instante},
     )
     return {f["tramo_id"]: f for f in cur.fetchall()}
 
@@ -420,6 +452,89 @@ def _evidencia_de(cur, amenaza_ids: list[int]) -> list[dict]:
 # ---------------------------------------------------------------------------
 # La consulta
 # ---------------------------------------------------------------------------
+
+
+def _hora_de_evidencia(valor) -> datetime | None:
+    if isinstance(valor, str):
+        try:
+            valor = datetime.fromisoformat(valor)
+        except ValueError:
+            return None
+    return valor if isinstance(valor, datetime) and valor.utcoffset() is not None else None
+
+
+def _situar_evidencia(amenazas, eventos, filas, abstenciones, desde, hasta, instante):
+    """Mantener la explicación completa y marcar qué aplica al viaje [desde, hasta).
+
+    El intervalo de un cierre pertenece al parte. El pico de una serie es un
+    dato de contexto y no demuestra por sí solo condiciones durante el viaje.
+    Una ventana mayor no puede sobreescribir la estimación de la más fina.
+    """
+    por_id = {a["amenaza_id"]: a for a in amenazas}
+    invalidas = {ab["amenaza_id"] for ab in abstenciones
+                 if ab.get("tipo") in {"evidencia_no_sabible_en_instante", "evidencia_sin_revision"}}
+    for evento in eventos:
+        snapshot = evento["tal_como_se_veia"]
+        # La fecha en que dejaría de conocerse esa versión también es futura.
+        if evento.get("conocido_hasta") and evento["conocido_hasta"] > instante:
+            evento["conocido_hasta"] = None
+        if not snapshot:
+            continue
+        for e in evento["evidencias"]:
+            a = por_id[e["amenaza_id"]]
+            if (evento["revision_motivo"] == "backfill"
+                    or evento["conocido_desde"] > min(instante, a["calculado_en"])):
+                invalidas.add(a["amenaza_id"])
+                abstenciones.append({
+                    "tipo": "evidencia_no_sabible_en_instante", "tramo_id": a["tramo_id"],
+                    "amenaza_id": a["amenaza_id"], "event_id": evento["event_id"],
+                    "detalle": "El parte no estaba disponible cuando se hizo el cálculo.",
+                })
+                continue
+            inicio = snapshot["ocurrido_desde"] or snapshot["vigencia_desde"]
+            fin = snapshot["ocurrido_hasta"] or snapshot["vigencia_hasta"]
+            aplica = (inicio is None or inicio < hasta) and (fin is None or fin > desde)
+            a["evidencia"].append({
+                **e, "event_id": evento["event_id"], "revision_id": evento["event_revision_id"],
+                "desde": inicio, "hasta": fin, "aplica_al_viaje": aplica,
+            })
+    for f in filas:
+        if f["event_id_hoy"] is not None:
+            continue
+        dato = f.get("detalle") or {}
+        pico = _hora_de_evidencia(dato.get("pico_en")) if isinstance(dato, dict) else None
+        por_id[f["amenaza_id"]]["evidencia"].append({
+            "senal": f["senal"], "fenomeno": f["fenomeno"], "rol": f["rol"],
+            "aporte": None if f["aporte"] is None else float(f["aporte"]),
+            "detalle": dato, "event_id": None, "pico_en": pico,
+            "aplica_al_viaje": None if pico is None else desde <= pico < hasta,
+        })
+    for a in amenazas:
+        activas = [e for e in a["evidencia"] if (e.get("aporte") or 0) > 0
+                   and not (e.get("detalle") or {}).get("en_sombra")]
+        if a["forzada_por_cierre"]:
+            activas = [e for e in activas if e["senal"] == "cierre_confirmado" and e["event_id"]]
+        if a["amenaza_id"] in invalidas:
+            alcance = "sin_respaldo"
+        elif a["forzada_por_cierre"] and not activas:
+            alcance = "sin_respaldo"
+            abstenciones.append({"tipo": "evidencia_sin_revision", "tramo_id": a["tramo_id"],
+                                 "amenaza_id": a["amenaza_id"],
+                                 "detalle": "Falta el parte que respalda el cierre."})
+        elif activas and all(e["aplica_al_viaje"] is False for e in activas):
+            alcance = "fuera_del_viaje"
+        elif not a["forzada_por_cierre"] and not a["mas_fina_para_este_tramo"]:
+            alcance = "horizonte_mayor"
+        elif not a["forzada_por_cierre"] and any(e["aplica_al_viaje"] is False for e in activas):
+            # No hay una probabilidad recalculada para la subventana.
+            alcance = "horario_incierto"
+        else:
+            alcance = "aplicable"
+        if alcance in {"fuera_del_viaje", "horario_incierto"} and a["mas_fina_para_este_tramo"]:
+            abstenciones.append({"tipo": "resolucion_temporal", "tramo_id": a["tramo_id"],
+                                 "amenaza_id": a["amenaza_id"],
+                                 "detalle": "Parte de la señal cae fuera del horario del viaje."})
+        a["alcance_viaje"] = alcance
 
 
 def consultar_ruta(
@@ -476,12 +591,12 @@ def consultar_ruta(
     tramos_unicos = list(dict.fromkeys(tramos))
     orden = {t: i for i, t in enumerate(tramos_unicos)}
 
-    vigentes = _amenazas_vigentes_en(cur, tramos_unicos, instante)
+    vigentes = _amenazas_vigentes_en(cur, tramos_unicos, instante, en_vivo=modo == "prospectiva")
     por_tramo: dict[int, list[dict]] = {}
     for fila in vigentes:
         por_tramo.setdefault(fila["tramo_id"], []).append(fila)
 
-    cobertura = _cobertura_de_tramos(cur, tramos_unicos)
+    cobertura = _cobertura_de_tramos(cur, tramos_unicos, instante)
 
     amenazas_salida: list[dict] = []
     abstenciones: list[dict] = []
@@ -566,9 +681,19 @@ def consultar_ruta(
                         ),
                     }
                 )
+            cob = cobertura.get(tramo_id) or {}
             amenazas_salida.append(
                 {
                     "tramo_id": tramo_id,
+                    "ruta": cob.get("ruta"),
+                    "provincia": cob.get("provincia"),
+                    "km_desde": float(cob["km_desde"]) if cob.get("km_desde") is not None else None,
+                    "km_hasta": float(cob["km_hasta"]) if cob.get("km_hasta") is not None else None,
+                    "desde": fila["desde"],
+                    "hasta": fila["hasta"],
+                    "vigente_hasta": fila["vigente_hasta"],
+                    "evaluado_en": fila["evaluado_en"],
+                    "evidencia": [],
                     "ventana_horas": fila["ventana_horas"],
                     "amenaza_id": fila["id"],
                     "calculado_en": fila["calculado_en"],
@@ -602,6 +727,8 @@ def consultar_ruta(
             filas_evidencia, instante, incluir_backfill, modo
         )
         abstenciones.extend(abstenciones_evidencia)
+        _situar_evidencia(amenazas_salida, eventos_salida, filas_evidencia, abstenciones,
+                          desde, hasta, instante)
 
     amenazas_salida.sort(key=lambda f: (orden[f["tramo_id"]], f["ventana_horas"]))
     abstenciones.sort(key=lambda f: orden.get(f.get("tramo_id"), len(orden)))

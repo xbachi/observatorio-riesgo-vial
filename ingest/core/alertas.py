@@ -1014,6 +1014,8 @@ def _leer_verificacion_humana(cur, tramo_id: int, desde: datetime) -> list[dict]
           FROM impactos i
          WHERE i.tramo_id = %(t)s
            AND i.verificado_en IS NOT NULL
+           AND (i.origen <> 'manual' OR i.hecho_id IS NOT NULL OR
+                (i.tramo_confirmado AND i.observado_desde IS NOT NULL))
            AND i.hasta >= %(desde)s
          ORDER BY i.verificado_en DESC, i.fenomeno
         """,
@@ -1332,74 +1334,35 @@ def responder(
     que_paso: str | None = None,
     nota: str | None = None,
     ahora: datetime | None = None,
+    *,
+    tramo_id: int | None = None,
+    observado_desde: datetime | None = None,
+    observado_hasta: datetime | None = None,
+    inicio_confirmado: bool = False,
+    hora_desconocida: bool = False,
+    fenomeno: str | None = None,
+    evidencia: str | None = None,
 ) -> dict:
-    """Guarda la respuesta y, si dice QUE PASO, escribe la verdad de campo.
-
-    Las dos preguntas van separadas y no es un detalle: que el operador haya
-    cancelado el despacho NO dice que la ruta estuviera cortada, dice que
-    decidio no arriesgarse. Fundirlas convertiria la prudencia del operador en
-    evidencia de que el modelo acerto.
-
-    La fila de `impactos` sale con `origen = 'manual'` —no `corroborado`, porque
-    no hay ninguna fila automatica detras que este confirmando— y con
-    `verificado_por/verificado_en` puestos. Es el campo que hoy esta vacio y
-    bloquea toda la calibracion.
-
-    IMPORTANTE (principio que la app paralela documenta bien y se comparte): la
-    verdad de campo NO se materializa como efecto colateral de la consolidacion
-    de eventos. Que el operador diga "si, estaba cortada" es un dato
-    INDEPENDIENTE de nuestra derivacion automatica, y tiene que quedar
-    distinguible: por eso `origen` propio, `hecho_id` en NULL y el rastro hasta
-    la alerta en `detalle`.
-    """
+    """Una sola operación para el testimonio de campo y la decisión del aviso."""
     if decision not in DECISIONES:
         raise ValueError(f"decision invalida: {decision}")
     if que_paso is not None and que_paso not in CONSECUENCIAS:
         raise ValueError(f"consecuencia invalida: {que_paso}")
-    ahora = ahora or datetime.now(timezone.utc)
-
+    if not respondido_por or not respondido_por.strip():
+        raise ValueError("falta identificar al responsable")
+    if any(t and t.utcoffset() is None for t in (observado_desde, observado_hasta, ahora)):
+        raise ValueError("las fechas deben incluir zona horaria")
+    datos = {k: v for k, v in (
+        ("tramo_id", tramo_id), ("desde", observado_desde), ("hasta", observado_hasta),
+        ("inicio_confirmado", inicio_confirmado or None), ("hora_desconocida", hora_desconocida or None),
+        ("fenomeno", fenomeno), ("evidencia", evidencia),
+    ) if v is not None}
     cur.execute(
-        """
-        SELECT id, tramo_id, ruta, km_desde, km_hasta, fenomenos, desde, hasta,
-               estado::text AS estado, ventana_horas, tramos
-          FROM alertas WHERE id = %s
-        """,
-        (alerta_id,),
+        """SELECT * FROM registrar_respuesta_alerta(%s,%s,%s,%s,%s,%s::jsonb,%s)""",
+        (alerta_id, decision, respondido_por, que_paso, nota, json.dumps(datos, default=str),
+         ahora or datetime.now(timezone.utc)),
     )
-    alerta = cur.fetchone()
-    if alerta is None:
-        raise ValueError(f"no existe la alerta {alerta_id}")
-
-    impacto_id = None
-    if que_paso is not None:
-        impacto_id = _escribir_impacto_manual(cur, alerta, que_paso, respondido_por, nota, ahora)
-
-    cur.execute(
-        """
-        INSERT INTO alerta_respuestas (alerta_id, respondida_en, respondido_por,
-                                       decision, que_paso, impacto_id, nota)
-        VALUES (%s, %s, %s, %s::decision_operador, %s::consecuencia_impacto, %s, %s)
-        ON CONFLICT (alerta_id) DO UPDATE SET
-            respondida_en  = excluded.respondida_en,
-            respondido_por = excluded.respondido_por,
-            decision       = excluded.decision,
-            -- Una respuesta posterior sin resultado NO borra el resultado que
-            -- ya se sabia: el operador puede volver a tocar la decision.
-            que_paso       = COALESCE(excluded.que_paso, alerta_respuestas.que_paso),
-            impacto_id     = COALESCE(excluded.impacto_id, alerta_respuestas.impacto_id),
-            nota           = COALESCE(excluded.nota, alerta_respuestas.nota)
-        RETURNING id, impacto_id
-        """,
-        (alerta_id, ahora, respondido_por, decision, que_paso, impacto_id, nota),
-    )
-    fila = cur.fetchone()
-    return {
-        "respuesta_id": fila["id"],
-        "impacto_id": fila["impacto_id"],
-        "alerta_id": alerta_id,
-        "decision": decision,
-        "que_paso": que_paso,
-    }
+    return dict(cur.fetchone())
 
 
 def _fenomeno_para_impacto(fenomenos: list[str] | None) -> str:
@@ -1416,103 +1379,6 @@ def _fenomeno_para_impacto(fenomenos: list[str] | None) -> str:
         # No es un hueco, es un reporte vial, y va al catalogo con ese nombre.
         return FENOMENO_REPORTE
     return FENOMENO_A_IMPACTO.get(reales[0], reales[0])
-
-
-def _escribir_impacto_manual(
-    cur,
-    alerta: dict,
-    que_paso: str,
-    respondido_por: str,
-    nota: str | None,
-    ahora: datetime,
-) -> int:
-    """Una fila de `impactos` con `origen = 'manual'`. UNA, sobre el tramo lider.
-
-    Una alerta puede agrupar 20 tramos; una persona que contesta hizo UNA
-    observacion. Escribir 20 filas multiplicaria por veinte la evidencia de
-    campo a partir de un solo testimonio y arruinaria justo la tabla que existe
-    para calibrar. El alcance completo del grupo queda en `detalle`.
-
-    La ventana es [desde, min(ahora, hasta)]: el operador solo puede atestiguar
-    sobre lo que YA paso. Afirmar sobre el resto de la ventana seria inventar.
-    """
-    fenomeno = _fenomeno_para_impacto(alerta.get("fenomenos"))
-    desde = alerta["desde"]
-    hasta = min(alerta["hasta"], ahora)
-    if hasta < desde:
-        hasta = desde
-
-    # Si hay medicion sobre ese tramo en esa ventana se adjunta: una fila con
-    # magnitud sirve para calibrar un umbral, una sin magnitud solo cuenta como
-    # verificacion. No siempre la hay y NO se inventa.
-    magnitud = None
-    try:
-        from core.impactos import FENOMENOS as FENOMENOS_IMPACTO
-        from core.impactos import magnitud_en_ventana
-
-        if fenomeno in FENOMENOS_IMPACTO:
-            magnitud = magnitud_en_ventana(cur, alerta["tramo_id"], fenomeno, desde, hasta)
-    except Exception:  # noqa: BLE001 - sin medicion la fila vale igual
-        log.debug("no se pudo adjuntar magnitud al impacto manual", exc_info=True)
-
-    detalle = {
-        "origen_dato": "respuesta_a_alerta",
-        "alerta_id": alerta["id"],
-        "estado_alertado": alerta["estado"],
-        "ventana_horas": alerta["ventana_horas"],
-        "ruta": alerta["ruta"],
-        "km_desde": float(alerta["km_desde"]),
-        "km_hasta": float(alerta["km_hasta"]),
-        "tramos_del_grupo": alerta["tramos"],
-        "fenomenos": list(alerta.get("fenomenos") or []),
-        # Que esta fila es UN testimonio y no `tramos_del_grupo` testimonios.
-        "testimonios": 1,
-    }
-    if magnitud:
-        detalle |= {k: v for k, v in magnitud.items() if k not in {"magnitud", "unidad", "fuente"}}
-
-    cur.execute(
-        """
-        INSERT INTO impactos (tramo_id, hecho_id, fenomeno, desde, hasta,
-                              magnitud, magnitud_unidad, magnitud_fuente,
-                              consecuencia, origen, verificado_por, verificado_en,
-                              nota, detalle)
-        VALUES (%(tramo)s, NULL, %(fenomeno)s, %(desde)s, %(hasta)s,
-                %(magnitud)s, %(unidad)s, %(fuente)s,
-                %(consecuencia)s::consecuencia_impacto, 'manual',
-                %(por)s, %(cuando)s, %(nota)s, %(detalle)s::jsonb)
-        ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL
-        DO UPDATE SET
-            consecuencia   = excluded.consecuencia,
-            origen         = 'manual',
-            verificado_por = excluded.verificado_por,
-            verificado_en  = excluded.verificado_en,
-            hasta          = excluded.hasta,
-            nota           = COALESCE(excluded.nota, impactos.nota),
-            detalle        = impactos.detalle || excluded.detalle
-        RETURNING id
-        """,
-        {
-            "tramo": alerta["tramo_id"],
-            "fenomeno": fenomeno,
-            "desde": desde,
-            "hasta": hasta,
-            "magnitud": (magnitud or {}).get("magnitud"),
-            "unidad": (magnitud or {}).get("unidad"),
-            "fuente": (magnitud or {}).get("fuente"),
-            "consecuencia": que_paso,
-            "por": respondido_por,
-            "cuando": ahora,
-            "nota": nota,
-            "detalle": json.dumps(detalle, default=str),
-        },
-    )
-    return cur.fetchone()["id"]
-
-
-# ---------------------------------------------------------------------------
-# Lectura para el CLI
-# ---------------------------------------------------------------------------
 
 
 def listar(

@@ -961,3 +961,50 @@ def test_senales_en_sombra_o_sin_aporte_no_corroboran(senal, valor):
         dict(senal=senal, rol="observacion", fenomeno="crecida", aporte=valor),
     ]
     assert _resumir_senales(evidencia) == (["crecida"], ["pronostico"], set())
+
+
+def test_decision_corregible_misma_identidad_hora_y_autoria(cursor):
+    aviso = _alerta_de_prueba(cursor)
+    datos = dict(alerta_id=aviso, decision="demora", respondido_por="guardia",
+                 que_paso="corte_total")
+    fila = responder(cursor, **datos, ahora=AHORA)
+    assert fila == responder(cursor, **datos, ahora=AHORA + timedelta(minutes=2))
+    cursor.execute("SELECT testimonio FROM historial_respuesta_alerta WHERE alerta_id=%s", (aviso,))
+    primera, = cursor.fetchall()
+    assert primera["testimonio"]["observado_desde"] is None
+    inicio = AHORA - timedelta(hours=2)
+    cambio = responder(cursor, **datos, ahora=AHORA, observado_desde=inicio,
+                       observado_hasta=AHORA, evidencia="Acta de campo", inicio_confirmado=True)
+    assert cambio["impacto_id"] == fila["impacto_id"]
+    responder(cursor, aviso, "desvia", "turno siguiente", ahora=AHORA + timedelta(minutes=20))
+    cursor.execute("SELECT * FROM impactos WHERE alerta_id=%s", (aviso,))
+    impacto, = cursor.fetchall()
+    assert impacto["desde"] == impacto["observado_desde"] == inicio
+    assert impacto["hasta"] == impacto["observado_hasta"] == AHORA
+    assert impacto["tramo_confirmado"] and impacto["inicio_confirmado"]
+    assert impacto["detalle"]["evidencia"] == "Acta de campo"
+    assert impacto["verificado_por"] == "guardia"
+    responder(cursor, **datos, ahora=AHORA, hora_desconocida=True)
+    cursor.execute("SELECT observado_desde, inicio_confirmado FROM impactos WHERE alerta_id=%s", (aviso,))
+    assert cursor.fetchone() == {"observado_desde": None, "inicio_confirmado": False}
+    cursor.execute("SELECT count(*) AS n FROM historial_respuesta_alerta WHERE alerta_id=%s", (aviso,))
+    assert cursor.fetchone()["n"] == 4
+
+
+@pytest.mark.parametrize("opciones", [
+    {"tramo_id": -10},
+    {"observado_desde": AHORA + timedelta(hours=2)},
+    {"observado_desde": AHORA, "observado_hasta": AHORA - timedelta(hours=2)},
+    {"observado_desde": AHORA, "hora_desconocida": True},
+    {"inicio_confirmado": True},
+    {"fenomeno": "nieve"},
+])
+def test_valida_intervalo_y_pertenencia_antes_de_escribir(cursor, opciones):
+    from psycopg.errors import InvalidParameterValue
+    aviso = _alerta_de_prueba(cursor)
+    with pytest.raises(InvalidParameterValue), cursor.connection.transaction():
+        responder(cursor, aviso, "demora", "turno A", "restriccion", ahora=AHORA, **opciones)
+    cursor.execute("SELECT * FROM alerta_respuestas WHERE alerta_id=%s", (aviso,))
+    assert cursor.fetchone() is None
+    cursor.execute("SELECT * FROM impactos WHERE alerta_id=%s", (aviso,))
+    assert cursor.fetchone() is None

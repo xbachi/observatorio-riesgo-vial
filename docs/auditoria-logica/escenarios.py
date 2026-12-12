@@ -356,3 +356,56 @@ def test_prefectura_declara_fuente_para_la_cobertura():
 def test_control_clima_declara_fuente_para_la_cobertura():
     aporte = motor.Aporte("clima_lluvia", .3, {})
     assert motor.fuentes_de_aporte(aporte) == {"clima"}
+
+
+@pytest.mark.parametrize("minutos", [-1, 0, 5, 1440])
+def test_anticipacion_requiere_inicio_estrictamente_dentro_del_pronostico(cur, minutos):
+    instante = datetime.now(timezone.utc)
+    t = tramo(cur)
+    aviso(cur, t, instante, evidencias=[PRONOSTICO, CONFIRMACION])
+    assert emitir(cur, instante)["emitidas"] == 1
+    cur.execute("SELECT id FROM alertas")
+    alerta = cur.fetchone()["id"]
+    inicio = instante + timedelta(minutes=minutos)
+    alertas.responder(cur, alerta, "demora", "turno de prueba", que_paso="corte_total",
+                      observado_desde=inicio, inicio_confirmado=True, evidencia="Verificación sintética",
+                      ahora=instante + 25 * HORA)
+    resultado = backtest.correr(cur, desde=instante - HORA, hasta=instante + 26 * HORA)
+    assert resultado["version_metricas"] == 2
+    assert resultado["prediccion"]["total"] == 1
+    assert resultado["prediccion"]["anticipados"] == int(minutos == 5)
+    assert resultado["acierto"]["aciertos"] == int(minutos == 5)
+    assert resultado["brier"]["positivos"] == int(minutos == 5)
+    assert resultado["avisos_y_decisiones"] == {
+        "emitidos": 1, "entregados": 0, "con_decision": 1, "con_observacion_situada": 1,
+    }
+    assert resultado["prediccion"]["recall"] is None
+    if minutos == 5:
+        # Ventana que cruza ambas fronteras del período. Pudo anticipar
+        # el incidente, pero no corresponde evaluar su ventana incompleta.
+        corto = backtest.correr(cur, desde=instante + timedelta(minutes=1), hasta=instante + HORA)
+        assert corto["acierto"]["total"] == 0
+        assert corto["prediccion"]["anticipados"] == 1
+
+
+def test_cierre_confirmado_con_hora_conocida_es_deteccion(cur):
+    instante = datetime.now(timezone.utc)
+    aviso(cur, tramo(cur), instante, cierre=True)
+    assert emitir(cur, instante)["emitidas"] == 1
+    cur.execute("SELECT id FROM alertas")
+    alertas.responder(cur, cur.fetchone()["id"], "demora", "turno de prueba",
+                      que_paso="corte_total", observado_desde=instante + HORA, inicio_confirmado=True,
+                      ahora=instante + 25 * HORA)
+    resultado = backtest.correr(cur, desde=instante - HORA, hasta=instante + 26 * HORA)
+    assert resultado["prediccion"]["total"] == 1
+    assert resultado["prediccion"]["anticipados"] == 0
+    assert resultado["honestidad"]["forzadas_por_cierre"] == 1
+
+
+def test_cierre_justo_al_llegar_no_bloquea(cur):
+    consulta, _, _ = viaje(cur, 2)
+    cierre = consulta["eventos"][0]["tal_como_se_veia"]
+    for desde, hasta in ((cierre["ocurrido_hasta"], cierre["ocurrido_hasta"] + HORA),
+                          (cierre["ocurrido_desde"] - HORA, cierre["ocurrido_desde"])):
+        tramo_consultado = consultar_ruta(cur, consulta["tramos"], desde, hasta)
+        assert tramo_consultado["eventos"] and decidir(tramo_consultado).estado != "bloqueado"

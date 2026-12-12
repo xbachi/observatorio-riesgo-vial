@@ -35,7 +35,8 @@ from core.consulta_ruta import (
     resolucion_de_ventana,
 )
 
-AHORA = datetime(2026, 8, 17, 12, 0, tzinfo=timezone.utc)
+# La vista operativa compara contra el instante real de PostgreSQL.
+AHORA = datetime.now(timezone.utc) - timedelta(seconds=5)
 
 
 def h(horas: float) -> datetime:
@@ -491,7 +492,7 @@ def test_no_fuga_usa_la_revision_vigente_al_calcular_no_la_de_hoy(cursor):
         (amenaza, evento, rev_vieja),
     )
 
-    salida = consultar_ruta(cursor, [tramo], h(-6), h(10))
+    salida = consultar_ruta(cursor, [tramo], h(-6), h(10), instante_conocimiento=h(-7))
     (ev,) = salida["eventos"]
     assert ev["event_revision_id"] == rev_vieja
     assert ev["tal_como_se_veia"]["severidad"] == "media", (
@@ -514,9 +515,9 @@ def test_no_fuga_una_revision_backfill_no_se_usa_en_retrospectiva(cursor):
         (amenaza, evento, rev),
     )
 
-    # Prospectiva: no hay T, se usa igual.
+    # En vivo esta fila de hace ocho horas ya venció.
     prospectiva = consultar_ruta(cursor, [tramo], h(-6), h(10))
-    assert len(prospectiva["eventos"]) == 1
+    assert prospectiva["amenazas"] == [] and prospectiva["eventos"] == []
 
     # Retrospectiva: `motivo = 'backfill'` no es un estado observado.
     retro = consultar_ruta(

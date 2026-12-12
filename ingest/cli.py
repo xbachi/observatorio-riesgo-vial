@@ -2874,6 +2874,13 @@ def cmd_alertas_responder(args) -> int:
                 respondido_por=args.por,
                 que_paso=args.que_paso,
                 nota=args.nota,
+                tramo_id=args.tramo,
+                observado_desde=args.observado_desde,
+                observado_hasta=args.observado_hasta,
+                inicio_confirmado=args.inicio_confirmado,
+                hora_desconocida=args.hora_desconocida,
+                fenomeno=args.fenomeno,
+                evidencia=args.evidencia,
             )
             cur.execute(
                 "SELECT count(*) AS n FROM impactos WHERE origen = 'manual'"
@@ -3646,6 +3653,13 @@ def cmd_backtest_correr(args) -> int:
     print(f"backtest {r['ventana'][0]} .. {r['ventana'][1]} "
           f"({r['dias_ventana']} d pedidos, {r['dias_historia_amenazas']} d de historia real)")
     h = r["honestidad"]
+    actividad = r["avisos_y_decisiones"]
+    print(f"métricas v{r['version_metricas']} · {actividad['emitidos']} avisos emitidos, "
+          f"{actividad['entregados']} entregados, {actividad['con_decision']} con decisión, "
+          f"{actividad['con_observacion_situada']} con observación localizada y fechada")
+    print(f"exclusiones del cálculo · {h['forzadas_por_cierre']} cierres oficiales, "
+          f"{h['resultado_del_mismo_hecho']} del mismo hecho, "
+          f"{h['ventanas_aun_abiertas']} ventanas abiertas para precisión")
     print(f"honestidad: amenazas WATCH+ {h['amenazas_aviso']}, admisibles {h['amenazas_admisibles']}, "
           f"descartadas por apoyarse sólo en backfill {h['amenazas_solo_con_backfill']}, "
           f"con revisión del futuro {h['amenazas_con_revision_del_futuro']}")
@@ -4946,6 +4960,13 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     p_ale_rs.add_argument("--por", default="cli", help="quién responde")
     p_ale_rs.add_argument("--nota")
+    p_ale_rs.add_argument("--tramo", type=int, help="tramo observado entre los del aviso")
+    p_ale_rs.add_argument("--observado-desde", type=datetime.fromisoformat, metavar="ISO8601")
+    p_ale_rs.add_argument("--observado-hasta", type=datetime.fromisoformat, metavar="ISO8601")
+    p_ale_rs.add_argument("--inicio-confirmado", action="store_true", help="el inicio real está acreditado")
+    p_ale_rs.add_argument("--hora-desconocida", action="store_true", help="quitar una hora errónea")
+    p_ale_rs.add_argument("--fenomeno", help="fenómeno observado del aviso")
+    p_ale_rs.add_argument("--evidencia", help="referencia del parte o verificación de campo")
     p_ale_rs.set_defaults(func=cmd_alertas_responder)
 
     p_imp = sub.add_parser(
