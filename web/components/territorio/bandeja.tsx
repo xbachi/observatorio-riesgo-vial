@@ -9,7 +9,10 @@ import {
   MapPinOff, ShieldQuestion, X,
 } from "lucide-react";
 import type { Caso, PuntoCaso } from "@/data/territorio";
-import { formatearFechaHora, formatearKm, formatearProbabilidadAmenaza } from "@/lib/formato";
+import {
+  ADVERTENCIA_FENOMENO, REVISAR_EMISION, emisionPosterior, esAvisoDeAgua,
+  formatearFechaHora, formatearKm, formatearProbabilidadAmenaza, resumenParte,
+} from "@/lib/formato";
 import {
   CLASE, NIVEL, cantidad, esFuturo, fechaCorta, forma, lugar, n, nombreRuta,
   origenCaso, tiempoRelativo, tipoCaso, tramo,
@@ -151,7 +154,10 @@ export function Bandeja({ consulta, abrir, enfasis, resaltar, localizar }: Manej
         </div>
         <div className="vt-panel-cuerpo" key={caso.id}>
           <div className="vt-encabezado-caso"><Simbolo caso={caso}/><BandaCaso c={caso} corte={d.corte} /></div>
-          {caso.resumen && <p className="vt-relato">{caso.resumen}</p>}
+          {esAvisoDeAgua(caso.tipo) && <p className="vt-aviso">{ADVERTENCIA_FENOMENO}</p>}
+          {caso.resumen && <p className="vt-relato">{resumenParte(caso.resumen, caso.tipo)}{caso.resumen.length === 300 && "…"}</p>}
+          {emisionPosterior(caso.publicado_en, caso.recibido_en) &&
+            <p className="vt-aviso vt-revisar">{REVISAR_EMISION}</p>}
           {caso.pendiente && <p className="vt-aviso vt-revisar">
             <ShieldQuestion size={18} aria-hidden /> {caso.conflicto ?
               "Hay versiones incompatibles. Revisá los documentos antes de decidir." :
@@ -168,6 +174,7 @@ export function Bandeja({ consulta, abrir, enfasis, resaltar, localizar }: Manej
             <dt>{caso.clase === "estimacion" ? "Fin del horizonte" : "Fin informado"}</dt>
             <dd>{caso.hasta ? formatearFechaHora(caso.hasta) : "Sin confirmar"}</dd>
             {caso.publicado_en && <><dt>Publicación</dt><dd>{formatearFechaHora(caso.publicado_en)}</dd></>}
+            {caso.recibido_en && <><dt>Recepción</dt><dd>{formatearFechaHora(caso.recibido_en)}</dd></>}
             {caso.vigente_hasta && <><dt>Reevaluar antes de</dt><dd>{formatearFechaHora(caso.vigente_hasta)}</dd></>}
             {caso.tramos?.length ? <><dt>Tramos asociados</dt><dd>{n(caso.tramos.length)}</dd></> : null}
             <dt>Ubicación</dt><dd>{caso.lon == null ? "Sin coordenadas" :

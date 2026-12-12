@@ -553,7 +553,7 @@ def test_una_pestana_vieja_no_pisa_la_decision_de_otro_operador(cur):
 
 
 def test_verificar_un_tramo_no_firma_el_resto_ni_los_futuros(cur):
-    _, _, e = viaje(cur, .5)
+    _, _, e = viaje(cur, -.5)
     otro = tramo(cur, 340)
     cur.execute("SELECT id FROM red_vial WHERE id<>%s", (otro,))
     t = cur.fetchone()["id"]
@@ -562,6 +562,11 @@ def test_verificar_un_tramo_no_firma_el_resto_ni_los_futuros(cur):
         cur.execute("""INSERT INTO impactos(hecho_id,tramo_id,desde,hasta,fenomeno,consecuencia)
                        VALUES (%s,%s,now()+%s*interval '1 h',now()+interval '5 h',%s,'precaucion')""",
                     (e, tramo_id, tiempo, fenomeno))
+    # El anuncio por sí solo no alcanza aunque ya pasó la hora prevista.
+    cur.execute("SELECT 1 FROM tramos_a_verificar WHERE hecho_id=%s", (e,))
+    assert not cur.fetchone()
+    cur.execute("UPDATE observations SET naturaleza_ventana='observada' WHERE event_id=%s", (e,))
+    cur.execute("UPDATE events SET naturaleza_ventana='observada' WHERE id=%s", (e,))
     cur.execute("SELECT version FROM tramos_a_verificar WHERE hecho_id=%s AND tramo_id=%s", (e, t))
     version = cur.fetchone()["version"]
     cur.execute("SELECT verificar_tramo(%s,%s,%s,'corte_parcial','turno A','informe') AS n", (e, t, version))

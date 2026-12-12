@@ -6,5 +6,5 @@ export { InsigniaSalud } from './insignia-salud';
 export { GlifoSeveridad, InsigniaSeveridad } from './insignia-severidad';
 export { InsigniaSituacion } from './insignia-situacion';
 export { Leyenda } from './leyenda';
-export { MarcaTiempo } from './marca-tiempo';
+export { HoraParte, MarcaTiempo } from './marca-tiempo';
 export { SimboloSituacion } from './simbolo-situacion';

@@ -115,6 +115,9 @@ CONSECUENCIA_POR_TIPO: dict[str, str | None] = {
     "obra": "restriccion",
     "manifestacion_en_curso": "restriccion",
     "agua_sobre_calzada": "precaucion",
+    "lluvia": None,
+    "tormenta": None,
+    "crecida": None,
     "nieve_hielo": "precaucion",
     "viento_fuerte": "precaucion",
     "visibilidad_reducida": "precaucion",
@@ -393,7 +396,7 @@ def _leer_hechos_cerrados(
                e.ocurrido_desde, e.ocurrido_hasta,
                e.primera_vez_visto, e.ultima_actualizacion,
                e.geom IS NOT NULL AS tiene_geom
-          FROM events e
+          FROM hechos_viales_evaluables e
          WHERE {' AND '.join(condiciones)}
          ORDER BY e.id
         """,
@@ -1848,6 +1851,7 @@ def firmar_impactos_de_hecho(
                verificado_en  = now(),
                nota           = coalesce(%(nota)s, nota)
          WHERE hecho_id = %(hecho)s
+           AND EXISTS (SELECT FROM hechos_viales_evaluables e WHERE e.id = impactos.hecho_id)
         """,
         {
             "consecuencia": consecuencia,
@@ -1886,7 +1890,7 @@ def dias_de_catalogo(cur) -> float:
     """
     cur.execute(
         "SELECT min(desde) AS primera, max(hasta) AS ultima "
-        "  FROM impactos WHERE magnitud IS NOT NULL"
+        "  FROM impactos_evaluables WHERE magnitud IS NOT NULL"
     )
     fila = cur.fetchone()
     if not fila or fila["primera"] is None:

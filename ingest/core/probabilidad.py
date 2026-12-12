@@ -6210,7 +6210,7 @@ def _leer_tasa_base(
     """
     ahora = ahora or datetime.now(timezone.utc)
     cur.execute("""
-        SELECT min(primera_vez_visto) AS desde FROM events
+        SELECT min(primera_vez_visto) AS desde FROM hechos_viales_evaluables
          WHERE estado <> 'desmentido' AND primera_vez_visto <= %s
            AND coalesce(veredicto_humano::text, '') NOT IN ('incorrecto', 'no_es_vial')
     """, (ahora,))
@@ -6228,7 +6228,7 @@ def _leer_tasa_base(
         SELECT et.tramo_id, count(DISTINCT et.event_id) AS n,
                min(e.primera_vez_visto) AS inicio
           FROM evento_tramo et
-          JOIN events e ON e.id = et.event_id
+          JOIN hechos_viales_evaluables e ON e.id = et.event_id
          WHERE e.estado = 'vencido' AND e.primera_vez_visto <= %s
            AND e.ultima_actualizacion <= %s
            AND coalesce(e.veredicto_humano::text, '') NOT IN ('incorrecto', 'no_es_vial')

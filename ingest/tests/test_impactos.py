@@ -250,12 +250,18 @@ def test_los_descartes_se_cuentan(cursor):
 def test_firmar_marca_corroborado_y_no_lo_pisa_el_job(cursor):
     """La firma humana es el recurso mas caro del sistema: media hora por dia.
     Un job que la sobrescribe en silencio la vuelve inutil."""
+    # Semilla propia para poder verificar la segunda pasada aun en una base
+    # recién migrada. No firmar un hecho arbitrario del ambiente de pruebas.
+    cursor.execute("""
+        INSERT INTO red_vial(ruta, km_desde, km_hasta, km_oficial, origen)
+        VALUES ('RN9001', 1230, 1240, true, 'test-firma')
+    """)
+    cursor.execute("""
+        INSERT INTO events(tipo, estado, ruta, km_desde, naturaleza_ventana)
+        VALUES ('corte_total', 'vencido', 'RN9001', 1235, 'observada') RETURNING id
+    """)
+    hecho_id = cursor.fetchone()["id"]
     registrar_impactos_de_hechos_cerrados(cursor, solo_nuevos=False)
-    cursor.execute("SELECT hecho_id FROM impactos WHERE hecho_id IS NOT NULL LIMIT 1")
-    fila = cursor.fetchone()
-    if fila is None:
-        pytest.skip("no hay impactos en la base para firmar")
-    hecho_id = fila["hecho_id"]
 
     tocadas = firmar_impactos_de_hecho(cursor, hecho_id, "sin_impacto", "tester", "nota")
     assert tocadas > 0

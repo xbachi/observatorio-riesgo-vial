@@ -8,6 +8,9 @@ import type { CategoriaAmenaza, Certeza, EstadoSalud, Fenomeno, Situacion, Subca
 import type { Severidad, TipoEvento } from './tipos';
 
 export const TAXONOMIA_POR_TIPO: Record<TipoEvento, { categoria: CategoriaAmenaza; subcategoria: Subcategoria; fenomeno: Fenomeno | null }> = {
+  lluvia: { categoria: 'meteorologia', subcategoria: 'lluvia', fenomeno: 'lluvia' },
+  tormenta: { categoria: 'meteorologia', subcategoria: 'tormenta', fenomeno: 'lluvia' },
+  crecida: { categoria: 'hidrologia', subcategoria: 'crecida', fenomeno: 'crecida' },
   agua_sobre_calzada: { categoria: 'hidrologia', subcategoria: 'agua_sobre_calzada', fenomeno: 'lluvia' },
   nieve_hielo: { categoria: 'meteorologia', subcategoria: 'nieve_hielo', fenomeno: 'nieve' },
   viento_fuerte: { categoria: 'meteorologia', subcategoria: 'viento', fenomeno: 'viento' },

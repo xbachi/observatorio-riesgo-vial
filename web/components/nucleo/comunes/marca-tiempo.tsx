@@ -1,4 +1,4 @@
-import { formatearFechaHora, formatearHace } from '@/lib/formato';
+import { emisionPosterior, formatearFechaHora, formatearHace, REVISAR_EMISION } from '@/lib/formato';
 
 type ModoMarcaTiempo = 'absoluto' | 'relativo' | 'ambos';
 
@@ -22,5 +22,19 @@ export function MarcaTiempo({ valor, modo = 'absoluto', vacio = '—', className
     <time dateTime={valor} title={titulo} className={className}>
       {texto}
     </time>
+  );
+}
+
+/** Comparar la hora declarada con la recepción de esta observación concreta. */
+export function HoraParte({ parte, ...props }: Omit<MarcaTiempoProps, 'valor'> & {
+  parte: { publicado_en: string | null; creado_en: string };
+}) {
+  if (!emisionPosterior(parte.publicado_en, parte.creado_en)) {
+    return <MarcaTiempo {...props} valor={parte.publicado_en ?? parte.creado_en} />;
+  }
+  return (
+    <span className={props.className} title={REVISAR_EMISION}>
+      Recibido <MarcaTiempo valor={parte.creado_en} /> · Emisión a verificar <MarcaTiempo valor={parte.publicado_en} />
+    </span>
   );
 }

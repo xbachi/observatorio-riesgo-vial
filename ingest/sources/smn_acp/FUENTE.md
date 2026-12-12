@@ -276,11 +276,8 @@ El `tipo` se resuelve por **impacto vial**, en este orden:
 
 1. `ráfagas` / `viento` → **`viento_fuerte`**. Es lo que vuelca un camión, y el
    umbral del propio SMN arranca en 60 km/h.
-2. `lluvias intensas` → **`agua_sobre_calzada`**. El título del SMN implica
-   "precipitación acumulada entre 20 y 40 mm en 1 hora" (o >40 en severas): el
-   título **ya es** una afirmación de acumulado. Mismo criterio que
-   `sources/smn` y `sources/shn` — el fenómeno mapea a un tipo vial sólo cuando
-   la fuente afirma el mecanismo, nunca por analogía.
+2. `lluvias intensas` → `lluvia`. Si el título también menciona tormentas
+   se conserva `tormenta`. La afectación vial se verifica por separado.
 3. `niebla` / `visibilidad` → `visibilidad_reducida`; `nieve` → `nieve_hielo`.
 4. el resto (granizo, tornados, actividad eléctrica) → **`otro`** con la causa
    cargada. Un granizo no corta la calzada por sí mismo y no hay tipo nuestro

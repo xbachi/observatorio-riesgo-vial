@@ -115,7 +115,7 @@ export function PantallaFicha({ id, volver }: PantallaFichaProps) {
         </div>
 
         <div className="animar-escalonado flex flex-col gap-5">
-          <VigenciaEvento evento={evento} ahora={instantanea.ahora} />
+          <VigenciaEvento evento={evento} observaciones={observaciones} ahora={instantanea.ahora} />
           {!USA_MOCK && <div className="card-app op-ficha">
             <Bitacora clave={`e-${id}`} />
           </div>}

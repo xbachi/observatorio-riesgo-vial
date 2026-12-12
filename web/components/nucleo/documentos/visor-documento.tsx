@@ -6,7 +6,7 @@ import { esEnlaceWeb } from '@/lib/nucleo/normalizar';
 import { EvidenciaManual } from './evidencia-manual';
 import { ArrowLeft, Copy, ExternalLink, FileText } from 'lucide-react';
 
-import { InsigniaSalud, InsigniaSituacion, MarcaTiempo } from '@/components/nucleo/comunes';
+import { InsigniaSalud, InsigniaSituacion, HoraParte, MarcaTiempo } from '@/components/nucleo/comunes';
 import { Button } from '@/components/ui/button';
 import { useDocumento } from '@/data';
 import { etiqueta } from '@/lib/formato';
@@ -145,7 +145,7 @@ export function VisorDocumento({ id }: VisorDocumentoProps) {
                 return (
                   <li key={o.id} className="flex flex-wrap items-center gap-1.5 rounded-[var(--radio-control)] p-2 text-[12px] transition-colors hover:bg-muted/50">
                     <span className="text-foreground">{etiqueta(o.tipo)}</span>
-                    <MarcaTiempo valor={o.publicado_en ?? o.creado_en} modo="relativo" className="dato-mono text-[11px] text-muted-foreground" />
+                    <HoraParte parte={o} modo="relativo" className="dato-mono text-[11px] text-muted-foreground" />
                     {evento ? (
                       <Link href={`/eventos/${evento.id}`} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline">
                         <InsigniaSituacion situacion={evento.situacion} severidad={evento.severidad} compacta />

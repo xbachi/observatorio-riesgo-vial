@@ -139,17 +139,14 @@ SEVERIDAD_POR_INTENSIDAD = (
 # El orden es por impacto VIAL, no por peligrosidad meteorologica:
 #   1. rafagas -> `viento_fuerte`. Es lo que vuelca un camion. El umbral del
 #      propio SMN empieza en 60 km/h y el de "severas" en 90.
-#   2. lluvias intensas -> `agua_sobre_calzada`. El titulo del SMN implica
-#      "precipitacion acumulada entre 20 y 40 mm en 1 hora" (o >40 en severas),
-#      o sea que el titulo YA es una afirmacion de acumulado. Es el mismo
-#      criterio que `sources/smn` y `sources/shn`: el fenomeno mapea a un tipo
-#      vial solo cuando la fuente afirma el mecanismo, no por analogia.
+#   2. lluvia o tormenta con precipitación. Un aviso de acumulado
+#      caracteriza el fenómeno meteorológico. Su impacto vial queda abierto.
 #   3. el resto (granizo, tornados, actividad electrica) -> `otro` con la causa
 #      cargada. Un granizo no corta la calzada por si mismo y no hay tipo
 #      nuestro para el, inventar uno seria peor que dejarlo como contexto.
 FENOMENOS_VIALES = (
     (("rafaga", "viento"), TipoEvento.VIENTO_FUERTE),
-    (("lluvia", "precipitacion"), TipoEvento.AGUA_SOBRE_CALZADA),
+    (("lluvia", "precipitacion"), TipoEvento.LLUVIA),
     (("niebla", "visibilidad", "neblina"), TipoEvento.VISIBILIDAD_REDUCIDA),
     (("nieve", "nevada"), TipoEvento.NIEVE_HIELO),
 )
@@ -260,6 +257,8 @@ def tipo_de_titulo(titulo: str | None) -> TipoEvento:
     plano = normalizar(titulo)
     for palabras, tipo in FENOMENOS_VIALES:
         if any(p in plano for p in palabras):
+            if tipo == TipoEvento.LLUVIA and "tormenta" in plano:
+                return TipoEvento.TORMENTA
             return tipo
     return TipoEvento.OTRO
 

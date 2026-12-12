@@ -229,14 +229,9 @@ consulta manual que agrupe por `linaje_raiz` fuera del pipeline.
 2. `nieve` / `nevada` → `nieve_hielo`.
 3. `niebla` / `visibilidad` / `neblina` → `visibilidad_reducida` (no se vio en
    la muestra, pero es el mismo vocabulario que las otras dos fuentes SMN).
-4. `lluvia` / `tormenta` / `precipitac` → `agua_sobre_calzada` **sólo si**
-   `<description>` menciona acumulado/anegamiento (`PALABRAS_AGUA`, importada
-   tal cual de `sources/smn/fuente.py` para no tener dos vocabularios
-   distintos del mismo organismo). Si no, `otro` con la causa cargada.
-   Probado con un aviso real: `TORMENTAS FUERTES` con descripción
-   `"TORMENTAS FUERTES CON LLUVIAS INTENSAS"` (sin cifra de acumulado) quedó
-   en `otro` — el criterio funcionó exactamente como está escrito, no como
-   "debería dar `agua_sobre_calzada` porque suena a eso".
+4. `tormenta` → `tormenta`, `lluvia` o `precipitac` → `lluvia`. El aviso
+   puede incluir milímetros previstos o advertir posibles anegamientos.
+   La verificación de una consecuencia vial requiere evidencia de la ruta.
 5. el resto → `otro`.
 
 ### `naturaleza_ventana`: sale de `<certainty>`, no es siempre `pronosticada`

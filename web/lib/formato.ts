@@ -149,22 +149,43 @@ export function esFrontera(tipo: string | null | undefined) {
   return tipo === "frontera_cerrada" || tipo === "frontera_demora";
 }
 
-export const TIPOS_EVENTO = [
-  "corte_total",
-  "corte_parcial",
-  "restriccion_vehicular",
-  "obra",
-  "agua_sobre_calzada",
-  "nieve_hielo",
-  "viento_fuerte",
-  "visibilidad_reducida",
-  "accidente",
-  "frontera_cerrada",
-  "frontera_demora",
-  "conflicto_anunciado",
-  "manifestacion_en_curso",
-  "otro",
-] as const;
+export { TIPOS_EVENTO } from "@/data/tipos";
+
+type FechaEntrada = string | Date | null | undefined;
+type TiemposParte = { publicado_en: FechaEntrada; creado_en: FechaEntrada };
+
+export function emisionPosterior(publicado: FechaEntrada, recibido: FechaEntrada) {
+  const emision = aFecha(publicado);
+  const recepcion = aFecha(recibido);
+  return !!(emision && recepcion && emision > recepcion);
+}
+
+export function horaIncierta(publicado: FechaEntrada, partes: TiemposParte[]) {
+  const fecha = aFecha(publicado);
+  return !!fecha && partes.some((o) =>
+    aFecha(o.publicado_en)?.getTime() === fecha.getTime() && emisionPosterior(fecha, o.creado_en));
+}
+
+export function horaDeParte(o: { publicado_en: string | null; creado_en: string }) {
+  return emisionPosterior(o.publicado_en, o.creado_en) ? o.creado_en : o.publicado_en ?? o.creado_en;
+}
+
+export const REVISAR_EMISION =
+  "La emisión declarada es posterior a la recepción. Ese horario queda fuera del cálculo de anticipación.";
+
+export function esAvisoDeAgua(tipo: string) {
+  return tipo === "lluvia" || tipo === "tormenta" || tipo === "crecida";
+}
+
+export const ADVERTENCIA_FENOMENO =
+  "El aviso describe el fenómeno en la zona. Para confirmar un impacto en la calzada hace falta evidencia vial.";
+
+/** La hora CAP ya se muestra en ART con su recepción. El original se conserva en la evidencia. */
+export function resumenParte(texto: string, tipo: string) {
+  return esAvisoDeAgua(tipo)
+    ? texto.replace(/^[^:()]+ \(emitido \d{4}-\d\d-\d\dT[^)]+\):\s*/, "")
+    : texto;
+}
 
 /** Etiqueta legible de un enum en snake_case. */
 export function etiqueta(valor: string | null | undefined) {
@@ -175,6 +196,9 @@ export function etiqueta(valor: string | null | undefined) {
     restriccion_vehicular: "Restricción vehicular",
     obra: "Obra",
     agua_sobre_calzada: "Agua sobre la calzada",
+    lluvia: "Lluvia",
+    tormenta: "Tormenta",
+    crecida: "Crecida",
     nieve_hielo: "Nieve o hielo",
     viento_fuerte: "Viento fuerte",
     visibilidad_reducida: "Visibilidad reducida",

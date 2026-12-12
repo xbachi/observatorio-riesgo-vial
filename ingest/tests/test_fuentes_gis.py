@@ -281,8 +281,10 @@ def test_alerta_sin_fecha_legible_no_inventa_llave():
     assert obs[0].id_externo is None
 
 
-def test_lluvia_es_agua_sobre_calzada_solo_si_el_texto_lo_dice():
-    assert tipo_de_alerta("41", "Se esperan tormentas fuertes") == TipoEvento.OTRO
-    assert tipo_de_alerta("41", "valores acumulados de 50 mm") == TipoEvento.AGUA_SOBRE_CALZADA
+def test_la_lluvia_y_la_tormenta_conservan_su_fenomeno():
+    assert tipo_de_alerta("41", "Se esperan tormentas fuertes") == TipoEvento.TORMENTA
+    assert tipo_de_alerta("41", "valores acumulados de 50 mm") == TipoEvento.TORMENTA
+    assert tipo_de_alerta("37", "Se esperan anegamientos") == TipoEvento.LLUVIA
+    assert tipo_de_alerta("37", None) == TipoEvento.LLUVIA
     assert tipo_de_alerta("40", "Se espera niebla densa") == TipoEvento.VISIBILIDAD_REDUCIDA
     assert tipo_de_alerta("47", None) == TipoEvento.VIENTO_FUERTE

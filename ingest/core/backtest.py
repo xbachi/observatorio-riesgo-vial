@@ -506,7 +506,7 @@ def _leer_impactos(cur, desde: datetime, hasta: datetime) -> list[dict]:
                -- del desglose en `correr`.
                i.detalle->>'tipo_evento' AS tipo_hecho,
                z.region AS region
-          FROM impactos i
+          FROM impactos_evaluables i
           LEFT JOIN tramo_zona_smn tz ON tz.tramo_id = i.tramo_id AND tz.principal
           LEFT JOIN zonas_smn z ON z.id_smn = tz.zona_id
          WHERE i.desde < %(hasta)s AND i.hasta >= %(desde)s

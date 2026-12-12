@@ -35,7 +35,7 @@ export function VerificacionAnalista({ verificaciones }: VerificacionAnalistaPro
       {verificaciones.length === 0 ? (
         <p className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
           <CircleDashed className="size-3.5 shrink-0" aria-hidden="true" />
-          Sin verificación humana: nadie firmó qué pasó. La consecuencia catalogada salió del pipeline.
+          Sin verificación humana. Aún no hay una firma sobre las consecuencias en la ruta.
         </p>
       ) : (
         <ul className="flex flex-col gap-2">

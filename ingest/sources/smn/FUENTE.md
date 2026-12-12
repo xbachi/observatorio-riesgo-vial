@@ -45,11 +45,10 @@ Semántica **verificada contra la simbología del propio portal** (items "Alerta
 ## Mapeo
 
 - Una `Observacion` por **(zona, fenómeno, ventana)** con nivel distinto de 1.
-- Tipo: viento (39) y Zonda (47) → `viento_fuerte`; nevadas (42) → `nieve_hielo`;
-  si el texto habla de niebla/visibilidad → `visibilidad_reducida`; lluvias (37) y
-  tormentas (41) → `agua_sobre_calzada` **sólo** si el texto menciona acumulados o
-  anegamientos, si no `otro` con la causa cargada; advertencias (40) y temperaturas →
-  `otro` con causa.
+- Viento (39) y Zonda (47) → `viento_fuerte`, nevadas (42) → `nieve_hielo`,
+  lluvias (37) → `lluvia` y tormentas (41) → `tormenta`. En los demás códigos
+  se distingue niebla o visibilidad y el resto conserva la causa con tipo `otro`.
+  El acumulado previsto no acredita agua en la calzada.
 - Severidad: Amarillo → `media`, Naranja → `alta`, Rojo → `critica`.
 - `vigencia_desde`/`hasta` = 00:00 y 24:00 ART del `date<N>` correspondiente.
 - `geom` = el polígono de la zona.

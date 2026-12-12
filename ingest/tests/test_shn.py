@@ -339,9 +339,9 @@ def test_las_dos_zonas_no_comparten_identidad():
 # --------------------------------------------------------------------------
 
 
-def test_el_aviso_de_crecida_es_agua_sobre_calzada():
-    assert tipo_de_boletin(parsear(leer(AVISO_RP))) is TipoEvento.AGUA_SOBRE_CALZADA
-    assert tipo_de_boletin(parsear(leer(AVISO_COSTA))) is TipoEvento.AGUA_SOBRE_CALZADA
+def test_el_aviso_de_crecida_no_afirma_agua_sobre_calzada():
+    assert tipo_de_boletin(parsear(leer(AVISO_RP))) is TipoEvento.CRECIDA
+    assert tipo_de_boletin(parsear(leer(AVISO_COSTA))) is TipoEvento.CRECIDA
 
 
 def test_un_boletin_que_no_habla_de_agua_es_otro():
@@ -369,7 +369,7 @@ def test_la_observacion_no_inventa_ruta_km_ni_horarios():
 def test_la_observacion_tiene_lo_que_la_fuente_si_publica():
     fuente = FuenteShn()
     (obs,) = fuente.extraer(doc_de(AVISO_RP, "rp", "2022-07-11T15:00:00-03:00", Ciclo.AVISO))
-    assert obs.tipo is TipoEvento.AGUA_SOBRE_CALZADA
+    assert obs.tipo is TipoEvento.CRECIDA
     assert obs.publicado_en == datetime.fromisoformat("2022-07-11T15:00:00-03:00")
     assert obs.vigencia_desde == obs.publicado_en
     assert obs.naturaleza_ventana is NaturalezaVentana.PRONOSTICADA

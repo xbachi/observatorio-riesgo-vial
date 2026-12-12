@@ -21,7 +21,7 @@ Lo que se prueba es lo que rompería **en silencio**:
    (`severity`, `certainty`) y no default a ciegas — corregido después de ver
    un aviso real con `certainty=Observed`.
 6. **Que el `tipo` siga el mismo criterio que `sources/smn`**: lluvia/tormenta
-   sólo es `agua_sobre_calzada` si el texto afirma un acumulado.
+   se conserva aunque el texto afirme un acumulado.
 """
 
 from __future__ import annotations
@@ -193,8 +193,7 @@ def test_naturaleza_de_certainty(valor, esperado):
 
 
 # --------------------------------------------------------------------------
-# `tipo_de_evento_cap`: mismo criterio que sources/smn (agua sólo si hay
-# acumulado afirmado)
+# `tipo_de_evento_cap` conserva el fenómeno declarado en el campo event.
 # --------------------------------------------------------------------------
 
 
@@ -207,21 +206,22 @@ def test_tipo_nevadas():
     assert tipo_de_evento_cap("Nevadas", None) == TipoEvento.NIEVE_HIELO
 
 
-def test_tipo_tormenta_con_acumulado_es_agua_sobre_calzada():
+def test_tipo_tormenta_con_acumulado_sigue_siendo_tormenta():
     assert (
         tipo_de_evento_cap("Tormentas", "precipitación acumulada entre 60 y 80 mm")
-        == TipoEvento.AGUA_SOBRE_CALZADA
+        == TipoEvento.TORMENTA
     )
 
 
-def test_tipo_tormenta_sin_acumulado_es_otro():
-    """Probado con el aviso real de corto plazo: 'TORMENTAS FUERTES CON
-    LLUVIAS INTENSAS' sin cifra de acumulado queda en `otro`, no se infiere
-    agua sobre calzada por el nombre solo."""
+def test_tipo_tormenta_sin_acumulado():
     assert (
         tipo_de_evento_cap("TORMENTAS FUERTES", "TORMENTAS FUERTES CON LLUVIAS INTENSAS")
-        == TipoEvento.OTRO
+        == TipoEvento.TORMENTA
     )
+
+
+def test_lluvia_con_advertencia_de_anegamiento():
+    assert tipo_de_evento_cap("Lluvias", "Posibles anegamientos") == TipoEvento.LLUVIA
 
 
 def test_tipo_niebla_es_visibilidad_reducida():
@@ -318,7 +318,7 @@ def test_extraer_del_cap_real_de_alertas():
     obs = fuente.extraer(_doc("cap_tormentas_2026-08-17.xml", url="https://x/CAP_1.xml"))
     assert len(obs) == 1
     o = obs[0]
-    assert o.tipo == TipoEvento.AGUA_SOBRE_CALZADA  # menciona "precipitación acumulada"
+    assert o.tipo == TipoEvento.TORMENTA  # menciona "precipitación acumulada"
     assert o.severidad == Severidad.MEDIA  # Moderate
     assert o.naturaleza_ventana == NaturalezaVentana.PRONOSTICADA  # certainty=Likely
     assert o.ruta is None and o.km_desde is None and o.provincia is None
@@ -334,7 +334,7 @@ def test_extraer_del_cap_real_de_avisocortoplazo():
     obs = fuente.extraer(_doc("cap_acp_avisocortoplazo_2026-08-17.xml", url="https://x/acp.xml"))
     assert len(obs) == 1
     o = obs[0]
-    assert o.tipo == TipoEvento.OTRO  # "TORMENTAS FUERTES CON LLUVIAS INTENSAS", sin cifra
+    assert o.tipo == TipoEvento.TORMENTA  # "TORMENTAS FUERTES CON LLUVIAS INTENSAS", sin cifra
     assert o.severidad == Severidad.ALTA  # Severe
     assert o.naturaleza_ventana == NaturalezaVentana.OBSERVADA  # certainty=Observed
     assert o.localidad is not None and "ENTRE RIOS" in o.localidad

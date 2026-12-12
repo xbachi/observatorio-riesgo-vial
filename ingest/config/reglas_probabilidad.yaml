@@ -77,7 +77,9 @@
 #      precipitacion antecedente (CONAE) y el humo/polvo observado. Un
 #      modulador no aporta probabilidad: multiplica la de un fenomeno, con tope,
 #      y deja rastro en `amenazas.senales`.
-version: "10"
+# v11 separa los avisos de precipitación y crecida del agua constatada
+# sobre la calzada. Se mantienen los pesos. La tasa base usa hechos viales.
+version: "11"
 
 # Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
 # y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.
@@ -386,6 +388,9 @@ eventos:
     nieve_hielo: 0.45
     manifestacion_en_curso: 0.40
     agua_sobre_calzada: 0.40
+    lluvia: 0.40
+    tormenta: 0.40
+    crecida: 0.40
     corte_parcial: 0.25
     restriccion_vehicular: 0.20
     accidente: 0.20
@@ -655,10 +660,13 @@ correlacion:
     indice_fuego: pronostico
     foco_calor: observacion
     clima_ensemble: pronostico
-  # Fenomeno de un evento reportado, por tipo. Su rol es siempre `reporte`: son
-  # hechos que alguien en el terreno afirma. `otro` no figura a proposito.
+  # Familia para combinar aportes, sin inferir una cantidad precipitada.
+  # El rol depende de la naturaleza de la ventana. `otro` queda sin familia.
   fenomeno_por_tipo_evento:
     agua_sobre_calzada: lluvia
+    lluvia: lluvia
+    tormenta: lluvia
+    crecida: crecida
     viento_fuerte: viento
     nieve_hielo: nieve
     visibilidad_reducida: visibilidad
@@ -1049,6 +1057,8 @@ alertas_smn:
   tipo_a_fenomeno:
     viento_fuerte: viento
     agua_sobre_calzada: lluvia
+    lluvia: lluvia
+    tormenta: lluvia
     nieve_hielo: nieve
     visibilidad_reducida: visibilidad
   # Solo para alertas sin nivel legible (severidad `baja`, que el SMN no emite).

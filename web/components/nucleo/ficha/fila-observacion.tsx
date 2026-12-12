@@ -2,7 +2,7 @@ import { esEnlaceWeb } from '@/lib/nucleo/normalizar';
 import Link from 'next/link';
 import { ExternalLink, FileText } from 'lucide-react';
 
-import { InsigniaSeveridad, MarcaTiempo } from '@/components/nucleo/comunes';
+import { InsigniaSeveridad, HoraParte } from '@/components/nucleo/comunes';
 import type { DocumentoCrudo, FuenteNucleo, ObservacionNucleo } from '@/data';
 import { etiqueta, formatearConfianza, formatearNumero } from '@/lib/formato';
 
@@ -19,7 +19,7 @@ export function FilaObservacion({ observacion: o, fuente, documento }: FilaObser
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {o.severidad && <InsigniaSeveridad severidad={o.severidad} compacta />}
         <span className="text-foreground">{etiqueta(o.tipo)}</span>
-        <MarcaTiempo valor={o.publicado_en ?? o.creado_en} modo="ambos" className="dato-mono text-[11px] text-muted-foreground" />
+        <HoraParte parte={o} modo="ambos" className="dato-mono text-[11px] text-muted-foreground" />
         {fuente && <span className="dato-mono text-[11px] text-muted-foreground">{fuente.clave}</span>}
         <span className="dato-mono text-[11px] text-muted-foreground">
           {etiqueta(o.extraido_por)}

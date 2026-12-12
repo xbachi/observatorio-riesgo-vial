@@ -1,3 +1,4 @@
+import { horaDeParte } from '@/lib/formato';
 import type { DocumentoCrudo, FuenteNucleo, ObservacionNucleo } from '@/data';
 
 import { GrupoOriginadora } from './grupo-originadora';
@@ -9,10 +10,6 @@ interface EvidenciaObservacionesProps {
   fuentes: FuenteNucleo[];
   /** ya viene calculado en `evento.cantidad_fuentes`: NO se recalcula acá. */
   cantidadFuentes: number;
-}
-
-function horaDe(o: ObservacionNucleo): string {
-  return o.publicado_en ?? o.creado_en;
 }
 
 /** La evidencia que formó el evento, agrupada por `linaje_raiz`: cada grupo es un linaje independiente. */
@@ -28,11 +25,11 @@ export function EvidenciaObservaciones({ observaciones, documentos, fuentes, can
 
   const grupos = [...gruposPorLinaje.entries()]
     .map(([linaje, obs]) => {
-      const ordenadas = [...obs].sort((a, b) => horaDe(a).localeCompare(horaDe(b)));
-      const primeraHora = ordenadas.reduce((min, o) => (horaDe(o) < min ? horaDe(o) : min), horaDe(ordenadas[0]!));
+      const ordenadas = [...obs].sort((a, b) => Date.parse(horaDeParte(a)) - Date.parse(horaDeParte(b)) || a.id - b.id);
+      const primeraHora = Date.parse(horaDeParte(ordenadas[0]!));
       return { linaje, observaciones: ordenadas, primeraHora };
     })
-    .sort((a, b) => a.primeraHora.localeCompare(b.primeraHora));
+    .sort((a, b) => a.primeraHora - b.primeraHora);
 
   return (
     <div className="card-app flex flex-col gap-4 p-5">
