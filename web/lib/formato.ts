@@ -170,6 +170,13 @@ export function horaDeParte(o: { publicado_en: string | null; creado_en: string 
   return emisionPosterior(o.publicado_en, o.creado_en) ? o.creado_en : o.publicado_en ?? o.creado_en;
 }
 
+export function estadoAreaCap(control?: string | null) {
+  if (control === "catalogo") return "El CAP unía dos anillos. Se verificó el contorno con el catálogo del SMN y se conservó el área excluida.";
+  if (control === "sin_area") return "El CAP contiene un contorno inválido. El parte se conserva sin ubicar ni vincular por proximidad.";
+  if (control === "revisar") return "El contorno de este parte histórico requiere revisión. Verificá la ubicación y los cálculos antes de usarlos.";
+  return null;
+}
+
 export const REVISAR_EMISION =
   "La emisión declarada es posterior a la recepción. Ese horario queda fuera del cálculo de anticipación.";
 
@@ -458,6 +465,12 @@ export function clasesDatoViejo(
   return "text-foreground";
 }
 
+export function zonaSMN(nombre?: string | null) {
+  return nombre?.toLocaleLowerCase("es-AR").replace(/(^|\s)(\p{L}+)/gu, (palabra, espacio, texto) =>
+    espacio && ["de", "del", "las", "los"].includes(texto) ? palabra :
+      espacio + texto[0].toLocaleUpperCase("es-AR") + texto.slice(1));
+}
+
 /**
  * Cómo se ubica un evento en el territorio. Los pasos fronterizos no tienen
  * ruta ni km: se identifican por el nombre del paso (`localidad`).
@@ -469,7 +482,11 @@ export function ubicacionEvento(e: {
   km_hasta: number | null;
   localidad: string | null;
   provincia: string | null;
+  zona_smn?: { id: number; nombre: string } | null;
 }) {
+  if (!e.ruta && !e.localidad && e.zona_smn) {
+    return { principal: zonaSMN(e.zona_smn.nombre) || "Área meteorológica", secundario: `Zona SMN ${e.zona_smn.id}` };
+  }
   if (esFrontera(e.tipo)) {
     return {
       principal: e.localidad ? `Paso ${e.localidad}` : "Paso sin nombre",

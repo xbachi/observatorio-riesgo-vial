@@ -117,7 +117,7 @@ export function FiltrosFeed({
       </label>
 
       <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-        Provincia
+        Provincia informada
         <Input
           type="text"
           name="provincia"
@@ -128,7 +128,7 @@ export function FiltrosFeed({
       </label>
 
       <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-        Ruta
+        Ruta informada
         <Input
           type="text"
           name="ruta"

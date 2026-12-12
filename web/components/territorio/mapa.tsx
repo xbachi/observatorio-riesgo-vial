@@ -39,9 +39,11 @@ function Leyenda() {
         <strong>Cómo leer el mapa</strong>
         <span><Simbolo caso={{ clase: "oficial", nivel: "critico", pendiente: false }}/>Cierre oficial</span>
         <span><Simbolo caso={{ clase: "parte", nivel: "atencion", pendiente: false }}/>Parte o anuncio</span>
-        <span><Simbolo caso={{ clase: "estimacion", nivel: "alto", pendiente: false }}/>Estimación del motor</span>
-        <span><Simbolo caso={{ clase: "parte", nivel: "revisar", pendiente: true }}/>Por revisar</span>
-        <p>El número indica cuántos casos hay juntos. El símbolo y su color corresponden al caso de mayor prioridad.</p>
+        <span><Simbolo caso={{ clase: "parte", nivel: "alto", pendiente: true, fuente_cap: 1,
+          naturaleza: "pronosticada", motivo_pendiente: "confianza" }}/>Pronóstico SMN</span>
+        <span><Simbolo caso={{ clase: "estimacion", nivel: "alto", pendiente: false }}/>Estimación desde Atención</span>
+        <span><Simbolo caso={{ clase: "parte", nivel: "revisar", pendiente: true }}/>Revisión de un parte o respaldo</span>
+        <p>El número indica cuántos casos hay juntos. El símbolo y su color corresponden al caso de mayor prioridad. Un pronóstico también puede requerir revisión.</p>
         <div className="vt-escala-niveles">
           <span data-nivel="critico">Crítico</span><span data-nivel="alto">Alto</span>
           <span data-nivel="atencion">Atención</span><span data-nivel="informativo">Informativo</span>
@@ -87,6 +89,7 @@ export function MapaTerritorial({
   }, [puntos, filtros.caso, p]);
   const casos = useMemo(() => new Map(d?.casos.map((c) => [c.id, c])), [d]);
   const seleccionado = consulta.caso;
+  const destacado = (enfasis && casos.get(enfasis)) || seleccionado;
   const enMapa = grupos.reduce((suma, g) => suma + g.miembros.length, 0);
 
   const centrarEnCaso = seleccionado?.id;
@@ -155,6 +158,8 @@ export function MapaTerritorial({
             ))}
             {vectores.rutas && <path d={vectores.rutas} className="vt-red" />}
             {rutaSeleccionada && <path d={traza(rutaSeleccionada.geom)} className="vt-red vt-tramo" />}
+            {destacado?.area_aviso && <path d={traza(destacado.area_aviso)} data-nivel={destacado.nivel}
+              className="vt-area-aviso" data-aviso={destacado.id} />}
           </g>
           <Nombres base={base} p={p} marcas={grupos} />
         </svg>

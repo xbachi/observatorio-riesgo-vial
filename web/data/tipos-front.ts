@@ -80,6 +80,8 @@ export const SUBCATEGORIAS_POR_CATEGORIA: Record<CategoriaAmenaza, readonly Subc
 // ---------------------------------------------------------------------------
 
 export interface EventoNucleo extends Evento {
+  control_area?: string | null;
+  zona_smn?: { id: number; nombre: string } | null;
   /** Vigencia operativa de la ficha y las respuestas de escritura. */
   vigente?: boolean;
   motivo_revision?: string | null;

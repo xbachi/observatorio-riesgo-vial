@@ -207,13 +207,13 @@ export default async function PaginaAmenazas({
           {/* ------------------------------------------- Ruido de fondo INFO */}
           {conteo.info > 0 && (
             <div className="card-app p-4">
-              <details className="space-y-3">
+              <details className="space-y-3 scroll-mt-20" id="informativas" open={params.informativas === "1"}>
                 <summary className="cursor-pointer text-sm font-semibold text-muted-foreground hover:text-foreground">
                   Informativo ({formatearNumero(conteo.info)} tramos)
                 </summary>
                 <div className="space-y-3 pt-2">
                   <p className="text-[11px] leading-relaxed text-muted-foreground">
-                    Agrupado por ruta. Ninguno llega a Atención. Plegado porque es ruido de fondo (alertas del SMN sobre áreas grandes).
+                    Cálculos vigentes de todo el país, agrupados por ruta. Ninguno alcanza el nivel Atención.
                   </p>
                   <TablaInformativas filas={informativas} />
                 </div>

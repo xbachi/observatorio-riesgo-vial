@@ -1,5 +1,5 @@
 import type { Caso, FiltrosTerritoriales, NivelCaso, PuntoCaso } from "@/data/territorio";
-import { etiqueta, formatearDiaMes, formatearHora, formatearKm, formatearFecha, ZONA_HORARIA } from "@/lib/formato";
+import { zonaSMN, etiqueta, formatearDiaMes, formatearHora, formatearKm, formatearFecha, ZONA_HORARIA } from "@/lib/formato";
 
 export const NIVEL: Record<NivelCaso, string> = {
   critico: "Crítico", alto: "Alto", atencion: "Atención", revisar: "Revisar", informativo: "Informativo",
@@ -27,7 +27,8 @@ export const provinciaCorta = (p?: string | null) =>
 export const tramo = (c: Caso) => c.km_desde != null || c.km_hasta != null
   ? (c.km_oficial === false ? "≈ " : "") + formatearKm(c.km_desde, c.km_hasta)
   : "";
-export const lugar = (c: Caso) => [
+export const lugar = (c: Pick<PuntoCaso, "zona_nombre" | "localidad" | "provincia">) => [
+  !c.localidad && zonaSMN(c.zona_nombre),
   c.localidad, c.provincia !== c.localidad ? provinciaCorta(c.provincia) : null,
 ].filter(Boolean).join(", ");
 export const fechaCorta = (fecha: string, corte: string) =>
@@ -49,12 +50,15 @@ export function origenCaso(c: Caso) {
   if (c.clase === "revision") return "Revisión pendiente";
   if (c.clase === "oficial") return "Cierre oficial";
   if (c.clase === "estimacion") return "Estimación";
+  if (c.naturaleza === "pronosticada") return c.fuente_cap ? "Pronóstico SMN" : "Pronóstico publicado";
   if (c.pendiente) return "Sin confirmar";
-  if (c.naturaleza === "pronosticada") return "Pronóstico publicado";
   return c.naturaleza === "anunciada" ? "Anuncio" : "Parte";
 }
 export const esFuturo = (c: Caso, corte: string) => c.desde && Date.parse(c.desde) > Date.parse(corte);
-export function forma(p: Pick<PuntoCaso, "clase" | "pendiente">) {
-  return p.clase === "oficial" ? "cierre" : p.pendiente ? "revision" :
+export function forma(p: Pick<PuntoCaso, "clase" | "pendiente" | "fuente_cap" | "motivo_pendiente" | "naturaleza" | "conflicto">) {
+  if (p.clase === "oficial") return "cierre";
+  if (p.fuente_cap && p.naturaleza === "pronosticada" && !p.conflicto &&
+      (!p.pendiente || p.motivo_pendiente === "confianza")) return "aviso";
+  return p.pendiente ? "revision" :
     p.clase === "estimacion" ? "modelo" : "parte";
 }

@@ -218,13 +218,17 @@ export async function obtenerDetalleEvento(
 ): Promise<DetalleEvento | null> {
   const [evento] = await sql`
     SELECT e.*, (${eventoEstaPasando("e")}) AS vigente,
+           (SELECT a.control_area FROM avisos_cap_territorio a WHERE a.evento_id=e.id) AS control_area,
+           CASE WHEN e.ruta IS NULL AND ST_Dimension(original.geom::geometry)=2
+                THEN rotulo_zona_smn(original.geom::geometry) END AS zona_smn,
            c.motivo AS motivo_revision, c.version AS version_revision,
            c.raw_document_id AS documento_revision, c.motivo IS NOT NULL AS pendiente_validacion,
            coalesce((SELECT jsonb_agg(x ORDER BY x.id DESC) FROM (
              SELECT id,actor,accion,nota,creada_en AS registrada_en FROM intervenciones_evento
              WHERE event_id=e.id ORDER BY id DESC LIMIT 20
            ) x),'[]') AS intervenciones
-      FROM eventos_nucleo e JOIN control_partes c ON c.id=e.id WHERE e.id=${id}
+      FROM eventos_nucleo e JOIN events original ON original.id=e.id
+      JOIN control_partes c ON c.id=e.id WHERE e.id=${id}
   `;
   if (!evento) return null;
 

@@ -19,6 +19,7 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 | 11 | Visores y lecturas de playas | Reabrir una capa guardada, recuperar un fallo, navegar sin WebGL y distinguir antigüedad y discrepancias |
 | 12 | Entregas parciales, interrupciones y pausas del proveedor | La ficha distingue qué llegó y qué falta. Un cálculo conserva el motivo de la cobertura parcial |
 | 13 | Avisos, impactos y cálculos informativos | [Rastrear un aviso](auditoria-logica/avisos.md) hasta los cálculos, la firma y las métricas. Separar un pronóstico de un impacto observado |
+| 14 | Zonas del SMN y partes coincidentes | [Alcance de un aviso](auditoria-logica/zonas.md), rutas dentro del área y regreso desde el cálculo a la selección original |
 
 ## Condiciones de operación
 
@@ -186,3 +187,7 @@ La [prueba de recepción](auditoria-logica/entregas.md) sigue el lote desde el �
 Las migraciones 153–155 y las reglas de probabilidad v11 distinguen lluvia, tormenta y crecida del agua constatada sobre la calzada. Se conservan los crudos, las claves, las versiones del evento y las firmas. Después de migrar, comprobar la reclasificación de los casos inequívocos y actualizar los cálculos antes de interpretar una ventana. Las evaluaciones anteriores conservan la versión de reglas que las generó.
 
 En **Métricas**, abrir los partes con horas de emisión inconsistentes. En **Cálculos vinculados al parte**, elegir la ruta, el horizonte y el estado de vigencia. El detalle conserva los filtros al volver. El alcance y las pruebas están en [Avisos](auditoria-logica/avisos.md).
+
+### PR 14 · Consultar el alcance de un aviso
+
+La migración 156 incorpora las áreas CAP a la portada y a la capa del SMN. En **Situación**, buscar una zona o una ruta, abrir el contorno, revisar los documentos coincidentes y consultar los cálculos por ruta. La **Revisión** sigue siendo individual. La [prueba de zonas](auditoria-logica/zonas.md) distingue qué parte de la ubicación proviene del catálogo y qué parte es una referencia visual.
