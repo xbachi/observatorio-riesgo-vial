@@ -44,9 +44,11 @@ Cómo trabaja, y por qué así:
    backup a medio escribir que parece completo es peor que no tener backup. El
    directorio con nombre de timestamp sólo aparece cuando el contenido ya pasó
    la verificación.
-2. **Verifica el archivo recién creado** leyendo su TOC con `pg_restore --list`.
-   Un `pg_dump` que sale con código 0 y deja un archivo ilegible es un modo de
-   falla real; el código de salida no alcanza como evidencia.
+2. **Verifica el archivo recién creado** con `ops/validar-dump.sh`.
+   Primero comprueba que `pg_restore --list` termine correctamente y tenga
+   entradas. Después extrae los datos con `pg_restore --exit-on-error --file=/dev/null`.
+   El SQL se descarta sin ejecutarlo. La extracción completa también se realiza
+   al validar una copia existente y antes de restaurar.
 3. **`trap` de limpieza**: si el proceso se corta, el temporal no sobrevive.
 4. **Chequea que la major de `pg_dump` coincida con la del servidor.** En esta
    máquina el `pg_dump` del `PATH` es el de `libpq` (18) y el servidor es 17: un
@@ -72,9 +74,17 @@ bash ops/verify-backup.sh ~/backups/observatorio/<timestamp>
 
 `SHA256SUMS` es un manifiesto de restore, así que se valida **antes** de comparar
 hashes. Rechaza rutas absolutas, rutas con `..`, entradas que son symlink,
-duplicados y nombres de archivo inesperados. Recién después compara los hashes y
-abre el TOC del dump: un archivo con el hash correcto pero ilegible también se
-rechaza.
+duplicados y nombres de archivo inesperados. El propio manifiesto debe ser un
+archivo regular dentro de la copia. Después de comparar los hashes, se leen el
+índice y los datos. Esta prueba detecta, por ejemplo, una copia truncada en los
+últimos 14 bytes aunque el índice se pueda leer y los hashes coincidan.
+
+Si falla el índice, revisar `pg_restore --version` y la versión de `pg_dump` en
+`README.txt`. En el ensayo del 12/12/2026, el cliente 16 no pudo abrir el
+formato 1.16 de la copia creada con PostgreSQL 17. El cliente 17 la leyó y
+restauró. Para seleccionar las herramientas usar `PG_BIN=/ruta/al/binario`
+apuntando al **directorio** que contiene los programas. Una extracción local
+correcta aún requiere ensayar el restore en otra base y comparar los datos.
 
 ### Restore
 
@@ -167,14 +177,16 @@ base viva, no datos faltantes.
 
 ## Tests
 
-`ingest/tests/test_backup.py` (15 tests) corre `bash` sobre los scripts reales
+`ingest/tests/test_backup.py` (21 pruebas) corre `bash` sobre los scripts reales
 con `subprocess`, contra backups sintéticos en un directorio temporal. No
 necesita servidor. Cubre: manifiesto relativo válido, ruta absoluta, traversal,
 symlink en el manifiesto, archivo inesperado, dump alterado, dump ilegible con
 hash coherente, dry-run no destructivo, rechazo de `observatorio` con
 `--confirm`, rechazo de destinos sin prefijo reservado, validación previa al
 plan, ausencia de operaciones destructivas en el script y ausencia de
-credenciales en los logs.
+credenciales en los logs. También prueba errores parciales del índice, datos
+truncados y el enlace simbólico del manifiesto. La muestra está en formato de
+PostgreSQL 17.
 
 ```bash
 cd ingest && uv run pytest tests/test_backup.py -q

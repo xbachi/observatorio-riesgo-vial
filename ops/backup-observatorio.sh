@@ -109,11 +109,10 @@ echo "Respaldando $DB_ORIGEN ($TAMANO_BASE, Postgres $VERSION_SERVIDOR)..."
   --dbname="$DB_ORIGEN" --file="$DIR_TMP/observatorio.dump"
 
 # --- verificacion del archivo recien creado ---------------------------------
-# pg_dump puede salir con codigo 0 y dejar un archivo ilegible. Se lee el TOC
-# del archivo real antes de darlo por bueno.
+# Leer el índice y extraer todos los datos antes de publicar el directorio.
+source "$DIR_SCRIPT/validar-dump.sh"
 echo "Verificando el dump recien creado..."
-ENTRADAS_TOC="$("$PG_RESTORE" --list "$DIR_TMP/observatorio.dump" | grep -c '^[0-9]' || true)"
-[[ "${ENTRADAS_TOC:-0}" -gt 0 ]] || error "el dump no tiene entradas legibles en el TOC"
+ENTRADAS_TOC="$(entradas_dump_verificado "$PG_RESTORE" "$DIR_TMP/observatorio.dump")"
 
 TAMANO_DUMP="$(du -h "$DIR_TMP/observatorio.dump" | awk '{print $1}')"
 BYTES_DUMP="$(wc -c < "$DIR_TMP/observatorio.dump" | tr -d ' ')"
