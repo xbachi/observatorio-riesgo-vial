@@ -14,7 +14,7 @@ import { alternarCategoria as alternarCategoriaEn, estadoCategoria } from './vis
 const ETIQUETA_CAPA: Record<CapaConceptual, string> = {
   eventos: 'Eventos',
   observaciones: 'Observaciones',
-  predicciones: 'Predicciones',
+  predicciones: 'Riesgo y cierres oficiales',
   crudos: 'Datos crudos',
 };
 

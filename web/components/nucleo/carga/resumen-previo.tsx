@@ -1,6 +1,7 @@
 import { InsigniaSeveridad, InsigniaSituacion } from '@/components/nucleo/comunes';
 import type { ClaseCarga, Situacion } from '@/data';
 import { ETIQUETA_CATEGORIA, ETIQUETA_SUBCATEGORIA, TAXONOMIA_POR_TIPO } from '@/data';
+import { conZona } from '@/data/seguimiento';
 import { etiqueta, formatearEn, formatearVigencia } from '@/lib/formato';
 
 import type { BorradorCarga } from './tipos-carga';
@@ -25,11 +26,11 @@ function textoUbicacion(ubicacion: BorradorCarga['ubicacion']): string {
   switch (ubicacion.modo) {
     case 'pin':
     case 'punto':
-      return `[${ubicacion.coordenadas[0].toFixed(4)}, ${ubicacion.coordenadas[1].toFixed(4)}]`;
+      return `Lat. ${ubicacion.coordenadas[1].toFixed(4)} · Long. ${ubicacion.coordenadas[0].toFixed(4)}`;
     case 'linea':
-      return `LineString · ${ubicacion.coordenadas.length} vértices`;
+      return `Línea · ${ubicacion.coordenadas.length} vértices`;
     case 'poligono':
-      return `Polygon · ${ubicacion.anillo.length} vértices`;
+      return `Polígono · ${ubicacion.anillo.length} vértices`;
     case 'ruta_km':
       return `${ubicacion.ruta} · km ${ubicacion.km_desde}${ubicacion.km_hasta !== null ? `–${ubicacion.km_hasta}` : ''} · ${etiqueta(ubicacion.sentido)}`;
     case 'localidad':
@@ -45,7 +46,12 @@ interface ResumenPrevioProps {
 /** "Así va a quedar": refleja el borrador tal cual está, sin calcular nada (ni severidad ni confianza). */
 export function ResumenPrevio({ borrador, ahora }: ResumenPrevioProps) {
   const taxonomia = borrador.tipo ? TAXONOMIA_POR_TIPO[borrador.tipo] : null;
-  const situacion = borrador.clase ? SITUACION_POR_CLASE[borrador.clase] : null;
+  const inicio = conZona(borrador.ocurrido_desde ?? '');
+  const fin = conZona(borrador.ocurrido_hasta ?? '');
+  const vencido = fin && Date.parse(fin) <= Date.parse(ahora);
+  const futuro = inicio && Date.parse(inicio) > Date.parse(ahora);
+  const base = borrador.clase ? SITUACION_POR_CLASE[borrador.clase] : null;
+  const situacion = !base ? null : vencido ? 'VENCIDO' : futuro ? 'PRONOSTICADO' : base;
 
   const faltantes: string[] = [];
   if (!borrador.clase) faltantes.push('Clase');
@@ -89,7 +95,7 @@ export function ResumenPrevio({ borrador, ahora }: ResumenPrevioProps) {
         </div>
         <div className="flex justify-between gap-2">
           <dt className="shrink-0 text-muted-foreground">Vigencia</dt>
-          <dd className="text-right text-foreground">{formatearVigencia(borrador.ocurrido_desde, borrador.ocurrido_hasta)}</dd>
+          <dd className="text-right text-foreground">{formatearVigencia(conZona(borrador.ocurrido_desde ?? '') ?? null, conZona(borrador.ocurrido_hasta ?? '') ?? null)}</dd>
         </div>
         <div className="flex justify-between gap-2">
           <dt className="text-muted-foreground">Origen</dt>
@@ -110,11 +116,12 @@ export function ResumenPrevio({ borrador, ahora }: ResumenPrevioProps) {
         </div>
       </dl>
 
-      {borrador.clase && <p className="text-[11px] text-muted-foreground">{ROTULO_POR_CLASE[borrador.clase]}</p>}
+      {borrador.clase && <p className="text-[11px] text-muted-foreground">{base && vencido ? 'Queda en el historial. El fin informado ya pasó.' :
+        base && futuro && borrador.clase !== 'prediccion' ? 'Inicio anunciado para más adelante.' : ROTULO_POR_CLASE[borrador.clase]}</p>}
 
       {borrador.clase === 'prediccion' && borrador.ocurrido_desde && (
         <p className="text-[11px] text-muted-foreground">
-          {new Date(borrador.ocurrido_desde).getTime() > new Date(ahora).getTime() ? `Empieza ${formatearEn(borrador.ocurrido_desde)}` : 'El inicio ya no es futuro: revisá la fecha.'}
+          {new Date(conZona(borrador.ocurrido_desde)!).getTime() > new Date(ahora).getTime() ? `Empieza ${formatearEn(conZona(borrador.ocurrido_desde)!)}` : 'El inicio ya no es futuro: revisá la fecha.'}
         </p>
       )}
 

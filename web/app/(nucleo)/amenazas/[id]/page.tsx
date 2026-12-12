@@ -1,3 +1,4 @@
+import { idPositivo } from "@/lib/nucleo/normalizar";
 import Link from "next/link";
 import { ContextoCalculo } from "@/components/seguimiento/contexto-calculo";
 import { notFound } from "next/navigation";
@@ -77,8 +78,8 @@ export default async function PaginaAmenaza({
 }) {
   const { id } = await params;
   const { volver } = await searchParams;
-  const amenazaId = Number(id);
-  if (!Number.isSafeInteger(amenazaId) || amenazaId <= 0) notFound();
+  const amenazaId = idPositivo(id);
+  if (amenazaId === null) notFound();
 
   const amenaza = await obtenerAmenaza(amenazaId);
   if (!amenaza) notFound();
@@ -751,7 +752,7 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
       {/* HOY, aparte y rotulado. Que el hecho haya cambiado después no es un
           error de la inferencia: es lo que hay que ver para juzgarla. */}
       {hayRevision && !eventoVive ? (
-        <p className="mt-1 text-[11px] text-amber-800">
+        <p className="mt-1 text-[11px] text-foreground">
           hoy: el evento #{idEvento} ya no existe (se reprocesó el documento);
           queda la versión que se usó.
         </p>
@@ -807,7 +808,7 @@ function FilaDeEvidencia({ e }: { e: FilaEvidencia }) {
         {e.raw_document_id !== null ? (
           <Link
             href={`/raw/${e.raw_document_id}`}
-            className="text-blue-700 underline"
+            className="text-foreground underline-offset-2 underline"
           >
             ver documento crudo #{e.raw_document_id}
           </Link>

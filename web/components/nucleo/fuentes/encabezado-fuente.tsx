@@ -1,3 +1,4 @@
+import { esEnlaceWeb } from '@/lib/nucleo/normalizar';
 import Link from 'next/link';
 import { ExternalLink, Repeat } from 'lucide-react';
 
@@ -66,7 +67,7 @@ export function EncabezadoFuente({ fuente, originadora }: EncabezadoFuenteProps)
           <span>{etiqueta(fuente.categoria_confianza)}</span>
           <span aria-hidden="true">·</span>
           <span>{etiqueta(fuente.metodo_ingesta)}</span>
-          {fuente.url_base && (
+          {fuente.url_base && esEnlaceWeb(fuente.url_base) && (
             <>
               <span aria-hidden="true">·</span>
               <a

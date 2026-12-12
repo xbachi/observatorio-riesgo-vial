@@ -28,7 +28,7 @@ export function BloqueFuentesAtraso({ fuentes }: { fuentes: CoberturaFuente[] })
           No hay fuentes cargadas en la tabla <code className="font-mono text-[10px]">sources</code>.
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div role="region" aria-label="Atraso por fuente" tabIndex={0} className="overflow-x-auto">
           <table className="w-full text-[11px]">
             <thead>
               <tr className="border-b border-border">

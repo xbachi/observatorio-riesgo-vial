@@ -67,7 +67,7 @@ export function DropdownMorfante({
   }, [abierto]);
 
   return (
-    <div ref={contenedor} className={cn("w-[480px]", className)}>
+    <div ref={contenedor} className={cn("w-full max-w-[480px]", className)}>
       {/*
         El radio va por `style` y no por clase: motion interpola el número, y
         `rounded-full` → `rounded-2xl` daría un salto en el frame del cambio.
@@ -114,10 +114,10 @@ export function DropdownMorfante({
                 {filas.map((f) => (
                   <li
                     key={f.id}
-                    className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-neutral-800"
+                    className="flex flex-wrap items-center gap-2 rounded-xl px-2 py-2 hover:bg-neutral-800"
                   >
                     <Avatar texto={f.avatar} className="ring-neutral-900" />
-                    <span className="flex-1 truncate text-sm">{f.nombre}</span>
+                    <span className="min-w-24 flex-1 text-sm">{f.nombre}</span>
                     <button
                       type="button"
                       onClick={() => onAprobar?.(f.id)}

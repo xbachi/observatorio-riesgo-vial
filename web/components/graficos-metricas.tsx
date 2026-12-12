@@ -37,10 +37,10 @@ export function colorTipo(tipos: string[], tipo: string) {
 /** Barras apiladas por tipo, una barra por día. */
 export function BarrasEventosPorDia({
   datos,
-  dias,
+  fechas: listaDias,
 }: {
   datos: EventosPorDiaTipo[];
-  dias: number;
+  fechas: string[];
 }) {
   if (datos.length === 0) {
     return (
@@ -49,18 +49,6 @@ export function BarrasEventosPorDia({
       </p>
     );
   }
-
-  // Serie completa de días para que no queden huecos.
-  const hoy = new Date();
-  const clavesDia: string[] = [];
-  for (let i = dias - 1; i >= 0; i--) {
-    const d = new Date(hoy.getTime() - i * 86400000);
-    clavesDia.push(d.toISOString().slice(0, 10));
-  }
-  const presentes = new Set(datos.map((d) => d.dia));
-  const listaDias = clavesDia.filter(
-    (d) => presentes.has(d) || clavesDia.length <= 40,
-  );
 
   const tipos = Array.from(new Set(datos.map((d) => d.tipo))).sort();
   const porDia = new Map<string, Map<string, number>>();
@@ -86,7 +74,7 @@ export function BarrasEventosPorDia({
 
   return (
     <div className="space-y-2">
-      <div className="overflow-x-auto">
+      <div role="region" aria-label="Eventos por día" tabIndex={0} className="overflow-x-auto">
         <svg
           width={ancho}
           height={alto}
@@ -196,7 +184,7 @@ export function HistogramaConfianza({ bins }: { bins: BinConfianza[] }) {
   const ancho = 10 * (anchoBarra + separacion);
 
   return (
-    <div className="overflow-x-auto">
+    <div role="region" aria-label="Distribución de confianza" tabIndex={0} className="overflow-x-auto">
       <svg
         width={ancho}
         height={alto}

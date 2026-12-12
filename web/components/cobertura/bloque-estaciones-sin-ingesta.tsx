@@ -53,7 +53,7 @@ export function BloqueEstacionesSinIngesta({ filas }: { filas: EstacionSinIngest
             )}
           </div>
 
-          <div className="overflow-x-auto">
+          <div role="region" aria-label="Estaciones sin ingesta" tabIndex={0} className="overflow-x-auto">
             <table className="w-full text-[11px]">
               <thead>
                 <tr className="border-b border-border">

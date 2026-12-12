@@ -15,6 +15,7 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 | 07 | Portada y navegación | Mapa nacional y bandeja sincronizados por tiempo y zona, selección, filtros y actualización verificables |
 | 08 | Ficha y seguimiento | Distinguir parte, cálculo y revisión. Registrar decisiones y evidencia con contexto, recuperar los pendientes |
 | 09 | Pruebas de sistema y transición | Migración limpia y de actualización, pruebas del motor, web y navegación con datos controlados. Documentar los límites del piloto |
+| 10 | Uso diario y recuperación de errores | [Revisión de uso](auditoria-logica/uso.md). Mapa y carga en móvil, partes paginados, borradores y dos guardias sobre el mismo aviso |
 
 ## Condiciones de operación
 
@@ -163,3 +164,7 @@ El 12/12/2026 se recibieron 1.381 secciones de [tránsito medio diario anual](..
 **Límites de la prueba externa.** En una instalación de ensayo se procesaron dos documentos públicos de alertas CAP del SMN. El índice web de Prefectura agotó el tiempo de respuesta y la consulta al reporte de Mendoza devolvió HTTP 403. No se validó el acceso autenticado a SINAME. Revisar los [permisos de las fuentes](licencias_fuentes.md) antes de usarlas o redistribuir contenido. La disponibilidad debe volver a medirse en el entorno de destino.
 
 **Antes de automatizar.** En un período definido por el equipo de guardia, conservar pronósticos fechados y contrastarlos con resultados independientes por tramo, fenómeno y ventana. Incluir tramos sin aviso y ausencias de impacto verificadas durante toda la ventana. Reportar el tamaño de muestra, sus exclusiones, falsas alarmas, omisiones, anticipación de inicios confirmados y calibración cuando haya evidencia suficiente. Separar las versiones de reglas y reservar un período posterior para validación. Acordar con los especialistas los umbrales de aceptación y la identidad de cada operador antes de habilitar acciones externas.
+
+### PR 10 · Revisar el uso diario
+
+El [informe de uso](auditoria-logica/uso.md) documenta los fallos, sus pruebas y los límites de la revisión. El piloto incorpora el registro en Argentina desde otra zona horaria, la consulta del documento, la edición con fallos de red, la coincidencia entre páginas y la recuperación del borrador cuando cambia el aviso.

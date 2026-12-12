@@ -1,7 +1,9 @@
 "use client";
 
+import { consultarTablero } from "@/lib/nucleo/consulta-tablero";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useParametroUrl } from "@/lib/nucleo/url";
 import {
   Table,
   TableBody,
@@ -152,47 +154,60 @@ function ServiciosCerca({
   );
 }
 
-export function TablaEventos({
-  eventos,
-  eventoInicial = null,
-}: {
-  eventos: FilaEvento[];
-  eventoInicial?: number | null;
-}) {
-  const [seleccionado, setSeleccionado] = useState<number | null>(eventoInicial);
-  const [detalle, setDetalle] = useState<RespuestaDetalle | null>(null);
+export function TablaEventos({ eventos }: { eventos: FilaEvento[] }) {
+  const [parametro, cambiarSeleccion] = useParametroUrl("evento", null);
+  const id = Number(parametro);
+  const seleccionado = Number.isSafeInteger(id) && id > 0 ? id : null;
+  const [intento, reintentar] = useState(0);
+  const [respuesta, setDetalle] = useState<RespuestaDetalle | null>(null);
+  const detalle = respuesta?.evento.id === seleccionado ? respuesta : null;
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (seleccionado === null) return;
+    if (seleccionado === null) {
+      setDetalle(null);
+      setError(null);
+      setCargando(false);
+      return;
+    }
+    const controlador = new AbortController();
     let vigente = true;
     setCargando(true);
     setError(null);
     setDetalle(null);
-    fetch(`/api/eventos/${seleccionado}`)
+    consultarTablero(`/api/eventos/${seleccionado}`, {
+      signal: AbortSignal.any([controlador.signal, AbortSignal.timeout(20000)]), cache: "no-store",
+    })
       .then(async (r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (r.status === 401) {
+          throw new Error("sesion");
+        }
+        if (r.status === 404) throw new Error("inexistente");
+        if (!r.ok) throw new Error();
         return (await r.json()) as RespuestaDetalle;
       })
       .then((d) => {
         if (vigente) setDetalle(d);
       })
       .catch((e: unknown) => {
-        if (vigente) setError(e instanceof Error ? e.message : "Error");
+        if (vigente) setError(e instanceof Error && e.message === "inexistente" ? "No se encontró este parte." :
+          e instanceof Error && e.message === "sesion" ? "La sesión venció. Ingresá en otra pestaña y reintentá." :
+          "No se pudo cargar el detalle. Revisá la conexión.");
       })
       .finally(() => {
         if (vigente) setCargando(false);
       });
     return () => {
       vigente = false;
+      controlador.abort();
     };
-  }, [seleccionado]);
+  }, [seleccionado, intento]);
 
   return (
     <>
-      <div className="card-app overflow-x-auto">
-        <Table className="text-[11px]">
+      {eventos.length > 0 && <div className="card-app min-w-0 overflow-hidden">
+        <Table aria-label="Resultados de partes" className="text-xs">
           <TableHeader>
             <TableRow className="bg-muted">
               <TableHead className="h-9 text-foreground">Sev.</TableHead>
@@ -206,7 +221,7 @@ export function TablaEventos({
               <TableHead className="h-8">Provincia</TableHead>
               <TableHead
                 className="h-8"
-                title="Hecho = está pasando · Anuncio y Pronóstico = todavía no pasó"
+                title="Cómo lo describe la fuente. Consultá el inicio y fin en la columna Cuándo."
               >
                 Qué es
               </TableHead>
@@ -250,7 +265,7 @@ export function TablaEventos({
             {eventos.map((e) => (
               <TableRow
                 key={e.id}
-                onClick={() => setSeleccionado(e.id)}
+                onClick={() => cambiarSeleccion(String(e.id))}
                 className="transicion-rapida cursor-pointer hover:bg-muted"
               >
                 <TableCell className="py-1.5 text-foreground">
@@ -262,7 +277,13 @@ export function TablaEventos({
                   </Badge>
                 </TableCell>
                 <TableCell className="py-1.5 whitespace-nowrap text-foreground">
-                  {etiqueta(e.tipo)}
+                  <button type="button" aria-haspopup="dialog"
+                    aria-label={`Ver detalle del parte #${e.id} · ${etiqueta(e.tipo)} · ${ubicacionEvento(e).principal}`}
+                    className="inline-flex min-h-8 items-center rounded px-1 text-left font-medium underline underline-offset-2 focus-visible:outline-ring"
+                    onClick={(ev) => { ev.stopPropagation(); cambiarSeleccion(String(e.id)); }}>
+                    {etiqueta(e.tipo)}
+                  </button>
+                  {e.es_futuro && <span className="block text-[11px] text-muted-foreground">Inicio futuro</span>}
                 </TableCell>
                 <TableCell className="py-1.5 whitespace-nowrap text-foreground">
                   <CeldaUbicacion evento={e} />
@@ -320,12 +341,12 @@ export function TablaEventos({
             ))}
           </TableBody>
         </Table>
-      </div>
+      </div>}
 
       <Sheet
         open={seleccionado !== null}
         onOpenChange={(abierto) => {
-          if (!abierto) setSeleccionado(null);
+          if (!abierto) cambiarSeleccion(null);
         }}
       >
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl!">
@@ -345,11 +366,17 @@ export function TablaEventos({
           <div className="space-y-4 px-4 pb-6 text-[11px]">
             {cargando ? <p className="text-muted-foreground">Cargando…</p> : null}
             {error ? (
-              <p className="text-foreground">No se pudo cargar: {error}</p>
+              <div role="alert" className="space-y-2 text-sm text-foreground">
+                <p>{error}</p>
+                {error.startsWith("La sesión") && <a className="mr-3 underline" href="/login" target="_blank" rel="noopener">Ingresar</a>}
+                <button type="button" className="rounded border border-border px-3 py-2" onClick={() => reintentar((n) => n + 1)}>Reintentar</button>
+              </div>
             ) : null}
 
             {detalle ? (
               <>
+                <Link className="inline-flex min-h-9 items-center rounded border border-border px-3 text-xs font-medium hover:bg-accent"
+                  href={`/eventos/${detalle.evento.id}`}>Abrir ficha completa</Link>
                 <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5">
                   <Dato titulo="Severidad">
                     <Badge

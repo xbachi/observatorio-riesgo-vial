@@ -23,6 +23,12 @@ export async function middleware(peticion: NextRequest) {
     return NextResponse.next();
   }
 
+  // Una escritura desde un formulario abierto no se reenvía al login.
+  if (peticion.nextUrl.pathname.startsWith("/api/") || peticion.method === "POST") {
+    return NextResponse.json({ error: "La sesión venció. Volvé a ingresar en otra pestaña y reintentá." },
+      { status: 401, headers: { "Cache-Control": "no-store" } });
+  }
+
   // Next puede usar el puerto interno de escucha en peticion.url detrás de un proxy.
   const destino = new URL("/login", ORIGEN_PUBLICO ?? peticion.url);
   // Los filtros y el caso seleccionado forman parte del enlace compartido.

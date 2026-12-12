@@ -10,7 +10,8 @@ import { aplicarTema, leerTemaGuardado, quitarTemaDelDocumento } from "@/lib/nuc
 import { useParametroUrl } from "@/lib/nucleo/url";
 
 export function CascaraNucleo({ children, demo }: { children: React.ReactNode; demo: boolean }) {
-  const portada = usePathname() === "/";
+  const ruta = usePathname();
+  const portada = ruta === "/";
   const [vertical] = useParametroUrl("vertical", null);
 
   useEffect(() => {
@@ -46,7 +47,8 @@ export function CascaraNucleo({ children, demo }: { children: React.ReactNode; d
           */}
           {/* Contener también los rótulos absolutos para lector de pantalla.
               Si toman el body como referencia, generan otra página en blanco. */}
-          <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</div>
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto"
+            tabIndex={ruta === "/cobertura" ? 0 : -1}>{children}</div>
         </div>
         <Anunciador />
       </TooltipProvider>

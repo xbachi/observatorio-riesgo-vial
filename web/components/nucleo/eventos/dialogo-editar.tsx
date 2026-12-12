@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -9,16 +9,18 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import type { CambiosEdicion, EventoNucleo, Sentido, Severidad, TipoEvento } from '@/data';
-import { SENTIDOS, SEVERIDADES, TIPOS_EVENTO } from '@/data';
+import { repositorio, SENTIDOS, SEVERIDADES, TIPOS_EVENTO, USA_MOCK } from '@/data';
+import { conZona, horaArgentina } from '@/data/seguimiento';
+import { validarEdicion } from '@/lib/nucleo/validar-carga';
+import { rutaCanonica } from "@/lib/nucleo/normalizar";
+import { useAvisos } from '@/components/ui/avisos';
 import { etiqueta } from '@/lib/formato';
 
 const SIN_SEVERIDAD = '__sin_severidad__';
 
 interface DialogoEditarProps {
-  evento: EventoNucleo | null;
-  abierto: boolean;
+  evento: EventoNucleo;
   onCerrar: () => void;
-  onGuardar: (cambios: CambiosEdicion) => void;
 }
 
 interface FormularioEdicion {
@@ -35,15 +37,6 @@ interface FormularioEdicion {
   sentido: Sentido;
 }
 
-/** `datetime-local` (hora local del navegador) desde un ISO. */
-function aFechaLocal(valor: string | null): string {
-  if (!valor) return '';
-  const fecha = new Date(valor);
-  if (Number.isNaN(fecha.getTime())) return '';
-  const local = new Date(fecha.getTime() - fecha.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 16);
-}
-
 function formularioDesdeEvento(evento: EventoNucleo): FormularioEdicion {
   return {
     tipo: evento.tipo,
@@ -54,8 +47,8 @@ function formularioDesdeEvento(evento: EventoNucleo): FormularioEdicion {
     localidad: evento.localidad ?? '',
     provincia: evento.provincia ?? '',
     resumen: evento.resumen ?? '',
-    ocurrido_desde: aFechaLocal(evento.ocurrido_desde),
-    ocurrido_hasta: aFechaLocal(evento.ocurrido_hasta),
+    ocurrido_desde: horaArgentina(evento.ocurrido_desde),
+    ocurrido_hasta: horaArgentina(evento.ocurrido_hasta),
     sentido: evento.sentido,
   };
 }
@@ -68,29 +61,20 @@ function calcularCambios(evento: EventoNucleo, form: FormularioEdicion): Cambios
   const severidad = form.severidad === SIN_SEVERIDAD ? null : form.severidad;
   if (severidad !== evento.severidad) cambios.severidad = severidad;
 
-  const ruta = form.ruta.trim() || null;
-  if (ruta !== evento.ruta) cambios.ruta = ruta;
-
-  const kmDesde = form.km_desde === '' ? null : Number(form.km_desde);
-  if (kmDesde !== evento.km_desde) cambios.km_desde = kmDesde;
-
-  const kmHasta = form.km_hasta === '' ? null : Number(form.km_hasta);
-  if (kmHasta !== evento.km_hasta) cambios.km_hasta = kmHasta;
-
-  const localidad = form.localidad.trim() || null;
-  if (localidad !== evento.localidad) cambios.localidad = localidad;
-
-  const provincia = form.provincia.trim() || null;
-  if (provincia !== evento.provincia) cambios.provincia = provincia;
-
-  const resumen = form.resumen.trim() || null;
-  if (resumen !== evento.resumen) cambios.resumen = resumen;
-
-  const ocurridoDesde = form.ocurrido_desde ? new Date(form.ocurrido_desde).toISOString() : null;
-  if (ocurridoDesde !== evento.ocurrido_desde) cambios.ocurrido_desde = ocurridoDesde;
-
-  const ocurridoHasta = form.ocurrido_hasta ? new Date(form.ocurrido_hasta).toISOString() : null;
-  if (ocurridoHasta !== evento.ocurrido_hasta) cambios.ocurrido_hasta = ocurridoHasta;
+  if (form.ruta !== (evento.ruta ?? '')) {
+    const ruta = rutaCanonica(form.ruta) || null;
+    if (ruta !== evento.ruta) cambios.ruta = ruta;
+  }
+  for (const campo of ['km_desde', 'km_hasta'] as const) {
+    const valor = form[campo] === '' ? null : Number(form[campo]);
+    if (valor !== evento[campo]) cambios[campo] = valor;
+  }
+  for (const campo of ['localidad', 'provincia', 'resumen'] as const) {
+    if (form[campo] !== (evento[campo] ?? '')) cambios[campo] = form[campo].trim() || null;
+  }
+  for (const campo of ['ocurrido_desde', 'ocurrido_hasta'] as const) {
+    if (form[campo] !== horaArgentina(evento[campo])) cambios[campo] = conZona(form[campo]) ?? null;
+  }
 
   if (form.sentido !== evento.sentido) cambios.sentido = form.sentido;
 
@@ -98,38 +82,46 @@ function calcularCambios(evento: EventoNucleo, form: FormularioEdicion): Cambios
 }
 
 /** Form controlado de edición manual de un evento: sólo envía los campos que cambiaron. */
-export function DialogoEditar({ evento, abierto, onCerrar, onGuardar }: DialogoEditarProps) {
-  const [form, setForm] = useState<FormularioEdicion | null>(null);
-
-  useEffect(() => {
-    if (abierto && evento) setForm(formularioDesdeEvento(evento));
-  }, [abierto, evento]);
+export function DialogoEditar({ evento, onCerrar }: DialogoEditarProps) {
+  const { avisar } = useAvisos();
+  const [form, setForm] = useState(() => formularioDesdeEvento(evento));
+  const [error, indicar] = useState('');
+  const [ocupado, ocupar] = useState(false);
 
   function actualizar<K extends keyof FormularioEdicion>(campo: K, valor: FormularioEdicion[K]) {
-    setForm((actual) => (actual ? { ...actual, [campo]: valor } : actual));
+    setForm((actual) => ({ ...actual, [campo]: valor }));
+    indicar('');
   }
 
-  function manejarSubmit(e: FormEvent<HTMLFormElement>) {
+  async function manejarSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!form || !evento) return;
-    onGuardar(calcularCambios(evento, form));
-    onCerrar();
-  }
-
-  if (!evento || !form) {
-    return <Dialog open={abierto} onOpenChange={(o) => !o && onCerrar()} />;
+    if (ocupado) return;
+    const cambios = calcularCambios(evento, form);
+    if (!Object.keys(cambios).length) return indicar('Todavía no hay cambios para guardar.');
+    const actor = String(new FormData(e.currentTarget).get('actor') || '').trim();
+    if (!USA_MOCK && !actor) return indicar('Indicá tu nombre o turno.');
+    ocupar(true);
+    indicar('');
+    try {
+      validarEdicion(evento, cambios);
+      await repositorio.validacion.editar(evento.id, cambios, { actor, version: evento.version_revision ?? '' });
+      avisar({ estado: 'INFO', clave: `editar-${evento.id}`, titulo: `Parte #${evento.id} actualizado` });
+      onCerrar();
+    } catch (e) {
+      indicar(e instanceof Error ? e.message : 'No se pudo guardar. Reintentá sin cerrar el formulario.');
+    } finally { ocupar(false); }
   }
 
   return (
-    <Dialog open={abierto} onOpenChange={(o) => !o && onCerrar()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+    <Dialog open onOpenChange={(o) => !o && !ocupado && onCerrar()}>
+      <DialogContent showCloseButton={!ocupado} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <form onSubmit={manejarSubmit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>Editar evento #{evento.id}</DialogTitle>
-            <DialogDescription>Sólo se envían los campos que cambiaste.</DialogDescription>
+            <DialogDescription>Sólo se envían los cambios. Horarios de Argentina (UTC−3).</DialogDescription>
           </DialogHeader>
 
-          <div className="grid grid-cols-2 gap-3">
+          <fieldset disabled={ocupado} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1">
               <Label htmlFor="edicion-tipo">Tipo</Label>
               <Select value={form.tipo} onValueChange={(v) => actualizar('tipo', v as TipoEvento)}>
@@ -186,12 +178,12 @@ export function DialogoEditar({ evento, abierto, onCerrar, onGuardar }: DialogoE
 
             <div className="flex flex-col gap-1">
               <Label htmlFor="edicion-km-desde">Km desde</Label>
-              <Input id="edicion-km-desde" type="number" step="0.1" value={form.km_desde} onChange={(e) => actualizar('km_desde', e.target.value)} />
+              <Input id="edicion-km-desde" type="number" min="0" step="any" value={form.km_desde} onChange={(e) => actualizar('km_desde', e.target.value)} />
             </div>
 
             <div className="flex flex-col gap-1">
               <Label htmlFor="edicion-km-hasta">Km hasta</Label>
-              <Input id="edicion-km-hasta" type="number" step="0.1" value={form.km_hasta} onChange={(e) => actualizar('km_hasta', e.target.value)} />
+              <Input id="edicion-km-hasta" type="number" min="0" step="any" value={form.km_hasta} onChange={(e) => actualizar('km_hasta', e.target.value)} />
             </div>
 
             <div className="flex flex-col gap-1">
@@ -213,18 +205,25 @@ export function DialogoEditar({ evento, abierto, onCerrar, onGuardar }: DialogoE
               <Label htmlFor="edicion-ocurrido-hasta">Ocurrido hasta</Label>
               <Input id="edicion-ocurrido-hasta" type="datetime-local" value={form.ocurrido_hasta} onChange={(e) => actualizar('ocurrido_hasta', e.target.value)} />
             </div>
-          </div>
+          </fieldset>
 
           <div className="flex flex-col gap-1">
             <Label htmlFor="edicion-resumen">Resumen</Label>
-            <Textarea id="edicion-resumen" value={form.resumen} onChange={(e) => actualizar('resumen', e.target.value)} rows={3} />
+            <Textarea disabled={ocupado} id="edicion-resumen" value={form.resumen} onChange={(e) => actualizar('resumen', e.target.value)} rows={3} />
           </div>
 
+          {!USA_MOCK && <div className="flex flex-col gap-1">
+            <Label htmlFor="edicion-actor">Responsable</Label>
+            <Input required disabled={ocupado} id="edicion-actor" name="actor" placeholder="Tu nombre o turno" maxLength={160} />
+          </div>}
+          {error && <p role="alert" className="text-sm text-destructive">{error}
+            {error.startsWith('La sesión') && <a className="ml-1 underline" href="/login" target="_blank" rel="noopener">Ingresar</a>}
+          </p>}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onCerrar}>
+            <Button type="button" disabled={ocupado} variant="outline" onClick={onCerrar}>
               Cancelar
             </Button>
-            <Button type="submit">Guardar</Button>
+            <Button type="submit" disabled={ocupado}>{ocupado ? 'Guardando…' : 'Guardar'}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

@@ -1,4 +1,7 @@
-import { ESTADO_VIGENTE } from "@/lib/vigencia";
+import Link from "next/link";
+import { rutaCanonica } from "@/lib/nucleo/normalizar";
+import { ESTADOS_EVENTO, NATURALEZAS, SEVERIDADES, TIPOS_EVENTO } from "@/lib/formato";
+import { ESTADO_VIGENTE, ESTADO_TODOS } from "@/lib/vigencia";
 import { EstadoVacio } from "@/components/estado-vacio";
 import { FiltrosFeed } from "@/components/filtros-feed";
 import { MedicionAhora } from "@/components/medicion-ahora";
@@ -27,7 +30,6 @@ type Busqueda = Record<string, string | string[] | undefined>;
 // El default del feed es la MISMA pregunta que contesta el mapa, no el enum
 // `activo`: ver `lib/vigencia.ts`.
 const ESTADO_POR_DEFECTO = ESTADO_VIGENTE;
-const ESTADO_TODOS = "todos";
 
 function texto(v: string | string[] | undefined): string | null {
   const s = Array.isArray(v) ? v[0] : v;
@@ -37,12 +39,6 @@ function texto(v: string | string[] | undefined): string | null {
 /**
  * Una fecha `YYYY-MM-DD` que además EXISTE en el calendario, o `null`.
  *
- * `listarEventos` pega el valor a `' 00:00:00 America/…'` y lo castea a
- * `timestamptz` en Postgres: cualquier cosa que no sea una fecha revienta la
- * consulta y la pantalla principal devuelve 500 (medido: `/?desde=hola` y
- * `/?desde=2026-13-45`). El formulario usa `type="date"`, pero un link
- * compartido con un typo no tiene por qué tumbar la home.
- *
  * La regex sola no alcanza —`2026-13-45` la pasa— así que se comprueba que
  * `Date` devuelva exactamente la misma fecha (UTC para que el huso no corra el
  * día). Se descarta el filtro y se avisa; no se "corrige" a otra fecha, porque
@@ -51,7 +47,7 @@ function texto(v: string | string[] | undefined): string | null {
 function fechaISO(v: string | string[] | undefined): string | null {
   const s = texto(v);
   if (s === null) return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  if (s.startsWith("0000") || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
     ? s
@@ -65,28 +61,35 @@ export default async function PaginaFeed({
 }) {
   const params = await searchParams;
 
-  const confianzaCruda = texto(params.confianza);
-  const confianzaMin =
-    confianzaCruda !== null && !Number.isNaN(Number(confianzaCruda))
-      ? Number(confianzaCruda)
-      : null;
-
-  // Sin parámetro de estado se muestra solo lo vigente; "todos" lo desactiva.
-  const estadoElegido = texto(params.estado) ?? ESTADO_POR_DEFECTO;
+  const avisos: string[] = [];
+  function opcion(clave: string, lista: readonly string[], etiqueta: string) {
+    const valor = texto(params[clave]);
+    if (valor && !lista.includes(valor)) {
+      avisos.push(`Se ignoró el filtro «${etiqueta}» porque no coincide con ninguna opción.`);
+      return null;
+    }
+    return valor;
+  }
+  const cruda = texto(params.confianza)?.replace(",", ".");
+  const confianzaMin = cruda && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(cruda) && Number(cruda) <= 1 ? Number(cruda) : null;
+  if (cruda && confianzaMin === null) avisos.push("Se ignoró la confianza mínima. Debe estar entre 0 y 1.");
+  const elegida = texto(params.pagina);
+  const solicitada = elegida && /^[1-9]\d{0,8}$/.test(elegida) ? Number(elegida) : 1;
+  const estadoElegido = opcion("estado", [ESTADO_VIGENTE, ESTADO_TODOS, ...ESTADOS_EVENTO], "Estado") ?? ESTADO_POR_DEFECTO;
   const eventoAbierto = Number(texto(params.evento));
 
   const filtros: Filtros = {
     corredor: texto(params.corredor),
     provincia: texto(params.provincia),
-    ruta: texto(params.ruta),
-    tipo: texto(params.tipo),
-    severidad: texto(params.severidad),
+    ruta: rutaCanonica(texto(params.ruta) ?? "") || null,
+    tipo: opcion("tipo", TIPOS_EVENTO, "Tipo"),
+    severidad: opcion("severidad", SEVERIDADES, "Severidad"),
     estado: estadoElegido === ESTADO_TODOS ? null : estadoElegido,
-    naturaleza: texto(params.naturaleza),
+    naturaleza: opcion("naturaleza", NATURALEZAS, "Naturaleza"),
     desde: fechaISO(params.desde),
     hasta: fechaISO(params.hasta),
     confianzaMin,
-    soloFuturos: texto(params.futuros) === "1",
+    inicio: texto(params.futuros) === "1" ? "futuro" : texto(params.futuros) === "0" ? "sin_inicio_futuro" : null,
   };
 
   // Un filtro de fecha que se descarta en silencio deja creer que se aplicó.
@@ -99,6 +102,9 @@ export default async function PaginaFeed({
     .filter(([, crudo, valido]) => crudo !== null && valido === null)
     .map(([nombre]) => nombre);
 
+  if (fechasDescartadas.length) avisos.push(`Se ignoraron fechas inválidas en «${fechasDescartadas.join("» y «")}». Usá AAAA-MM-DD.`);
+  const invertido = !!(filtros.desde && filtros.hasta && filtros.desde > filtros.hasta);
+  if (invertido) avisos.push("La fecha Desde es posterior a Hasta. Corregí el período de actualización.");
   const valores: Record<string, string> = {
     corredor: filtros.corredor ?? "",
     provincia: filtros.provincia ?? "",
@@ -109,12 +115,12 @@ export default async function PaginaFeed({
     estado: estadoElegido,
     desde: filtros.desde ?? "",
     hasta: filtros.hasta ?? "",
-    confianza: confianzaCruda ?? "",
-    futuros: filtros.soloFuturos ? "1" : "",
+    confianza: confianzaMin === null ? "" : String(confianzaMin),
+    futuros: filtros.inicio === null ? "" : filtros.inicio === "futuro" ? "1" : "0",
   };
 
   const [
-    eventos,
+    { eventos, total, pagina, paginas, inicio },
     corredores,
     porCorredor,
     graves,
@@ -125,7 +131,7 @@ export default async function PaginaFeed({
     porRuta,
     medicion,
   ] = await Promise.all([
-    listarEventos(filtros),
+    listarEventos(filtros, solicitada),
     listarCorredores(),
     resumenPorCorredor(),
     eventosMasGraves(3),
@@ -145,93 +151,93 @@ export default async function PaginaFeed({
 
   const soloVigentes = estadoElegido === ESTADO_POR_DEFECTO;
 
-  // `listarEventos` topea en 200 filas y la línea de arriba decía
-  // "200 evento(s) vigente(s)" cuando había 454: se leía como el total y era
-  // el tope. El total real sale de la clasificación por naturaleza, que ya
-  // está pedida y cuenta lo mismo (los cuatro valores son exhaustivos).
   const totalVigentes =
     naturaleza.observada + naturaleza.anunciada + naturaleza.pronosticada + naturaleza.desconocida;
-  const truncado = soloVigentes && eventos.length < totalVigentes;
+  const consulta = new URLSearchParams(Object.entries(valores).filter(
+    ([clave, valor]) => valor !== "" && !(clave === "estado" && soloVigentes),
+  ));
+  const conFiltros = consulta.size > 0;
+  if (filtros.corredor && !corredores.some((c) => c.id === filtros.corredor)) {
+    avisos.push("El corredor del enlace no figura en el catálogo. Elegí otro o limpiá el filtro.");
+  }
+  const eventoInicial = Number.isSafeInteger(eventoAbierto) && eventoAbierto > 0 ? eventoAbierto : null;
+  const rango = total === 0 ? "0 resultados" : total === 1 ? "1 parte" : `${inicio + 1}–${inicio + eventos.length} de ${total} partes`;
 
   return (
-    <div className="animar-escalonado flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-[22px] font-semibold text-foreground">
-          Estado de las rutas del país
-        </h1>
-        <p className="text-[12px] text-muted-foreground">
-          Resumen nacional ·{' '}
-          {truncado
-            ? `${eventos.length} de ${totalVigentes} evento(s) vigente(s)`
-            : `${eventos.length} evento(s) ${soloVigentes ? 'vigente(s)' : 'con filtros aplicados'}`}{' '}
-          · ordenado por última actualización
-        </p>
-      </div>
+    <div className="animar-escalonado flex min-h-0 min-w-0 flex-1 flex-col gap-4 p-3 sm:p-5">
+      <header className="flex flex-wrap items-baseline justify-between gap-2">
+        <h1 className="text-[22px] font-semibold text-foreground">Partes de ruta</h1>
+        <a href="#partes" className="text-sm underline underline-offset-2">Ir a los filtros y resultados</a>
+      </header>
+      <details className="min-w-0" key={consulta.toString()} open={!conFiltros && pagina === 1 && !eventoInicial}>
+        <summary className="cursor-pointer rounded border-b border-border py-2 text-sm font-medium">
+          Resumen nacional · {totalVigentes} {totalVigentes === 1 ? "parte vigente" : "partes vigentes"} · sin filtros
+        </summary>
+        <div className="mt-4 flex min-w-0 flex-col gap-4">
+          <ResumenAhora
+            corredores={corredores}
+            porCorredor={porCorredor}
+            graves={graves}
+            proximos={proximos}
+            naturaleza={naturaleza}
+            fronteras={fronteras}
+          />
 
-      <ResumenAhora
-        corredores={corredores}
-        porCorredor={porCorredor}
-        graves={graves}
-        proximos={proximos}
-        naturaleza={naturaleza}
-        fronteras={fronteras}
-      />
+          {/* La medición va DESPUÉS del resumen de hechos y ANTES del territorio:
+              es lo que sostiene las inferencias, no un hecho más. */}
+          <MedicionAhora filas={medicion} ventanaHoras={24} />
 
-      {/* La medición va DESPUÉS del resumen de hechos y ANTES del territorio:
-          es lo que sostiene las inferencias, no un hecho más. */}
-      <MedicionAhora filas={medicion} ventanaHoras={24} />
+          <ResumenTerritorio
+            porProvincia={provinciasConDato}
+            porRuta={porRuta}
+            sinProvincia={naturaleza.sin_provincia}
+            sinRuta={naturaleza.sin_ruta}
+          />
 
-      <ResumenTerritorio
-        porProvincia={provinciasConDato}
-        porRuta={porRuta}
-        sinProvincia={naturaleza.sin_provincia}
-        sinRuta={naturaleza.sin_ruta}
-      />
-
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-[15px] font-semibold text-foreground">
-          Feed de eventos
-        </h2>
-        <p className="text-[11px] text-muted-foreground">
-          {eventos.length}{" "}
-          {soloVigentes
-            ? "vigentes"
-            : estadoElegido === ESTADO_TODOS
-              ? "(todos los estados)"
-              : `estado ${estadoElegido}`}
-          {eventos.length === 200 ? " · tope 200" : ""}
-        </p>
-      </div>
-      {soloVigentes ? (
-        <p className="text-[11px] text-muted-foreground">
-          Vencidos ocultos. Cambiar Estado a «Todos» para verlos.
-        </p>
-      ) : null}
-
-      {fechasDescartadas.length > 0 ? (
-        <div className="rounded-(--radio-card) border border-(--sev-media) bg-(--sev-media-suave) px-3 py-2 text-[11px] text-foreground">
-          {fechasDescartadas.join(" y ")}{" "}
-          {fechasDescartadas.length === 1 ? "no es" : "no son"} fecha válida (AAAA-MM-DD): ignorado.
         </div>
-      ) : null}
+      </details>
 
-      <FiltrosFeed valores={valores} corredores={corredores} />
-
-      {eventos.length === 0 ? (
-        <EstadoVacio
-          titulo="No hay eventos con estos filtros"
-          detalle={
-            soloVigentes
-              ? "Ninguna fuente reporta eventos vigentes. Probá Estado «Todos» para histórico, o revisá Fuentes."
-              : "Ningún evento con estos filtros. Limpiá los filtros."
-          }
-        />
-      ) : (
-        <TablaEventos
-          eventos={eventos}
-          eventoInicial={Number.isFinite(eventoAbierto) && eventoAbierto > 0 ? eventoAbierto : null}
-        />
-      )}
+      <section id="partes" aria-labelledby="titulo-partes" className="flex min-w-0 flex-col gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="titulo-partes" className="text-base font-semibold">Buscar partes</h2>
+          <p role="status" className="text-sm font-medium tabular-nums">{rango}{conFiltros && " · con filtros"}</p>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {soloVigentes && "Incluye los programados. Elegí Todos para consultar el historial. "}
+          Fechas de actualización en hora argentina (UTC−3). Más recientes primero.
+        </p>
+        {avisos.length > 0 && <div role="alert" className="rounded border border-border bg-muted px-3 py-2 text-sm">
+          {avisos.map((aviso) => <p key={aviso}>{aviso}</p>)}
+        </div>}
+        <FiltrosFeed key={JSON.stringify(valores)} valores={valores} corredores={corredores} />
+        {total === 0 && !invertido && (
+          <EstadoVacio titulo={conFiltros ? "No hay coincidencias con estos filtros" : "Sin partes vigentes en la consulta"}
+            detalle={conFiltros ? "Probá otra ruta, ampliá las fechas o limpiá los filtros." :
+              "Consultá el historial o revisá la cobertura de las fuentes."} />
+        )}
+        <Paginas pagina={pagina} paginas={paginas} consulta={consulta} posicion="arriba" />
+        {(total > 0 || eventoInicial !== null) && (
+          <TablaEventos key={`${consulta}-${pagina}-${eventoInicial}`} eventos={eventos} />
+        )}
+        <Paginas pagina={pagina} paginas={paginas} consulta={consulta} posicion="abajo" />
+      </section>
     </div>
   );
+}
+
+function Paginas({ pagina, paginas, consulta, posicion }: {
+  pagina: number; paginas: number; consulta: URLSearchParams; posicion: string;
+}) {
+  if (paginas < 2) return null;
+  const ir = (numero: number) => {
+    const params = new URLSearchParams(consulta);
+    params.set("pagina", String(numero));
+    return `/feed?${params}#partes`;
+  };
+  const estilo = "inline-flex min-h-9 items-center rounded border border-border px-2.5 hover:bg-accent";
+  return <nav className="flex flex-wrap items-center justify-between gap-2 text-xs" aria-label={`Páginas de partes, ${posicion}`}>
+    {pagina > 1 ? <Link prefetch={false} href={ir(pagina - 1)} className={estilo}>Anterior</Link> : <span />}
+    <span className="tabular-nums">Página {pagina} de {paginas}</span>
+    {pagina < paginas ? <Link prefetch={false} href={ir(pagina + 1)} className={estilo}>Siguiente</Link> : <span />}
+  </nav>;
 }

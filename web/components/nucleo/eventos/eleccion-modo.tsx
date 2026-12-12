@@ -23,18 +23,19 @@ export function esModoValido(v: string | null): v is ModoMapa {
 interface EleccionModoProps {
   activos: number;
   predicciones: number;
+  cierres: number;
   cargando: boolean;
   onElegir: (modo: ModoMapa) => void;
 }
 
 /** Pantalla de entrada de `/mapa`: dos tarjetas, una decisión. */
-export function EleccionModo({ activos, predicciones, cargando, onElegir }: EleccionModoProps) {
+export function EleccionModo({ activos, predicciones, cierres, cargando, onElegir }: EleccionModoProps) {
   return (
-    <div className="animar-aparecer flex h-full min-h-0 flex-col items-center justify-center gap-6 p-6">
+    <div className="animar-aparecer flex min-h-full flex-col items-center justify-center gap-6 p-6">
       <div className="flex flex-col items-center gap-1 text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">Mapa</h1>
         <p className="max-w-[52ch] text-xs text-muted-foreground">
-          Dos mapas distintos, no dos filtros del mismo. Elegí cuál mirar.
+          Elegí los partes de las fuentes o la evaluación por tramo para las próximas 24 horas.
         </p>
       </div>
 
@@ -42,11 +43,11 @@ export function EleccionModo({ activos, predicciones, cargando, onElegir }: Elec
         <TarjetaModo
           modo="activos"
           icono={<Activity className="size-5" aria-hidden="true" />}
-          titulo="Lo que está pasando"
+          titulo="Partes vigentes"
           bajada="Hechos reportados"
-          detalle="Cortes, restricciones y cierres que una fuente publicó. Cada uno tiene un organismo detrás que lo afirma."
+          detalle="Incluye hechos en curso, anuncios programados y reportes pendientes de revisión."
           conteo={activos}
-          unidad={activos === 1 ? 'evento activo' : 'eventos activos'}
+          unidad={activos === 1 ? 'parte en seguimiento' : 'partes en seguimiento'}
           color="var(--capa-evento)"
           cargando={cargando}
           onElegir={onElegir}
@@ -54,11 +55,11 @@ export function EleccionModo({ activos, predicciones, cargando, onElegir }: Elec
         <TarjetaModo
           modo="predicciones"
           icono={<Radar className="size-5" aria-hidden="true" />}
-          titulo="Lo que puede pasar"
-          bajada="Inferencia propia"
-          detalle="Probabilidad de disrupción por tramo, calculada por el motor. Ninguna autoridad afirmó nada de esto."
+          titulo="Riesgo por tramo"
+          bajada="Próximas 24 h"
+          detalle="La banda continua indica una estimación del motor. El trazo punteado indica un cierre publicado por una autoridad."
           conteo={predicciones}
-          unidad={predicciones === 1 ? 'tramo por encima de informativo' : 'tramos por encima de informativo'}
+          unidad={`${predicciones === 1 ? 'estimación' : 'estimaciones'} sobre nivel informativo · ${cargando ? '—' : cierres} ${cierres === 1 ? 'cierre oficial' : 'cierres oficiales'}`}
           color="var(--capa-prediccion)"
           cargando={cargando}
           onElegir={onElegir}

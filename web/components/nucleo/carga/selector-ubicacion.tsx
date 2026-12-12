@@ -26,7 +26,7 @@ const PESTANAS: { valor: ModoUbicacion; etiqueta: string }[] = [
 ];
 
 function mono(p: Posicion): string {
-  return `${p[0].toFixed(4)}, ${p[1].toFixed(4)}`;
+  return `Lat. ${p[1].toFixed(4)} · Long. ${p[0].toFixed(4)}`;
 }
 
 interface SelectorUbicacionProps {
@@ -44,8 +44,14 @@ interface SelectorUbicacionProps {
 export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambiarVerticesDibujo, onCambiarUbicacion, refMapa, error }: SelectorUbicacionProps) {
   const [campos, setCampos] = useState<CamposUbicacionTexto>(CAMPOS_UBICACION_TEXTO_VACIO);
 
+  const [avisoCoordenadas, setAvisoCoordenadas] = useState('');
+
   function actualizarCampos(cambios: Partial<CamposUbicacionTexto>) {
     const siguiente = { ...campos, ...cambios };
+    if ('lat' in cambios || 'lng' in cambios) {
+      siguiente.puntoConfirmado = null;
+      setAvisoCoordenadas('');
+    }
     setCampos(siguiente);
     onCambiarUbicacion(ubicacionDesdeTexto(modo, siguiente));
   }
@@ -62,8 +68,13 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
   function manejarUbicar() {
     const lat = Number(campos.lat);
     const lng = Number(campos.lng);
-    if (!Number.isFinite(lat) || lat < -90 || lat > 90) return;
-    if (!Number.isFinite(lng) || lng < -180 || lng > 180) return;
+    if (!campos.lat.trim() || !campos.lng.trim() ||
+        !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+        !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      setAvisoCoordenadas('Completá una latitud entre −90 y 90 y una longitud entre −180 y 180.');
+      return;
+    }
+    setAvisoCoordenadas('');
     const punto: Posicion = [lng, lat];
     actualizarCampos({ puntoConfirmado: punto });
     refMapa.current?.encuadrar([lng - 0.3, lat - 0.3, lng + 0.3, lat + 0.3], { maxZoom: 10 });
@@ -90,9 +101,9 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
     <div className="flex flex-col gap-2">
       <div id="carga-ubicacion-tabs" role="group" aria-label="Ubicación" tabIndex={-1} aria-describedby={error ? 'carga-ubicacion-error' : undefined}>
         <Tabs value={modo} onValueChange={(v) => manejarCambiarModo(String(v))}>
-          <TabsList className="w-full rounded-full">
+          <TabsList aria-label="Forma de indicar la ubicación" className="grid h-auto! w-full grid-cols-2 gap-1 rounded-lg min-[430px]:grid-cols-3 min-[640px]:grid-cols-6">
             {PESTANAS.map((p) => (
-              <TabsTrigger key={p.valor} value={p.valor} className="flex-1 rounded-full">
+              <TabsTrigger key={p.valor} value={p.valor} className="min-h-9 min-w-0 px-1 text-[13px] text-muted-foreground">
                 {p.etiqueta}
               </TabsTrigger>
             ))}
@@ -121,11 +132,14 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
             <Button type="button" variant="outline" size="sm" className="w-fit rounded-full" onClick={manejarUbicar}>
               Ubicar
             </Button>
+            {avisoCoordenadas ? <p role="alert" className="text-xs text-destructive">{avisoCoordenadas}</p>
+              : !campos.puntoConfirmado && (campos.lat || campos.lng) &&
+                <p role="status" className="text-xs text-muted-foreground">Pulsá Ubicar para confirmar las coordenadas.</p>}
             {campos.puntoConfirmado && <p className="dato-mono text-[13px] text-foreground">{mono(campos.puntoConfirmado)}</p>}
           </TabsContent>
 
           <TabsContent value="linea" className="flex flex-col gap-1.5 pt-2">
-            <p className="text-[11px] text-muted-foreground">Click agrega vértice · doble click o Enter cierra · Backspace deshace · Esc limpia. Requiere al menos 2 vértices.</p>
+            <p className="text-[11px] text-muted-foreground">Marcá al menos dos puntos en el mapa.</p>
             {verticesDibujo.linea.length > 0 ? (
               <ul className="flex flex-col gap-1">
                 {verticesDibujo.linea.map((v, i) => (
@@ -143,7 +157,7 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
           </TabsContent>
 
           <TabsContent value="poligono" className="flex flex-col gap-1.5 pt-2">
-            <p className="text-[11px] text-muted-foreground">Click agrega vértice · doble click cierra el polígono · Backspace deshace · Esc limpia. Requiere al menos 3 vértices.</p>
+            <p className="text-[11px] text-muted-foreground">Marcá al menos tres vértices distintos en el mapa.</p>
             {verticesDibujo.poligono.length > 0 ? (
               <ul className="flex flex-col gap-1">
                 {verticesDibujo.poligono.map((v, i) => (
@@ -169,9 +183,9 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
                   <option key={r} value={r} />
                 ))}
               </datalist>
-              <p className="text-[11px] text-muted-foreground">Las rutas conocidas se geolocalizan; otra ruta queda sin geometría hasta que el backend la resuelva.</p>
+              <p className="text-[11px] text-muted-foreground">Si faltan mojones, el parte se guarda sin posición en el mapa.</p>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 max-sm:[&>*:last-child]:col-span-2">
               <div className="flex flex-col gap-1">
                 <Label htmlFor="carga-ubicacion-km-desde">Km desde</Label>
                 <Input id="carga-ubicacion-km-desde" type="number" step="any" min={0} value={campos.kmDesde} onChange={(e) => actualizarCampos({ kmDesde: e.target.value })} />
@@ -209,7 +223,7 @@ export function SelectorUbicacion({ modo, onCambiarModo, verticesDibujo, onCambi
                 <Input id="carga-ubicacion-provincia" value={campos.provincia} onChange={(e) => actualizarCampos({ provincia: e.target.value })} />
               </div>
             </div>
-            <p className="text-[11px] text-muted-foreground">Queda sin geolocalizar hasta que el backend la resuelva.</p>
+            <p className="text-[11px] text-muted-foreground">El parte se guarda en la lista sin posición en el mapa.</p>
           </TabsContent>
         </Tabs>
       </div>

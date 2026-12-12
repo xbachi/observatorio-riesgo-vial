@@ -1,5 +1,6 @@
 "use client";
 
+import { mensajeFalloAccion, sesionConfirmada } from "@/lib/nucleo/consulta-tablero";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { guardarConsecuencia, guardarVeredicto, type Veredicto } from "@/app/(nucleo)/revision/acciones";
@@ -33,12 +34,14 @@ export function Dictamen(props: Props) {
   const { avisar } = useAvisos();
   const [ocupado, ocupar] = useState(false);
   const [error, indicar] = useState("");
+  const [versionInicial, recordar] = useState<string | null>(null);
+  const cambio = versionInicial !== null && versionInicial !== version;
   const reabrir = props.clase === "parte" && props.motivo === "nuevo_tras_desmentido";
   const opciones = [reabrir ? "reabrir" : "correcto", "incorrecto", "no_es_vial"] as Veredicto[];
 
   async function guardar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (ocupado) return;
+    if (ocupado || cambio) return;
     indicar("");
     ocupar(true);
     const datos = new FormData(e.currentTarget);
@@ -48,6 +51,7 @@ export function Dictamen(props: Props) {
       const r = props.clase === "parte" ?
         await guardarVeredicto(id,version,resultado as Veredicto,actor,nota) :
         await guardarConsecuencia(id,props.tramo,version,resultado as Consecuencia,actor,nota);
+      sesionConfirmada();
       if (r.error) return indicar(r.error);
       avisar({
         estado: "INFO", clave: `dictamen-${id}-${version}`,
@@ -58,11 +62,12 @@ export function Dictamen(props: Props) {
         try { await props.guardarEnFicha(); } catch { indicar("Revisión guardada. Volvé a cargar la ficha para ver el resultado."); }
       }
     } catch {
-      indicar("No se pudo confirmar la operación. Revisá el historial antes de reintentar.");
+      indicar(await mensajeFalloAccion("No se pudo confirmar la operación. Revisá el historial antes de reintentar."));
     } finally { ocupar(false); }
   }
 
-  return <form className="op-form op-dictamen" onSubmit={guardar}>
+  return <form className="op-form op-dictamen" onSubmit={guardar}
+    onChange={() => recordar((actual) => actual ?? version)}>
     {props.clase === "parte" && (
       <div>
         <strong>{MOTIVOS[props.motivo] ?? "Revisión de parte"}</strong>
@@ -73,10 +78,10 @@ export function Dictamen(props: Props) {
     )}
     <div className="op-par">
       <label>Responsable
-        <input required name="actor" placeholder="Tu nombre o turno" maxLength={160} autoComplete="off"/>
+        <input disabled={ocupado} required name="actor" placeholder="Tu nombre o turno" maxLength={160} autoComplete="off"/>
       </label>
       <label>{clase === "parte" ? "Veredicto" : "Consecuencia observada"}
-        <select required name="resultado" defaultValue="">
+        <select disabled={ocupado} required name="resultado" defaultValue="">
           <option value="" disabled>Elegí una opción</option>
           {clase === "parte" ? opciones.map((k) =>
             <option key={k} value={k}>{ACCIONES[k]}</option>) :
@@ -85,11 +90,17 @@ export function Dictamen(props: Props) {
       </label>
     </div>
     <label>{clase === "parte" ? "Motivo y fuente de la revisión" : "Cómo se comprobó en este tramo"}
-      <textarea required name="nota" rows={2} maxLength={4000}/>
+      <textarea disabled={ocupado} required name="nota" rows={2} maxLength={4000}/>
     </label>
-    {error && <p role="alert" className="op-alerta">{error}</p>}
+    {cambio && <div role="alert" className="op-alerta">
+      El parte cambió mientras escribías. Revisá la evidencia actual antes de aplicar tu nota.
+      <button type="button" className="op-link" onClick={() => { recordar(version); indicar(""); }}>
+        Revisé los cambios, conservar borrador
+      </button>
+    </div>}
+    {error && <p role="alert" className="op-alerta">{error} {error.startsWith("La sesión") && <a href="/login" target="_blank" rel="noopener" className="op-link">Ingresar en otra pestaña</a>}</p>}
     <div className="op-linea">
-      <button className="vt-boton vt-primario" type="submit" disabled={ocupado}>
+      <button className="vt-boton vt-primario" type="submit" disabled={ocupado || cambio}>
         {ocupado ? "Guardando…" : clase === "parte" ? "Guardar veredicto" : "Verificar este tramo"}
       </button>
     </div>

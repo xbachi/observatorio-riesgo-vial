@@ -2,10 +2,14 @@ import "server-only";
 import type postgres from "postgres";
 import { createHash } from "node:crypto";
 import { sql } from "@/lib/db";
+import { EntradaInvalida, validarEdicion } from "@/lib/nucleo/validar-carga";
+import { rutaCanonica } from "@/lib/nucleo/normalizar";
+import { TOPE_EVENTOS } from "@/data/tipos-front";
 import { eventoEstaPasando } from "@/lib/vigencia";
 import type {
   AmenazaNucleo,
   CambiosEdicion,
+  FirmaEdicion,
   CargaManual,
   DetalleDocumento,
   DetalleEvento,
@@ -85,7 +89,7 @@ function filas<T>(fs: readonly unknown[]): T[] {
  * por gravedad, no por viewport (el deslizador temporal filtra en el cliente
  * y un recorte espacial lo dejaría inconsistente con lo cargado).
  */
-export const TOPE_EVENTOS = 1500;
+export { TOPE_EVENTOS };
 
 /** Orden de presentación acordado (espejo exacto de `web/data/orden.ts`). */
 const ORDEN_EVENTOS = sql`
@@ -108,6 +112,12 @@ const ORDEN_EVENTOS = sql`
  */
 const EVENTOS_VIGENTES = eventoEstaPasando();
 
+const EVENTOS_CON_CONTROL = sql`
+  SELECT e.*, c.motivo AS motivo_revision, c.version AS version_revision,
+         c.raw_document_id AS documento_revision, c.motivo IS NOT NULL AS en_revision
+  FROM eventos_nucleo e JOIN control_partes c ON c.id=e.id
+`;
+
 // ---------------------------------------------------------------------------
 // Eventos
 // ---------------------------------------------------------------------------
@@ -122,13 +132,13 @@ export async function listarEventosNucleo(
   const texto = filtros.texto?.trim() ? `%${filtros.texto.trim()}%` : null;
 
   const rows = await sql`
-    SELECT * FROM eventos_nucleo
+    SELECT * FROM (${EVENTOS_CON_CONTROL}) casos
     WHERE ${EVENTOS_VIGENTES}
       AND (${situaciones}::text[] IS NULL OR situacion = ANY (${situaciones}::text[]))
       AND (${severidades}::text[] IS NULL OR severidad::text = ANY (${severidades}::text[]))
       AND (${categorias}::text[] IS NULL OR categoria = ANY (${categorias}::text[]))
       AND (${subcategorias}::text[] IS NULL OR subcategoria = ANY (${subcategorias}::text[]))
-      AND (${filtros.soloPendientes ?? false}::boolean = false OR pendiente_validacion)
+      AND (${filtros.soloPendientes ?? false}::boolean = false OR en_revision)
       -- sin_acentos (migración 112) y no unaccent: la extensión no está
       -- instalada. Baja a minúsculas los dos lados, así que va LIKE y no ILIKE.
       AND (${texto}::text IS NULL OR (
@@ -140,14 +150,25 @@ export async function listarEventosNucleo(
     ORDER BY ${ORDEN_EVENTOS}
     LIMIT ${TOPE_EVENTOS}
   `;
-  return filas<EventoNucleo>(rows);
+  return filas<EventoNucleo>(rows.map(({ en_revision, ...e }) => ({ ...e, pendiente_validacion: en_revision })));
+}
+
+// Una ventana puede terminar antes de que la ingesta actualice estado.
+// Conservar el estado original para la auditoría y distinguir la situación actual.
+function situacionAlConsultar(f: unknown) {
+  const evento = fila<EventoNucleo>(f);
+  if (evento.vigente === false && evento.situacion !== "REVOCADO" && evento.urgencia === "pasada") {
+    evento.situacion = "VENCIDO";
+  }
+  return evento;
 }
 
 export async function obtenerDetalleEvento(
   id: number,
 ): Promise<DetalleEvento | null> {
   const [evento] = await sql`
-    SELECT e.*, c.motivo AS motivo_revision, c.version AS version_revision,
+    SELECT e.*, (${eventoEstaPasando("e")}) AS vigente,
+           c.motivo AS motivo_revision, c.version AS version_revision,
            c.raw_document_id AS documento_revision, c.motivo IS NOT NULL AS pendiente_validacion,
            coalesce((SELECT jsonb_agg(x ORDER BY x.id DESC) FROM (
              SELECT id,actor,accion,nota,creada_en AS registrada_en FROM intervenciones_evento
@@ -233,7 +254,7 @@ export async function obtenerDetalleEvento(
   ]);
 
   return {
-    evento: fila<EventoNucleo>(evento),
+    evento: situacionAlConsultar(evento),
     observaciones: filas<ObservacionNucleo>(observaciones),
     documentos: filas<DocumentoCrudo>(documentos),
     revisiones: filas<EventoRevision>(revisiones),
@@ -381,11 +402,11 @@ export async function saludSistema(
   const [todas, [agregados]] = await Promise.all([
     fuentes,
     sql`SELECT
-          (SELECT count(*)::int FROM events WHERE estado = 'activo') AS eventos_activos,
+          (SELECT count(*)::int FROM partes_en_seguimiento WHERE vigente) AS eventos_activos,
           (SELECT count(*)::int FROM observations
             WHERE creado_en >= now() - interval '24 hours')          AS observaciones_24h,
-          (SELECT count(*)::int FROM eventos_nucleo
-            WHERE pendiente_validacion)                              AS pendientes_revision`,
+          (SELECT count(*)::int FROM control_partes c JOIN partes_en_seguimiento v USING(id)
+            WHERE c.motivo IS NOT NULL AND v.vigente)                              AS pendientes_revision`,
   ]);
 
   const conProblema = todas.filter(
@@ -462,19 +483,21 @@ export async function instantaneaInicial(): Promise<Instantanea> {
  */
 
 async function eventoNucleo(id: number): Promise<EventoNucleo> {
-  const [e] = await sql`SELECT * FROM eventos_nucleo WHERE id = ${id}`;
+  const [e] = await sql`SELECT q.*, (${eventoEstaPasando("q")}) AS vigente
+    FROM (${EVENTOS_CON_CONTROL}) q WHERE q.id=${id}`;
   if (!e) throw new Error(`no existe el evento ${id}`);
-  return fila<EventoNucleo>(e);
+  const { en_revision, ...evento } = e;
+  return situacionAlConsultar({ ...evento, pendiente_validacion: en_revision });
 }
 
-type RevisionDeTurno = { actor: string; version: string };
+type RevisionDeTurno = FirmaEdicion;
 type AccionEvento = "editar" | "confirmar" | "descartar" | "reabrir" | "combinar";
 
 // La revisión de events ya registra el cambio. Este rastro adicional conserva
 // quién lo provocó, también cuando el único cambio fue una nota o un veredicto.
 async function intervenir(
   id: number, accion: AccionEvento, nota: string | null,
-  cambiar: (tx: postgres.TransactionSql) => Promise<void>,
+  cambiar: (tx: postgres.TransactionSql, anterior: string) => Promise<void>,
   destino?: number,
   turno?: RevisionDeTurno,
 ) {
@@ -484,25 +507,28 @@ async function intervenir(
       SELECT id, estado, (to_jsonb(e) - 'geom')::text AS anterior
         FROM events e WHERE id = ANY(${ids}::bigint[]) ORDER BY id FOR UPDATE
     `;
-    if (originales.length !== ids.length) throw new Error("No se encontró el evento");
+    if (originales.length !== ids.length) throw new EntradaInvalida("No se encontró el evento");
     const original = originales.find((e) => e.id === id)!;
     if (turno) {
       const [vigente] = await tx`SELECT version FROM control_partes WHERE id=${id} AND motivo IS NOT NULL`;
-      if (!vigente || vigente.version !== turno.version) {
+      const [objetivo] = destino === undefined ? [] :
+        await tx`SELECT version FROM control_partes WHERE id=${destino} AND activo`;
+      if (!vigente || vigente.version !== turno.version ||
+          (destino !== undefined && (!objetivo || objetivo.version !== turno.versionDestino))) {
         throw Object.assign(new Error("La versión cambió"), { code: "P0152" });
       }
     }
     if (original.estado === "desmentido" && !["descartar", "reabrir"].includes(accion)) {
-      throw new Error("El caso fue descartado. Revisá el nuevo parte antes de reabrirlo.");
+      throw new EntradaInvalida("El caso fue descartado. Revisá el nuevo parte antes de reabrirlo.");
     }
     if (accion === "reabrir") {
       const [pendiente] = await tx`SELECT id FROM revision_partes
         WHERE event_id=${id} AND motivo='nuevo_tras_desmentido' AND resuelta_en IS NULL FOR UPDATE`;
       if (original.estado !== "desmentido" || !pendiente || !nota?.trim()) {
-        throw new Error("Se requiere un parte posterior al descarte y una nota para reabrir el caso.");
+        throw new EntradaInvalida("Se requiere un parte posterior al descarte y una nota para reabrir el caso.");
       }
     }
-    await cambiar(tx);
+    await cambiar(tx, original.anterior);
     await tx`
       INSERT INTO intervenciones_evento(event_id,actor,accion,anterior,posterior,nota)
       SELECT id,${turno?.actor ?? "dashboard"},${accion},${original.anterior}::text::jsonb,to_jsonb(e)-'geom',${nota}
@@ -566,39 +592,44 @@ const CAMPOS_EDITABLES = [
 export async function editarEvento(
   id: number,
   cambios: CambiosEdicion,
+  turno?: RevisionDeTurno,
 ): Promise<EventoNucleo> {
   const entradas = Object.entries(cambios).filter(
     ([k, v]) =>
       (CAMPOS_EDITABLES as readonly string[]).includes(k) && v !== undefined,
   );
-  if (entradas.length === 0) return eventoNucleo(id);
+  if (!entradas.length || entradas.length !== Object.keys(cambios).length) {
+    throw new EntradaInvalida("Enviá sólo los campos editables que cambiaste.");
+  }
 
   const parche = Object.fromEntries(entradas);
-  const tocaUbicacion = entradas.some(([k]) =>
-    ["ruta", "km_desde", "km_hasta"].includes(k),
-  );
+  if (typeof parche.ruta === "string") parche.ruta = rutaCanonica(parche.ruta);
 
-  // El reloj de la fuente solo se renueva al recibir un parte.
-  return intervenir(id, "editar", null, async (tx) => {
-    await tx`
-      UPDATE events SET ${tx(parche, ...Object.keys(parche))}
-       WHERE id = ${id}
-    `;
-    if (tocaUbicacion) {
-      // Reubicar por ruta+km es `core.geo.geom_por_ruta_km`: interpola entre
-      // los dos mojones que encierran el km y ABANDONA si el más cercano está
-      // a más de `UMBRAL_MOJON_KM`. Acá se hace lo mismo contra `mojones_km`;
-      // si no alcanza, la geometría vieja queda como está y `geom_derivada`
-      // no se toca. No inventamos posiciones.
+  // Una edición humana no renueva el reloj de la fuente. Actualizar posición y
+  // atributos juntos para guardar una única revisión, sin posición intermedia.
+  return intervenir(id, "editar", null, async (tx, anterior) => {
+    const previo: CambiosEdicion = JSON.parse(anterior);
+    validarEdicion(previo, parche);
+    const reubicar = (["ruta", "km_desde", "km_hasta"] as const)
+      .some((k) => k in parche && parche[k] !== previo[k]);
+    const nuevo = { ...previo, ...parche };
+    if (reubicar) {
+      // Un punto proporcionado por la fuente tiene prioridad. Una posición
+      // interpolada deja de ser válida si ya no hay mojones para el nuevo km.
       await tx`
-        WITH nueva AS (SELECT geom_por_ruta_km_nucleo(ruta, km_desde, km_hasta) AS g
-                         FROM events WHERE id = ${id})
-        UPDATE events e
-           SET geom = (SELECT g FROM nueva), geom_derivada = true
-          WHERE e.id = ${id} AND (SELECT g FROM nueva) IS NOT NULL
+        WITH nueva AS (
+          SELECT geom_por_ruta_km_nucleo(${nuevo.ruta ?? null}, ${nuevo.km_desde ?? null},
+                                         ${nuevo.km_hasta ?? null}) AS g
+        )
+        UPDATE events SET ${tx(parche, ...Object.keys(parche))},
+          geom = CASE WHEN geom_derivada OR geom IS NULL THEN nueva.g ELSE geom END,
+          geom_derivada = (geom_derivada OR geom IS NULL) AND nueva.g IS NOT NULL
+        FROM nueva WHERE id = ${id}
       `;
+    } else {
+      await tx`UPDATE events SET ${tx(parche, ...Object.keys(parche))} WHERE id = ${id}`;
     }
-  });
+  }, undefined, turno);
 }
 
 /**
@@ -610,12 +641,13 @@ export async function editarEvento(
 export async function combinarEventos(
   idOrigen: number,
   idDestino: number,
+  turno?: RevisionDeTurno,
 ): Promise<EventoNucleo> {
-  if (idOrigen === idDestino) throw new Error("origen y destino son el mismo evento");
+  if (idOrigen === idDestino) throw new EntradaInvalida("origen y destino son el mismo evento");
   return intervenir(idOrigen, "combinar", `Destino #${idDestino}`, async (tx) => {
     const [destino] = await tx`SELECT id FROM events
       WHERE id=${idDestino} AND estado IN ('activo','dudoso')`;
-    if (!destino) throw new Error("El destino debe estar activo o en revisión.");
+    if (!destino) throw new EntradaInvalida("El destino debe estar activo o en revisión.");
     await tx`UPDATE eventos_unificados SET destino_id=${idDestino} WHERE destino_id=${idOrigen}`;
     await tx`INSERT INTO eventos_unificados(origen_id,destino_id) VALUES (${idOrigen},${idDestino})`;
     await tx`UPDATE observations SET event_id = ${idDestino} WHERE event_id = ${idOrigen}`;
@@ -636,27 +668,12 @@ export async function combinarEventos(
     `;
     await tx`INSERT INTO revision_partes(event_id,motivo) VALUES (${idDestino},'edicion')
       ON CONFLICT (event_id,motivo) WHERE resuelta_en IS NULL DO NOTHING`;
-  }, idDestino);
+  }, idDestino, turno);
 }
 
 // ---------------------------------------------------------------------------
 // Carga manual
 // ---------------------------------------------------------------------------
-
-function contentTypeDeEvidencia(carga: CargaManual): string {
-  switch (carga.evidencia[0]?.tipo) {
-    case "pdf":
-      return "application/pdf";
-    case "imagen":
-      return "image/*";
-    case "url":
-      return "text/uri-list";
-    case "video":
-      return "video/*";
-    default:
-      return "text/plain";
-  }
-}
 
 /**
  * `contenido_hash` es sha256 de un JSON con las claves ORDENADAS, no de los
@@ -746,9 +763,6 @@ function geomDeUbicacion(carga: CargaManual): {
   }
 }
 
-/** Violación de UNIQUE en Postgres. */
-const HASH_REPETIDO = "23505";
-
 export async function crearCargaManual(
   carga: CargaManual,
 ): Promise<ResultadoCarga> {
@@ -759,21 +773,16 @@ export async function crearCargaManual(
     .map((e) => e.url)
     .filter((u): u is string => u !== null);
 
-  // La situación por clase la fija el backend con las MISMAS reglas de la
-  // vista `eventos_nucleo`, no una regla aparte para cargas manuales
-  // (REQUERIMIENTOS §2). Acá sólo se eligen las columnas de entrada que hacen
-  // que esa vista devuelva la situación esperada:
-  //   evento_confirmado    → revisado por humano ⇒ ACTIVO
-  //   prediccion           → ventana pronosticada a futuro ⇒ PRONOSTICADO
-  //   reporte_sin_verificar→ 1 fuente y confianza < 0,5 ⇒ SIN_CONFIRMAR
+  // Un hecho anunciado para mañana todavía no está ocurriendo. La
+  // predicción conserva su naturaleza aun cuando ya llegó la hora de inicio.
   const confirmado = carga.clase === "evento_confirmado";
   const prediccion = carga.clase === "prediccion";
   const confianza = confirmado ? 0.9 : prediccion ? 0.6 : 0.3;
-  const naturaleza = prediccion
-    ? "pronosticada"
-    : carga.ocurrido_desde
-      ? "observada"
-      : "desconocida";
+  const ahora = Date.now();
+  const vencido = carga.ocurrido_hasta && Date.parse(carga.ocurrido_hasta) <= ahora;
+  const naturaleza = prediccion ? "pronosticada" :
+    !carga.ocurrido_desde ? "desconocida" :
+    Date.parse(carga.ocurrido_desde) > ahora ? "anunciada" : "observada";
 
   const ids = await sql
     .begin(async (tx) => {
@@ -787,17 +796,15 @@ export async function crearCargaManual(
         cargado_por: carga.cargado_por,
         origen: carga.origen,
         clase: carga.clase,
-        // Los adjuntos van al jsonb tal como los declaró el formulario. No se
-        // sube ningún archivo: `url` y `texto` es lo único que persiste.
         evidencia: carga.evidencia,
       };
       const [doc] = await tx`
         INSERT INTO raw_documents (source_id, url, contenido_hash, contenido_texto,
                                    capturado_en, content_type, metadatos)
-        VALUES (${fuente.id}, ${urls[0] ?? null},
+        VALUES (${fuente.id}, ${urls[0] ?? carga.origen.url ?? null},
                 ${hashEstable(carga)},
                 ${[carga.descripcion, ...urls].join(" | ")},
-                now(), ${contentTypeDeEvidencia(carga)}, ${tx.json(metadatos as never)})
+                now(), 'text/plain', ${tx.json(metadatos as never)})
         RETURNING id
       `;
 
@@ -814,6 +821,10 @@ export async function crearCargaManual(
         ? tx`ST_GeomFromGeoJSON(${ubic.geojson}::text)::geography`
         : tx`geom_por_ruta_km_nucleo(${ubic.ruta}::text, ${ubic.km_desde}::numeric, ${ubic.km_hasta}::numeric)`;
 
+      if (carga.ubicacion.modo === "poligono") {
+        const [forma] = await tx`SELECT ST_IsValid((${geom})::geometry) AS valida`;
+        if (!forma.valida) throw new EntradaInvalida("El polígono se cruza o no tiene área. Revisá los vértices.");
+      }
       const [obs] = await tx`
         INSERT INTO observations (raw_document_id, source_id, tipo, ruta, km_desde,
                                   km_hasta, sentido, localidad, provincia, causa,
@@ -825,7 +836,7 @@ export async function crearCargaManual(
                 ${carga.causa}, ${carga.descripcion}, ${carga.severidad}, 'regla',
                 ${geom}, now(), ${carga.ocurrido_desde}, ${carga.ocurrido_hasta},
                 now(), ${naturaleza})
-        RETURNING id
+        RETURNING id, geom IS NOT NULL AS tiene_geom
       `;
 
       // `clase = 'observacion'` NO crea evento: es material crudo que la dedup
@@ -841,8 +852,8 @@ export async function crearCargaManual(
                               naturaleza_ventana, clave_estable)
           VALUES (${carga.tipo}, ${ubic.ruta}, ${ubic.km_desde}, ${ubic.km_hasta},
                   ${sentido}, ${ubic.localidad}, ${ubic.provincia}, ${carga.causa},
-                  ${carga.descripcion}, ${carga.severidad}, 'activo',
-                  ${confianza}, 1, ${geom}, ${ubic.geojson === null},
+                  ${carga.descripcion}, ${carga.severidad}, ${vencido ? 'vencido' : 'activo'},
+                  ${confianza}, 1, ${geom}, ${ubic.geojson === null && obs.tiene_geom},
                   ${confirmado}, ${confirmado ? "correcto" : null},
                   ${confirmado ? tx`now()` : null},
                   ${carga.ocurrido_desde}, ${carga.ocurrido_hasta}, now(),
@@ -853,12 +864,6 @@ export async function crearCargaManual(
         await tx`UPDATE observations SET event_id = ${eventoId} WHERE id = ${obs.id}`;
       }
       return { docId: doc.id as number, obsId: obs.id as number, eventoId };
-    })
-    .catch((e: unknown) => {
-      if ((e as { code?: string })?.code === HASH_REPETIDO) {
-        throw new Error("esta carga ya está registrada (mismo contenido)");
-      }
-      throw e;
     });
 
   const [documento] = await sql`SELECT * FROM raw_documents WHERE id = ${ids.docId}`;

@@ -1,3 +1,4 @@
+import { idPositivo } from "@/lib/nucleo/normalizar";
 import { NextResponse } from "next/server";
 import { obtenerDetalleFuente } from "@/lib/nucleo/consultas-nucleo";
 
@@ -9,10 +10,10 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const idNum = Number(id);
+    const idNum = idPositivo(id);
 
-    if (!Number.isFinite(idNum)) {
-      return NextResponse.json({ error: "id debe ser un número" }, { status: 400 });
+    if (idNum === null) {
+      return NextResponse.json({ error: "El identificador debe ser un entero positivo." }, { status: 400 });
     }
 
     const resultado = await obtenerDetalleFuente(idNum);

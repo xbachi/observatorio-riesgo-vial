@@ -1,3 +1,5 @@
+import { EvidenciaManual } from "@/components/nucleo/documentos/evidencia-manual";
+import { esEnlaceWeb, idPositivo } from "@/lib/nucleo/normalizar";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { EstadoVacio } from "@/components/estado-vacio";
@@ -24,8 +26,8 @@ export default async function PaginaRaw({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const documentoId = Number(id);
-  if (!Number.isInteger(documentoId) || documentoId <= 0) notFound();
+  const documentoId = idPositivo(id);
+  if (documentoId === null) notFound();
 
   const doc = await obtenerDocumentoCrudo(documentoId);
   if (!doc) notFound();
@@ -40,8 +42,8 @@ export default async function PaginaRaw({
         <h1 className="text-lg font-semibold tracking-tight">
           Documento crudo #{doc.id}
         </h1>
-        <Link href="/feed" className="text-xs text-blue-700 underline">
-          ← Volver al feed
+        <Link href="/feed" className="text-xs text-foreground underline-offset-2 underline">
+          ← Partes de ruta
         </Link>
       </div>
 
@@ -63,12 +65,12 @@ export default async function PaginaRaw({
           </code>
         </Campo>
         <Campo titulo="URL">
-          {doc.url ? (
+          {doc.url && esEnlaceWeb(doc.url) ? (
             <a
               href={doc.url}
               target="_blank"
               rel="noreferrer"
-              className="break-all text-blue-700 underline"
+              className="break-all text-foreground underline-offset-2 underline"
             >
               {doc.url}
             </a>
@@ -78,6 +80,8 @@ export default async function PaginaRaw({
         </Campo>
       </dl>
 
+      {doc.fuente_clave === "manual" && <EvidenciaManual metadatos={doc.metadatos} />}
+
       {doc.contenido_binario_path ? (
         <p className="rounded-(--radio-card) border border-(--salud-atencion) bg-(--sev-media-suave) p-3 text-xs text-foreground">
           Este documento tiene contenido binario guardado en disco:{" "}
@@ -86,7 +90,7 @@ export default async function PaginaRaw({
       ) : null}
 
       {contenido ? (
-        <pre className="max-h-[70vh] overflow-auto rounded-(--radio-card) border border-border bg-card p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+        <pre tabIndex={0} aria-label="Contenido del documento" className="max-h-[70vh] overflow-auto rounded-(--radio-card) border border-border bg-card p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
           {contenido}
         </pre>
       ) : (
@@ -107,7 +111,7 @@ function Campo({
   children: React.ReactNode;
 }) {
   return (
-    <div>
+    <div className="min-w-0 [overflow-wrap:anywhere]">
       <dt className="text-[11px] text-muted-foreground">{titulo}</dt>
       <dd className="text-foreground">{children}</dd>
     </div>

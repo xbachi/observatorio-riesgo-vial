@@ -12,7 +12,7 @@ import { DialogoCombinar } from '@/components/nucleo/eventos/dialogo-combinar';
 import { DialogoEditar } from '@/components/nucleo/eventos/dialogo-editar';
 import { PanelValidacion } from '@/components/nucleo/eventos/panel-validacion';
 import { repositorio, useEvento, useInstantanea } from '@/data';
-import type { CambiosEdicion } from '@/data';
+import type { EventoNucleo } from '@/data';
 
 import { AmenazasRelacionadas } from './amenazas-relacionadas';
 import { EncabezadoFicha } from './encabezado-ficha';
@@ -50,8 +50,10 @@ function EsqueletoFicha() {
 export function PantallaFicha({ id, volver }: PantallaFichaProps) {
   const detalle = useEvento(id);
   const instantanea = useInstantanea();
-  const [dialogoEditarAbierto, setDialogoEditarAbierto] = useState(false);
-  const [dialogoCombinarAbierto, setDialogoCombinarAbierto] = useState(false);
+  // Congelar la versión vista al abrir. Una actualización de fondo no puede
+  // cambiar la base del borrador ni el origen de una combinación en curso.
+  const [enEdicion, editar] = useState<EventoNucleo | null>(null);
+  const [enCombinacion, combinar] = useState<EventoNucleo | null>(null);
 
   if (detalle === undefined) {
     return <EsqueletoFicha />;
@@ -60,7 +62,7 @@ export function PantallaFicha({ id, volver }: PantallaFichaProps) {
   if (detalle === null) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <p className="text-sm font-medium text-foreground">No se encontró el parte #{id}</p>
+        <h1 className="text-sm font-medium text-foreground">No se encontró el parte #{id}</h1>
         <Link href={volver || "/"} className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
           ← Volver al mapa
         </Link>
@@ -80,18 +82,6 @@ export function PantallaFicha({ id, volver }: PantallaFichaProps) {
     anunciar(`Evento #${evento.id} descartado`);
   }
 
-  async function manejarGuardarEdicion(cambios: CambiosEdicion) {
-    await repositorio.validacion.editar(evento.id, cambios);
-    anunciar(`Evento #${evento.id} editado`);
-  }
-
-  async function manejarCombinar(idDestino: number) {
-    const idOrigen = evento.id;
-    await repositorio.validacion.combinar(idOrigen, idDestino);
-    anunciar(`Evento #${idOrigen} combinado en #${idDestino}`);
-    setDialogoCombinarAbierto(false);
-  }
-
   return (
     <div className="h-full overflow-y-auto">
       <div className="op-evento mx-auto grid max-w-[1600px] grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_420px]">
@@ -103,23 +93,23 @@ export function PantallaFicha({ id, volver }: PantallaFichaProps) {
           {!USA_MOCK && evento.version_revision && evento.motivo_revision ? (
             <section className="card-app op-ficha" id="revision-parte">
               <h2>Revisión del parte</h2>
-              <Dictamen key={evento.version_revision} clase="parte" id={evento.id}
+              <Dictamen key={evento.id} clase="parte" id={evento.id}
                 motivo={evento.motivo_revision} version={evento.version_revision}
                 documento={evento.documento_revision} guardarEnFicha={async () => {
                   await repositorio.obtenerEvento(evento.id);
                 }}/>
               {evento.estado !== "desmentido" && <div className="op-linea mt-3">
-                <button className="vt-boton" onClick={() => setDialogoEditarAbierto(true)}>Editar parte</button>
-                <button className="vt-boton" onClick={() => setDialogoCombinarAbierto(true)}>Combinar partes</button>
+                <button className="vt-boton" onClick={() => editar(evento)}>Editar parte</button>
+                <button className="vt-boton" onClick={() => combinar(evento)}>Combinar partes</button>
               </div>}
             </section>
           ) : USA_MOCK && evento.pendiente_validacion && (
             <PanelValidacion
               evento={evento}
               onConfirmar={manejarConfirmar}
-              onEditar={() => setDialogoEditarAbierto(true)}
+              onEditar={() => editar(evento)}
               onDescartar={manejarDescartar}
-              onCombinar={() => setDialogoCombinarAbierto(true)}
+              onCombinar={() => combinar(evento)}
             />
           )}
         </div>
@@ -150,8 +140,9 @@ export function PantallaFicha({ id, volver }: PantallaFichaProps) {
         </div>
       </div>
 
-      <DialogoEditar evento={evento} abierto={dialogoEditarAbierto} onCerrar={() => setDialogoEditarAbierto(false)} onGuardar={manejarGuardarEdicion} />
-      <DialogoCombinar origen={evento} candidatos={instantanea.eventos} abierto={dialogoCombinarAbierto} onCerrar={() => setDialogoCombinarAbierto(false)} onCombinar={manejarCombinar} />
+      {enEdicion && <DialogoEditar evento={enEdicion} onCerrar={() => editar(null)} />}
+      {enCombinacion && <DialogoCombinar origen={enCombinacion} candidatos={instantanea.eventos}
+        onCerrar={() => combinar(null)} />}
     </div>
   );
 }

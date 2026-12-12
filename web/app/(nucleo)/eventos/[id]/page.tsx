@@ -1,3 +1,5 @@
+import { notFound } from "next/navigation";
+import { idPositivo } from "@/lib/nucleo/normalizar";
 import { PantallaFicha } from '@/components/nucleo/ficha/pantalla-ficha';
 
 import { volverAlMapa } from '@/data/seguimiento';
@@ -7,7 +9,8 @@ export default async function PaginaFicha({ params, searchParams }: {
   searchParams: Promise<{ volver?: string }>;
 }) {
   const { id } = await params;
-  const n = Number(id);
+  const n = idPositivo(id);
+  if (n === null) notFound();
   const { volver } = await searchParams;
-  return <PantallaFicha id={Number.isSafeInteger(n) && n > 0 ? n : -1} volver={volver && volverAlMapa(volver)} />;
+  return <PantallaFicha id={n} volver={volver && volverAlMapa(volver)} />;
 }

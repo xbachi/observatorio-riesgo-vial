@@ -532,7 +532,7 @@ export function ComposicionAmenaza({
       className={cn(
         "rounded-md border p-2.5 text-[11px] leading-relaxed",
         alarma
-          ? "border-amber-200 bg-amber-50/60 text-amber-900"
+          ? "border-(--salud-atencion) bg-(--salud-atencion-suave) text-foreground"
           : "border-neutral-200 bg-neutral-50 text-neutral-700",
       )}
     >

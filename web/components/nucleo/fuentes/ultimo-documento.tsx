@@ -1,3 +1,4 @@
+import { esEnlaceWeb } from '@/lib/nucleo/normalizar';
 import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 
@@ -30,7 +31,7 @@ export function UltimoDocumento({ documento }: UltimoDocumentoProps) {
             <dd className="truncate" title={documento.contenido_hash}>
               {documento.contenido_hash.slice(0, 12)}…
             </dd>
-            {documento.url && (
+            {documento.url && esEnlaceWeb(documento.url) && (
               <>
                 <dt className="text-muted-foreground">URL</dt>
                 <dd className="truncate">

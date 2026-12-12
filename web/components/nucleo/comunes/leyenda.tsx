@@ -30,7 +30,7 @@ const ETIQUETAS_SITUACION: Record<Situacion, string> = {
 const ETIQUETAS_CAPA: Record<CapaConceptual, string> = {
   eventos: 'Eventos (hechos reportados)',
   observaciones: 'Observaciones',
-  predicciones: 'Predicciones (inferencia del motor, no un hecho reportado)',
+  predicciones: 'Riesgo por tramo. Banda continua para estimaciones y punteada para cierres oficiales.',
   crudos: 'Datos crudos',
 };
 
@@ -46,8 +46,11 @@ const CLAVE_SESSION_STORAGE = 'nucleo.leyenda.abierta';
 
 function leerAbierta(): boolean {
   if (typeof window === 'undefined') return true;
-  const crudo = window.sessionStorage.getItem(CLAVE_SESSION_STORAGE);
-  return crudo === null ? true : crudo === '1';
+  try {
+    return window.sessionStorage.getItem(CLAVE_SESSION_STORAGE) !== '0';
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -103,7 +106,11 @@ export function Leyenda({ className }: { className?: string }) {
 
   function cambiarAbierta(valor: boolean) {
     setAbierta(valor);
-    if (typeof window !== 'undefined') window.sessionStorage.setItem(CLAVE_SESSION_STORAGE, valor ? '1' : '0');
+    try {
+      window.sessionStorage.setItem(CLAVE_SESSION_STORAGE, valor ? '1' : '0');
+    } catch {
+      // La preferencia sigue vigente en esta pantalla.
+    }
   }
 
   return (

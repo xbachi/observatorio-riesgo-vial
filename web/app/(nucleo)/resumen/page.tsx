@@ -47,13 +47,13 @@ const COLOR_NATURALEZA: Record<string, string> = {
  * (la consulta no informa activos por día y no se inventa una nueva).
  */
 function serieDiaria(
-  filas: { dia: string; cantidad: number }[],
+  { filas, fechas }: Awaited<ReturnType<typeof eventosPorDiaYTipo>>,
 ): PuntoSerie[] {
   const porDia = new Map<string, number>();
   for (const f of filas) {
     porDia.set(f.dia, (porDia.get(f.dia) ?? 0) + f.cantidad);
   }
-  const dias = [...porDia.keys()].sort();
+  const dias = fechas;
   const valores = dias.map((d) => porDia.get(d) ?? 0);
   return dias.map((d, i) => {
     const ventana = valores.slice(Math.max(0, i - 2), i + 1);
@@ -102,36 +102,32 @@ export default async function ResumenPage() {
 
         <div className="animar-escalonado grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <TarjetaKpi
-          indice={0}
           titulo="Eventos (7 d)"
           descripcion="Vistos por primera vez en la última semana"
           valor={general.total}
           icono={<Activity size={20} />}
-          href="/mapa"
+          href="/metricas?dias=7"
         />
         <TarjetaKpi
-          indice={1}
-          titulo="Activos"
-          descripcion="Hechos vigentes ahora mismo"
+          titulo="Partes vigentes"
+          descripcion="En curso o sin inicio declarado"
           valor={general.activos}
           icono={<AlertTriangle size={20} />}
-          href="/amenazas"
+          href="/feed?futuros=0#partes"
         />
         <TarjetaKpi
-          indice={2}
-          titulo="Todavía no ocurrieron"
-          descripcion="Anuncios y pronósticos con inicio futuro"
+          titulo="Con inicio futuro"
+          descripcion="Partes vigentes que aún no comenzaron"
           valor={general.futuros}
           icono={<CalendarClock size={20} />}
-          href="/mapa"
+          href="/feed?futuros=1#partes"
         />
         <TarjetaKpi
-          indice={3}
-          titulo="Pasos cerrados"
+          titulo="Partes de cierre fronterizo"
           descripcion={`${fronteras.con_demora} con demora · ${fronteras.provincias} provincias`}
           valor={fronteras.cerrados}
           icono={<Flag size={20} />}
-          href="/fuentes"
+          href="/feed?tipo=frontera_cerrada#partes"
         />
       </div>
 
@@ -141,7 +137,7 @@ export default async function ResumenPage() {
             <CardTitle>Pulso diario</CardTitle>
             <CardDescription>
               Eventos vistos por día ({DIAS_LINEA} d). En rojo punteado, la
-              media móvil de 3 días.
+              media móvil de hasta 3 días. Los extremos del período son parciales. Un cero indica que no se registraron altas.
             </CardDescription>
           </CardHeader>
           <div className="px-(--card-spacing)">

@@ -20,6 +20,7 @@
  * Se publica cuántos `Placemark` quedaron afuera por no traer geometría: un
  * archivo de 900 puntos que dibuja 400 no es "un archivo de 400 puntos".
  */
+import { consultarTablero } from "@/lib/nucleo/consulta-tablero";
 import { useCallback, useRef, useState } from 'react';
 import { Crosshair, FileUp, Loader2, Trash2, Upload } from 'lucide-react';
 
@@ -47,7 +48,7 @@ export function ImportadorKML() {
         for (const archivo of Array.from(lista)) {
           const cuerpo = new FormData();
           cuerpo.append('archivo', archivo);
-          const respuesta = await fetch('/api/nucleo/explorer3d/capas', {
+          const respuesta = await consultarTablero('/api/nucleo/explorer3d/capas', {
             method: 'POST',
             body: cuerpo,
           });

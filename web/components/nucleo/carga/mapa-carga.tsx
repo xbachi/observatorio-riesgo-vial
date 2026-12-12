@@ -21,14 +21,14 @@ const VISIBLES: CapasVisibles = {
 const AYUDA_POR_MODO: Record<ModoUbicacion, string> = {
   pin: 'Hacé click en el mapa para ubicar el punto.',
   coordenadas: 'Escribí lat/lng en el formulario y tocá "Ubicar" para centrar el mapa acá.',
-  linea: 'Click agrega vértice · doble click o Enter cierra · Backspace deshace · Esc limpia.',
-  poligono: 'Click agrega vértice · doble click cierra el polígono (mínimo 3) · Backspace deshace · Esc limpia.',
-  ruta_km: 'La geometría se resuelve por ruta y kilómetro: acá no se dibuja a mano.',
-  localidad: 'La localidad queda sin geolocalizar hasta que el backend la resuelva.',
+  linea: 'La línea se dibuja al marcar dos puntos. Con el mapa enfocado, Retroceso deshace y Esc limpia.',
+  poligono: 'El área se cierra al marcar tres puntos. Con el mapa enfocado, Retroceso deshace y Esc limpia.',
+  ruta_km: 'Al guardar se busca la ruta y el kilómetro en los mojones disponibles.',
+  localidad: 'La localidad se registra sin coordenadas.',
 };
 
 function tipoDibujo(modo: ModoUbicacion): 'punto' | 'linea' | 'poligono' | null {
-  if (modo === 'pin') return 'punto';
+  if (modo === 'pin' || modo === 'coordenadas') return 'punto';
   if (modo === 'linea') return 'linea';
   if (modo === 'poligono') return 'poligono';
   return null;
@@ -39,11 +39,11 @@ function resumenGeometria(ubicacion: UbicacionCarga | null): string | null {
   switch (ubicacion.modo) {
     case 'pin':
     case 'punto':
-      return `Point [${ubicacion.coordenadas[0].toFixed(4)}, ${ubicacion.coordenadas[1].toFixed(4)}]`;
+      return `Lat. ${ubicacion.coordenadas[1].toFixed(4)} · Long. ${ubicacion.coordenadas[0].toFixed(4)}`;
     case 'linea':
-      return `LineString · ${ubicacion.coordenadas.length} vértices`;
+      return `Línea · ${ubicacion.coordenadas.length} vértices`;
     case 'poligono':
-      return `Polygon · ${ubicacion.anillo.length} vértices`;
+      return `Polígono · ${ubicacion.anillo.length} vértices`;
     default:
       return null;
   }
@@ -84,14 +84,17 @@ export function MapaCarga({ ubicacion, modo, verticesDibujo, onCambioDibujo, ref
 
   const modoDibujo: ModoDibujo | null = useMemo(() => {
     if (!tipo) return null;
+    if (modo === 'coordenadas') return {
+      tipo, soloLectura: true, coordenadas: ubicacion?.modo === 'punto' ? [ubicacion.coordenadas] : [], onCambio: manejarCambioDibujo,
+    };
     const coordenadas = tipo === 'punto' ? verticesDibujo.pin : tipo === 'linea' ? verticesDibujo.linea : verticesDibujo.poligono;
     return { tipo, coordenadas, onCambio: manejarCambioDibujo };
-  }, [tipo, verticesDibujo, manejarCambioDibujo]);
+  }, [tipo, modo, ubicacion, verticesDibujo, manejarCambioDibujo]);
 
   const resumen = resumenGeometria(ubicacion);
 
   return (
-    <div className="card-app flex flex-col gap-2 p-5">
+    <div className="card-app flex min-w-0 flex-col gap-2 p-3 sm:p-5">
       <TituloBloque>Ubicación en el mapa</TituloBloque>
       <p className="text-[11px] text-muted-foreground">{AYUDA_POR_MODO[modo]}</p>
       <div className="relative h-80 overflow-hidden rounded-[var(--radio-control)] shadow-[var(--sombra-card)]">
@@ -106,7 +109,7 @@ export function MapaCarga({ ubicacion, modo, verticesDibujo, onCambioDibujo, ref
           ariaLabel="Mapa para ubicar la carga"
           className="absolute inset-0"
         />
-        <Button type="button" variant="outline" size="sm" onClick={() => refMapa.current?.encuadrar(CAJA_ARGENTINA)} className="absolute bottom-2 left-2 z-10 rounded-full bg-card/95">
+        <Button type="button" variant="outline" size="sm" onClick={() => refMapa.current?.encuadrar(CAJA_ARGENTINA)} className="absolute top-2 left-2 z-10 rounded-full bg-card/95">
           Encuadrar
         </Button>
       </div>

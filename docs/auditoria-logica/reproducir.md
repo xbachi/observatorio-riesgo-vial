@@ -21,9 +21,11 @@ El comando comprueba el puerto local, prepara la web de producción en un direct
 | `observatorio_actualizacion` | [actualizacion.py](actualizacion.py) | Se aplican 139 migraciones hasta la 145, se reproducen respuestas antiguas, se actualiza hasta la 152 y se vuelve a intentar. La corrección reutiliza la evidencia. |
 | `observatorio_auditoria` | [escenarios.py](escenarios.py) | 53 casos de aceptación. Incluye la vigencia, las contradicciones, las señales de clima y ríos, los avisos, el histórico y el seguimiento por tramo. |
 | `observatorio_e2e` | [recorrido.py](recorrido.py), [turno.py](turno.py) y [medir.sql](medir.sql) | De los documentos locales de Rutas RA y de clima a la normalización, el motor, la API, la ficha y la respuesta. Un registro manual entre web y Python. Cero anticipos atribuibles a una observación sin hora. |
-| `observatorio_piloto` | Dos controles de integridad, [capas.py](capas.py), [portada.py](portada.py) y [turno.py](turno.py) | 21 casos en 24 h, 20 ubicables, 12 capas, selección y filtros en 1440 × 920 y 390 × 844. Ediciones concurrentes, vencimientos, reintentos, historial y paginación con 23 avisos y 102 partes. |
+| `observatorio_piloto` | Dos controles de integridad, [capas.py](capas.py), [portada.py](portada.py), [turno.py](turno.py) y [uso.py](uso.py) | 21 casos en 24 h, 20 ubicables, 12 capas, selección y filtros en 1440 × 920 y 390 × 844. Ediciones concurrentes, vencimientos, reintentos, historial y paginación con 23 avisos y 102 partes. El ensayo final añade 205 partes a la misma hora y comprueba la carga a 320 px, versiones y fallos de sesión. |
 
 La prueba usa el código de ingestión desde el documento, las vistas y disparadores de Postgres, Next.js y Chromium. Las medidas hidrológicas y de visibilidad de los escenarios se insertan en tablas de prueba. Las demostraciones de interfaz y los ensayos de actualización usan datos controlados. La suite sobre la red nacional, la comprobación de proveedores y la recuperación de una copia de respaldo se ejecutan por separado. Ver los [resultados y límites](../plan-operacion.md#puesta-en-marcha).
+
+El [informe de uso](uso.md) incluye el recorrido adicional sin escrituras, las dimensiones y los resultados de accesibilidad.
 
 ## Resultados de referencia
 

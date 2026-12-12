@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { X } from 'lucide-react';
 
 import { InsigniaSeveridad, InsigniaSituacion, MarcaTiempo, SimboloSituacion } from '@/components/nucleo/comunes';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import type { EventoNucleo, FuenteNucleo, NaturalezaVentana, ObservacionNucleo } from '@/data';
 import { etiqueta, formatearConfianza, formatearKm } from '@/lib/formato';
@@ -67,7 +67,7 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
             </span>
           </div>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={onCerrar} aria-label="Cerrar panel">
+        <Button variant="ghost" size="icon" onClick={onCerrar} aria-label="Cerrar panel">
           <X className="size-4" aria-hidden="true" />
         </Button>
       </div>
@@ -75,7 +75,7 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
       {evento.resumen && (
         <div className="flex flex-col gap-2">
           <TituloBloque>Qué se sabe</TituloBloque>
-          <p className="text-sm leading-snug text-foreground">{evento.resumen}</p>
+          <p className="text-sm leading-snug break-words text-foreground">{evento.resumen}</p>
         </div>
       )}
 
@@ -92,9 +92,9 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
           <dd>{evento.provincia ?? '—'}</dd>
           <dt className="text-muted-foreground">Confianza {formatearConfianza(evento.confianza)}</dt>
           <dd>
-            <span className="block h-1.5 w-16 rounded-full bg-muted">
+            {evento.confianza != null && <span className="block h-1.5 w-16 rounded-full bg-muted">
               <span className="block h-full rounded-full bg-(--mapa-seleccion)" style={{ width: `${pctConfianza}%` }} />
-            </span>
+            </span>}
           </dd>
           <dt className="text-muted-foreground">Fuentes</dt>
           <dd>{evento.cantidad_fuentes}</dd>
@@ -158,9 +158,9 @@ export function PanelLateral({ evento, observaciones, fuentes, onCerrar, onConfi
         </div>
       )}
 
-      <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/eventos/${evento.id}`} />}>
+      <Link className={buttonVariants({ variant: 'outline', size: 'sm' })} href={`/eventos/${evento.id}`}>
         Abrir ficha
-      </Button>
+      </Link>
 
       {evento.pendiente_validacion && <PanelValidacion evento={evento} onConfirmar={onConfirmar} onEditar={onEditar} onDescartar={onDescartar} onCombinar={onCombinar} />}
     </div>

@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function PaginaExplorador3D() {
-  return <Explorador3D />;
+  return <><h1 className="sr-only">Explorador 3D</h1><Explorador3D /></>;
 }

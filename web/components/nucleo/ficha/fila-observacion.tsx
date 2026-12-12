@@ -1,3 +1,4 @@
+import { esEnlaceWeb } from '@/lib/nucleo/normalizar';
 import Link from 'next/link';
 import { ExternalLink, FileText } from 'lucide-react';
 
@@ -38,7 +39,7 @@ export function FilaObservacion({ observacion: o, fuente, documento }: FilaObser
           ) : (
             <span className="text-[11px] text-muted-foreground">sin documento</span>
           )}
-          {documento?.url && (
+          {documento?.url && esEnlaceWeb(documento.url) && (
             <a href={documento.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground hover:underline">
               <ExternalLink className="size-3" aria-hidden="true" />
               fuente original
@@ -46,7 +47,7 @@ export function FilaObservacion({ observacion: o, fuente, documento }: FilaObser
           )}
         </span>
       </div>
-      <p className="line-clamp-2 text-[12px] text-muted-foreground" title={o.descripcion_original}>
+      <p className="whitespace-pre-wrap text-[12px] text-muted-foreground [overflow-wrap:anywhere]">
         {o.descripcion_original}
       </p>
       {(o.restriccion_tonelaje_max_kg !== null || o.restriccion_cadenas !== null || o.restriccion_clase_vehiculo !== null) && (

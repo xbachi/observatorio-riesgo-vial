@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 
 import { formatearNumero } from "@/lib/formato";
 
@@ -10,6 +10,18 @@ import { formatearNumero } from "@/lib/formato";
 // Del vocabulario del núcleo, no de la paleta de Tailwind: estos SVG viven
 // dentro de la cáscara del núcleo y tienen que seguir su tema (incluido el
 // oscuro) sin que nadie se acuerde de actualizar dos listas de colores.
+// El servidor y la hidratación entregan la figura completa. Las animaciones
+// posteriores respetan los cambios de preferencia sin volver a crear el árbol.
+const preferencia = '(prefers-reduced-motion: reduce)';
+function suscribir(actualizar: () => void) {
+  const medio = window.matchMedia(preferencia);
+  medio.addEventListener("change", actualizar);
+  return () => medio.removeEventListener("change", actualizar);
+}
+function useReducedMotion() {
+  return React.useSyncExternalStore(suscribir, () => window.matchMedia(preferencia).matches, () => true);
+}
+
 const SERIE = "var(--mapa-seleccion)";
 const MEDIA = "var(--sev-critica)";
 
@@ -60,7 +72,7 @@ export function LineaAnimada({
 
   const ANCHO = ancho;
   const { x, y, maximo, altoUtil } = escalas(datos, ANCHO);
-  const ticksY = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(maximo * f));
+  const ticksY = [...new Set([0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(maximo * f)))];
   const pasoX = Math.max(1, Math.ceil(datos.length / 7));
 
   const transicion = sinMovimiento
@@ -174,7 +186,7 @@ export function BarrasAnimadas({
   const altoUtil = ALTO - MARGEN.arriba - MARGEN.abajo;
   const paso = anchoUtil / datos.length;
   const anchoBarra = Math.min(46, paso * 0.6);
-  const ticksY = [0, 0.5, 1].map((f) => Math.round(maximo * f));
+  const ticksY = [...new Set([0, 0.5, 1].map((f) => Math.round(maximo * f)))];
   const y = (v: number) => MARGEN.arriba + altoUtil - (v / maximo) * altoUtil;
 
   return (
@@ -296,18 +308,19 @@ export function TortaAnimada({
         className="text-(--border)"
       />
       {datos.map((d, i) => {
+        if (d.valor <= 0) return null;
         const desde = (acumulado / total) * Math.PI * 2;
         acumulado += d.valor;
         const hasta = (acumulado / total) * Math.PI * 2;
         return (
           <g key={d.etiqueta}>
             <motion.path
-              d={arco(desde, hasta - 0.02, cx, cy)}
+              d={arco(desde, hasta - Math.min(0.02, (hasta - desde) * 0.05), cx, cy)}
               fill="none"
               stroke={d.color}
               strokeWidth={GROSOR}
               strokeLinecap="butt"
-              initial={{ pathLength: sinMovimiento ? 1 : 0, opacity: 0.2 }}
+              initial={{ pathLength: sinMovimiento ? 1 : 0, opacity: sinMovimiento ? 1 : 0.2 }}
               animate={{ pathLength: 1, opacity: 1 }}
               transition={
                 sinMovimiento

@@ -11,6 +11,7 @@
  * `Viewer` recreado en cada render pierde la cámara del usuario y vuelve a
  * bajar todos los tiles.
  */
+import { consultarTablero } from "@/lib/nucleo/consulta-tablero";
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   Cartesian2,
@@ -213,7 +214,7 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
         const capa = CAPAS_3D[id];
         fijarCargando(id, true);
         try {
-          const respuesta = await fetch(capa.endpoint);
+          const respuesta = await consultarTablero(capa.endpoint);
           const cuerpo = await respuesta.json();
           if (cancelado) return;
           if (!respuesta.ok) {
@@ -305,7 +306,7 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
         // dibujan encima de sí misma.
         fuentesArchivo.current.set(archivo.id, PLACEHOLDER);
         try {
-          const respuesta = await fetch(`/api/nucleo/explorer3d/capas/${archivo.id}`);
+          const respuesta = await consultarTablero(`/api/nucleo/explorer3d/capas/${archivo.id}`);
           const cuerpo = await respuesta.json();
           if (cancelado) return;
           if (!respuesta.ok) throw new Error(cuerpo?.error ?? `HTTP ${respuesta.status}`);

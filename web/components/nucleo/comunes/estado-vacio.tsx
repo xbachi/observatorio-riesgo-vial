@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { CircleCheck, Filter, Unplug } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 import { MarcaTiempo } from './marca-tiempo';
@@ -62,9 +62,9 @@ export function EstadoVacio({ variante, fuentesConProblema = 0, ultimaActualizac
           <p className="max-w-sm text-xs text-muted-foreground">
             {fuentesConProblema} fuentes están sin datos frescos: que el mapa esté vacío no significa que no pase nada.
           </p>
-          <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/fuentes" />}>
+          <Link className={buttonVariants({ variant: 'outline', size: 'sm' })} href="/fuentes">
             Ver fuentes →
-          </Button>
+          </Link>
         </>
       )}
       {variante === 'sin-resultados' && (

@@ -80,6 +80,8 @@ export const SUBCATEGORIAS_POR_CATEGORIA: Record<CategoriaAmenaza, readonly Subc
 // ---------------------------------------------------------------------------
 
 export interface EventoNucleo extends Evento {
+  /** Vigencia operativa de la ficha y las respuestas de escritura. */
+  vigente?: boolean;
   motivo_revision?: string | null;
   version_revision?: string;
   documento_revision?: number | null;
@@ -252,6 +254,8 @@ export interface CapasVisibles {
 export const NOMBRES_ESCENARIO = ['base', 'quinientos', 'vacio', 'apagon', 'sano'] as const;
 export type NombreEscenario = (typeof NOMBRES_ESCENARIO)[number];
 
+export const TOPE_EVENTOS = 1500;
+
 export interface Instantanea {
   errorCarga?: string;
   escenario: NombreEscenario;
@@ -310,6 +314,12 @@ export interface ResultadoCarga {
   observacion: ObservacionNucleo;
   evento: EventoNucleo | null;
   documento: DocumentoCrudo;
+}
+
+export interface FirmaEdicion {
+  actor: string;
+  version: string;
+  versionDestino?: string;
 }
 
 export type CambiosEdicion = Partial<Pick<Evento, 'tipo' | 'severidad' | 'ruta' | 'km_desde' | 'km_hasta' | 'localidad' | 'provincia' | 'resumen' | 'ocurrido_desde' | 'ocurrido_hasta' | 'sentido'>>;

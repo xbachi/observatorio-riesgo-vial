@@ -11,7 +11,7 @@
  */
 export const PREFIJOS_NUCLEO = [
   "/", "/feed", "/resumen", "/mapa", "/eventos", "/documentos", "/fuentes", "/carga",
-  "/amenazas", "/revision", "/cobertura", "/metricas", "/aparcaderos", "/laboratorio", "/raw", "/explorador-3d",
+  "/amenazas", "/revision", "/seguimiento", "/cobertura", "/metricas", "/aparcaderos", "/laboratorio", "/raw", "/explorador-3d",
 ] as const;
 
 /** ¿`pathname` cae bajo el núcleo? */

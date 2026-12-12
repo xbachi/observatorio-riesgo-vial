@@ -1,3 +1,4 @@
+import { rutaCanonica } from '@/lib/nucleo/normalizar';
 /**
  * Tipos locales de la pantalla de carga manual (pantalla D). `BorradorCarga` es
  * `CargaManual` con los campos que todavía pueden estar vacíos mientras se
@@ -14,7 +15,7 @@ export interface BorradorCarga {
   clase: ClaseCarga | null;
   tipo: TipoEvento | null;
   ubicacion: UbicacionCarga | null;
-  /** valor crudo de `<input type=datetime-local>` (hora local del navegador), no ISO todavía */
+  /** Fecha y hora de Argentina del control datetime-local, todavía sin zona. */
   ocurrido_desde: string | null;
   ocurrido_hasta: string | null;
   severidad: Severidad | null;
@@ -93,7 +94,7 @@ export function ubicacionDesdeTexto(modo: ModoUbicacion, campos: CamposUbicacion
     return campos.puntoConfirmado ? { modo: 'punto', coordenadas: campos.puntoConfirmado } : null;
   }
   if (modo === 'ruta_km') {
-    const ruta = campos.ruta.trim();
+    const ruta = rutaCanonica(campos.ruta);
     if (!ruta) return null;
     const desde = campos.kmDesde === '' ? NaN : Number(campos.kmDesde);
     if (!Number.isFinite(desde) || desde < 0) return null;

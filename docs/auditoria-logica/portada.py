@@ -192,7 +192,7 @@ def verificar(browser, url, ancho, alto):
     if not movil:
         p.goto(url + "?estado=todos", timeout=30000)
         p.wait_for_url("**/feed?estado=todos")
-        expect(p.get_by_role("heading", name="Feed de eventos")).to_be_visible()
+        expect(p.get_by_role("heading", name="Partes de ruta", exact=True)).to_be_visible()
     p.close()
     assert not errores, errores
     print(f"Correcto en {ancho}×{alto}, incluidos fallos de red, capas y navegación.")

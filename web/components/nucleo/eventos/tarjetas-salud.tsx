@@ -16,7 +16,7 @@ interface TarjetasSaludProps {
   /** no vive en `SaludSistema`: viene de la instantánea completa */
   escenario: NombreEscenario;
   ahora: string;
-  /** "N eventos activos": vuelve al estado base de filtros */
+  /** "N partes vigentes": vuelve al estado base de filtros */
   onLimpiarFiltros: () => void;
   /** "N pendientes de revisar": el filtro rápido que ya existe */
   onFiltrarPendientes: () => void;
@@ -34,7 +34,7 @@ const CLASE_TONO: Record<Tono, string> = {
   error: 'text-(--salud-error)',
 };
 
-/** Concordancia de plural simple: "evento activo" / "eventos activos". */
+/** Concordancia de plural simple: "parte vigente" / "partes vigentes". */
 function plural(n: number, singular: string, formaPlural: string) {
   return n === 1 ? singular : formaPlural;
 }
@@ -119,24 +119,23 @@ export function TarjetasSalud({ salud, escenario, ahora, onLimpiarFiltros, onFil
   }
 
   return (
-    <div className="animar-escalonado flex shrink-0 items-stretch gap-2 overflow-x-auto">
+    <div className="animar-escalonado flex shrink-0 items-stretch gap-2 overflow-x-auto [@media(max-height:500px)]:hidden">
       <TarjetaMetricaBoton
         icono={Activity}
         valor={salud.eventos_activos}
-        etiqueta={plural(salud.eventos_activos, 'evento activo', 'eventos activos')}
+        etiqueta={plural(salud.eventos_activos, 'parte vigente', 'partes vigentes')}
         tono="neutro"
         onClick={onLimpiarFiltros}
-        etiquetaBoton="Limpiar filtros y ver todos los eventos activos"
+        etiquetaBoton="Limpiar filtros y ver todos los partes vigentes"
         deshabilitada={salud.eventos_activos === 0}
       />
       <TarjetaMetricaEnlace
         icono={Radio}
         valor={salud.fuentes_online}
-        etiqueta={`de ${salud.fuentes_total} fuentes en línea`}
+        etiqueta={salud.fuentes_total ? `de ${salud.fuentes_total} fuentes al día` : 'fuentes habilitadas'}
         tono="neutro"
         href="/fuentes"
         etiquetaBoton="Ver fuentes"
-        deshabilitada={salud.fuentes_online === 0}
       />
       {salud.fuentes_con_error > 0 && (
         <TarjetaMetricaEnlace
@@ -148,7 +147,7 @@ export function TarjetasSalud({ salud, escenario, ahora, onLimpiarFiltros, onFil
           etiquetaBoton="Ver fuentes con problemas"
         />
       )}
-      <TarjetaMetricaBoton
+      {USA_MOCK ? <TarjetaMetricaBoton
         icono={FileText}
         valor={salud.observaciones_24h}
         etiqueta={plural(salud.observaciones_24h, 'observación en 24 h', 'observaciones en 24 h')}
@@ -156,7 +155,9 @@ export function TarjetasSalud({ salud, escenario, ahora, onLimpiarFiltros, onFil
         onClick={onActivarObservaciones}
         etiquetaBoton="Mostrar la capa de observaciones en el mapa"
         deshabilitada={salud.observaciones_24h === 0}
-      />
+      /> : <TarjetaMetricaEnlace icono={FileText} valor={salud.observaciones_24h}
+        etiqueta={plural(salud.observaciones_24h, 'observación en 24 h', 'observaciones en 24 h')}
+        tono="neutro" href="/fuentes" etiquetaBoton="Consultar las observaciones por fuente" />}
       <TarjetaMetricaBoton
         icono={ClipboardList}
         valor={salud.pendientes_revision}
