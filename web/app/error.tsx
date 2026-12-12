@@ -1,30 +1,22 @@
 "use client";
 
-export default function ErrorGlobal({
-  error,
-  reset,
-}: {
+import Link from "next/link";
+
+export default function ErrorGlobal({ error, reset }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
   return (
-    <div className="rounded-md border border-red-300 bg-red-50 p-4 text-sm text-red-900">
-      <p className="font-medium">Ocurrió un error al cargar la pantalla.</p>
-      <p className="mt-1 text-xs">
-        Verificá que PostgreSQL esté corriendo y que{" "}
-        <code className="font-mono">DATABASE_URL</code> apunte a la base
-        correcta.
-      </p>
-      <pre className="mt-2 overflow-auto rounded bg-white p-2 font-mono text-[11px]">
-        {error.message}
-      </pre>
-      <button
-        type="button"
-        onClick={reset}
-        className="mt-3 rounded bg-red-700 px-2.5 py-1 text-xs text-white"
-      >
-        Reintentar
-      </button>
+    <div role="alert" className="mx-auto max-w-xl space-y-3 px-5 py-12 text-sm text-foreground">
+      <h1 className="text-xl font-semibold">No se pudo abrir esta pantalla</h1>
+      <p>Reintentá la consulta. Si estabas guardando un cambio, revisá el historial antes de enviarlo de nuevo.</p>
+      {error.digest && <p className="text-xs text-muted-foreground">Referencia para soporte · {error.digest}</p>}
+      <div className="flex flex-wrap items-center gap-4">
+        <button type="button" onClick={reset} className="rounded-md bg-primary px-4 py-2 text-primary-foreground">
+          Reintentar
+        </button>
+        <Link href="/" className="underline underline-offset-2">Ir al mapa nacional</Link>
+      </div>
     </div>
   );
 }

@@ -11,6 +11,7 @@
  * `Viewer` recreado en cada render pierde la cámara del usuario y vuelve a
  * bajar todos los tiles.
  */
+import { tieneWebGL2 } from '@/lib/nucleo/webgl';
 import { consultarTablero } from "@/lib/nucleo/consulta-tablero";
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
@@ -44,17 +45,6 @@ import {
 } from './conversor-geojson-3d';
 import { COLOR_HOVER, TAMANO_PUNTO } from './tokens-3d';
 import { useCesium, type Seleccion } from './use-cesium-context';
-
-/**
- * Marca el lugar de una capa que se está bajando, para que dos renders seguidos
- * no la pidan dos veces. Nunca se agrega al visor.
- */
-const PLACEHOLDER = new GeoJsonDataSource('__reservado__');
-
-/** Un fallo al dibujar una capa guardada no puede tumbar el visor. */
-function log(mensaje: string, error: unknown): void {
-  console.error(`[explorador-3d] ${mensaje}`, error);
-}
 
 /** Formatea un valor de `properties` para el popup. `null` = la fuente no lo informa. */
 function formatearValor(valor: unknown, unidad?: string): string | null {
@@ -106,17 +96,21 @@ function seleccionDeArchivo(entidad: Entity, archivoId: number, nombreArchivo: s
 }
 
 export type PropsMapa3D = {
+  alFallar: (fallo: boolean) => void;
   /** Se llama cuando la cámara se mueve, para el indicador de rumbo/inclinación. */
   alCambiarCamara?: (pitch: number, heading: number) => void;
 };
 
-export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
+export function Mapa3D({ alCambiarCamara, alFallar }: PropsMapa3D) {
   const contenedor = useRef<HTMLDivElement | null>(null);
   const visor = useRef<Viewer | null>(null);
   /** DataSources de las capas del catálogo, por id de capa. */
   const fuentes = useRef<Map<string, DataSource>>(new Map());
   /** DataSources de las capas guardadas, por id de `capas_usuario`. */
   const fuentesArchivo = useRef<Map<number, DataSource>>(new Map());
+  const descargas = useRef(new Map<number, AbortController>());
+  const porEncuadrar = useRef<number | null>(null);
+  const [intento, reintentar] = useState(0);
   const [listo, setListo] = useState(false);
 
   const {
@@ -140,25 +134,38 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
   /** Crea el visor. Sin dependencias: corre una vez. */
   useEffect(() => {
     if (!contenedor.current) return;
-    inicializarCesium();
+    if (!tieneWebGL2()) {
+      alFallar(true);
+      return;
+    }
+    let v: Viewer;
+    try {
+      inicializarCesium();
 
-    const v = new Viewer(contenedor.current, {
-      baseLayer: new ImageryLayer(proveedorImagenBase(), {}),
-      terrainProvider: terrenoPorDefecto(),
-      // Se apagan los widgets que Cesium trae de fábrica: el selector de capas
-      // base y el geocoder pegan contra servicios de Ion (sin token dan 401), y
-      // el infoBox/selectionIndicator los reemplaza el popup de React.
-      baseLayerPicker: false,
-      geocoder: false,
-      homeButton: false,
-      sceneModePicker: false,
-      navigationHelpButton: false,
-      animation: false,
-      timeline: false,
-      fullscreenButton: false,
-      infoBox: false,
-      selectionIndicator: false,
-    });
+      v = new Viewer(contenedor.current, {
+        baseLayer: new ImageryLayer(proveedorImagenBase(), {}),
+        terrainProvider: terrenoPorDefecto(),
+        // Se apagan los widgets que Cesium trae de fábrica: el selector de capas
+        // base y el geocoder pegan contra servicios de Ion (sin token dan 401), y
+        // el infoBox/selectionIndicator los reemplaza el popup de React.
+        baseLayerPicker: false,
+        geocoder: false,
+        homeButton: false,
+        sceneModePicker: false,
+        navigationHelpButton: false,
+        animation: false,
+        timeline: false,
+        fullscreenButton: false,
+        infoBox: false,
+        selectionIndicator: false,
+        showRenderLoopErrors: false,
+      });
+    } catch {
+      alFallar(true);
+      return;
+    }
+    const errorRender = () => alFallar(true);
+    v.scene.renderError.addEventListener(errorRender);
 
     v.scene.globe.enableLighting = false;
     // Sin esto, con terreno liso, el cielo y la atmósfera comen contraste a los
@@ -188,67 +195,75 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
     // podría apuntar a otra cosa (la regla `exhaustive-deps` avisa de esto).
     const fuentesAlMontar = fuentes.current;
     const archivosAlMontar = fuentesArchivo.current;
+    const enCurso = descargas.current;
 
     return () => {
       v.camera.changed.removeEventListener(avisarCamara);
+      v.scene.renderError.removeEventListener(errorRender);
+      for (const controlador of enCurso.values()) controlador.abort();
+      enCurso.clear();
       v.destroy();
       visor.current = null;
       fuentesAlMontar.clear();
       archivosAlMontar.clear();
     };
-  }, []);
+  }, [alFallar]);
 
   // El efecto de carga necesita leer la visibilidad SIN volver a correr cuando
   // cambia (volvería a bajar todo).
   const capasVisiblesRef = useRef(capasVisibles);
   capasVisiblesRef.current = capasVisibles;
+  const opacidadesRef = useRef(opacidades);
+  opacidadesRef.current = opacidades;
 
   /** Baja cada capa del catálogo y la agrega al visor. */
   useEffect(() => {
     if (!listo || !visor.current) return;
     const v = visor.current;
-    let cancelado = false;
-
-    (async () => {
-      for (const id of ORDEN_CAPAS) {
-        const capa = CAPAS_3D[id];
-        fijarCargando(id, true);
+    const c = new AbortController();
+    // Una fuente que demora o no está instalada no bloquea a las demás.
+    for (const id of ORDEN_CAPAS) {
+      if (fuentes.current.has(id)) continue;
+      const capa = CAPAS_3D[id];
+      fijarCargando(id, true);
+      void (async () => {
         try {
-          const respuesta = await consultarTablero(capa.endpoint);
-          const cuerpo = await respuesta.json();
-          if (cancelado) return;
+          const respuesta = await consultarTablero(capa.endpoint, {
+            signal: AbortSignal.any([c.signal, AbortSignal.timeout(45000)]),
+          });
           if (!respuesta.ok) {
-            throw new Error(cuerpo?.error ?? `HTTP ${respuesta.status}`);
+            fijarError(id, respuesta.status === 404 ? 'La capa todavía no tiene datos disponibles.' :
+              'No se pudo consultar la fuente.');
+            fijarConteo(id, 0);
+            return;
           }
-
-          const fuente = await GeoJsonDataSource.load(cuerpo, { clampToGround: false });
-          if (cancelado) return;
-
-          aplicarSimboloPunto(fuente, { color: capa.colorDeEntidad, tamano: capa.tamano });
+          const fuente = await GeoJsonDataSource.load(await respuesta.json(), { clampToGround: false });
+          if (c.signal.aborted) return;
+          aplicarSimboloPunto(fuente, {
+            color: (e) => capa.colorDeEntidad(e).withAlpha(opacidadesRef.current[id] ?? 1),
+            tamano: capa.tamano,
+          });
           fuente.show = capasVisiblesRef.current[id] ?? capa.visiblePorDefecto;
           await v.dataSources.add(fuente);
-          if (cancelado) return;
-
+          if (c.signal.aborted) {
+            if (!v.isDestroyed()) v.dataSources.remove(fuente, true);
+            return;
+          }
           fuentes.current.set(id, fuente);
           fijarConteo(id, fuente.entities.values.length);
           fijarError(id, null);
-        } catch (error) {
-          if (cancelado) return;
-          fijarError(id, error instanceof Error ? error.message : 'error desconocido');
+          v.scene.requestRender();
+        } catch {
+          if (c.signal.aborted) return;
+          fijarError(id, 'No se pudo dibujar la capa.');
           fijarConteo(id, 0);
         } finally {
-          if (!cancelado) fijarCargando(id, false);
+          if (!c.signal.aborted) fijarCargando(id, false);
         }
-      }
-    })();
-
-    return () => {
-      cancelado = true;
-    };
-    // Corre una sola vez cuando el visor está listo: las capas se bajan una vez
-    // y después sólo se prenden y apagan.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listo]);
+      })();
+    }
+    return () => c.abort();
+  }, [listo, intento, fijarCargando, fijarConteo, fijarError]);
 
   /** Prende y apaga capas. */
   useEffect(() => {
@@ -285,69 +300,73 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
     if (!listo) return;
     const v = visor.current;
     if (!v) return;
-    let cancelado = false;
-
-    const vigentes = new Set(archivos.map((archivo) => archivo.id));
+    const vigentes = new Map(archivos.map((a) => [a.id, a]));
     for (const [id, fuente] of fuentesArchivo.current) {
-      if (!vigentes.has(id)) {
+      const archivo = vigentes.get(id);
+      if (!archivo) {
         v.dataSources.remove(fuente, true);
         fuentesArchivo.current.delete(id);
-        continue;
+      } else {
+        fuente.show = archivo.visible;
       }
-      const archivo = archivos.find((item) => item.id === id);
-      if (archivo) fuente.show = archivo.visible;
     }
 
-    (async () => {
-      for (const archivo of archivos) {
-        if (fuentesArchivo.current.has(archivo.id)) continue;
-        // Se reserva el lugar ANTES del await: sin esto, dos renders seguidos
-        // mientras el fetch está en vuelo bajan la misma capa dos veces y la
-        // dibujan encima de sí misma.
-        fuentesArchivo.current.set(archivo.id, PLACEHOLDER);
-        try {
-          const respuesta = await consultarTablero(`/api/nucleo/explorer3d/capas/${archivo.id}`);
-          const cuerpo = await respuesta.json();
-          if (cancelado) return;
-          if (!respuesta.ok) throw new Error(cuerpo?.error ?? `HTTP ${respuesta.status}`);
+    // Una descarga pertenece a su archivo. Agregar o cambiar otra capa no la
+    // cancela ni deja una reserva permanente que impida nuevos intentos.
+    for (const [id, c] of descargas.current) {
+      if (vigentes.get(id)?.visible) continue;
+      c.abort();
+      descargas.current.delete(id);
+      fijarCargando(`archivo-${id}`, false);
+    }
+    if (porEncuadrar.current && !vigentes.get(porEncuadrar.current)?.visible) porEncuadrar.current = null;
 
+    for (const archivo of archivos) {
+      const { id } = archivo;
+      if (!archivo.visible || fuentesArchivo.current.has(id) || descargas.current.has(id)) continue;
+      const c = new AbortController();
+      descargas.current.set(id, c);
+      const clave = `archivo-${id}`;
+      fijarCargando(clave, true);
+      fijarError(clave, null);
+      void (async () => {
+        try {
+          const respuesta = await consultarTablero(`/api/nucleo/explorer3d/capas/${id}`, {
+            signal: AbortSignal.any([c.signal, AbortSignal.timeout(60000)]),
+          });
+          if (!respuesta.ok) throw Error();
+          const cuerpo = await respuesta.json();
+          if (c.signal.aborted) return;
           const color = colorDeArchivo(archivo.indiceColor);
           const fuente = await GeoJsonDataSource.load(cuerpo.geojson, {
-            clampToGround: false,
-            stroke: color,
-            fill: color.withAlpha(0.35),
-            strokeWidth: 3,
+            clampToGround: false, stroke: color, fill: color.withAlpha(0.35), strokeWidth: 3,
           });
-          if (cancelado) return;
-
+          if (c.signal.aborted) return;
           aplicarSimboloPunto(fuente, { color: () => color, tamano: TAMANO_PUNTO.archivo });
           aplicarSimboloArchivo(fuente, color);
-          fuente.show = archivo.visible;
           await v.dataSources.add(fuente);
-          if (cancelado) return;
-
-          // Pudo haberse borrado mientras se bajaba: si ya no está reservada,
-          // esta capa no va al visor.
-          if (!fuentesArchivo.current.has(archivo.id)) {
-            v.dataSources.remove(fuente, true);
-            continue;
+          if (c.signal.aborted) {
+            if (!v.isDestroyed()) v.dataSources.remove(fuente, true);
+            return;
           }
-          fuentesArchivo.current.set(archivo.id, fuente);
+          fuentesArchivo.current.set(id, fuente);
           v.scene.requestRender();
-        } catch (error) {
-          fuentesArchivo.current.delete(archivo.id);
-          if (!cancelado) {
-            log(`no se pudo dibujar la capa "${archivo.nombre}"`, error);
+          if (porEncuadrar.current === id) {
+            porEncuadrar.current = null;
+            void v.flyTo(fuente, { duration: 1.2 });
+          }
+        } catch {
+          if (!c.signal.aborted) fijarError(clave, 'No se pudo mostrar el archivo guardado.');
+        } finally {
+          if (descargas.current.get(id) === c) {
+            descargas.current.delete(id);
+            fijarCargando(clave, false);
           }
         }
-      }
-    })();
-
+      })();
+    }
     v.scene.requestRender();
-    return () => {
-      cancelado = true;
-    };
-  }, [archivos, listo]);
+  }, [archivos, listo, intento, fijarCargando, fijarError]);
 
   /** Click y hover sobre los rasgos. */
   useEffect(() => {
@@ -421,6 +440,7 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
         const paso = altura * (factor > 1 ? 0.4 : -0.7);
         v.camera.zoomIn(paso);
       },
+      reintentarCapas: () => reintentar((n) => n + 1),
       volarACapa: (capaId: string) => {
         const v = visor.current;
         const fuente = fuentes.current.get(capaId);
@@ -430,7 +450,12 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
       volarAArchivo: (archivoId: number) => {
         const v = visor.current;
         const fuente = fuentesArchivo.current.get(archivoId);
-        if (!v || !fuente || fuente.entities.values.length === 0) return;
+        if (!v || !fuente) {
+          porEncuadrar.current = archivoId;
+          return;
+        }
+        porEncuadrar.current = null;
+        if (fuente.entities.values.length === 0) return;
         void v.flyTo(fuente, { duration: 1.2 });
       },
     }),
@@ -440,6 +465,7 @@ export function Mapa3D({ alCambiarCamara }: PropsMapa3D) {
   /** Atajos de teclado (Paso 6.2). No se capturan si el foco está en un input. */
   useEffect(() => {
     const enTecla = (evento: KeyboardEvent) => {
+      if (evento.defaultPrevented || evento.altKey || evento.ctrlKey || evento.metaKey) return;
       const destino = evento.target as HTMLElement | null;
       if (destino && ['INPUT', 'TEXTAREA', 'SELECT'].includes(destino.tagName)) return;
       const api = mapa.current;

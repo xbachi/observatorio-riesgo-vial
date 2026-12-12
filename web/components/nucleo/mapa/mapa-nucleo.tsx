@@ -1,5 +1,6 @@
 'use client';
 
+import { tieneWebGL2 } from '@/lib/nucleo/webgl';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 // `maplibre-gl` es un módulo ESM puro (sólo named exports): no tiene default
 // export, así que el `import maplibregl from 'maplibre-gl'` de la convención
@@ -186,6 +187,7 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
     interactivo = true,
     className,
     ariaLabel,
+    alternativa,
   },
   ref,
 ) {
@@ -345,7 +347,7 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
       setListo(true);
       estadoRef.current.onListo?.();
     } catch (error) {
-      if (mapaRef.current === mapa) setErrorMapa('No se pudieron dibujar las capas. Consultá la lista o abrí la ficha.');
+      if (mapaRef.current === mapa) setErrorMapa('No se pudieron dibujar las capas.');
       console.error('[mapa-nucleo] no se pudieron agregar las fuentes/capas:', error);
     }
   }
@@ -356,6 +358,10 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
   // de nuevo sobre el mapa nuevo (igual que en `mapa-cliente.tsx`).
   useEffect(() => {
     if (!contenedorRef.current || mapaRef.current) return;
+    if (!tieneWebGL2()) {
+      setErrorMapa('WebGL2 no está disponible en este navegador.');
+      return;
+    }
     montajeRef.current = iniciarMarcaMontaje();
 
     let mapa: MapaLibre;
@@ -375,15 +381,14 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
         interactive: interactivo,
         keyboard: true,
       });
+      mapa.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+      mapa.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
     } catch (e) {
       const mensaje = e instanceof Error ? e.message : String(e);
       console.warn('[mapa-nucleo] no se pudo crear el mapa:', mensaje);
-      setErrorMapa(/WebGL/i.test(mensaje) ? 'Este navegador no tiene WebGL2: el mapa no se puede dibujar. La lista y la ficha siguen funcionando.' : mensaje);
+      setErrorMapa('No se pudo iniciar el mapa.');
       return;
     }
-
-    mapa.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
-    mapa.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
 
     // Sin esto, un `addLayer` con una propiedad inválida tira y deja el mapa
     // en blanco sin una sola línea en consola (ver `mapa-cliente.tsx`).
@@ -543,8 +548,10 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
         className="pointer-events-none absolute left-0 top-0 z-20 max-w-64 rounded-md border border-border bg-card px-2 py-1 text-xs text-card-foreground shadow-md"
       />
       {errorMapa ? (
-        <div role="alert" className="absolute inset-0 z-10 flex items-center justify-center p-6 text-center text-sm text-muted-foreground">
-          <p className="max-w-md rounded-md border border-border bg-card px-4 py-3">{errorMapa}</p>
+        <div role="alert" className="absolute inset-0 z-20 flex items-center justify-center overflow-auto bg-background p-4 text-center text-sm text-foreground">
+          <p className="max-w-md rounded-md border border-border bg-card px-4 py-3">
+            {errorMapa} {alternativa ?? 'Podés consultar la lista y las fichas.'}
+          </p>
         </div>
       ) : null}
     </div>

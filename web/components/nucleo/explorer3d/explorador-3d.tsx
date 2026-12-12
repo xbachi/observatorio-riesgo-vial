@@ -9,6 +9,7 @@
  * servidor revienta el build. Es la misma razón por la que el mapa 2D con
  * MapLibre vive del lado del cliente.
  */
+import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useState } from 'react';
 import { Layers, X } from 'lucide-react';
@@ -65,7 +66,7 @@ function FichaSeleccion() {
           El rasgo no trae ninguna propiedad legible.
         </p>
       ) : (
-        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        <dl className="mt-2 grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] [overflow-wrap:anywhere] gap-x-3 gap-y-1 text-xs">
           {seleccion.campos.map((campo) => (
             <div key={campo.etiqueta} className="contents">
               <dt className="text-muted-foreground">{campo.etiqueta}</dt>
@@ -80,17 +81,25 @@ function FichaSeleccion() {
 
 export function Explorador3D() {
   const estado = useEstadoCesium();
+  const [fallo, mostrarFallo] = useState(false);
   const [camara, setCamara] = useState({ pitch: -90, heading: 0 });
 
   return (
     <ProveedorCesium value={estado}>
       <div className="flex h-full min-h-0 w-full">
         <div className="relative min-w-0 flex-1">
-          <Mapa3D
-            alCambiarCamara={(pitch, heading) => setCamara({ pitch, heading })}
-          />
-          <ControlesNavegacion3D pitch={camara.pitch} heading={camara.heading} />
-          <FichaSeleccion />
+          {fallo ? (
+            <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">
+              <p className="max-w-sm">No se pudo iniciar el visor 3D. Revisá si tu navegador tiene WebGL2 habilitado.</p>
+              <Link href="/" className="op-link">Abrir el mapa nacional</Link>
+              <Button variant="outline" type="button" onClick={() => mostrarFallo(false)}>Reintentar visor</Button>
+            </div>
+          ) : <>
+            <Mapa3D alFallar={mostrarFallo}
+              alCambiarCamara={(pitch, heading) => setCamara({ pitch, heading })} />
+            <ControlesNavegacion3D pitch={camara.pitch} heading={camara.heading} />
+            <FichaSeleccion />
+          </>}
 
           {/* En pantalla chica el panel entra por abajo. */}
           <div className="pointer-events-auto absolute left-3 top-3 z-10 lg:hidden">
@@ -105,7 +114,7 @@ export function Explorador3D() {
                 <SheetHeader>
                   <SheetTitle>Capas</SheetTitle>
                   <SheetDescription>
-                    Qué se dibuja sobre el globo y qué archivos importaste en esta sesión.
+                    Capas disponibles y archivos guardados en el observatorio.
                   </SheetDescription>
                 </SheetHeader>
                 <PanelCapas />

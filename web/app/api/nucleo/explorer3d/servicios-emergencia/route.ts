@@ -66,7 +66,7 @@ export async function GET() {
     const carpeta = await carpetaMasReciente(base);
     if (!carpeta) {
       return NextResponse.json(
-        { error: `Sin lotes de CIPET en ${join(base, "procesados")}` },
+        { error: "No hay un lote de servicios de emergencia disponible." },
         { status: 404 },
       );
     }

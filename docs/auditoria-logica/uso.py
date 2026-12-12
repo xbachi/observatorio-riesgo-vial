@@ -7,6 +7,7 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 from turno import ARGENTINA, api, boton, comprobar_destino, ir, sql
+from uso_capas import revisar_capas, sin_aceleracion
 
 
 def abrir(p, ruta):
@@ -336,8 +337,10 @@ def main():
         formularios(p, ctx)
         abrir(p, "/resumen")
         expect(p.get_by_role("heading", name="Resumen", exact=True)).to_be_visible()
+        revisar_capas(p)
         assert not errores, errores
         browser.close()
+        sin_aceleracion(pw, puerto)
 
 
 if __name__ == "__main__":

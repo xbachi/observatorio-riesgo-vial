@@ -8,6 +8,7 @@
  * tiene nada ahora", la segunda dice "no pudimos mirar". El badge y el cartel
  * de error las mantienen separadas.
  */
+import { useId } from 'react';
 import { AlertTriangle, Crosshair, Loader2 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
@@ -21,6 +22,7 @@ import { useCesium } from '../use-cesium-context';
 const GRUPOS: GrupoCapa[] = ['hidrologia', 'servicios'];
 
 export function SelectorCapas3D() {
+  const panel = useId();
   const {
     capasVisibles,
     alternarCapa,
@@ -56,7 +58,7 @@ export function SelectorCapas3D() {
                 <div key={id} className="rounded-md border border-border/60 p-3">
                   <div className="flex items-start gap-2">
                     <Checkbox
-                      id={`capa-${id}`}
+                      id={`${panel}-capa-${id}`}
                       checked={visible}
                       onCheckedChange={() => alternarCapa(id)}
                       disabled={Boolean(error)}
@@ -64,7 +66,7 @@ export function SelectorCapas3D() {
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <Label htmlFor={`capa-${id}`} className="cursor-pointer text-sm font-medium">
+                        <Label htmlFor={`${panel}-capa-${id}`} className="cursor-pointer text-sm font-medium">
                           {capa.nombre}
                         </Label>
                         {enCurso ? (
@@ -77,6 +79,7 @@ export function SelectorCapas3D() {
                         <button
                           type="button"
                           title="Encuadrar esta capa"
+                          aria-label={`Encuadrar ${capa.nombre}`}
                           className="ml-auto rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
                           disabled={!visible || Boolean(error) || !conteo}
                           onClick={() => mapa.current?.volarACapa(id)}
@@ -90,10 +93,15 @@ export function SelectorCapas3D() {
                       </p>
 
                       {error ? (
-                        <p className="mt-2 flex items-start gap-1.5 text-xs text-destructive">
-                          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-                          <span className="min-w-0 break-words">No se pudo cargar: {error}</span>
-                        </p>
+                        <div className="mt-2 flex items-start gap-1.5 text-xs text-foreground">
+                          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                          <p className="min-w-0 break-words">{error}{' '}
+                            <button type="button" className="underline underline-offset-2" disabled={enCurso}
+                              aria-label={`Reintentar ${capa.nombre}`} onClick={() => mapa.current?.reintentarCapas()}>
+                              Reintentar
+                            </button>
+                          </p>
+                        </div>
                       ) : null}
 
                       {visible && !error ? (
@@ -116,13 +124,13 @@ export function SelectorCapas3D() {
 
                           <div className="mt-2 flex items-center gap-2">
                             <Label
-                              htmlFor={`opacidad-${id}`}
+                              htmlFor={`${panel}-opacidad-${id}`}
                               className="text-[11px] text-muted-foreground"
                             >
                               Opacidad
                             </Label>
                             <input
-                              id={`opacidad-${id}`}
+                              id={`${panel}-opacidad-${id}`}
                               type="range"
                               min={0.1}
                               max={1}

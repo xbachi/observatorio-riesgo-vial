@@ -81,6 +81,7 @@ function parsearCoordenadas(crudo: string): number[][] {
   for (const token of crudo.trim().split(/\s+/)) {
     if (!token) continue;
     const partes = token.split(',');
+    if (!partes[0] || !partes[1]) continue;
     const lon = Number(partes[0]);
     const lat = Number(partes[1]);
     if (!coordenadaValida(lon, lat)) continue;
@@ -198,23 +199,30 @@ function geometriaDePlacemark(placemark: NodoXml): GeometriaGeoJSON | null {
   const linea = leerTag(placemark, 'LineString') as NodoXml | null;
   if (linea) {
     const coords = parsearCoordenadas(texto(linea, 'coordinates') ?? '');
-    if (coords.length >= 2) return { type: 'LineString', coordinates: coords };
+    if (new Set(coords.map(([x, y]) => `${x},${y}`)).size >= 2) return { type: 'LineString', coordinates: coords };
   }
 
   const poligono = leerTag(placemark, 'Polygon') as NodoXml | null;
   if (poligono) {
     const anillos: number[][][] = [];
+    function anilloValido(coords: number[][]) {
+      const ultimo = coords.at(-1);
+      return coords.length >= 4 && coords[0][0] === ultimo?.[0] && coords[0][1] === ultimo?.[1]
+        && new Set(coords.map(([x, y]) => `${x},${y}`)).size >= 3;
+    }
     const externo = leerTag(poligono, 'outerBoundaryIs') as NodoXml | null;
     const anilloExterno = externo ? (leerTag(externo, 'LinearRing') as NodoXml | null) : null;
     if (anilloExterno) {
       const coords = parsearCoordenadas(texto(anilloExterno, 'coordinates') ?? '');
-      if (coords.length >= 4) anillos.push(coords);
+      if (anilloValido(coords)) anillos.push(coords);
     }
+    // Un hueco por sí solo no representa el área de un polígono.
+    if (!anillos.length) return null;
     for (const interno of leerTodos(poligono, 'innerBoundaryIs')) {
       const anilloInterno = leerTag(interno, 'LinearRing') as NodoXml | null;
       if (!anilloInterno) continue;
       const coords = parsearCoordenadas(texto(anilloInterno, 'coordinates') ?? '');
-      if (coords.length >= 4) anillos.push(coords);
+      if (anilloValido(coords)) anillos.push(coords);
     }
     if (anillos.length > 0) return { type: 'Polygon', coordinates: anillos };
   }

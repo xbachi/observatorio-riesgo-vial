@@ -1,243 +1,174 @@
+import Link from "next/link";
 import { EstadoVacio } from "@/components/estado-vacio";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { listarAparcaderos, type FilaAparcadero } from "@/lib/consultas";
+import { normalizarTexto, rutaCanonica } from "@/lib/nucleo/normalizar";
 import {
-  DIAS_DATO_VIEJO,
-  clasesDatoViejo,
-  diasDesde,
-  formatearAntiguedad,
-  formatearFechaHora,
-  formatearKm,
-  formatearNumero,
-  formatearPorcentaje,
+  DIAS_DATO_VIEJO, clasesDatoViejo, diasDesde, formatearAntiguedad,
+  formatearFechaHora, formatearKm, formatearNumero, formatearPorcentaje,
 } from "@/lib/formato";
 
 export const dynamic = "force-dynamic";
 
-/**
- * Playas de camiones (aparcaderos) con capacidad y ocupación.
- *
- * REGLA DURA de esta pantalla: el porcentaje de ocupación NUNCA se muestra
- * solo. Va siempre pegado a la antigüedad de la lectura, y si el dato tiene
- * más de `DIAS_DATO_VIEJO` días el número se degrada (gris y tachado) y se
- * dice "sin actualizar hace X". Hoy la lectura más nueva tiene más de un año:
- * mostrar "100 % ocupado" sin esa aclaración sería mentirle al que decide
- * dónde parar el camión.
- */
-export default async function PaginaAparcaderos() {
-  const playas = await listarAparcaderos();
+const ESTADOS = {
+  reciente: "Recientes",
+  antigua: "Antiguas",
+  sin_dato: "Sin lectura",
+  revisar: "Para verificar",
+};
 
-  const conOcupacion = playas.filter((p) => p.ocupacion_pct !== null);
-  const capacidadTotal = playas.reduce((a, p) => a + (p.capacidad ?? 0), 0);
-  const masReciente = playas.reduce<Date | null>((a, p) => {
-    if (!p.actualizado) return a;
-    const f = new Date(p.actualizado);
-    return a === null || f > a ? f : a;
-  }, null);
-  const desactualizadas = playas.filter((p) => {
-    const d = diasDesde(p.actualizado);
-    return d === null || d >= DIAS_DATO_VIEJO;
-  }).length;
-
-  const capas = Array.from(new Set(playas.map((p) => p.capa)));
-
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-lg font-semibold tracking-tight">
-          Playas de camiones
-        </h1>
-        <p className="text-xs text-muted-foreground">
-          Capacidad y ocupación declaradas por las fuentes provinciales
-        </p>
-      </div>
-
-      {playas.length === 0 ? (
-        <EstadoVacio
-          titulo="No hay playas cargadas"
-          detalle="La tabla aparcaderos está vacía: todavía no corrió ninguna ingesta que las cargue."
-        />
-      ) : (
-        <>
-          <div className="rounded-(--radio-card) border border-(--salud-atencion) bg-(--sev-media-suave) p-3">
-            <p className="text-xs font-medium text-foreground">
-              Estos datos no son de ahora
-            </p>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-foreground">
-              La lectura más reciente de todo el conjunto es del{" "}
-              {formatearFechaHora(masReciente)} —{" "}
-              {formatearAntiguedad(masReciente)}. {desactualizadas} de{" "}
-              {playas.length} playas tienen más de {DIAS_DATO_VIEJO} días sin
-              actualizar, así que sus porcentajes se muestran degradados. Sirven
-              para saber qué playas existen y cuánta capacidad hay, no para
-              decidir si hoy queda lugar.
-            </p>
-          </div>
-
-          <div className="grid gap-2 sm:grid-cols-4">
-            <Resumen titulo="Playas" valor={formatearNumero(playas.length)} />
-            <Resumen
-              titulo="Capacidad declarada"
-              valor={`${formatearNumero(capacidadTotal)} camiones`}
-            />
-            <Resumen
-              titulo="Con lectura de ocupación"
-              valor={`${conOcupacion.length} de ${playas.length}`}
-            />
-            <Resumen
-              titulo="Fuentes"
-              valor={capas.join(", ") || "—"}
-            />
-          </div>
-
-          <Card className="gap-3 py-4">
-            <CardHeader className="px-4">
-              <CardTitle className="text-sm">
-                Detalle por playa ({playas.length})
-              </CardTitle>
-              <p className="text-[11px] text-muted-foreground">
-                Ordenadas por antigüedad de la lectura, de la más fresca a la
-                más vieja
-              </p>
-            </CardHeader>
-            <CardContent className="px-4">
-              <div className="overflow-x-auto">
-                <Table className="text-xs">
-                  <TableHeader>
-                    <TableRow className="bg-muted">
-                      <TableHead className="h-8">Playa</TableHead>
-                      <TableHead className="h-8">Provincia</TableHead>
-                      <TableHead className="h-8">Ruta / km</TableHead>
-                      <TableHead className="h-8 text-right">
-                        Capacidad
-                      </TableHead>
-                      <TableHead className="h-8 text-right">
-                        Aparcados
-                      </TableHead>
-                      <TableHead className="h-8 text-right">Libres</TableHead>
-                      <TableHead className="h-8">
-                        Ocupación y antigüedad
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {playas.map((p) => (
-                      <TableRow key={p.id}>
-                        <TableCell className="py-1.5">
-                          <span className="font-medium">{p.nombre}</span>
-                          {p.ubicacion_texto ? (
-                            <span className="block text-[11px] text-muted-foreground">
-                              {p.ubicacion_texto}
-                            </span>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="py-1.5">
-                          {p.provincia ?? "—"}
-                        </TableCell>
-                        <TableCell className="py-1.5 whitespace-nowrap">
-                          {p.ruta ?? "—"}{" "}
-                          <span className="text-muted-foreground">
-                            {p.km !== null ? formatearKm(p.km, null) : ""}
-                          </span>
-                        </TableCell>
-                        <TableCell className="py-1.5 text-right tabular-nums">
-                          {p.capacidad !== null
-                            ? formatearNumero(p.capacidad)
-                            : "—"}
-                        </TableCell>
-                        <TableCell className="py-1.5 text-right tabular-nums">
-                          {p.aparcados !== null
-                            ? formatearNumero(p.aparcados)
-                            : "—"}
-                        </TableCell>
-                        <TableCell className="py-1.5 text-right tabular-nums">
-                          {p.libre !== null ? formatearNumero(p.libre) : "—"}
-                        </TableCell>
-                        <TableCell className="py-1.5">
-                          <Ocupacion playa={p} />
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </>
-      )}
-    </div>
-  );
-}
-
-/**
- * El porcentaje y su antigüedad, siempre juntos. Si el dato está viejo el
- * número va degradado (gris, tachado) para que no se lea como un valor actual.
- */
-function Ocupacion({ playa }: { playa: FilaAparcadero }) {
-  const dias = diasDesde(playa.actualizado);
-  const viejo = dias === null || dias >= DIAS_DATO_VIEJO;
-
-  if (playa.ocupacion_pct === null) {
-    return (
-      <span className="text-[11px] text-muted-foreground">
-        sin lectura de ocupación
-        {playa.actualizado ? ` · ${formatearAntiguedad(playa.actualizado)}` : ""}
-      </span>
-    );
+// La fuente puede declarar lugares libres aunque haya tantos camiones
+// como plazas. Conservar los valores originales y señalar la discrepancia.
+// La ocupación se calcula en la base con aparcados / capacidad.
+function evaluar(p: FilaAparcadero) {
+  const dias = diasDesde(p.actualizado);
+  const { capacidad, aparcados, libre } = p;
+  const problemas: string[] = [];
+  if (dias !== null && dias < 0) problemas.push("Fecha futura");
+  if ([capacidad, aparcados, libre].some((n) => n !== null && n < 0)) problemas.push("Conteo negativo");
+  if (capacidad !== null && aparcados !== null && libre !== null && aparcados + libre !== capacidad) {
+    problemas.push("Aparcados y libres no suman la capacidad");
+  } else if (capacidad !== null && ((aparcados ?? 0) > capacidad || (libre ?? 0) > capacidad)) {
+    problemas.push("Conteo superior a la capacidad");
   }
+  const estado = problemas.length ? "revisar" :
+    p.ocupacion_pct === null ? "sin_dato" :
+    dias === null ? "revisar" : dias >= DIAS_DATO_VIEJO ? "antigua" : "reciente";
+  return { ...p, estado, problemas };
+}
 
+type Playa = ReturnType<typeof evaluar>;
+
+function cantidad(n: number | null) {
+  return n === null ? "—" : formatearNumero(n);
+}
+
+function Lugar({ playa: p }: { playa: Playa }) {
+  const ubicacion = [p.provincia, p.ruta, p.km !== null ? formatearKm(p.km, null) : ""].filter(Boolean).join(" · ");
+  return <>
+    <strong className="font-semibold">{p.nombre}</strong>
+    <p>{ubicacion || p.ubicacion_texto || "Sin ubicación informada"}</p>
+    <p className="text-xs text-muted-foreground">Fuente · {p.capa}</p>
+  </>;
+}
+
+function Ocupacion({ playa: p }: { playa: Playa }) {
   return (
-    <div className="min-w-[13rem]">
-      <div className="flex items-baseline gap-2">
-        <span
-          className={`text-sm font-semibold tabular-nums ${clasesDatoViejo(
-            playa.actualizado,
-          )}`}
-          title={
-            viejo
-              ? "Valor degradado: la lectura no está actualizada"
-              : undefined
-          }
-        >
-          {formatearPorcentaje(playa.ocupacion_pct, 0)}
-        </span>
-        <span
-          className={`text-[11px] ${viejo ? "font-medium text-(--salud-atencion)" : "text-muted-foreground"}`}
-        >
-          {formatearAntiguedad(playa.actualizado)}
-        </span>
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        {p.ocupacion_pct === null ? <span>Sin lectura de ocupación</span> : (
+          <span className={`font-semibold tabular-nums ${p.problemas.length
+            ? "text-muted-foreground line-through" : clasesDatoViejo(p.actualizado)}`}>
+            {formatearPorcentaje(p.ocupacion_pct, 0)}
+          </span>
+        )}
+        <span className="text-xs">{formatearAntiguedad(p.actualizado)}</span>
       </div>
-      {/* Una lectura desactualizada NO se dibuja con la misma tinta que una
-          fresca: se apaga a `--sev-desconocida`. El color no va solo — el
-          porcentaje lleva `title` y la antigüedad va en ámbar. */}
-      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-        <div
-          className={`h-full ${viejo ? "bg-(--sev-desconocida)" : "bg-foreground"}`}
-          style={{
-            width: `${Math.min(100, Math.max(0, playa.ocupacion_pct))}%`,
-          }}
-        />
-      </div>
-      <p className="mt-0.5 text-[10px] text-muted-foreground">
-        Medido el {formatearFechaHora(playa.actualizado)}
-      </p>
+      {p.actualizado && <p className="text-xs text-muted-foreground">{formatearFechaHora(p.actualizado)} ART</p>}
+      {p.problemas.map((motivo) => <p key={motivo} className="text-xs font-medium">Revisar · {motivo}</p>)}
     </div>
   );
 }
 
-function Resumen({ titulo, valor }: { titulo: string; valor: string }) {
+const CAMPOS = { capacidad: "Capacidad", aparcados: "Aparcados", libre: "Libres" };
+const claves = Object.keys(CAMPOS) as (keyof typeof CAMPOS)[];
+
+function Conteo({ playa, campo }: { playa: Playa; campo: keyof typeof CAMPOS }) {
+  // También marcar las cifras de origen. Un número en la columna Libres
+  // que se lee aislado de su antigüedad puede llevar a una decisión errónea.
+  const dudoso = campo !== "capacidad" && playa.estado !== "reciente" && playa[campo] !== null;
+  return <span className={dudoso ? "text-muted-foreground line-through" : undefined}>
+    {dudoso && <span className="sr-only">Sin verificar · </span>}{cantidad(playa[campo])}
+  </span>;
+}
+
+export default async function PaginaAparcaderos({ searchParams }: {
+  searchParams: Promise<{ buscar?: string; lectura?: string }>;
+}) {
+  const [datos, consulta] = await Promise.all([listarAparcaderos(), searchParams]);
+  const buscar = typeof consulta.buscar === "string" ? consulta.buscar.trim() : "";
+  const estado = typeof consulta.lectura === "string" && Object.hasOwn(ESTADOS, consulta.lectura)
+    ? consulta.lectura : "";
+  const texto = normalizarTexto(rutaCanonica(buscar));
+  const playas = datos.map(evaluar).filter((p) =>
+    (!estado || p.estado === estado) && (!texto ||
+      [p.nombre, p.provincia, p.ubicacion_texto, p.ruta && rutaCanonica(p.ruta)]
+        .some((v) => v && normalizarTexto(v).includes(texto))));
+  const recientes = playas.filter((p) => p.estado === "reciente");
+  const capacidad = playas.flatMap((p) => p.capacidad !== null && p.capacidad > 0 ? [p.capacidad] : []);
   return (
-    <div className="rounded-(--radio-card) border border-border bg-card p-3">
-      <p className="text-[11px] text-muted-foreground">{titulo}</p>
-      <p className="text-lg font-medium tabular-nums">{valor}</p>
+    <div className="op-pagina">
+      <header className="op-cabecera">
+        <div>
+          <h1>Playas de camiones</h1>
+          <p>Capacidad y ocupación declaradas por las fuentes provinciales</p>
+        </div>
+        <Link className="op-link" href="/fuentes">Consultar fuentes</Link>
+      </header>
+      {datos.length === 0 ? <EstadoVacio titulo="No hay playas cargadas"
+        detalle="Todavía no se recibieron ubicaciones ni lecturas de ocupación." /> : <>
+        <form action="/aparcaderos" role="search" aria-label="Buscar playas" className="op-form">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="min-w-0 flex-[2_1_260px]">Ruta, playa o provincia
+              <input type="search" name="buscar" defaultValue={buscar} placeholder="RN7, Zapala, Neuquén…" />
+            </label>
+            <label className="min-w-0 flex-[1_1_160px]">Lecturas
+              <select name="lectura" defaultValue={estado}>
+                <option value="">Todas</option>
+                {Object.entries(ESTADOS).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+              </select>
+            </label>
+            <button type="submit" className="vt-boton vt-primario">Filtrar</button>
+            {(buscar || estado) && <Link className="op-link py-2" href="/aparcaderos">Limpiar filtros</Link>}
+          </div>
+        </form>
+        {playas.length === 0 ? <EstadoVacio titulo="Ninguna playa coincide con estos filtros" /> : <>
+          <div className="grid gap-1">
+            <h2>{playas.length === 1 ? "1 playa" : `${playas.length} playas`} · {recientes.length} con lectura reciente</h2>
+            <p className="op-referencia">
+              {capacidad.length ? `Capacidad declarada de ${cantidad(capacidad.reduce((a,b) => a + b, 0))} camiones en ${capacidad.length} de ${playas.length} playas.`
+                : "Sin capacidad declarada."}{" "}
+              {recientes[0] && `Última lectura reciente · ${formatearFechaHora(recientes[0].actualizado)} ART.`}
+            </p>
+            <p className="op-referencia">
+              Las lecturas recientes tienen menos de {DIAS_DATO_VIEJO} días. Los datos tachados son antiguos,
+              incompletos o requieren verificación. Confirmá la disponibilidad antes de decidir una parada.
+            </p>
+          </div>
+          <div className="hidden min-w-0 border-y border-border lg:block">
+            <Table aria-label="Lecturas por playa" className="text-[13px]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Playa y ubicación</TableHead>
+                  {claves.map((k) => <TableHead key={k} className="text-right">{CAMPOS[k]}</TableHead>)}
+                  <TableHead>Ocupación y antigüedad</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {playas.map((p) => <TableRow key={p.id}>
+                  <TableCell className="max-w-80 whitespace-normal [overflow-wrap:anywhere]"><Lugar playa={p} /></TableCell>
+                  {claves.map((k) => <TableCell key={k} className="text-right tabular-nums">
+                    <Conteo playa={p} campo={k} />
+                  </TableCell>)}
+                  <TableCell className="max-w-80 whitespace-normal"><Ocupacion playa={p} /></TableCell>
+                </TableRow>)}
+              </TableBody>
+            </Table>
+          </div>
+          <ul aria-label="Lecturas por playa" className="divide-y divide-border border-y border-border lg:hidden">
+            {playas.map((p) => <li key={p.id} className="space-y-3 py-4 [overflow-wrap:anywhere]">
+              <div><Lugar playa={p} /></div>
+              <dl className="grid grid-cols-3 gap-2 tabular-nums">
+                {claves.map((k) => <div key={k}>
+                  <dt className="text-xs text-muted-foreground">{CAMPOS[k]}</dt>
+                  <dd><Conteo playa={p} campo={k} /></dd>
+                </div>)}
+              </dl>
+              <Ocupacion playa={p} />
+            </li>)}
+          </ul>
+        </>}
+      </>}
     </div>
   );
 }

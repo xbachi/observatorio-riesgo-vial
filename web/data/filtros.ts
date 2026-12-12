@@ -9,17 +9,9 @@
  * cliente reordena lo que filtra sobre la instantánea— y tienen que cambiar
  * juntas.
  */
-import { rutaCanonica } from '@/lib/nucleo/normalizar';
+import { normalizarTexto, rutaCanonica } from '@/lib/nucleo/normalizar';
 import { compararEventos } from './orden';
 import type { EventoNucleo, FiltrosEventos, Instantanea } from './tipos-front';
-
-function normalizarTexto(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .trim();
-}
 
 function coincideTexto(evento: EventoNucleo, textoBuscado: string): boolean {
   const candidatos = [evento.ruta, evento.localidad, evento.provincia, evento.resumen, String(evento.id)];
