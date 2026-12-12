@@ -93,9 +93,13 @@ desde `events.revisado_en`.
 | `POST /eventos/:id/combinar` | `EventoNucleo` (el destino) | Reasigna `observations.event_id` del origen al destino, recalcula `cantidad_fuentes` del destino por linajes distintos, cierra el origen como `desmentido` |
 | `POST /cargas` | `ResultadoCarga` | Crea `raw_documents` (fuente `manual`) + `observations` (`extraido_por='regla'`) y, según `clase`, un `events` nuevo. La `situacion` que resulte de la clase (`evento_confirmado→ACTIVO`, `prediccion→PRONOSTICADO`, `reporte_sin_verificar→SIN_CONFIRMAR`) la fija el backend con las mismas reglas de la fila 1 de la tabla de arriba, no una regla aparte para cargas manuales |
 
-## 3. Bugs de lógica vistos, no arreglados
+## 3. Intervenciones en una guardia
 
-_(vacía por ahora)_
+La ficha y las respuestas de escritura incluyen `version_revision` y `vigente`. La situación tiene en cuenta el fin informado aunque el proceso de vencimiento todavía no haya actualizado el estado histórico.
+
+La interfaz real envía `firma` al editar y combinar. Contiene el `actor` y la `version` que se leyó al abrir, más `versionDestino` en una combinación. El servidor comprueba las versiones bajo bloqueo y devuelve 409 si cambiaron. La corrección sólo envía los campos modificados. Se respeta la posición propia del documento y se recalcula la interpolada cuando cambia la referencia kilométrica. Los clientes anteriores sin `firma` conservan la atribución genérica `dashboard` y carecen de esta comprobación de concurrencia. Para revisar, la interfaz usa la acción de veredicto con nombre, motivo y versión.
+
+`POST /cargas` valida ubicación, horarios, origen y evidencia en el servidor. Un duplicado devuelve 409 y los datos inválidos devuelven 400. La evidencia admite notas, enlaces web y referencias de archivos. Las referencias de PDF, imagen y video guardan metadatos. La aplicación no recibe su contenido binario. Una sesión vencida devuelve 401 a la API y a los formularios abiertos, sin repetir la escritura.
 
 ## 4. Cómo está conectada la API real
 

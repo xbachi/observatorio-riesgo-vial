@@ -138,6 +138,7 @@ if [[ "$modo" == --verificar ]]; then
   "$python" docs/auditoria-logica/capas.py --puerto "$puerto"
   python3 docs/auditoria-logica/portada.py --puerto "$puerto"
   python3 docs/auditoria-logica/turno.py piloto --puerto "$puerto"
+  python3 docs/auditoria-logica/uso.py --puerto "$puerto"
   echo "Recorrido de guardia verificado. Se descartan los cambios de prueba."
 else
   echo "Ctrl+C cierra la sesión y elimina los datos del piloto."
