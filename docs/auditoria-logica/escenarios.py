@@ -1,0 +1,358 @@
+"""Pruebas de aceptación de la revisión. Ejecución explícita en una base desechable.
+
+Ver README.md. Las aserciones describen el comportamiento deseado. No se envían
+avisos ni se descargan datos. Cada escenario revierte sus propias filas.
+"""
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from core import alertas, backtest, dedup, probabilidad as motor
+from core.consulta_ruta import consultar_ruta
+from core.db import obtener_conexion
+from core.decision import decidir
+
+HORA = timedelta(hours=1)
+REGLAS = motor.reglas_por_defecto()
+
+
+@pytest.fixture
+def cur():
+    con = obtener_conexion()
+    try:
+        if con.info.dbname != "observatorio_auditoria" or con.info.host not in ("127.0.0.1", "localhost", "::1"):
+            pytest.fail("Estos casos requieren la base desechable observatorio_auditoria")
+        with con.cursor() as c:
+            c.execute("SELECT EXISTS (SELECT FROM red_vial) OR EXISTS (SELECT FROM events) AS datos")
+            if c.fetchone()["datos"]:
+                pytest.fail("Se necesita una base recién migrada sin eventos ni red vial")
+            yield c
+    finally:
+        con.rollback()
+        con.close()
+
+
+def tramo(cur, km=330, ruta="RN9", provincia="Santa Fe",
+          geom="LINESTRING(-60.66 -32.93,-60.76 -32.91)"):
+    cur.execute(
+        """INSERT INTO red_vial (ruta, km_desde, km_hasta, provincia, origen, geom)
+           VALUES (%s, %s, %s, %s, %s, ST_GeogFromText(%s))
+           RETURNING id""",
+        (ruta, km, km + 10, provincia, "prueba_" + provincia, geom),
+    )
+    return cur.fetchone()["id"]
+
+
+def calcular(cur, ahora, ventanas=None):
+    # La única sustitución es el commit final. PostgreSQL ejecuta consultas y triggers.
+    con = SimpleNamespace(cursor=cur.connection.cursor, commit=lambda: None)
+    return motor.calcular_amenazas(con, ventanas=ventanas, ahora=ahora)
+
+
+def viaje(cur, horas_al_cierre):
+    t = tramo(cur)
+    inicio = datetime.now(timezone.utc) + horas_al_cierre * HORA
+    cur.execute(
+        """INSERT INTO events (tipo, ruta, km_desde, km_hasta, estado, naturaleza_ventana,
+                               ocurrido_desde, ocurrido_hasta, vigencia_desde, vigencia_hasta,
+                               confianza, geom)
+           VALUES ('corte_total', 'RN9', 335, 335, 'activo', 'anunciada', %s, %s, %s, %s,
+                   .95, 'SRID=4326;POINT(-60.71 -32.92)') RETURNING id""",
+        (inicio, inicio + HORA, inicio, inicio + HORA),
+    )
+    evento = cur.fetchone()["id"]
+    cur.execute(
+        """INSERT INTO observations (source_id, event_id, tipo, ruta, descripcion_original,
+                                     geom, ocurrido_desde, ocurrido_hasta, naturaleza_ventana)
+           SELECT s.id, e.id, e.tipo, e.ruta, 'Cierre simulado RN9', e.geom,
+                  e.ocurrido_desde, e.ocurrido_hasta, e.naturaleza_ventana
+             FROM events e CROSS JOIN sources s WHERE e.id=%s AND s.clave='vialidad_nacional'""",
+        (evento,),
+    )
+    ahora = datetime.now(timezone.utc)
+    calcular(cur, ahora)
+    consulta = consultar_ruta(cur, [t], ahora + HORA / 6, ahora + HORA)
+    return consulta, decidir(consulta, ahora=ahora), evento
+
+
+@pytest.mark.parametrize("horas", [2, 48])
+def test_cierre_posterior_a_llegada(cur, horas):
+    consulta, decision, _ = viaje(cur, horas)
+    assert consulta["eventos"][0]["tal_como_se_veia"]["ocurrido_desde"] > consulta["hasta"]
+    assert decision.estado != "bloqueado", [(a["ventana_horas"], a["estado"]) for a in consulta["amenazas"]]
+
+
+def test_control_cierre_durante_el_viaje(cur):
+    _, decision, _ = viaje(cur, 0.5)
+    assert decision.estado == "bloqueado"
+
+
+def test_cierre_no_salta_de_nacional_a_provincial(cur):
+    rp = tramo(cur, ruta="RP9", geom="LINESTRING(-60.71 -32.95,-60.71 -32.89)")
+    viaje(cur, 0.5)
+    cur.execute(
+        """SELECT a.id FROM amenaza_vigente v JOIN amenazas a ON a.id=v.amenaza_id
+           WHERE v.tramo_id=%s AND a.forzada_por_cierre""", (rp,)
+    )
+    assert not cur.fetchall()
+
+
+def test_una_razon_por_cierre(cur):
+    _, decision, _ = viaje(cur, 0.5)
+    assert len(decision.razones) == 1
+
+
+def test_trazabilidad_y_vigencia(cur):
+    consulta, decision, evento = viaje(cur, 0.5)
+    r = decision.razones[0]
+    assert (r.event_id, r.ruta, r.km_desde, r.km_hasta, r.desde is not None,
+            r.hasta is not None, decision.vigente_hasta <= consulta["hasta"]) == (
+                evento, "RN9", 330, 340, True, True, True
+            )
+
+
+def aviso(cur, t, ahora, cierre=False, evidencias=()):
+    cur.execute(
+        """INSERT INTO amenazas (tramo_id, ventana_horas, calculado_en, desde, hasta,
+                                 estado, probabilidad, forzada_por_cierre, version_reglas)
+           VALUES (%s,24,%s,%s,%s,%s,%s,%s,'prueba') RETURNING id""",
+        (t, ahora, ahora, ahora + 24 * HORA, "CRITICAL" if cierre else "WATCH",
+         1 if cierre else 0.5, cierre),
+    )
+    a = cur.fetchone()["id"]
+    if cierre:
+        evidencias = [("cierre_confirmado", None, None, 1)]
+    for senal, fenomeno, rol, aporte in evidencias:
+        cur.execute(
+            """INSERT INTO amenaza_evidencia (amenaza_id, senal, fenomeno, rol, aporte)
+               VALUES (%s, %s, %s, %s, %s)""", (a, senal, fenomeno, rol, aporte)
+        )
+    return a
+
+
+def emitir(cur, ahora):
+    return alertas.evaluar(cur, ahora=ahora, enviar=False)
+
+
+@pytest.mark.parametrize("horas", [1, 7])
+def test_dos_cortes_alejados_de_la_misma_ruta(cur, horas):
+    ahora = datetime.now(timezone.utc)
+    aviso(cur, tramo(cur, 100), ahora, cierre=True)
+    assert emitir(cur, ahora)["emitidas"] == 1
+    otro = tramo(cur, 600, provincia="Córdoba", geom="LINESTRING(-64.1 -31.4,-64.2 -31.4)")
+    aviso(cur, otro, ahora + horas * HORA, cierre=True)
+    segunda = emitir(cur, ahora + horas * HORA)
+    assert segunda["emitidas"] == 1, segunda["suprimidas"]
+
+
+def test_dos_rutas_provinciales_homonimas(cur):
+    ahora = datetime.now(timezone.utc)
+    aviso(cur, tramo(cur, 0, "RP2", "Santa Fe"), ahora, cierre=True)
+    otro = tramo(cur, 0, "RP2", "Córdoba", "LINESTRING(-64.1 -31.4,-64.2 -31.4)")
+    aviso(cur, otro, ahora, cierre=True)
+    assert emitir(cur, ahora)["emitidas"] == 2
+
+
+PRONOSTICO = ("clima_lluvia", "lluvia", "pronostico", 0.45)
+CONFIRMACION = ("evento_agua_sobre_calzada", "lluvia", "reporte", 0.25)
+
+
+@pytest.mark.parametrize("extra,esperadas", [
+    (None, 0),
+    (CONFIRMACION, 1),
+    (("pna_umbral", "crecida", "observacion", 0.1), 0),
+    (("rio_relativo", "crecida", "observacion", 0.1), 0),
+])
+def test_corroboracion_del_mismo_fenomeno(cur, extra, esperadas):
+    ahora = datetime.now(timezone.utc)
+    evidencias = [PRONOSTICO] + ([extra] if extra else [])
+    aviso(cur, tramo(cur), ahora, evidencias=evidencias)
+    assert emitir(cur, ahora)["emitidas"] == esperadas
+
+
+def test_watch_que_recibe_confirmacion_mas_tarde(cur):
+    ahora = datetime.now(timezone.utc)
+    t = tramo(cur)
+    aviso(cur, t, ahora, evidencias=[PRONOSTICO])
+    assert emitir(cur, ahora)["suprimidas"]["sin_corroborar"] == 1
+    aviso(cur, t, ahora + HORA, evidencias=[PRONOSTICO, CONFIRMACION])
+    assert emitir(cur, ahora + HORA)["emitidas"] == 1
+
+
+def test_respuesta_sin_hora_del_hecho_no_demuestra_anticipo(cur):
+    ahora = datetime.now(timezone.utc)
+    aviso(cur, tramo(cur), ahora, cierre=True)
+    assert emitir(cur, ahora)["emitidas"] == 1
+    cur.execute("SELECT id FROM alertas")
+    alertas.responder(cur, cur.fetchone()["id"], "demora", "prueba",
+                      que_paso="corte_total", ahora=ahora + HORA)
+    resultado = backtest.correr(cur, desde=ahora - HORA, hasta=ahora + 48 * HORA)
+    assert resultado["prediccion"]["anticipados"] == 0
+
+
+def test_ultima_lectura_de_visibilidad(cur):
+    ahora = datetime.now(timezone.utc)
+    t = tramo(cur)
+    for horas, metros in [(2, 300), (1, 10000)]:
+        cur.execute(
+            """INSERT INTO weather_samples (fuente, estacion, lat, lon, medido_en, emitido_en,
+                                            visibilidad_m)
+               VALUES ('smn-tiepre','PRUEBA',-32.92,-60.71,%s,%s,%s)""",
+            (ahora - horas * HORA, ahora, metros),
+        )
+    lecturas = motor._leer_visibilidad_por_tramo(cur, REGLAS, ahora)
+    assert t not in lecturas, lecturas[t]
+
+
+def test_prefectura_como_unica_senal(cur):
+    t = tramo(cur)
+    cur.execute(
+        """INSERT INTO puertos_pna (id_externo, estacion, geom, alerta, evacuacion)
+           VALUES ('PRUEBA','PRUEBA','SRID=4326;POINT(-60.71 -32.92)',4,4.5)"""
+    )
+    cur.execute(
+        """INSERT INTO alturas_pna (id_externo, estacion, registro, medido_en, emitido_en)
+           VALUES ('PRUEBA','PRUEBA',4.6,now() - interval '1 hour',now())"""
+    )
+    ahora = datetime.now(timezone.utc)
+    lectura = motor._leer_niveles_pna_sobre_umbral(cur, REGLAS)[t]
+    directa = motor.evaluar_tramo(t, [], None, None, (0, 0), False, 24, ahora,
+                                  REGLAS, nivel_pna=lectura)
+    assert directa.estado == "WATCH"
+    res = calcular(cur, ahora, [24])
+    assert res["ventanas"][24]["distribucion"]["WATCH"] == 1, (
+        directa.probabilidad, res["tramos_sobre_alerta_pna"], res["ventanas"][24]["tramos_evaluados"]
+    )
+
+
+def test_desmentido_no_aumenta_frecuencia_historica(cur):
+    t = tramo(cur)
+    cur.execute(
+        """INSERT INTO events (tipo, estado, veredicto_humano, primera_vez_visto, geom)
+           VALUES ('corte_total','desmentido','incorrecto',now()-interval '10 days',
+                   'SRID=4326;POINT(-60.71 -32.92)')"""
+    )
+    frecuencias, dias = motor._leer_tasa_base(cur, REGLAS)
+    aporte = motor.aporte_tasa_base(frecuencias.get(t, 0), dias, 24, REGLAS)
+    assert aporte is None, aporte
+
+
+def test_cobertura_retrospectiva_sin_conocimiento_posterior(cur):
+    ahora = datetime.now(timezone.utc)
+    t = tramo(cur)
+    instante = ahora - HORA
+    antes = consultar_ruta(cur, [t], ahora, ahora + HORA, instante_conocimiento=instante)
+    cur.execute(
+        """INSERT INTO amenazas (tramo_id, ventana_horas, desde, hasta, estado, probabilidad,
+                                 senales, version_reglas)
+           VALUES (%s,24,now(),now()+interval '24 hours','WATCH',.5,
+                   '{"lluvia":{"senales":["clima_lluvia"]}}','prueba')""", (t,)
+    )
+    despues = consultar_ruta(cur, [t], ahora, ahora + HORA, instante_conocimiento=instante)
+    assert antes["procedencia"]["cobertura_red"] == despues["procedencia"]["cobertura_red"]
+
+
+@pytest.mark.parametrize("inicio,fin,esperado", [(-4, -3, None), (0, 1, None), (0, 24, 0)])
+def test_negativo_de_calibracion(inicio, fin, esperado):
+    ahora = datetime.now(timezone.utc)
+    amenaza = {"desde": ahora, "hasta": ahora + 24 * HORA}
+    negativo = {"desde": ahora + inicio * HORA, "hasta": ahora + fin * HORA}
+    assert backtest.desenlace_de_amenaza(
+        amenaza, [], [negativo], backtest.GRACIA_HORAS * HORA
+    ) == esperado
+
+
+def test_dos_autoridades_en_conflicto_requieren_revision(cur):
+    t = tramo(cur)
+    for fuente, tipo in (("rutas_ra", "corte_total"), ("vialidad_nacional", "corte_parcial")):
+        cur.execute(
+            """INSERT INTO events (tipo,ruta,km_desde,km_hasta,estado,geom)
+               VALUES (%s,'RN9',335,335,'activo','SRID=4326;POINT(-60.71 -32.92)') RETURNING id""",
+            (tipo,),
+        )
+        evento = cur.fetchone()["id"]
+        cur.execute(
+            """INSERT INTO observations(source_id,event_id,tipo,ruta,km_desde,km_hasta,
+                                        descripcion_original,geom)
+               SELECT id,%s,%s,'RN9',335,335,'Parte de prueba','SRID=4326;POINT(-60.71 -32.92)'
+                 FROM sources WHERE clave=%s""",
+            (evento, tipo, fuente),
+        )
+    dedup.recalcular_evento(cur, evento)
+    cur.execute("SELECT id,contradicciones FROM events")
+    assert all(f["contradicciones"] for f in cur.fetchall())
+    calcular(cur, datetime.now(timezone.utc), [24])
+    cur.execute(
+        """SELECT a.forzada_por_cierre,a.estado FROM amenaza_vigente v
+           JOIN amenazas a ON a.id=v.amenaza_id WHERE v.tramo_id=%s""", (t,)
+    )
+    fila = cur.fetchone()
+    # La discrepancia justifica priorizar el caso, pero no certificarlo como hecho.
+    assert not fila["forzada_por_cierre"], fila
+
+
+def test_pna_no_usa_medicion_del_futuro(cur):
+    t = tramo(cur)
+    cur.execute(
+        """INSERT INTO puertos_pna (id_externo,estacion,geom,alerta,evacuacion)
+           VALUES ('PRUEBA','PRUEBA','SRID=4326;POINT(-60.71 -32.92)',4,4.5)"""
+    )
+    cur.execute(
+        """INSERT INTO alturas_pna (id_externo,estacion,registro,medido_en,emitido_en)
+           VALUES ('PRUEBA','PRUEBA',2,now()-interval '1 hour',now()),
+                  ('PRUEBA','PRUEBA',5,now()+interval '1 hour',now())"""
+    )
+    niveles = motor._leer_niveles_pna_sobre_umbral(cur, REGLAS)
+    assert t not in niveles, niveles[t]
+
+
+@pytest.mark.parametrize("valor,esperado", [(0, 0), (None, None), (120, 120)])
+def test_lluvia_ausente_distinta_de_cero(cur, valor, esperado):
+    t = tramo(cur)
+    ahora = datetime.now(timezone.utc)
+    cur.execute(
+        """INSERT INTO celdas_clima(i,j,paso,lat,lon,geom)
+           VALUES(1,1,.35,-32.92,-60.71,'SRID=4326;POINT(-60.71 -32.92)') RETURNING id"""
+    )
+    celda = cur.fetchone()["id"]
+    cur.execute("INSERT INTO tramo_celda_clima(tramo_id,celda_id,metros) VALUES (%s,%s,0)", (t, celda))
+    cur.execute(
+        """INSERT INTO weather_samples (celda_id,lat,lon,medido_en,emitido_en,precipitacion_mm,
+                                        temperatura_c)
+           VALUES (%s,-32.92,-60.71,%s,%s,%s,15)""", (celda, ahora + HORA, ahora, valor)
+    )
+    lectura = motor._leer_clima_por_tramo(cur, REGLAS, ahora, ahora + 24 * HORA)[t]
+    assert lectura["mm_12h"] == esperado
+
+
+def test_una_emision_posterior_no_cambia_el_pronostico_pasado(cur):
+    t = tramo(cur)
+    ahora = datetime.now(timezone.utc)
+    cur.execute(
+        """INSERT INTO celdas_clima(i,j,paso,lat,lon,geom)
+           VALUES(1,1,.35,-32.92,-60.71,'SRID=4326;POINT(-60.71 -32.92)') RETURNING id"""
+    )
+    celda = cur.fetchone()["id"]
+    cur.execute("INSERT INTO tramo_celda_clima(tramo_id,celda_id,metros) VALUES (%s,%s,0)", (t, celda))
+    for emitida, lluvia in [(ahora - HORA, 0), (ahora + HORA, 120)]:
+        cur.execute(
+            """INSERT INTO weather_samples (celda_id,lat,lon,medido_en,emitido_en,precipitacion_mm,
+                                            capturado_en)
+               VALUES (%s,-32.92,-60.71,%s,%s,%s,%s)""",
+            (celda, ahora + 2 * HORA, emitida, lluvia, emitida),
+        )
+    lectura = motor._leer_clima_por_tramo(cur, REGLAS, ahora, ahora + 24 * HORA)[t]
+    assert lectura["mm_12h"] == 0
+
+
+def test_prefectura_declara_fuente_para_la_cobertura():
+    aporte = motor.aporte_pna_umbral({"sobre_alerta_m": .6, "rango_m": .5}, REGLAS)
+    assert aporte is not None
+    assert motor.fuentes_de_aporte(aporte) & {"pna", "pna_web"}
+
+
+def test_control_clima_declara_fuente_para_la_cobertura():
+    aporte = motor.Aporte("clima_lluvia", .3, {})
+    assert motor.fuentes_de_aporte(aporte) == {"clima"}
