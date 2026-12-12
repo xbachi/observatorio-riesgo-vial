@@ -59,21 +59,21 @@ def test_las_reglas_reales_declaran_fuentes_que_no_aportan(cursor):
 # --- reuso comercial (migración 085) ----------------------------------------
 
 
-#: Las fuentes activas cuyo reuso comercial no está relevado, al 2026-08-23.
+#: Las fuentes activas cuyo reuso comercial no está relevado, al 2026-12-12.
 #:
 #: Está escrita a mano A PROPÓSITO. `desconocido` es el DEFAULT de la columna
 #: (migración 085), así que toda fuente nueva se suma a la lista sin que nadie lo
 #: decida --- y el test que sólo la imprimía "nunca falla: informa por log", o
 #: sea que la lista podía crecer para siempre sin que nada lo notara.
 #:
-#: Que estas 24 estén acá NO es una regresión: es deuda conocida, relevada en
+#: Que estas 25 estén acá NO es una regresión: es deuda conocida, relevada en
 #: `docs/licencias_fuentes.md`. Lo que sí es una regresión es que aparezca una
 #: que no está en la lista.
 SIN_RELEVAR_CONOCIDAS = frozenset({
     "ana", "dmh_py", "dnv_obras", "dvba", "fadeeac", "focos_viirs", "ina",
     "ina_pluviometros", "ina_pma", "ina_pronostico", "ina_wfs", "inpres", "ohmc",
     "pasos_ar", "pasos_cl", "pna_web", "sernageomin_alertas", "shn", "tiepre",
-    "vialidad_cordoba", "vialidad_nacional", "vialidad_neuquen",
+    "vialidad_cordoba", "vialidad_mendoza", "vialidad_nacional", "vialidad_neuquen",
     "vialidad_san_juan", "vialidad_santa_cruz_agvp",
 })
 
@@ -221,6 +221,9 @@ def test_lo_que_falta_de_tmda_es_null_y_nunca_cero(cursor):
 def test_la_cobertura_de_tmda_es_la_medida_y_si_cambia_hay_que_saberlo(cursor):
     """Deja fijada la cobertura REAL conseguida, para que moverla avise.
 
+    SIG Vial 2025, medido el 12/12/2026, alcanza 3.636 de 3.706 tramos
+    nacionales en una red de 20.576. Las dos ediciones se auditan por separado.
+
     Carga del 2026-08-16 (SelCE, año 2025): 3.399 de los 20.345 tramos, o sea
     **16,7 %**. El techo estructural son los 3.618 tramos con `km_oficial`: el
     aforo se mapea por progresiva y la red provincial no tiene progresiva
@@ -235,14 +238,20 @@ def test_la_cobertura_de_tmda_es_la_medida_y_si_cambia_hay_que_saberlo(cursor):
         SELECT count(*)                                   AS tramos,
                count(tmda)                                AS con_tmda,
                count(*) FILTER (WHERE km_oficial)         AS km_oficial,
-               count(tmda) FILTER (WHERE jurisdiccion = 'provincial') AS provinciales
+               count(tmda) FILTER (WHERE tmda_fuente = 'dnv-sigvial') AS sigvial,
+               count(tmda) FILTER (WHERE jurisdiccion IS DISTINCT FROM 'nacional'
+                                        OR NOT km_oficial) AS sin_referencia
           FROM red_vial
         """
     )
     f = cursor.fetchone()
-    assert f["provinciales"] == 0, "la red provincial no puede tener TMDA por km"
+    assert f["sin_referencia"] == 0, "TMDA requiere progresiva nacional oficial"
     assert f["con_tmda"] <= f["km_oficial"], "el techo son los tramos con progresiva"
-    assert 3000 <= f["con_tmda"] <= 3618, f"cobertura fuera de lo medido: {f['con_tmda']}"
+    if f["sigvial"]:
+        assert f["sigvial"] == f["con_tmda"], "hay dos fuentes de TMDA mezcladas"
+        assert 3600 <= f["sigvial"] <= 3706, f"cobertura SIG Vial fuera de lo medido: {f['sigvial']}"
+    else:
+        assert 3000 <= f["con_tmda"] <= 3618, f"cobertura SelCE fuera de lo medido: {f['con_tmda']}"
     pct = 100.0 * f["con_tmda"] / f["tramos"]
     assert 14.0 <= pct <= 18.0, f"cobertura {pct:.1f} % fuera de lo medido (16,7 %)"
 

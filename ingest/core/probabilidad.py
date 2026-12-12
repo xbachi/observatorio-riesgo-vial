@@ -7927,30 +7927,21 @@ def techo_por_senal(cur, dias: int = 7) -> list[dict]:
     un millon de veces y nunca en un aviso no esta decidiendo nada, y eso no se
     ve mirando solo el techo.
 
-    ⚠️ Se lee de `amenazas.senales`, que la migracion 141 purga en los INFO mas
-    viejos que `retencion.dias_senales_info`. Pedir mas dias que eso subestima
-    `veces` sin avisar --- por eso el default es 7 y el comando publica la
-    ventana que uso.
+    Se leen los aportes individuales de `amenaza_evidencia`. En una fila INFO
+    compactada, `amenazas.senales` sólo guarda los nombres y algunos campos
+    del pronóstico de lluvia. Las lecturas sin aporte pertenecen al análisis
+    de cobertura. Para INFO el histórico se limita a `dias_evidencia_info`.
     """
     cur.execute("SET LOCAL statement_timeout = '10min'")
     cur.execute(
         """
-        WITH d AS (
-            SELECT det->>'senal'            AS senal,
-                   (det->>'aporte')::numeric AS aporte,
-                   a.estado
-              FROM amenazas a,
-                   jsonb_each(a.senales) g,
-                   jsonb_array_elements(g.value->'detalles') det
-             WHERE a.calculado_en > now() - make_interval(days => %(dias)s)
-        )
-        SELECT senal,
-               count(*)                                   AS veces,
-               max(aporte)                                AS techo,
-               count(*) FILTER (WHERE estado <> 'INFO')   AS en_aviso
-          FROM d
-         GROUP BY 1
-         ORDER BY max(aporte) DESC
+        SELECT ev.senal, count(*) AS veces, max(ev.aporte) AS techo,
+               count(*) FILTER (WHERE a.estado <> 'INFO') AS en_aviso
+          FROM amenazas a JOIN amenaza_evidencia ev ON ev.amenaza_id = a.id
+         WHERE a.calculado_en > statement_timestamp() - make_interval(days => %(dias)s)
+           AND a.calculado_en <= statement_timestamp() AND ev.aporte > 0
+         GROUP BY ev.senal
+         ORDER BY max(ev.aporte) DESC, ev.senal
         """,
         {"dias": dias},
     )

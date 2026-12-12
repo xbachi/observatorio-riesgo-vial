@@ -598,3 +598,19 @@ def test_otro_parte_anterior_no_adelanta_la_hora_del_anuncio(cur):
     cur.execute("UPDATE events SET estado='desmentido' WHERE id=%s", (evento,))
     cur.execute("SELECT count(*) AS n FROM primera_ventana_informada WHERE id=%s", (evento,))
     assert cur.fetchone()["n"] == 0
+
+
+def test_techo_lee_evidencia_info_compactada_y_excluye_verdes_y_futuro(cur):
+    ahora = datetime.now(timezone.utc)
+    t = tramo(cur)
+    info = aviso(cur, t, ahora-HORA, evidencias=[
+        ("clima_nieve", "nieve", "pronostico", .12),
+        ("clima_lluvia", "lluvia", "pronostico", 0),
+    ])
+    cur.execute("""UPDATE amenazas SET estado='INFO', probabilidad=.12,
+                   senales='{"nieve":{"senales":["clima_nieve"]}}' WHERE id=%s""", (info,))
+    aviso(cur, t, ahora, evidencias=[("clima_nieve", "nieve", "pronostico", .54)])
+    aviso(cur, t, ahora+HORA, evidencias=[("clima_nieve", "nieve", "pronostico", .91)])
+    aviso(cur, t, ahora-48*HORA, evidencias=[("clima_nieve", "nieve", "pronostico", .76)])
+    fila, = motor.techo_por_senal(cur, dias=1)
+    assert (fila["senal"], fila["veces"], fila["en_aviso"], float(fila["techo"])) == ("clima_nieve", 2, 1, .54)

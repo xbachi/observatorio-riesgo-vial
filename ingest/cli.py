@@ -1502,8 +1502,12 @@ def cmd_red_vial_ign_sombra(args) -> int:
     p = res["provincial"]
     total = p.get("tramos") or 0
     if not total:
-        print("no hay tramos provinciales con geometría para comparar")
+        print("No hay comparaciones provinciales guardadas. Revisá la red y ejecutá --comparar.")
         return 0
+
+    if p["del_ign"]:
+        print(f"{p['del_ign']} de {total} tramos provinciales proceden del IGN. "
+              "En esos tramos se mide consistencia interna, sin validación independiente.")
 
     def _pct(n):
         return f"{100.0 * (n or 0) / total:5.1f}%"
@@ -1517,7 +1521,7 @@ def cmd_red_vial_ign_sombra(args) -> int:
             {"distancia": "≤ 500 m", "tramos": p.get("a_500m"), "pct": _pct(p.get("a_500m"))},
             {"distancia": f"≤ {res['tope_m']} m",
              "tramos": p.get("con_linea_ign"), "pct": _pct(p.get("con_linea_ign"))},
-            {"distancia": "el IGN NO lo tiene",
+            {"distancia": "fuera del radio",
              "tramos": total - (p.get("con_linea_ign") or 0),
              "pct": _pct(total - (p.get("con_linea_ign") or 0))},
         ],
@@ -3761,6 +3765,9 @@ def cmd_senales(args) -> int:
     watch = float(umb.get("watch", 0.40))
 
     print(f"TECHO POR SEÑAL — ventana de {args.dias} días\n")
+    retencion = int((cfg.get("retencion") or {}).get("dias_evidencia_info", 30))
+    if args.dias > retencion:
+        print(f"La evidencia INFO se conserva {retencion} días. El recuento anterior puede estar incompleto.")
     _tabla(
         "aporte máximo y participación",
         [

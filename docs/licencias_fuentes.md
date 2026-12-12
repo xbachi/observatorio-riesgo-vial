@@ -17,12 +17,18 @@ Vocabulario de las columnas "reuso comercial" y "redistribución": **sí** (docu
 **no** (documentado que no, o el canal es protegido), **no declarado** (nadie lo dice: hoy es
 un riesgo abierto, no un permiso), **condicionado** (sí, pero con una condición nombrada).
 
+## Actualización del piloto del 12/12/2026
+
+- `vialidad_mendoza` fue incorporada después del relevamiento de agosto. La migración 143 dejó ambos campos en `desconocido`. Al consultar el [reporte de la DPV](https://www.mendoza.gob.ar/vialidad/reporte/) se recibió HTTP 403. Tampoco se verificó una autorización específica de uso comercial o redistribución del [reporte publicado en Información Oficial](https://informacionoficial.mendoza.gob.ar/vialidad/estado-de-rutas/reporte-de-estado/). Queda registrado el pendiente para ambos usos. Esta revisión no concede permisos ni cambia el estado de la fuente.
+- El aforo 2025 ahora tiene como origen predeterminado la capa `TMDA_2025_DNV` del [SIG Vial](https://www.argentina.gob.ar/transporte/vialidad-nacional/sig-vial). Mantener los dos usos pendientes de confirmación, igual que para el aforo anterior.
+
 ## Fuentes con fila en `sources`
 
 | clave | licencia (071/080) | atribución | reuso comercial | redistribución | fuente de la afirmación |
 |---|---|---|---|---|---|
 | `tomtom` | NULL | no | **UNKNOWN** — contractual, según el plan contratado; sus términos no están en el repo | UNKNOWN | 071 (comentario, punto 1); A `FUENTES_PUBLICAS.md` ("licencia y redistribución `UNKNOWN`"); `sources/tomtom/MAPEO.md` sólo documenta cuota |
 | `vialidad_nacional` | NULL | no | no declarado (Google Sheet pública embebida en argentina.gob.ar, sin términos) | no declarado | 071 (punto 3); `vialidad_nacional/FUENTE.md`; A `FUENTES_PUBLICAS.md` ("permiso de uso/retención por confirmar") |
+| `vialidad_mendoza` | NULL | sin verificar | desconocido | desconocido | 143 y revisión del 12/12/2026 |
 | `vialidad_cordoba` | NULL | no | no declarado (scraper de `policiacordoba.gov.ar`, sin términos relevados) | no declarado | 071 (queda en NULL); `provincias/cordoba/FUENTE.md` no trae sección de licencia |
 | `vialidad_santa_fe`, `vialidad_buenos_aires` | NULL | no | n/a — inactivas, sin fuente pública | n/a | migración 010 (`activa=false`) |
 | `medios` | NULL | no | **no** sin acuerdo: contenido de terceros con derechos propios | no del texto; sí de la cita y el enlace | 071 (punto 4) |
@@ -77,7 +83,7 @@ que se muestran y se venden igual.
 - **Canal protegido del portal MinSeg** (7 fuentes + carga de `red_vial` cuelgan de la misma
   credencial): `smn_alertas`, `smn_acp`, `rutas_ra`, `pasos_gna`, `aparcaderos`, `snmf`, `fwi`.
   Los registros son protegidos; el permiso institucional es para el fin por el que se otorgó.
-- **Sin nada declarado** (riesgo abierto, no permiso): `vialidad_nacional`, `vialidad_cordoba`,
+- **Sin nada declarado** (riesgo abierto, no permiso): `vialidad_nacional`, `vialidad_cordoba`, `vialidad_mendoza`,
   `pasos_ar`, `pasos_cl`, `ana`, `ina*`, `shn`, `dnv_obras`, `fadeeac`, `dvba`, `focos_viirs`
   (salvo lo que afirma A), `tiepre` (salvo lo que afirma A), `mojones_km`, `red_vial`,
   `puentes_limitados`, `tmda`.

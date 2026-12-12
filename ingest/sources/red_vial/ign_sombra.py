@@ -155,6 +155,7 @@ def resumen(cur, tope_m: int = TOPE_BUSQUEDA_M) -> dict:
         """
         SELECT
             count(*)                                            AS tramos,
+            count(*) FILTER (WHERE rv.origen LIKE 'ign:%')      AS del_ign,
             count(*) FILTER (WHERE distancia_m IS NOT NULL)      AS con_linea_ign,
             count(*) FILTER (WHERE distancia_m <= 100)           AS a_100m,
             count(*) FILTER (WHERE distancia_m <= 250)           AS a_250m,
@@ -163,19 +164,19 @@ def resumen(cur, tope_m: int = TOPE_BUSQUEDA_M) -> dict:
                 ORDER BY distancia_m)::numeric, 1)               AS mediana_m
           FROM red_vial_ign_cobertura c
           JOIN red_vial rv ON rv.id = c.tramo_id
-         WHERE rv.origen LIKE 'rutas_ra%'
+         WHERE rv.jurisdiccion = 'provincial'
         """
     )
     provincial = dict(cur.fetchone() or {})
 
     cur.execute(
         """
-        SELECT replace(rv.origen, 'rutas_ra:', '') AS ide,
+        SELECT rv.origen AS ide,
                count(*) AS tramos,
                count(*) FILTER (WHERE c.distancia_m <= 250) AS cubiertos
           FROM red_vial rv
           JOIN red_vial_ign_cobertura c ON c.tramo_id = rv.id
-         WHERE rv.origen LIKE 'rutas_ra%'
+         WHERE rv.jurisdiccion = 'provincial'
          GROUP BY 1 ORDER BY 2 DESC
         """
     )
