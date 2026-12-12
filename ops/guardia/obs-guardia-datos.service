@@ -1,0 +1,18 @@
+[Unit]
+Description=Recepción de datos y evaluación de tramos de guardia
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/obs-guardia/deploy/ingest
+EnvironmentFile=%h/.local/share/obs-guardia/secrets/obs_ingesta.env
+ExecStart=%h/.local/share/obs-guardia/venv/bin/python scheduler.py
+Restart=always
+RestartSec=20
+TimeoutStopSec=20min
+NoNewPrivileges=yes
+UMask=0077
+MemoryMax=3G
+
+[Install]
+WantedBy=default.target

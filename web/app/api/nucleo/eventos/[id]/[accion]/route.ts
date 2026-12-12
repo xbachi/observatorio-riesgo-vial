@@ -34,6 +34,10 @@ export async function POST(
     // El panel firma las correcciones y comprueba la versión observada. Los
     // clientes previos que no envían firma conservan su autor «dashboard».
     const firma: FirmaEdicion | undefined = cuerpo.firma;
+    if (process.env.OBSERVATORIO_GUARDIA === "1" &&
+        (accion === "editar" || accion === "combinar") && !firma) {
+      throw new EntradaInvalida("Indicá el responsable y revisá la versión del parte.");
+    }
     const versionValida = (valor: unknown) => typeof valor === "string" && /^[a-f0-9]{32}$/.test(valor);
     if (firma !== undefined && (!firma || typeof firma.actor !== "string" || !firma.actor.trim() ||
         firma.actor.length > 160 || !versionValida(firma.version) ||

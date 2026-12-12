@@ -1,8 +1,10 @@
+import { duracionSegundos } from "./sesion.mjs";
+
 /**
  * Protección simple por contraseña.
  *
  * Si `process.env.DASHBOARD_PASSWORD` está definida, el middleware exige la
- * cookie `obs_auth` con el hash SHA-256 de la contraseña.
+ * cookie `obs_auth` firmada con vencimiento verificado en cada solicitud.
  *
  * Si NO está definida, el arranque FALLA (`exigirPassword` tira
  * `ErrorConfiguracion`) salvo que se declare `OBSERVATORIO_SIN_AUTH=1`
@@ -23,8 +25,6 @@
  * runtime edge del middleware y en el runtime Node de las Server Actions.
  */
 export const COOKIE_AUTH = "obs_auth";
-
-const SAL = "observatorio-vial";
 
 /**
  * El entorno declarado. MISMA variable y mismo default que `lib/db.ts` y que
@@ -109,32 +109,14 @@ export function exigirPassword(): string | null {
   );
 }
 
-/**
- * Opciones de la cookie de sesión. Un solo lugar, para que `secure` no dependa
- * de que quien escriba el próximo `cookies().set()` se acuerde.
- *
- * `secure` fuera de development: la cookie es el equivalente de la contraseña
- * (ver el PENDIENTE de abajo), y sin `secure` viaja en claro en cualquier
- * petición que salga por http. En development queda apagada porque el
- * dashboard corre en `http://localhost` y con `secure` el navegador no la
- * guardaría.
- *
- * PENDIENTE (no se hace acá a propósito): el valor de la cookie es
- * `sha256("observatorio-vial:" + DASHBOARD_PASSWORD)`, un token FIJO y
- * derivable de la contraseña. No tiene `exp` propio, no se puede revocar sin
- * cambiar la contraseña, y quien lo capture tiene sesión hasta entonces. Lo
- * correcto es firmarla (HMAC con un secreto rotable + vencimiento), pero eso
- * invalida todas las cookies vivas —incluida la del gate de `ops/release-check.sh`,
- * que la calcula con esta misma fórmula— así que es un cambio coordinado, no
- * un arreglo de paso.
- */
+/** La firma caduca en el servidor aunque el cliente conserve la cookie. */
 export function opcionesCookie() {
   return {
     httpOnly: true,
     sameSite: "lax",
     secure: !esDesarrollo(),
     path: "/",
-    maxAge: 60 * 60 * 24 * 30,
+    maxAge: duracionSegundos,
   } as const;
 }
 
@@ -151,20 +133,7 @@ export function destinoInterno(volver: string | null | undefined): string {
   const v = (volver ?? "").trim();
   if (!v.startsWith("/")) return "/";
   if (v.length > 1 && (v[1] === "/" || v[1] === "\\")) return "/";
+  if (/[\t\r\n]/.test(v)) return "/";
   if (v.includes("://") || v.includes("\\")) return "/";
   return v;
-}
-
-export async function hashear(password: string): Promise<string> {
-  const datos = new TextEncoder().encode(`${SAL}:${password}`);
-  const digest = await crypto.subtle.digest("SHA-256", datos);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/** Token esperado en la cookie, o null si no hay contraseña configurada. */
-export async function tokenEsperado(): Promise<string | null> {
-  const password = obtenerPassword();
-  return password ? hashear(password) : null;
 }

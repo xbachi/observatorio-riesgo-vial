@@ -86,7 +86,7 @@ def carga_movil(p):
     p.get_by_text("Operador interno", exact=True).first.click()
     p.locator("#carga-origen-nombre").fill("Ensayo de interfaz")
     p.locator("#carga-cargado-por").fill("Guardia de prueba")
-    enviar = p.locator("form button[type=submit]").last
+    enviar = p.locator("form:has(#carga-descripcion) button[type=submit]").last
     enviar.click()
     expect(p.locator("#carga-ubicacion-error")).to_be_visible()
     boton(p, "Ubicar").click()

@@ -6,6 +6,19 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(__dirname),
   output: process.env.OBSERVATORIO_STANDALONE === "1" ? "standalone" : undefined,
 
+  poweredByHeader: false,
+  async headers() {
+    return [{
+      source: "/:path*",
+      headers: [
+        { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; form-action 'self'" },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      ],
+    }];
+  },
+
   /**
    * Las pantallas del núcleo vivieron en `/nucleo/*` mientras se construían y
    * ahora están en la raíz (`/mapa`, `/eventos/:id`, `/documentos/:id`,

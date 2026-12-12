@@ -625,6 +625,11 @@ class FuenteSmnCap(FuenteBase):
             self._sin_geometria += 1
 
         desde = alerta.onset or alerta.sent
+        # Un CAP con el fin anterior al inicio no describe una ventana válida.
+        # Si llega a consolidarse, el CHECK de events revierte el documento
+        # entero. El runner conserva el XML y anota el fallo si se detecta acá.
+        if desde is not None and alerta.expires is not None and alerta.expires < desde:
+            raise ValueError("CAP con vencimiento anterior al inicio de vigencia")
 
         obs = Observacion(
             tipo=tipo_de_evento_cap(alerta.event, alerta.description),

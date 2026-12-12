@@ -491,3 +491,15 @@ def test_una_observacion_del_feed_de_corto_plazo_no_se_publica_en_el_futuro():
     obs = fuente.extraer(doc)
     assert obs, "el aviso tenía que producir una observación"
     assert obs[0].publicado_en.isoformat() == "2026-08-17T14:49:00+00:00"
+
+
+@pytest.mark.parametrize("con_inicio", [True, False])
+def test_vencimiento_previo_al_inicio_no_llega_a_consolidacion(con_inicio):
+    inicio = "<onset>2026-12-12T16:25:04-03:00</onset>" if con_inicio else ""
+    xml = f"""<alert><status>Actual</status><msgType>Update</msgType>
+        <sent>2026-12-12T16:25:04-03:00</sent><info><event>Tormentas</event>
+        {inicio}<expires>2026-12-12T14:59:59-03:00</expires></info></alert>"""
+    with pytest.raises(ValueError, match="vencimiento anterior"):
+        _fuente().extraer(DocumentoCrudo(url="https://x", contenido_texto=xml))
+    vigente = xml.replace("14:59:59", "17:59:59")
+    assert len(_fuente().extraer(DocumentoCrudo(url="https://x", contenido_texto=vigente))) == 1

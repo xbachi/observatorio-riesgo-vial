@@ -1,5 +1,6 @@
+import { sesionValida } from "@/lib/sesion.mjs";
 import { NextResponse, type NextRequest } from "next/server";
-import { COOKIE_AUTH, exigirPassword, origenDashboard, tokenEsperado } from "@/lib/auth";
+import { COOKIE_AUTH, exigirPassword, origenDashboard } from "@/lib/auth";
 
 // Se resuelve UNA sola vez, al cargar el módulo — no en cada request, y no en
 // un hook de arranque aparte: si falta DASHBOARD_PASSWORD sin
@@ -17,9 +18,12 @@ export async function middleware(peticion: NextRequest) {
     return NextResponse.next();
   }
 
-  const esperado = await tokenEsperado();
   const cookie = peticion.cookies.get(COOKIE_AUTH)?.value;
-  if (cookie && esperado && cookie === esperado) {
+  if (await sesionValida(cookie, PASSWORD_REQUERIDA)) {
+    if (ORIGEN_PUBLICO && !["GET", "HEAD", "OPTIONS"].includes(peticion.method)
+        && peticion.headers.get("origin") !== ORIGEN_PUBLICO) {
+      return NextResponse.json({ error: "Abrí el tablero desde su enlace de guardia." }, { status: 403 });
+    }
     return NextResponse.next();
   }
 

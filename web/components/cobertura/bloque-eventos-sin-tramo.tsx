@@ -20,13 +20,9 @@ import { formatearNumero } from '@/lib/formato';
 const GLOSA_CAUSA: Record<CausaSinTramo, React.ReactNode> = {
   sin_continuidad_vial: (
     <>
-      <strong>No es una falla que haya que arreglar: es una abstención declarada</strong> (migración
-      077). El evento es de un paso fronterizo que el catálogo{' '}
-      <code className="font-mono text-[10px]">paso_continuidad_vial</code> clasificó como cruce por{' '}
-      <strong>agua</strong>: no hay ruta que cruce, así que no hay tramo al que llegar. Arrastrar un
-      cruce en lancha sobre el Paraná hasta la RN12 que pasa a 5 km inventaría un corte de la RN12
-      porque no sale una lancha. Su contrapeso —a quién sí se recuperó ampliando el radio— está en la
-      tabla de abajo.
+      <strong>Sin continuidad vial documentada.</strong> El parte se conserva en el mapa y la bandeja.
+      Si el cruce es fluvial o se desconoce cómo conecta con la red, su cierre por sí solo
+      no confirma un corte de los caminos cercanos.
     </>
   ),
   geom_lejos: (

@@ -23,10 +23,11 @@ export default async function LayoutNucleo({ children }: Readonly<{ children: Re
   const demo = process.env.OBSERVATORIO_DEMO === "1" || await sql`
     SELECT 1 FROM sources WHERE clave IN ('demo_parte', 'demo_piloto') LIMIT 1
   `.then((filas) => filas.length > 0).catch(() => false);
+  const guardia = !demo && process.env.OBSERVATORIO_GUARDIA === "1";
   return (
     <>
       <ScriptTema />
-      <CascaraNucleo demo={demo}>
+      <CascaraNucleo demo={demo} guardia={guardia}>
         <VigilanteAlertas />
         <ProveedorNucleo />
         {children}

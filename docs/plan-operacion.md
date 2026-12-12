@@ -1,6 +1,6 @@
 # Del parte al seguimiento en el mapa
 
-Partimos de `reducir-crecimiento` en f66e74b. Cada cambio está apilado sobre el anterior para poder revisar la serie en orden sin publicar un despliegue. Las migraciones se aplican antes del código que las usa. La [auditoría inicial](auditoria-logica/README.md) documenta el estado de partida y sus escenarios.
+Partimos de `reducir-crecimiento` en f66e74b. Cada cambio está apilado sobre el anterior para revisar la serie en orden. La instalación supervisada se mantiene separada de la rama principal. Las migraciones se aplican antes del código que las usa. La [auditoría inicial](auditoria-logica/README.md) documenta el estado de partida y sus escenarios.
 
 El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) describe la consulta de capas y el seguimiento de eventos de SINAME. Tomamos esas tareas como referencia para una operación centrada en la red vial, con el dato de origen, los cambios y la incertidumbre a la vista. Los datos del visor dependen de los conectores configurados en este proyecto.
 
@@ -25,10 +25,11 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 | 17 | Frecuencia, verificación y evaluación histórica | [Revisar el tramo correcto](auditoria-logica/antecedentes.md), conservar firmas y descartar antecedentes espurios |
 | 18 | Referencias en el mapa y navegación a la evidencia | [Abrir la observación](auditoria-logica/uso.md#comprobación-adicional-de-las-fichas) y consultar un tramo oficial aun sin coordenadas |
 | 19 | Control previo y restauración | Comprobar el tipo de cada respuesta, leer todos los datos del respaldo y comparar la restauración aislada |
+| 20 | [Guardia en línea](guardia-online.md) | Probar ingreso y cierre de sesión desde Internet, actualización de datos, permisos en una copia y respaldo en el equipo anfitrión |
 
 ## Condiciones de operación
 
-Se mantienen los conectores y la autenticación existentes. La demo y las pruebas trabajan sobre bases aisladas. Sin publicación automática de partes, despacho de viajes ni cambios en la base operativa. Una prueba sintética valida una regla o una transición. La frecuencia de errores y el rendimiento predictivo requieren observaciones reales verificadas.
+La demo y las pruebas trabajan sobre bases aisladas. La guardia en línea recibe fuentes reales en una base propia, con acceso autenticado. La revisión de los avisos queda a cargo del especialista. Los envíos externos y el despacho automático están desactivados. Una prueba sintética valida una regla o una transición. La frecuencia de errores y el rendimiento predictivo requieren observaciones reales verificadas.
 
 ### PR 02 · Cómo interpretar la cobertura
 
@@ -230,3 +231,12 @@ Una redirección al inicio de sesión, una respuesta HTML en una API o un servid
 Las pruebas del respaldo requieren un cliente que lea el formato de PostgreSQL 17. En el entorno de ensayo se indicó la herramienta 17 de forma temporal porque el cliente 16 del sistema rechazaba la cabecera. La copia y la restauración se hicieron en bases desechables. Para probar el tablero con ejemplos, usar [el piloto local](../README.md#probar-la-guardia-en-local).
 
 La serie está preparada para revisión en orden. La prueba de una fuente parcial, las simulaciones y la restauración no certifican la precisión predictiva. Siguen pendientes la validación con datos de campo independientes y la prueba de las fuentes autenticadas en el entorno de destino. Las decisiones siguen a cargo del especialista.
+
+
+### PR 20 · Ensayo con datos reales y acceso HTTPS
+
+El 12/12/2026 se activó un [perfil de guardia supervisada](guardia-online.md) con base propia. El primer ciclo y la siguiente actualización programada conservaron 305 documentos CAP del SMN. Hubo 292 observaciones válidas en cuanto al intervalo y 13 XML con vencimiento anterior al inicio. Esos 13 se conservan en la cola de revisión de lectura. En 288 de las 292 observaciones, la emisión declarada era posterior a la captura. La fecha original queda visible en Partes y se excluye de la métrica de anticipación. Las próximas entregas pueden cambiar estos recuentos.
+
+En la primera ejecución del motor se habían atribuido cierres de pasos a rutas vecinas sólo por proximidad. La migración 160 conserva los partes, pero exige una ruta identificada o continuidad terrestre documentada para usar el cruce en el cálculo por geometría. Con las reglas 14 quedaron retirados diez avisos del primer cálculo y dos siguieron vigentes. La auditoría conserva los registros anteriores. El resultado depende del catálogo de pasos disponible. Los accesos con continuidad desconocida requieren revisión del especialista.
+
+El control desde la dirección pública incluyó inicio y cierre de sesión desde Chromium, rechazo de la API sin sesión, las 14 páginas, 5 consultas JSON, la ficha, el mapa y los filtros de tiempo y provincia en móvil. El alta manual y la recuperación del seguimiento se probaron en la restauración aislada con el rol de la web. El acceso al tablero acredita conectividad y funcionamiento de la sesión. La precisión predictiva sigue pendiente de validación con evidencia independiente.

@@ -20,6 +20,7 @@ decisión, no un descuido — y por eso hay que tocar este archivo para hacerlo.
 from __future__ import annotations
 
 import ast
+import os
 from pathlib import Path
 
 import pytest
@@ -158,6 +159,14 @@ def test_las_fuentes_con_credencial_son_las_declaradas(cursor):
     activas = {f["clave"] for f in cursor.fetchall()}
     assert "smn_acp" not in activas, "smn_acp se retiró en la migración 097"
     # `fwi` entra anónimo: no cuenta como dependencia.
+    if os.getenv("OBSERVATORIO_GUARDIA") == "1":
+        assert not activas, f"Fuentes con credencial activas en la guardia pública: {activas}"
+        cursor.execute("SELECT clave FROM sources WHERE activa")
+        assert {f["clave"] for f in cursor.fetchall()} == {
+            "manual", "pasos_ar", "vialidad_nacional", "dnv_obras", "tiepre",
+            "smn_cap", "ina", "inpres", "shn",
+        }
+        return
     assert activas - {"fwi"} == esperadas, (
         f"las fuentes activas con credencial cambiaron: {sorted(activas - {'fwi'})}"
     )

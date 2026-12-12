@@ -4046,8 +4046,8 @@ SQL_EVENTOS_CON_UBICACION = """
            e.primera_vez_visto,
            e.ultima_actualizacion,
            -- Continuidad vial declarada del paso (migracion 077). NULL = la
-           -- localidad del evento no esta en el catalogo, y entonces no hay
-           -- clasificacion: ni radio ampliado ni abstencion.
+           -- localidad del evento no está en el catálogo. Un paso sin ruta
+           -- y sin continuidad terrestre queda fuera de las vías de acceso.
            c.continuidad::text AS continuidad,
            coalesce(array_agg(DISTINCT s.clave) FILTER (WHERE s.clave IS NOT NULL),
                     '{}') AS fuentes
@@ -4086,7 +4086,10 @@ def _causa_sin_tramo(fila: dict, rutas_red: set[str], rutas_con_km: set[str]) ->
         if fila["ruta"] not in rutas_con_km:
             return CAUSA_RUTA_SIN_KM_OFICIAL
         return CAUSA_KM_FUERA_DE_RANGO
-    if fila.get("continuidad") == CONTINUIDAD_FLUVIAL:
+    if fila.get("continuidad") == CONTINUIDAD_FLUVIAL or (
+        fila.get("tipo") in ("frontera_cerrada", "frontera_demora")
+        and not fila.get("ruta") and fila.get("continuidad") != "terrestre"
+    ):
         return CAUSA_SIN_CONTINUIDAD_VIAL
     return CAUSA_GEOM_LEJOS
 

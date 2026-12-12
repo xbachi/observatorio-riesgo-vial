@@ -9,7 +9,7 @@ import { RailNucleo } from "@/components/nucleo/cascara/rail-nucleo";
 import { aplicarTema, leerTemaGuardado, quitarTemaDelDocumento } from "@/lib/nucleo/tema";
 import { useParametroUrl } from "@/lib/nucleo/url";
 
-export function CascaraNucleo({ children, demo }: { children: React.ReactNode; demo: boolean }) {
+export function CascaraNucleo({ children, demo, guardia }: { children: React.ReactNode; demo: boolean; guardia: boolean }) {
   const ruta = usePathname();
   const portada = ruta === "/";
   const [vertical] = useParametroUrl("vertical", null);
@@ -25,6 +25,14 @@ export function CascaraNucleo({ children, demo }: { children: React.ReactNode; d
   return (
     <div data-nucleo data-simulacion={demo || undefined} data-vertical={vertical ?? undefined}>
       <TooltipProvider>
+        {guardia && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 text-xs text-foreground">
+            <p><strong>Guardia supervisada</strong> · Cobertura parcial. Verificá cada decisión con el parte oficial.</p>
+            <form action="/salir" method="post">
+              <button type="submit" className="min-h-10 whitespace-nowrap px-2 underline">Cerrar sesión</button>
+            </form>
+          </div>
+        )}
         {demo && !portada && (
           <p className="shrink-0 border-b border-border bg-muted px-4 py-2 text-sm text-foreground">
             Demo con datos simulados. Usá el tablero solo para pruebas.

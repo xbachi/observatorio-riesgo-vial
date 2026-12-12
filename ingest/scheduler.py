@@ -403,9 +403,11 @@ def job_espacio_en_disco() -> None:
         con = obtener_conexion()
         try:
             with con.cursor() as cur:
-                cur.execute("SHOW data_directory")
-                fila = cur.fetchone()
-                directorio = (fila or {}).get("data_directory") or "/"
+                directorio = os.environ.get("OBSERVATORIO_DISCO_PG")
+                if not directorio:
+                    cur.execute("SHOW data_directory")
+                    fila = cur.fetchone()
+                    directorio = (fila or {}).get("data_directory") or "/"
                 cur.execute("SELECT pg_database_size(current_database()) AS n")
                 base_bytes = int((cur.fetchone() or {}).get("n") or 0)
         finally:
@@ -979,18 +981,21 @@ def main() -> None:
         coalesce=True,
         misfire_grace_time=gracia_misfire(30),
     )
-    scheduler.add_job(
-        job_reanalisis_backfill,
-        # Una vez al dia, 04:10 ART: a esa hora el resto de las fuentes ya hizo
-        # su ciclo y el sobrante de cuota es el mas grande del dia.
-        trigger=CronTrigger(hour=4, minute=10, timezone=TZ),
-        id="reanalisis_backfill",
-        max_instances=1,
-        coalesce=True,
-        # Si se lo saltea, que espere a maniana: la cuota es diaria y correrlo
-        # tarde le sacaria llamadas al ciclo que ya arranco.
-        misfire_grace_time=3600,
-    )
+    # En la guardia sólo se consultan los proveedores elegidos en sources.
+    # Evitar que la tarea histórica consuma la cuota de un proveedor inactivo.
+    if os.environ.get("OBSERVATORIO_GUARDIA") != "1":
+        scheduler.add_job(
+            job_reanalisis_backfill,
+            # Una vez al dia, 04:10 ART: a esa hora el resto de las fuentes ya hizo
+            # su ciclo y el sobrante de cuota es el mas grande del dia.
+            trigger=CronTrigger(hour=4, minute=10, timezone=TZ),
+            id="reanalisis_backfill",
+            max_instances=1,
+            coalesce=True,
+            # Si se lo saltea, que espere a maniana: la cuota es diaria y correrlo
+            # tarde le sacaria llamadas al ciclo que ya arranco.
+            misfire_grace_time=3600,
+        )
     scheduler.add_job(
         job_alertas,
         # 8 min despues de `marcar_vencidos`, o sea 3 min despues de que arranque
