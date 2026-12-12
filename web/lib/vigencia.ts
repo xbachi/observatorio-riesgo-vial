@@ -35,10 +35,9 @@ import { sql } from "@/lib/db";
  */
 export function eventoEstaPasando(alias?: string) {
   const p = alias ? sql`${sql(alias)}.` : sql``;
-  return sql`
-    ${p}estado NOT IN ('desmentido', 'vencido')
-    AND (${p}veredicto_humano IS NULL OR ${p}veredicto_humano = 'correcto')
-  `;
+  // La consulta territorial también descarta fines pasados y fusiones.
+  // Una reapertura pendiente queda sólo en revisión.
+  return sql`${p}id IN (SELECT id FROM partes_en_seguimiento WHERE vigente)`;
 }
 
 /** Valor del selector de estado del feed que significa "lo que está pasando". */

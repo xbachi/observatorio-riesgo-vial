@@ -61,3 +61,26 @@ Las corridas v2 separan estimaciones, avisos emitidos, entregas registradas, dec
 - La retrospectiva limita señales y evaluaciones a lo conocido en la fecha pedida. Para datos anteriores al registro de evaluaciones sólo puede reconstruirse el horizonte escrito. La geometría y los kilómetros corresponden al catálogo de tramos instalado.
 
 La prueba `recorrido.py --respuesta` debe devolver el mismo identificador de impacto después de contestar desde ambos canales. `escenarios.py` incluye los 30 casos iniciales y otros seis controles de intervalos y atribución.
+
+### PR 06 · Consulta territorial
+
+`GET /api/nucleo/situacion` devuelve casos, totales, cobertura y puntos en una sola consulta a PostgreSQL. `ventana=0` muestra partes ya iniciados y revisiones pendientes. Busca respaldo oficial en la evaluación de 6 h. Las demás opciones son 6, 12, 24, 72 y 168 h. Una hora de inicio futura dentro de la ventana sigue siendo futura.
+
+- Usar `provincia`, `zona` del SMN o `area=oeste,sur,este,norte` en grados WGS84. La provincia declarada tiene prioridad sobre la inferida. Un recorte espacial explícito necesita coordenadas. El total sin ubicación indica casos que sólo figuran en la lista. El catálogo en `/catalogo` da nombres e intervalos para centrar el mapa.
+- `buscar` admite texto sin acentos y rutas completas, por ejemplo RN 3. También están `nivel`, `clase`, `fenomeno`, `orden`, `pagina` y `caso`. La página tiene 40 registros. Los puntos representan hasta 25.000 casos, incluidas otras páginas. Al seleccionar un punto, se responde con su página. Los identificadores de grupos de tramos describen el cálculo actual y sus integrantes pueden cambiar.
+- Los cierres se cuentan por parte. Los cálculos de nivel WATCH o superior se agrupan si coinciden ruta, jurisdicción, provincia, progresivas, fenómeno, evidencia documental, estado y calidad. Además de la continuidad kilométrica se exige una distancia entre geometrías de hasta 1.500 m. El máximo del grupo identifica el tramo de referencia. Los puntos sobre tramos y polígonos son representativos.
+- `/capas/{capa}?corte=…` conserva la hora devuelta por la consulta, con su zona y microsegundos. Enviar el valor codificado y renovar la consulta tras una hora. La hora acota las capturas. No congela entre solicitudes los registros que el proveedor corrige en sitio ni los catálogos. Las capas comparten el ámbito geográfico y se pueden consultar aunque la bandeja esté vacía. Informan límites de 4.000 elementos o 25.000 para rutas.
+
+| Capa | Alcance de la lectura |
+|---|---|
+| `pna`, `rios`, `embalses` | Última lectura útil de siete días en las unidades publicadas. El cero de cada puerto es local |
+| `estaciones` | Últimas observaciones de hasta doce horas |
+| `pronostico` | Acumulado del horizonte, 6 h en la vista actual. Indica horas con lluvia informada. El motor evalúa picos móviles de 12 y 24 h |
+| `focos`, `sismos` | Detecciones en las horas previas, 24 h para la vista actual |
+| `fwi`, `smn` | Índice de hoy y avisos por zona desde hoy hasta el tercer día siguiente, en hora argentina |
+| `pasos` | Último documento procesable. Las novedades de más de tres días se marcan antiguas |
+| `rutas`, `volcanes` | Catálogos instalados. El nivel al cargar un volcán sólo da contexto |
+
+En una instalación nueva la referencia kilométrica predeterminada usa la edición 2025 del [SIG Vial de Vialidad Nacional](https://www.argentina.gob.ar/transporte/vialidad-nacional/sig-vial). Se conserva la edición de las bases anteriores. En el ensayo del 12/12/2026 se cargaron 27.519 postes, 3.706 tramos nacionales y 16.870 provinciales. De los 20.576 tramos, 446 carecían de geometría. FUENTE: Instituto Geográfico Nacional de la República Argentina, [servicios OGC](https://www.ign.gob.ar/NuestrasActividades/InformacionGeoespacial/ServiciosOGC), provincias y rutas provinciales descargadas el 12/12/2026. Estos conteos dependen del catálogo instalado.
+
+`ops/piloto.sql` requiere una base local vacía llamada `observatorio_piloto` y desactiva los conectores en esa base. Para la prueba HTTP cargar primero las provincias con sus subdivisiones y el catálogo de zonas SMN. Ejecutar `docs/auditoria-logica/capas.py` sobre la web recién iniciada con el piloto, dentro de la primera hora. Todas sus incidencias y mediciones son simuladas.

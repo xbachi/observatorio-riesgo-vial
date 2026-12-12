@@ -1,5 +1,13 @@
 # SIGVIAL — GeoServer de Vialidad Nacional
 
+## Actualización del 12 de diciembre de 2026
+
+El [catálogo publicado por DNV](https://sigvial.vialidad.gob.ar/geoserver/dnv/ows?service=WFS&request=GetCapabilities&version=2.0.0) cambió de edición. La consulta de las capas vigentes devolvió 27.519 postes kilométricos, 37.361 drenajes, 10.800 registros de puentes con 5.400 identificadores únicos y 25 túneles. La importación local dio 70.305 anclas en 146 rutas. Se valida el total de la descarga si el servidor lo informa. La capa puntual de conteos de 2024 dejó de figurar. Las líneas de tránsito medio diario pertenecen a otro proceso.
+
+En una instalación nueva, `cli.py mojones cargar` usa `dnv:Postes_Kilometricos_2025`. En una instalación con datos respeta la edición registrada. Al actualizar, las filas anteriores de `mojones_km` se identifican como `siname` por ser el único conector anterior. Si la instalación hizo una importación manual, revisar esa identificación. La carga de anclas guarda el nombre de la capa de procedencia en `anclas_km.edicion`. Los registros previos sin edición quedan identificables.
+
+## Estudio de la edición 2024
+
 `https://sigvial.vialidad.gob.ar/geoserver/dnv/ows` — WFS 2.0, **público y sin
 token**. Es el GeoServer propio de la DNV, no un espejo.
 

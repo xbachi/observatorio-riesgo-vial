@@ -1,7 +1,8 @@
 """Carga de la capa de mojones kilometricos de rutas nacionales.
 
-Capa PUBLICA del portal ArcGIS del Ministerio de Seguridad (no pide token):
-`Hosted/kmRutaNacionales/FeatureServer/0`, 27.143 puntos.
+En una instalación nueva se usa la capa de postes del WFS de Vialidad
+Nacional. Las instalaciones anteriores conservan la edición de MinSeg
+(Hosted/kmRutaNacionales) y nunca se mezclan progresivas de ambas.
 
 Es dato estatico (los mojones no se mueven): no es una `source` del pipeline ni
 tiene corrida periodica. Se carga una vez con `uv run cli.py mojones cargar`.
@@ -111,7 +112,21 @@ def _a_registro(attrs: dict) -> tuple | None:
     return (ruta, float(km), float(lon), float(lat), attrs.get("distrito"), id_externo)
 
 
-def cargar_mojones(forzar: bool = False) -> dict:
+def _postes_dnv() -> tuple[list[dict], list[tuple]]:
+    from sources.red_vial.sigvial import anclas_de_features, capa_por_nombre, descargar_capa
+
+    capa = capa_por_nombre("postes")
+    if capa.tipo != "dnv:Postes_Kilometricos_2025":
+        raise RuntimeError("Revisá la edición de los postes antes de incorporar otra progresiva.")
+    crudas = descargar_capa(capa)
+    registros = [(r, km, lon, lat, None, identificador) for r, km, lon, lat, _, _, identificador
+                 in anclas_de_features(crudas, capa)]
+    if not registros or len(registros) != len(crudas) or len({r[-1] for r in registros}) != len(registros):
+        raise RuntimeError("Hay postes ausentes, repetidos o inválidos. Se conservó la carga anterior.")
+    return crudas, registros
+
+
+def cargar_mojones(forzar: bool = False, origen: str = "auto") -> dict:
     """Descarga la capa y la inserta en `mojones_km`. Idempotente.
 
     Si la tabla ya tiene filas y `forzar` es False, no hace nada.
@@ -119,29 +134,47 @@ def cargar_mojones(forzar: bool = False) -> dict:
     con = obtener_conexion()
     try:
         with con.cursor() as cur:
-            cur.execute("SELECT count(*) AS n FROM mojones_km")
-            existentes = cur.fetchone()["n"]
+            cur.execute("SELECT fuente, count(*) AS n FROM mojones_km GROUP BY 1")
+            fuentes = cur.fetchall()
+            if len(fuentes) > 1:
+                raise RuntimeError("Hay varias ediciones de mojones. Revisá su procedencia.")
+            actual = fuentes[0]["fuente"] if fuentes else None
+            existentes = fuentes[0]["n"] if fuentes else 0
+            elegida = (actual or "dnv_2025") if origen == "auto" else origen
+            if elegida not in {"siname","dnv_2025"} or (actual and elegida != actual):
+                raise ValueError(f"No se pueden mezclar progresivas de {actual!r} y {elegida!r}.")
         if existentes and not forzar:
-            return {"estado": "ya_cargada", "existentes": existentes}
+            return {"estado": "ya_cargada", "existentes": existentes, "fuente": elegida}
 
-        crudas = descargar_mojones()
-        registros = [r for r in (_a_registro(a) for a in crudas) if r is not None]
+        if elegida == "dnv_2025":
+            crudas, registros = _postes_dnv()
+        else:
+            crudas = descargar_mojones()
+            registros = [r for r in (_a_registro(a) for a in crudas) if r is not None]
+        if not registros:
+            raise RuntimeError("La fuente de mojones no devolvió registros útiles.")
         descartadas = len(crudas) - len(registros)
 
         with con.cursor() as cur:
+            # Revalidar bajo bloqueo por si otra carga terminó durante la descarga.
+            cur.execute("LOCK TABLE mojones_km IN SHARE ROW EXCLUSIVE MODE")
+            cur.execute("SELECT 1 FROM mojones_km WHERE fuente<>%s LIMIT 1", (elegida,))
+            if cur.fetchone():
+                raise RuntimeError("Otra carga eligió una edición diferente.")
             cur.executemany(
                 """
-                INSERT INTO mojones_km (ruta, km, geom, distrito, id_externo)
-                VALUES (%s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s, %s)
+                INSERT INTO mojones_km (ruta, km, geom, distrito, id_externo, fuente)
+                VALUES (%s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s, %s, %s)
                 ON CONFLICT (ruta, km, id_externo) DO NOTHING
                 """,
-                registros,
+                [(*r, elegida) for r in registros],
             )
             cur.execute("SELECT count(*) AS n FROM mojones_km")
             total = cur.fetchone()["n"]
         con.commit()
         return {
             "estado": "ok",
+            "fuente": elegida,
             "descargados": len(crudas),
             "validos": len(registros),
             "descartados": descartadas,

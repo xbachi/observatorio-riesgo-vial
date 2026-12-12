@@ -165,7 +165,9 @@ def test_las_anclas_cargadas_son_coherentes(cursor):
     # solo se cargaron las capas usables
     cursor.execute("SELECT DISTINCT capa FROM anclas_km")
     cargadas = {f["capa"] for f in cursor.fetchall()}
-    assert cargadas <= {c.nombre for c in CAPAS_USABLES}
+    # El catálogo 2025 retiró la capa puntual de conteos. Conservamos
+    # los registros históricos si el sistema se actualiza desde 2024.
+    assert cargadas <= {c.nombre for c in CAPAS_USABLES} | {"conteos"}
     assert "senales" not in cargadas
 
     # los postes son la unica categoria oficial
@@ -229,7 +231,12 @@ def test_rn3_680_690_se_dibuja_con_las_anclas_de_dnv(cursor):
     # POINT interpolado entre los de afuera, y un punto no es la traza de un
     # tramo (por eso el tramo quedaba en NULL).
     viejo = geom_por_ruta_km(cursor, "RN3", 680, 690, relacion="mojones_km")
-    assert viejo is None or viejo.startswith("POINT(")
+    cursor.execute("SELECT fuente FROM mojones_km WHERE ruta='RN3' LIMIT 1")
+    fuente = cursor.fetchone()
+    if fuente and fuente["fuente"] == "dnv_2025":
+        assert viejo is not None and viejo.startswith("LINESTRING(")
+    else:
+        assert viejo is None or viejo.startswith("POINT(")
 
     wkt = geom_por_ruta_km(cursor, "RN3", 680, 690, relacion="anclas_ruta_km")
     assert wkt is not None and wkt.startswith("LINESTRING(")
@@ -245,3 +252,16 @@ def test_la_traza_de_un_tramo_es_estable_entre_corridas(cursor):
     primera = geom_por_ruta_km(cursor, "RN9", 300, 310, relacion="anclas_ruta_km")
     for _ in range(3):
         assert geom_por_ruta_km(cursor, "RN9", 300, 310, relacion="anclas_ruta_km") == primera
+
+
+def test_postes_dnv_no_admite_duplicados_o_registros_sin_identidad(monkeypatch):
+    from sources.red_vial import sigvial
+    from sources.siname.mojones import _postes_dnv
+
+    poste = _feature({"id_mojon": 17, "cod_ruta": "0003", "progresiva": 680}, [-62.3, -38.7, 42])
+    monkeypatch.setattr(sigvial, "descargar_capa", lambda _: [poste])
+    assert _postes_dnv()[1] == [("RN3", 680.0, -62.3, -38.7, None, "17")]
+    for invalidas in ([], [poste, poste], [poste, {}]):
+        monkeypatch.setattr(sigvial, "descargar_capa", lambda _, filas=invalidas: filas)
+        with pytest.raises(RuntimeError, match="inválidos"):
+            _postes_dnv()
