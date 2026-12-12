@@ -463,6 +463,13 @@ def _revision(cursor, event_id: int, **over) -> int:
     return cursor.fetchone()["id"]
 
 
+# Estos casos escriben muestras de hace horas sin registrar una corrida
+# del motor. Aislar su horizonte sintético de los cinco de producción es
+# esencial al probar sobre una base que sí evaluó la red en ese intervalo.
+# Esa evaluación posterior, con razón, no incluye los tramos recién creados.
+VENTANA_PRUEBA = 25
+
+
 def test_no_fuga_usa_la_revision_vigente_al_calcular_no_la_de_hoy(cursor):
     """El evento CAMBIO despues de que el motor calculo la amenaza. La consulta
     tiene que devolver la severidad de ESE MOMENTO (media), no la de hoy
@@ -482,7 +489,7 @@ def test_no_fuga_usa_la_revision_vigente_al_calcular_no_la_de_hoy(cursor):
         motivo="cambio", severidad="critica",
     )
 
-    amenaza = _amenaza(cursor, tramo, 24, h(-8), h(16), calculado_en=h(-8))
+    amenaza = _amenaza(cursor, tramo, VENTANA_PRUEBA, h(-8), h(17), calculado_en=h(-8))
     cursor.execute(
         """
         INSERT INTO amenaza_evidencia
@@ -505,7 +512,7 @@ def test_no_fuga_una_revision_backfill_no_se_usa_en_retrospectiva(cursor):
     tramo = _tramo(cursor, "NOFUGA2")
     evento = _evento(cursor)
     rev = _revision(cursor, evento, motivo="backfill")
-    amenaza = _amenaza(cursor, tramo, 24, h(-8), h(16), calculado_en=h(-8))
+    amenaza = _amenaza(cursor, tramo, VENTANA_PRUEBA, h(-8), h(17), calculado_en=h(-8))
     cursor.execute(
         """
         INSERT INTO amenaza_evidencia
@@ -539,7 +546,7 @@ def test_no_fuga_una_revision_conocida_despues_de_T_no_se_usa(cursor):
     rev = _revision(
         cursor, evento, motivo="cambio", conocido_desde=h(-7),  # > instante_t
     )
-    amenaza = _amenaza(cursor, tramo, 24, h(-8), h(16), calculado_en=h(-8))
+    amenaza = _amenaza(cursor, tramo, VENTANA_PRUEBA, h(-8), h(17), calculado_en=h(-8))
     cursor.execute(
         """
         INSERT INTO amenaza_evidencia
@@ -572,9 +579,9 @@ def test_no_fuga_solo_considera_amenazas_calculadas_hasta_T(cursor):
     """El otro lado de la fuga: una amenaza calculada DESPUES de T no puede
     aparecer al preguntar 'que sabiamos en T', aunque hoy sea la vigente."""
     tramo = _tramo(cursor, "NOFUGA4")
-    _amenaza(cursor, tramo, 24, h(-8), h(16), calculado_en=h(-8), probabilidad=0.1)
+    _amenaza(cursor, tramo, VENTANA_PRUEBA, h(-8), h(17), calculado_en=h(-8), probabilidad=0.1)
     id_nueva = _amenaza(
-        cursor, tramo, 24, h(-1), h(23), calculado_en=h(-1), probabilidad=0.9
+        cursor, tramo, VENTANA_PRUEBA, h(-1), h(24), calculado_en=h(-1), probabilidad=0.9
     )
 
     # "Ahora" (prospectiva): ve la mas nueva.
@@ -593,8 +600,26 @@ def test_no_fuga_solo_considera_amenazas_calculadas_hasta_T(cursor):
 def test_amenazas_vigentes_en_respeta_instante(cursor):
     """Unidad de la funcion de lectura que sostiene la no-fuga."""
     tramo = _tramo(cursor, "VIGENTEEN")
-    id_vieja = _amenaza(cursor, tramo, 6, h(-8), h(-2), calculado_en=h(-8))
-    _amenaza(cursor, tramo, 6, h(-1), h(5), calculado_en=h(-1))
+    id_vieja = _amenaza(cursor, tramo, 7, h(-8), h(-1), calculado_en=h(-8))
+    _amenaza(cursor, tramo, 7, h(-1), h(6), calculado_en=h(-1))
 
     filas = _amenazas_vigentes_en(cursor, [tramo], h(-5))
     assert [f["id"] for f in filas] == [id_vieja]
+
+
+def test_corrida_sin_resultado_quita_el_tramo_solo_desde_su_finalizacion(cursor):
+    tramo = _tramo(cursor, "CAMBIOALCANCE")
+    vieja = _amenaza(cursor, tramo, VENTANA_PRUEBA, h(-1), h(24))
+    cursor.execute("""
+        INSERT INTO motor_alcances(huella,evaluados,con_resultado,con_clima,clima_completo)
+        VALUES ('test-retro', int8multirange(int8range(%s,%s)), '{}','{}','{}')
+    """, (tramo, tramo+1))
+    cursor.execute("""
+        INSERT INTO motor_ventanas(ventana_horas,evaluado_en,finalizado_en,vigente_hasta,
+               version_reglas,hash_reglas,alcance,tramos_evaluados,con_resultado,escrituras,retiradas)
+        VALUES (%s,%s,%s,%s,'prueba','prueba','test-retro',1,0,0,0)
+    """, (VENTANA_PRUEBA,h(-0.5),h(-0.25),h(1)))
+    previo = consultar_ruta(cursor, [tramo], h(0), h(10), instante_conocimiento=h(-0.4))
+    assert [a["amenaza_id"] for a in previo["amenazas"]] == [vieja]
+    assert consultar_ruta(cursor, [tramo], h(0), h(10), instante_conocimiento=h(-0.2))["amenazas"] == []
+    assert consultar_ruta(cursor, [tramo], h(0), h(10))["amenazas"] == []

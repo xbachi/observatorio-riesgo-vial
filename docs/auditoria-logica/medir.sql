@@ -7,7 +7,8 @@ SET LOCAL statement_timeout = '20s';
 SET LOCAL lock_timeout = '2s';
 
 \echo '1. Último intento y último éxito técnico. Cero requiere interpretación por fuente.'
-SELECT c.clave, f.estado_salud AS panel, c.ultima_corrida_ok, r.estado AS intento,
+SELECT c.clave, f.estado_salud AS panel, f.estado_datos, c.ultima_corrida_ok, r.estado AS intento,
+       f.documentos_recibidos, f.lotes_esperados, f.registros_utiles,
        r.items_encontrados, r.items_nuevos, r.items_repetidos, f.ultimo_dato_nuevo_en AS ultima_obs,
        CASE WHEN c.ultima_corrida IS NULL THEN 'sin corridas'
             WHEN r.estado = 'ok' AND r.items_encontrados = 0 THEN 'verificar respuesta vacía'
@@ -50,11 +51,17 @@ SELECT h AS horizonte_h, count(*) AS celdas, count(*) FILTER (WHERE horas=h) AS 
 \echo '3. Ejecución global del motor frente a últimas filas escritas por horizonte.'
 SELECT iniciada_en,terminada_en,combinaciones_evaluadas,filas_escritas,version_reglas
   FROM motor_corridas ORDER BY iniciada_en DESC LIMIT 5;
+SELECT ventana_horas AS h, evaluado_en, finalizado_en, vigente_hasta,
+       tramos_evaluados, con_resultado, escrituras, retiradas, version_reglas
+  FROM ultima_evaluacion_ventana ORDER BY 1;
+SELECT ventana_horas AS h, vigencia, count(*) AS tramos,
+       count(*) FILTER (WHERE cobertura_degradada) AS degradados
+  FROM estado_actual_tramo GROUP BY 1,2 ORDER BY 1,2;
 SELECT v.ventana_horas AS h, count(*) AS pares_con_historia,
        count(*) FILTER (WHERE v.estado <> 'INFO') AS sobre_info,
        count(*) FILTER (WHERE v.estado <> 'INFO' AND v.calculado_en < now()-interval '24 hours')
-          AS sobre_info_fuera_de_la_vista_24h,
-       count(*) FILTER (WHERE v.estado <> 'INFO' AND a.hasta <= now()) AS sobre_info_fin_pasado,
+          AS sobre_info_sin_cambio_24h,
+       count(*) FILTER (WHERE v.estado <> 'INFO' AND a.hasta <= now()) AS sobre_info_horizonte_original_pasado,
        count(*) FILTER (WHERE a.procedencia ? 'cierre' AND a.estado='INFO') AS info_por_salida,
        count(*) FILTER (WHERE v.cobertura_degradada) AS degradadas,
        min(v.calculado_en) AS cambio_mas_antiguo, max(v.calculado_en) AS cambio_mas_reciente
@@ -76,7 +83,14 @@ SELECT v.ventana_horas, v.amenaza_id, t.ruta, t.km_desde, t.provincia, ae.event_
        OR (t.ruta ~ '^R[NP]' AND o.ruta ~ '^R[NP]' AND left(t.ruta,2) <> left(o.ruta,2)))
  ORDER BY v.amenaza_id DESC LIMIT 100;
 
-\echo '5. Vigencia del aviso frente al estado actual de su tramo líder.'
+\echo '5. Estado de cada tramo de los avisos recientes y causas de omisión.'
+SELECT a.vigencia, t.situacion, count(DISTINCT a.id) AS avisos, count(t.tramo_id) AS tramos
+  FROM alertas_con_respuesta a LEFT JOIN estado_tramos_alerta t ON t.alerta_id=a.id
+ WHERE a.emitida_en >= now()-interval '7 days'
+ GROUP BY 1,2 ORDER BY 1,2;
+SELECT motivo,count(*) AS omisiones FROM alertas_omisiones
+ WHERE registrada_en >= now()-interval '7 days' GROUP BY 1 ORDER BY 2 DESC;
+\echo 'Excepciones en el tramo líder.'
 SELECT a.id AS aviso,a.ruta,a.tramos,a.ventana_horas,a.estado AS emitido,v.estado AS actual_lider,
        a.amenaza_id,v.amenaza_id AS actual_id,a.entrega,a.respondida,a.expira_en
   FROM alertas_con_respuesta a LEFT JOIN amenaza_vigente v USING(tramo_id,ventana_horas)
@@ -86,10 +100,23 @@ SELECT a.id AS aviso,a.ruta,a.tramos,a.ventana_horas,a.estado AS emitido,v.estad
  ORDER BY a.emitida_en DESC LIMIT 100;
 
 \echo '6. Calidad de la evidencia humana enlazada a avisos. Un desfase pequeño puede partir la clave.'
-SELECT a.respondido_por, count(*) AS respuestas_con_impacto,
+SELECT count(*) AS respuestas_con_impacto,
+       count(*) FILTER (WHERE i.observado_desde IS NULL) AS sin_hora_de_observacion,
+       count(*) FILTER (WHERE i.inicio_confirmado) AS inicios_confirmados,
+       count(*) FILTER (WHERE i.tramo_confirmado) AS tramos_confirmados,
        count(*) FILTER (WHERE jsonb_typeof(i.detalle) IS DISTINCT FROM 'object') AS detalle_no_objeto,
        count(*) FILTER (WHERE i.desde=a.desde) AS inicio_igual_al_aviso,
        count(*) FILTER (WHERE i.desde<a.desde AND i.desde>a.desde-interval '1 ms') AS truncados_posibles,
        count(*) FILTER (WHERE i.hasta<a.hasta AND i.consecuencia::text='sin_impacto') AS negativos_parciales
-  FROM alertas_con_respuesta a JOIN impactos i ON i.id=a.impacto_id GROUP BY 1 ORDER BY 1;
+  FROM alertas_con_respuesta a JOIN impactos i ON i.id=a.impacto_id;
+SELECT count(*) AS testimonios_por_revisar,
+       count(*) FILTER (WHERE posible_duplicado) AS posibles_duplicados
+  FROM testimonios_a_revisar;
+
+\echo '7. Entrega de turno. Un vencimiento exige revisar el caso, incluso si se retiró la señal.'
+SELECT count(*) FILTER (WHERE abierto) AS abiertos,
+       count(*) FILTER (WHERE abierto AND vencido) AS vencidos,
+       count(*) FILTER (WHERE abierto AND cambio) AS referencia_cambio,
+       min(revisar_en) FILTER (WHERE abierto) AS primer_plazo
+  FROM seguimiento_actual;
 ROLLBACK;

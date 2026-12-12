@@ -33,6 +33,7 @@ from sources.red_vial.ign_sombra import (
     URL_WFS,
     _entero,
     cargar,
+    resumen,
 )
 
 
@@ -175,3 +176,22 @@ def test_la_sombra_esta_cargada_y_el_diff_calculado(cursor):
     assert cursor.fetchone()["n"] > 0, (
         "sin diff calculado: `uv run cli.py red-vial ign-sombra --comparar`"
     )
+
+
+def test_el_resumen_distingue_procedencia_de_la_red_instalada(cursor):
+    cursor.execute("""
+        CREATE TEMP TABLE red_vial (id int, jurisdiccion text, origen text, geom geography);
+        INSERT INTO red_vial (id,jurisdiccion,origen) VALUES
+          (1,'provincial','rutas_ra:prov'), (2,'provincial','ign:prov'),
+          (3,'nacional','ign:nac');
+        CREATE TEMP TABLE red_vial_ign_cobertura (tramo_id int, distancia_m int);
+        INSERT INTO red_vial_ign_cobertura VALUES (1,NULL),(2,0),(3,150);
+        CREATE TEMP TABLE red_vial_ign_sombra (fdc text,largo_km numeric,geom geography);
+    """)
+    resultado = resumen(cursor)
+    assert resultado["provincial"]["tramos"] == 2
+    assert resultado["provincial"]["del_ign"] == 1
+    assert resultado["provincial"]["con_linea_ign"] == 1
+    assert {fila["ide"]: fila["cubiertos"] for fila in resultado["por_ide"]} == {
+        "rutas_ra:prov": 0, "ign:prov": 1,
+    }

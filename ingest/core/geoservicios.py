@@ -169,6 +169,7 @@ def wfs_getfeature(
     output: str = "application/json",
     max_paginas: int = 50,
     exigir_completa: bool = False,
+    exigir_conteo: bool = False,
     **parametros_extra: str,
 ) -> dict:
     """`GetFeature` de un WFS, devuelto como `FeatureCollection`.
@@ -192,6 +193,10 @@ def wfs_getfeature(
     `propertyName`, `srsName`): sirve para las capas con una particularidad
     que este helper no nombra explicitamente.
     """
+    if exigir_conteo:
+        if version != "2.0.0":
+            raise ValueError("El conteo requiere WFS 2.0.0")
+        exigir_completa = True
     if version == "1.0.0":
         params = {
             "service": "WFS",
@@ -228,6 +233,8 @@ def wfs_getfeature(
         datos = _parsear_wfs(_texto_wfs(obtener_texto, url, params))
         lote = list(datos.get("features") or [])
         esperado = datos.get("numberMatched", datos.get("totalFeatures"))
+        if exigir_conteo and not str(esperado).isdigit():
+            raise ValueError(f"{typename} no declaró cuántas filas se esperaban")
         if exigir_completa and str(esperado).isdigit():
             if total is not None and total != int(esperado):
                 raise ValueError(f"{typename} cambió de tamaño durante la lectura")

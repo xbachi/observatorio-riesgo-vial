@@ -9,7 +9,7 @@ Informe de referencia anterior a las correcciones. Las líneas citadas correspon
 La evidencia procede de pruebas locales con PostgreSQL 17 y PostGIS, de la aplicación Next.js y de la lectura del código. Los incidentes y las mediciones son simulados. **Queda por medir la frecuencia de estos problemas en la operación real.** La revisión no modifica el motor, la web ni las reglas.
 
 - [Cómo repetir los experimentos y qué resultados esperar](reproducir.md)
-- [30 casos de aceptación](escenarios.py) · [Recorrido desde la ingesta hasta la respuesta](recorrido.py) · [Seis controles SQL de solo lectura](medir.sql)
+- [Casos de aceptación, 30 iniciales y 53 en la serie completa](escenarios.py) · [Recorrido desde la ingesta hasta la respuesta](recorrido.py) · [Seis controles SQL de solo lectura](medir.sql)
 
 ## Qué le pasaría a un operador
 

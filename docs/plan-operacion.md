@@ -97,7 +97,7 @@ En una instalación nueva la referencia kilométrica predeterminada usa la edici
 
 **Transferencia.** La API sigue respondiendo JSON. El visor admite también `application/gzip` para documentos grandes y envía `X-Version-Capa` al actualizar una capa conocida. Si coinciden las filas completas se devuelve la hora nueva y `sin_cambios`. La revisión sigue consultando PostgreSQL. Ningún almacenamiento HTTP persiste esos resultados.
 
-**Comprobación.** En `web`, ejecutar `node --experimental-strip-types scripts/verificar-territorio.mjs` con Node 22. La base piloto recién cargada permite ejecutar `python3 docs/auditoria-logica/portada.py` con Playwright y Chromium en el entorno de pruebas. Recorre escritorio y móvil, simula indisponibilidad de la API y prueba el regreso desde una ficha.
+**Comprobación.** En `web`, ejecutar `node --experimental-strip-types scripts/verificar-territorio.mjs` con Node 22. Una base piloto recién cargada y con el servidor en el puerto 36220 permite ejecutar `python3 docs/auditoria-logica/portada.py --puerto 36220` con Playwright y Chromium en el entorno de pruebas. Recorre escritorio y móvil, simula indisponibilidad de la API y prueba el regreso desde una ficha.
 
 ### PR 08 · Decidir y entregar el turno
 
@@ -110,3 +110,56 @@ En una instalación nueva la referencia kilométrica predeterminada usa la edici
 **Concurrencia y alcance.** La migración 152 valida la versión vista al guardar. Si otra guardia se adelantó, consultá el historial y conciliá el contenido. El nombre del responsable es declarado por quien opera la sesión compartida. Hace falta identidad individual antes de usarlo como acreditación de autoría. Ningún cambio programa un envío o un despacho.
 
 **Comprobación.** Los escenarios SQL y Python comprueban apertura, vencimiento, cierre, reapertura, cambio de referencia, conflictos entre operadores, verificación por tramo y separación entre aviso, constancia e impacto. El recorrido web incluye volver a la RN 33 en el segundo tramo y corregir una observación sin duplicar la evidencia.
+
+
+### PR 09 · Pruebas y preparación del piloto
+
+[Portada de escritorio](operacion/portada.jpg) · [Vista móvil](operacion/movil.jpg) · [Cómo repetir los ensayos](auditoria-logica/reproducir.md)
+
+Las capturas corresponden a la simulación `ops/piloto.sql` en Chromium. En la primera hora aparecen 21 casos en la vista nacional de 24 h. Hay 20 ubicables, dos cierres informados, siete estimaciones y dos casos pendientes de revisión. Las categorías pueden superponerse. En **Ahora** desaparece el cierre programado de la RN 3. En **Santa Fe** se distinguen el conflicto de RN 9 y el cálculo de RN 33 que reúne dos tramos. En **Capas** se pueden contrastar con observaciones cercanas. Las mediciones y los hechos de esa sesión son ficticios.
+
+```bash
+# Abrir la sesión local aislada. Para salir, Ctrl+C.
+bash ops/piloto-local.sh
+
+# En lugar de mantener la interfaz abierta, ejecutar las comprobaciones y salir.
+bash ops/piloto-local.sh --verificar
+```
+
+El piloto de un comando reconstruye los límites provinciales desde el mapa esquemático de Natural Earth, con claves `demo-` exclusivas de esa base. El ensayo aparte con cartografía oficial usa las 24 provincias subdivididas del IGN y las 168 zonas del catálogo de SMN. No trasladar ninguna tabla de la simulación a un entorno operativo.
+
+**Resultado local del 12/12/2026.** La suite sobre la base de referencia pasó 2.660 pruebas de aplicación y 38 de auditoría de datos. Se omitió una prueba de cada grupo por faltar hechos con fecha e impactos cerrados. Esas dos se ejecutaron después sobre la simulación con el resultado esperado. Pasaron también los 53 escenarios independientes de aceptación, el ensayo de actualización, la prueba de proyección con 25.000 puntos en cinco tamaños y los recorridos con Chromium. Las cantidades corresponden a esta versión y a estas bases. No indican la precisión del pronóstico.
+
+#### Puesta en marcha
+
+1. **Conservar el punto de partida.** Detener las escrituras mientras se hace la transición. Registrar la revisión de la web, el motor, la edición de la red y la configuración. Crear y verificar una copia con `ops/backup-observatorio.sh` y `ops/verify-backup.sh`. Ensayar `ops/restore-backup.sh` sobre una base de nombre nuevo `restore_…`. Comparar migraciones, tramos, partes y testimonios antes de continuar.
+2. **Ensayar sobre la copia.** Integrar la serie en orden. Desde `ingest`, ejecutar `uv sync --frozen`, `uv run cli.py db migrate` y `uv run cli.py db migrate --check`. Se pasa de 139 migraciones, última 145, a 146, última 152. La 150 recupera el vínculo de los testimonios. Examinar los ambiguos en `testimonios_a_revisar` antes de medir desempeño. Mantener el motor y la web en la misma revisión. Los lectores antiguos pueden interpretar mal la vigencia.
+3. **Comprobar la geografía.** En una base existente conservar origen, claves, edición y longitud de los tramos. Cambiar una red exige evaluar por separado los enlaces con eventos, exposición, celdas, zonas y amenazas. La comparación de la red IGN con su propia capa permite detectar huecos de procesamiento. Para validar la posición hace falta una referencia independiente.
+4. **Comprobar recepción.** Verificar permisos de uso, credenciales, documento más reciente y respuesta útil de cada conector requerido. Inspeccionar **Fuentes** y **Cobertura**. Revisar la extensión temporal de la lluvia y los faltantes, la hora y unidad de mediciones y los casos sin ubicación. Un proveedor con errores o una región sin datos exigen anotarlo al pasar la guardia.
+5. **Habilitar la revisión humana.** Con datos del entorno de prueba, ejecutar `uv run cli.py amenazas calcular` y `uv run cli.py alertas evaluar --sin-webhook`. La primera evaluación completa actualiza la vigencia. El segundo comando registra avisos locales. Verificar las consultas de [medir.sql](auditoria-logica/medir.sql), el contraste entre **Ahora** y **24 h**, una corrección, una abstención por cobertura y la apertura y el cierre de un seguimiento. Revisar los distintos tramos de los avisos parciales. Mantener los envíos externos deshabilitados.
+6. **Control previo.** Con la aplicación autenticada y la copia de referencia, ejecutar `bash ops/release-check.sh`. Verificar el código de salida, los pasos omitidos de pytest y los once HTTP 200. El proceso de compilación vuelve a escribir `web/.next`. Usar una copia separada para el servidor de pruebas. Si los recuentos, la vigencia o el historial discrepan, conservar los datos de diagnóstico y corregir antes de cambiar el tráfico.
+
+**Vuelta atrás.** Si falla el cambio, detener los escritores nuevos, conservar el estado fallido para conciliar decisiones y volver a la revisión anterior apuntando a una restauración verificada del respaldo previo. Reconciliar las revisiones registradas desde la copia antes de reabrir la guardia. Evitar deshacer la migración de testimonios a mano. El ensayo local recuperó tanto una base actualizada como la base cartográfica de referencia.
+
+#### Referencia nacional
+
+Secuencia orientativa para una **base recién creada y migrada**, desde `ingest`, con acceso a los proveedores. Los pasos de red y catálogo pueden tardar varios minutos. Conservá el comprobante de cada edición. Estas capas sirven para relacionar documentos con el territorio. Por sí solas no aportan los incidentes ni el pronóstico.
+
+```bash
+uv run cli.py corredores sync
+uv run cli.py catalogos cargar
+uv run cli.py mojones cargar --origen dnv_2025
+uv run cli.py red-vial cargar --provinciales-de ign
+uv run cli.py provincias cargar
+uv run python -m sources.smn.zonas
+uv run python -m sources.red_vial.tmda cargar --anio 2025
+uv run cli.py subcuencas cargar
+# Comparación para auditoría
+uv run cli.py red-vial ign-sombra --cargar --comparar
+```
+
+El 12/12/2026 se recibieron 1.381 secciones de [tránsito medio diario anual](../ingest/sources/red_vial/TMDA.md) de SIG Vial. Se asignaron a 3.636 de 3.706 tramos nacionales. Quedaron sin aforo 70 nacionales y 16.870 provinciales. La exposición permanece desconocida donde falta un aforo comparable. El catálogo de precipitación media areal del INA aportó 274 polígonos y 11.460 pares sobre 9.065 tramos. Son recuentos de cobertura geográfica.
+
+**Límites de la prueba externa.** En una instalación de ensayo se procesaron dos documentos públicos de alertas CAP del SMN. El índice web de Prefectura agotó el tiempo de respuesta y la consulta al reporte de Mendoza devolvió HTTP 403. No se validó el acceso autenticado a SINAME. Revisar los [permisos de las fuentes](licencias_fuentes.md) antes de usarlas o redistribuir contenido. La disponibilidad debe volver a medirse en el entorno de destino.
+
+**Antes de automatizar.** En un período definido por el equipo de guardia, conservar pronósticos fechados y contrastarlos con resultados independientes por tramo, fenómeno y ventana. Incluir tramos sin aviso y ausencias de impacto verificadas durante toda la ventana. Reportar el tamaño de muestra, sus exclusiones, falsas alarmas, omisiones, anticipación de inicios confirmados y calibración cuando haya evidencia suficiente. Separar las versiones de reglas y reservar un período posterior para validación. Acordar con los especialistas los umbrales de aceptación y la identidad de cada operador antes de habilitar acciones externas.

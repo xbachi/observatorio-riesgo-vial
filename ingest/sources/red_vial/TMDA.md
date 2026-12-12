@@ -18,25 +18,15 @@ uv run python -m sources.red_vial.tmda cargar --anio 2025
 uv run python -m sources.red_vial.tmda cargar --anio 2025 --csv /ruta/tmda.csv
 ```
 
-No hay subcomando en `cli.py`. Cuando haya que agregarlo, es:
+### SIG Vial de la DNV
 
-```python
-# cli.py
-def cmd_tmda_cargar(args) -> int:
-    from sources.red_vial.tmda import cargar_tmda
-    resultado = cargar_tmda(anio=args.anio, filas=None)
-    print(f"tmda: secciones={resultado['secciones']} rutas={resultado['rutas']} "
-          f"tramos={resultado['tramos_mapeados']} exposicion={resultado['tramos_con_exposicion']}")
-    return 0
+Para la edición 2025 se consulta por defecto la [capa oficial `TMDA_2025_DNV`](https://sigvial.vialidad.gob.ar/geoserver/dnv/ows?service=WFS&version=2.0.0&request=GetCapabilities) mediante WFS 2.0. Se solicitan `cod_ruta`, `progresiva_i`, `progresiva_f` y `tmda`. Se comprueba el total declarado, la validez de cada intervalo y la ausencia de superposiciones por ruta. Un error revierte la carga. Los registros de ediciones previas quedan disponibles para auditoría y el cruce usa sólo las secciones de la descarga actual.
 
-p_tmda = sub.add_parser("tmda", help="TMDA de la DNV (dato estático anual)")
-sub_tmda = p_tmda.add_subparsers(dest="accion", required=True)
-p_tmda_car = sub_tmda.add_parser("cargar")
-p_tmda_car.add_argument("--anio", type=int, default=2025)
-p_tmda_car.set_defaults(func=cmd_tmda_cargar)
-```
+Medición del 12/12/2026 sobre una base de referencia recién instalada con los postes nacionales de 2025 y las trazas provinciales del IGN. Se recibieron 1.381 secciones en 135 rutas. El aforo se pudo asociar a 3.636 de 3.706 tramos nacionales (98,1 %), 17,7 % del total de 20.576. Ninguno de los 16.870 tramos provinciales recibió aforo por progresiva. Estas cifras miden cobertura del insumo de exposición. La probabilidad se evalúa por separado.
 
-## La fuente
+Las filas indican `dnv-sigvial` en `tmda_fuente`. La alternativa histórica `--origen selce` requiere el visor HTML disponible. El 12/12/2026 el servidor rechazó la conexión desde el entorno de prueba. Un CSV de SelCE conserva `dnv-selce` como origen. La carga se ejecuta manualmente después de preparar la red vial.
+
+## SelCE y relevamiento histórico de agosto de 2026
 
 `SelCE_WEB`, el visor de tránsito de la DNV, enlazado desde
 <https://www.argentina.gob.ar/transporte/vialidad-nacional/institucional/informacion-publica/tmda>.
@@ -83,8 +73,7 @@ Todo verificado con llamadas reales, no supuesto:
   `servicios.vialidad.gob.ar`, `mapas.vialidad.gob.ar`, `gis.vialidad.gob.ar` y
   `www.vialidad.gob.ar` dan **NXDOMAIN**.
 
-O sea: SelCE es la única publicación con `(ruta, km_desde, km_hasta, TMDA)` del
-año en curso.
+En agosto de 2026 se utilizó SelCE para relacionar rutas, intervalos y tránsito.
 
 ## El mapeo a `red_vial`, y la trampa que ya nos mordió
 
@@ -94,7 +83,7 @@ km de `red_vial` es un desplazamiento medido sobre la traza, no una progresiva
 oficial (migración 024). Es el mismo error ya documentado en
 `matching.tolerancia_km_refuerzo` del YAML de reglas.
 
-**Cobertura real medida** (carga del 2026-08-16, año 2025):
+**Cobertura histórica de SelCE** (carga del 2026-08-16, año 2025):
 
 | jurisdicción | tramos | con `km_oficial` | con TMDA | sin TMDA |
 |---|---:|---:|---:|---:|

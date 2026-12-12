@@ -72,7 +72,16 @@ def verificar(browser, url, ancho, alto):
     filas_y_mapa(20, 20)
     pulsar("Quitar área")
     filas_y_mapa(21, 20)
-    p.locator('.vt-marca[data-multiple="true"]').first.click()
+    grupos = p.locator('.vt-marca[data-multiple="true"]')
+    expect(grupos.first.locator(".vt-simbolo")).to_be_visible()
+    if movil:
+        expect(grupos.filter(has=p.locator('[data-nivel="critico"]'))).to_have_count(2)
+        expect(p.get_by_role("button", name=re.compile("Abrir grupo .*Cierre oficial"))).to_have_count(2)
+    else:
+        finales = p.locator(".vt-fila > svg:last-child").evaluate_all(
+            "els => els.map(el => el.getBoundingClientRect().right)")
+        assert len(finales) == 21 and max(finales) - min(finales) < 1
+    grupos.first.click()
     p.locator(".vt-opcion-mapa").first.click()
     expect(p.get_by_role("region", name="Detalle del caso")).to_be_visible()
     pulsar("Casos")
@@ -89,12 +98,32 @@ def verificar(browser, url, ancho, alto):
     assert parse_qs(urlparse(p.url).query)["caso"] == [marca]
     sin_desborde()
     if not movil:
+        # Entregar los símbolos del mapa de la ficha cuando ya se desmontó.
+        # Una demora real de red era difícil de reproducir en el entorno local.
+        p.evaluate("""() => {
+          window.pendientes = [];
+          const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype,"onload");
+          Object.defineProperty(HTMLImageElement.prototype,"onload", {
+            configurable: true, get: d.get, set(fn) {
+              d.set.call(this, function(...args) {
+                if (this.src.startsWith("data:image/svg+xml;charset=utf-8,")) {
+                  window.pendientes.push(() => fn.apply(this,args));
+                } else fn?.apply(this,args);
+              });
+            }
+          });
+        }""")
         anterior = p.url
         p.get_by_role("link", name="Ver parte y fuentes").click()
         p.wait_for_url("**/eventos/*", timeout=30000)
         expect(p.get_by_text("Guardia vial simulada").first).to_be_visible(timeout=30000)
+        p.wait_for_function("window.pendientes?.length > 0")
         p.go_back()
         p.wait_for_url(anterior)
+        p.evaluate("""() => {
+          delete HTMLImageElement.prototype.onload;
+          window.pendientes.splice(0).forEach(entregar => entregar());
+        }""")
         expect(p.locator(".vt-encabezado-caso")).to_be_visible()
     pulsar("Caso siguiente")
     expect(p.locator(".vt-encabezado-caso")).to_contain_text("RN 33")

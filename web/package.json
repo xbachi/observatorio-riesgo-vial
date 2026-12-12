@@ -2,6 +2,7 @@
   "name": "web",
   "version": "0.1.0",
   "private": true,
+  "packageManager": "pnpm@10.34.9",
   "scripts": {
     "dev": "node scripts/copiar-worker-maplibre.mjs && node scripts/copiar-cesium-assets.mjs && next dev",
     "build": "node scripts/copiar-worker-maplibre.mjs && node scripts/copiar-cesium-assets.mjs && next build && node scripts/verificar-chunks.mjs",

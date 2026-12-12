@@ -5,7 +5,7 @@ Requiere una base migrada vacía llamada observatorio_e2e. Ver README.md.
 """
 import json
 import logging
-import sys
+import argparse
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
@@ -232,14 +232,16 @@ def control_respuesta(con):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--respuesta", action="store_true")
+    parser.add_argument("--puerto", type=int, default=36219)
+    opts = parser.parse_args()
     logging.basicConfig(level=logging.CRITICAL)
     with obtener_conexion() as conexion, httpx.Client(
-        base_url="http://127.0.0.1:36219", trust_env=False, timeout=60
+        base_url=f"http://127.0.0.1:{opts.puerto}", trust_env=False, timeout=60
     ) as cliente:
         exigir_aislamiento(conexion)
-        if sys.argv[1:] == ["--respuesta"]:
+        if opts.respuesta:
             control_respuesta(conexion)
-        elif not sys.argv[1:]:
-            main(conexion, cliente)
         else:
-            raise SystemExit("Uso: recorrido.py [--respuesta]")
+            main(conexion, cliente)

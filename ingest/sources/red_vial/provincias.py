@@ -212,7 +212,7 @@ def discrepancias_fdc_vs_geom(cur, limite: int = 20) -> list[dict]:
     Estero, 1 de La Rioja en Catamarca, 1 de Salta en Jujuy. Sobre la ubicación
     manda la geometría; el acrónimo sigue siendo cierto sobre el organismo.
 
-    La opinión del acrónimo se deriva de `red_vial.origen` (`rutas_ra:<fdc>`) y
+    La opinión del acrónimo se deriva de `red_vial.origen` (`rutas_ra:<fdc>` o `ign:<fdc>`) y
     **no** del valor guardado en `provincia`: así el contraste sigue sirviendo
     después de reasignar la columna por geometría, que es lo que deja una sola
     grafía y un solo método. Si se comparara contra lo guardado, el chequeo se
@@ -233,7 +233,7 @@ def discrepancias_fdc_vs_geom(cur, limite: int = 20) -> list[dict]:
         SELECT dicc.provincia AS por_acronimo, p.nombre AS por_geometria,
                count(*) AS tramos
           FROM red_vial rv
-          JOIN dicc ON rv.origen = 'rutas_ra:' || dicc.fdc
+          JOIN dicc ON rv.origen IN ('rutas_ra:' || dicc.fdc, 'ign:' || dicc.fdc)
           JOIN LATERAL (
               SELECT p.nombre
                 FROM provincias p

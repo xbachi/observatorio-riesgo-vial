@@ -131,12 +131,19 @@ def test_el_brier_no_circular_no_se_publica_sobre_una_muestra_chica(cursor):
     )
 
     hasta = datetime.now(timezone.utc)
-    nc = correr(cursor, hasta - timedelta(days=22), hasta)["brier"]["no_circular"]
+    br = correr(cursor, hasta - timedelta(days=22), hasta)["brier"]
+    nc = br["no_circular"]
 
     hay_muestra = (
         nc["pares"] >= PARES_MINIMOS_BRIER and nc["ceros"] >= NEGATIVOS_MINIMOS_BRIER
     )
-    assert (nc["brier"] is not None) == hay_muestra
-    # El crudo se publica siempre, con ese nombre: es el mismo criterio que
-    # `brier_sobre_pares_resueltos` del bloque global.
-    assert nc["brier_sobre_pares_resueltos"] is not None
+    assert (nc["brier"] is not None) == (hay_muestra and not br["motivos"])
+    # En v2 se excluyen partes circulares y ventanas aún abiertas. La media
+    # de cero pares es indefinida. Incluso con un solo par se exige el crudo.
+    crudo = nc["brier_sobre_pares_resueltos"]
+    if nc["pares"] == 0:
+        assert crudo is None
+    else:
+        assert crudo is not None and 0 <= crudo <= 1
+        if nc["brier"] is not None:
+            assert nc["brier"] == crudo
