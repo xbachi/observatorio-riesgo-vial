@@ -29,6 +29,7 @@ from pathlib import Path
 
 import yaml
 
+from core.alcance import huella_evidencia, registrar_ventana
 from core.partes import leer_partes_cierre, respaldo_en_ventana, rutas_compatibles
 from sources.smn.umbrales import (
     NIVELES,
@@ -1385,6 +1386,7 @@ def aporte_evento(
 
     detalle = {
         "event_id": evento.get("id"),
+        "revisado_en": evento.get("revisado_en"),
         "tipo": tipo,
         "ruta": evento.get("ruta"),
         "fuentes": sorted(fuentes),
@@ -3362,6 +3364,7 @@ def evaluar_tramo(
                 float(cc.get("probabilidad", 1.0)),
                 {
                     "event_id": e.get("id"),
+                    "revisado_en": e.get("revisado_en"),
                     "tipo": e.get("tipo"),
                     "ruta": e.get("ruta"),
                     "fuentes": [p["clave"]] if p else sorted(set(e.get("fuentes") or [])),
@@ -3587,7 +3590,7 @@ ESTADOS_QUE_ALIMENTAN = ("activo", "dudoso")
 SQL_ESTADOS_QUE_ALIMENTAN = "('activo', 'dudoso')"
 
 
-def _leer_eventos_activos(cur) -> dict[int, dict]:
+def _leer_eventos_activos(cur, ahora: datetime | None = None) -> dict[int, dict]:
     """Los eventos que alimentan la inferencia: `activo` y `dudoso`.
 
     Ver `ESTADOS_QUE_ALIMENTAN`. Se trae `estado` en el SELECT porque el aporte
@@ -3606,6 +3609,7 @@ def _leer_eventos_activos(cur) -> dict[int, dict]:
                e.ocurrido_desde,
                e.ocurrido_hasta,
                e.ultima_actualizacion,
+               e.revisado_en,
                e.naturaleza_ventana::text  AS naturaleza_ventana,
                e.contradicciones,
                EXISTS (SELECT FROM revision_partes rp
@@ -3626,16 +3630,19 @@ def _leer_eventos_activos(cur) -> dict[int, dict]:
                coalesce(array_agg(DISTINCT o.id) FILTER (WHERE o.id IS NOT NULL),
                         '{}') AS observaciones,
                (SELECT o2.id FROM observations o2
-                 WHERE o2.event_id = e.id
+                 WHERE o2.event_id = e.id AND o2.creado_en <= %(corte)s
                  ORDER BY o2.creado_en DESC, o2.id DESC LIMIT 1) AS ultima_observacion
           FROM events e
-          LEFT JOIN observations o ON o.event_id = e.id
+          LEFT JOIN observations o ON o.event_id = e.id AND o.creado_en <= %(corte)s
           LEFT JOIN sources s      ON s.id = o.source_id
-         WHERE e.estado IN """
+         WHERE e.primera_vez_visto <= %(corte)s
+           AND e.ultima_actualizacion <= %(corte)s
+           AND e.estado IN """
         + SQL_ESTADOS_QUE_ALIMENTAN
         + """
          GROUP BY e.id
-        """
+        """,
+        {"corte": ahora or datetime.now(timezone.utc)},
     )
     eventos = {}
     for fila in cur.fetchall():
@@ -6687,15 +6694,13 @@ def _leer_atraso_fuentes(cur) -> dict[str, dict]:
 #: La consulta de la tabla fenomeno x rol VIVA (v4). La comparte `cli.py
 #: cobertura` (via `tabla_fenomeno_rol_vigente`) y `/cobertura`
 #: (web/lib/consultas.ts): los dos numeros tienen que coincidir siempre.
-#: "Vigente" = la ultima amenaza de cada (tramo, ventana) entre las escritas en
-#: las ultimas `horas`; como `retencion.heartbeat_horas` fuerza una fila cada
-#: 12 h, 24 h alcanza para reconstruir el estado sin leer la tabla entera.
+#: La misma vista descarta retiros y ventanas que perdieron vigencia.
 SQL_FENOMENO_ROL_VIGENTE = """
     WITH vig AS (
-        SELECT DISTINCT ON (tramo_id, ventana_horas) id, calculado_en
-          FROM amenazas
-         WHERE calculado_en >= now() - make_interval(hours => %(horas)s)
-         ORDER BY tramo_id, ventana_horas, calculado_en DESC
+        SELECT amenaza_id AS id, evaluado_en AS calculado_en
+          FROM estado_actual_tramo
+         WHERE vigencia = 'vigente'
+           AND evaluado_en >= now() - make_interval(hours => %(horas)s)
     )
     SELECT ae.fenomeno,
            coalesce(ae.rol, 'sin_rol')                 AS rol,
@@ -6785,8 +6790,9 @@ def calcular_amenazas(
         for aviso in resumen["avisos_procedencia"]:
             log.warning("reglas_probabilidad.yaml — %s", aviso)
 
-        eventos = _leer_eventos_activos(cur)
+        eventos = _leer_eventos_activos(cur, ahora)
         indice, metricas = matchear_eventos_tramos(cur, cfg)
+        indice = {t: pares for t, pares in indice.items() if any(e in eventos for e, _ in pares)}
         resumen["matching"] = metricas
         # Que un evento vivo no llegue a ningun tramo es un dato del
         # observatorio, no un detalle de implementacion: se avisa en cada
@@ -7377,6 +7383,9 @@ def calcular_amenazas(
                     cfg,
                     ventana,
                 )
+                registrar_ventana(
+                    cur, ventana, ahora, candidatos, evaluados, clima, datos, resumen, cfg
+                )
 
     if not dry_run:
         _registrar_corrida(con, resumen, iniciada_en, ahora)
@@ -7389,11 +7398,11 @@ def _registrar_corrida(con, resumen: dict, iniciada_en: datetime, ahora: datetim
 
     Con el latido de INFO a 48 h, "no hay fila reciente" ya no distingue "no
     cambio" de "no corrio"; esta tabla si. `combinaciones_evaluadas` cuenta los
-    pares (tramo, ventana) que pasaron por el gate y `filas_escritas` los que
-    entraron a `amenazas`.
+    pares (tramo, ventana) evaluados, incluidos los que no produjeron señal, y
+    `filas_escritas` los insertados en `amenazas`.
     """
     ventanas = resumen.get("ventanas", {})
-    evaluadas = sum(int(d.get("amenazas", 0)) for d in ventanas.values())
+    evaluadas = sum(int(d.get("tramos_evaluados", 0)) for d in ventanas.values())
     escritas = sum(int(d.get("escritas", 0)) for d in ventanas.values())
     with con.cursor() as cur:
         cur.execute(
@@ -7416,42 +7425,14 @@ MOTIVOS_CIERRE = (CIERRE_SIN_SENAL,)
 
 
 def _ultimas_no_info(cur, ventana: int) -> dict[int, dict]:
-    """Tramos cuya ULTIMA fila de esta ventana NO es INFO.
-
-    Es la mitad de `_ultimas_amenazas` que hace falta para cerrar por ausencia
-    (A-4), y se lee aparte porque es 8 veces mas barata: el `DISTINCT ON` sobre
-    toda la ventana cuesta 1,7 s y esto 0,2 s. La diferencia es el indice
-    parcial `ix_amenazas_no_info_par` (migracion 104): los pares (tramo, ventana)
-    con ALGUNA fila no-INFO son 3.309 sobre 709.000 filas, asi que se enumeran
-    esos y por cada uno se mira UNA fila (la mas nueva) por
-    `ix_amenazas_tramo_ventana`. Poder leerla en `--dry-run` sin pagar el
-    `DISTINCT ON` es lo que permite que la corrida en seco tambien REPORTE
-    cuantos tramos habria cerrado.
-
-    El filtro final (`u.estado <> 'INFO'`) es sobre la fila MAS NUEVA, no sobre
-    el historico: un tramo que estuvo en CRITICAL la semana pasada y hoy tiene
-    una INFO arriba ya esta cerrado y no hay nada que cerrar de nuevo.
-    """
+    """También las vencidas. Una pérdida de señal exige un retiro explícito."""
     cur.execute(
         """
-        WITH pares AS (
-            SELECT DISTINCT tramo_id
-              FROM amenazas
-             WHERE ventana_horas = %(ventana)s AND estado <> 'INFO'
-        )
-        SELECT u.tramo_id, u.estado, u.probabilidad, u.calculado_en, u.hasta,
-               u.forzada_por_cierre
-          FROM pares p
-          CROSS JOIN LATERAL (
-               SELECT a.tramo_id, a.estado::text AS estado, a.probabilidad,
-                      a.calculado_en, a.hasta, a.forzada_por_cierre
-                 FROM amenazas a
-                WHERE a.tramo_id = p.tramo_id AND a.ventana_horas = %(ventana)s
-                ORDER BY a.calculado_en DESC
-                LIMIT 1) u
-         WHERE u.estado <> 'INFO'
+        SELECT tramo_id, estado::text AS estado, probabilidad, calculado_en, hasta,
+               forzada_por_cierre
+          FROM amenaza_vigente WHERE ventana_horas = %s AND estado <> 'INFO'
         """,
-        {"ventana": ventana},
+        (ventana,),
     )
     return {f["tramo_id"]: f for f in cur.fetchall()}
 
@@ -7553,7 +7534,8 @@ def _ultimas_amenazas(cur, ventana: int) -> dict[int, dict]:
                -- Viaja como TEXTO ('true'/'false'/NULL) a proposito: hay que
                -- poder distinguir los tres casos, y el tercero es "no evaluado",
                -- que NO es "cobertura sana". Mismo criterio que antes.
-               cobertura_degradada::text AS cobertura_degradada
+               cobertura_degradada::text AS cobertura_degradada,
+               huella_evidencia, hash_reglas, es_retiro
           FROM amenaza_vigente
          WHERE ventana_horas = %s
         """,
@@ -7700,9 +7682,13 @@ def _persistir(
     previas = _ultimas_amenazas(cur, ventana)
     escritas = 0
     for a in amenazas:
-        if not cambio_significativo(previas.get(a.tramo_id), a, calculado_en, cfg):
+        previa = previas.get(a.tramo_id)
+        huella = huella_evidencia(a)
+        if (previa is not None and previa.get("hash_reglas") == hash_reglas
+                and previa.get("huella_evidencia") == huella
+                and previa.get("es_retiro") == ("cierre" in (a.procedencia or {}))
+                and not cambio_significativo(previa, a, calculado_en, cfg)):
             continue
-        escritas += 1
         senales, procedencia = compactar_info(a)
         cur.execute(
             """
@@ -7710,11 +7696,11 @@ def _persistir(
                                   probabilidad, estado, forzada_por_cierre, senales,
                                   version_reglas, hash_reglas, composicion, procedencia,
                                   cobertura_degradada,
-                                  exposicion, vulnerabilidad, riesgo, riesgo_detalle)
+                                  exposicion, vulnerabilidad, riesgo, riesgo_detalle, huella_evidencia)
             VALUES (%s, %s, %s, %s, %s, %s, %s::estado_amenaza, %s, %s::jsonb, %s, %s,
                     %s, %s::jsonb,
                     %s,
-                    %s, %s, %s, %s::jsonb)
+                    %s, %s, %s, %s::jsonb, %s)
             ON CONFLICT (tramo_id, ventana_horas, calculado_en) DO NOTHING
             RETURNING id
             """,
@@ -7748,11 +7734,13 @@ def _persistir(
                 a.vulnerabilidad,
                 a.riesgo,
                 json.dumps(a.riesgo_detalle, default=str),
+                huella,
             ),
         )
         fila = cur.fetchone()
         if fila is None:
             continue
+        escritas += 1
         amenaza_id = fila["id"]
         # v4: las lecturas verdes se persisten con `aporte = 0` DESPUES de los
         # aportes reales, con la misma forma. Es evidencia de que el sensor

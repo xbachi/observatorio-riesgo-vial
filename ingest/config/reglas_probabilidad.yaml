@@ -77,7 +77,7 @@
 #      precipitacion antecedente (CONAE) y el humo/polvo observado. Un
 #      modulador no aporta probabilidad: multiplica la de un fenomeno, con tope,
 #      y deja rastro en `amenazas.senales`.
-version: "8"
+version: "9"
 
 # Horizontes que se calculan cuando no se pasa --ventana. La lista sale de aca
 # y no de una constante del codigo: `--ventana` acepta cualquier entero positivo.
@@ -2165,6 +2165,9 @@ persistir_estado_minimo: INFO
 # Las amenazas en si NUNCA se borran: son la serie de predicciones, o sea el
 # insumo del backtest.
 retencion:
+  # Tres ciclos del motor de 30 minutos. Caduca la lectura operativa,
+  # no el registro histórico ni el hecho original.
+  vigencia_motor_minutos: 90
   delta_minimo: 0.05
   heartbeat_horas: 12
   # Latido de los INFO: son el 97 % de las filas y el latido de 12 h era ~75 %

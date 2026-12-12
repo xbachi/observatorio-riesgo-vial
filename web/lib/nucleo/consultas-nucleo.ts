@@ -165,7 +165,11 @@ export async function obtenerDetalleEvento(
          ORDER BY conocido_desde, id`,
     // Sólo las amenazas cuya EVIDENCIA nombra a este evento: es el "por qué"
     // del motor, no las amenazas que casualmente caen cerca.
-    sql`SELECT a.* FROM amenazas_nucleo a
+    sql`SELECT a.*, v.evaluado_en, v.vigente_hasta,
+               coalesce(v.vigencia,'reemplazada') AS vigencia
+          FROM amenazas_nucleo a
+          LEFT JOIN estado_actual_tramo v ON v.tramo_id = a.tramo_id
+           AND v.ventana_horas = a.ventana_horas AND v.amenaza_id = a.id
          WHERE a.estado <> 'INFO'
            AND EXISTS (SELECT 1 FROM amenaza_evidencia ae
                         WHERE ae.amenaza_id = a.id AND ae.event_id = ${id})
@@ -244,9 +248,11 @@ export async function listarAmenazasNucleo(
   ventana: VentanaHoras = 24,
 ): Promise<AmenazaNucleo[]> {
   const rows = await sql`
-    SELECT n.* FROM amenaza_vigente v
-    JOIN amenazas_nucleo n ON n.id = v.amenaza_id
-     WHERE v.ventana_horas = ${ventana}
+    SELECT n.*, v.evaluado_en, v.vigente_hasta, v.vigencia, v.horizonte_hasta,
+           CASE WHEN n.forzada_por_cierre THEN 'parte_oficial' ELSE 'estimacion' END AS origen
+      FROM estado_actual_tramo v
+      JOIN amenazas_nucleo n ON n.id = v.amenaza_id
+     WHERE v.ventana_horas = ${ventana} AND v.vigencia = 'vigente'
        AND v.estado IN ('WATCH', 'WARNING', 'CRITICAL')
      ORDER BY CASE n.estado WHEN 'CRITICAL' THEN 3 WHEN 'WARNING' THEN 2 ELSE 1 END DESC,
               n.probabilidad DESC, n.id
