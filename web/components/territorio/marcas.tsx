@@ -1,5 +1,6 @@
 "use client";
 
+import { etiqueta } from "@/lib/formato";
 import { useState } from "react";
 import { ChevronRight, ZoomIn } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -18,7 +19,8 @@ interface BaseGrupo {
 
 function descripcion(punto: PuntoCaso, c?: Caso) {
   return c ? [nombreRuta(c.ruta), tipoCaso(c), lugar(c)].filter(Boolean).join(" · ") :
-    `Caso ${punto.posicion} · ${NIVEL[punto.nivel]}`;
+    [nombreRuta(punto.ruta ?? null), punto.tipo && punto.tipo !== "amenaza" ? etiqueta(punto.tipo) :
+      `Caso ${punto.posicion}`, lugar(punto), NIVEL[punto.nivel]].filter(Boolean).join(" · ");
 }
 
 function ventana(x: number, y: number) {
@@ -27,8 +29,8 @@ function ventana(x: number, y: number) {
 
 function masImportante(a: PuntoCaso, b: PuntoCaso) {
   const peso = (p: PuntoCaso) => p.clase === "oficial" ? 6 :
-    p.nivel === "critico" ? 5 : p.pendiente ? 4 : p.nivel === "alto" ? 3 : p.nivel === "atencion" ? 2 : 1;
-  return peso(a) >= peso(b) ? a : b;
+    p.nivel === "revisar" ? 5 : p.nivel === "critico" ? 4 : p.nivel === "alto" ? 3 : p.nivel === "atencion" ? 2 : 1;
+  return peso(a) === peso(b) ? (a.posicion <= b.posicion ? a : b) : peso(a) > peso(b) ? a : b;
 }
 
 export function MarcaCaso({ grupo, casos, corte, foco, seleccion, resaltar, abrir, ampliar, compacto, lado }: BaseGrupo & {
@@ -43,7 +45,7 @@ export function MarcaCaso({ grupo, casos, corte, foco, seleccion, resaltar, abri
   const principal = items.reduce(masImportante);
   const p = destacado ?? elegido ?? principal;
   const categoria = {
-    cierre: "Cierre oficial", revision: "Por revisar", modelo: "Estimación del motor", parte: "Parte o anuncio",
+    cierre: "Cierre oficial", aviso: "Pronóstico SMN", revision: "Por revisar", modelo: "Estimación del motor", parte: "Parte o anuncio",
   }[forma(principal)];
   const c = casos.get(p.id);
   const texto = descripcion(p, c);

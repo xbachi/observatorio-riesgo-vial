@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import {
   ArrowLeft, ChevronRight, CloudRain, Crosshair, Dam, Flame, Gauge, MapPinned, Milestone, Mountain,
   Radius, Route, Thermometer, Waves, Wind, X, type LucideIcon,
 } from "lucide-react";
 import type { AlertaDeZona, Capa, DatoDeCapa, DatosDeCapa } from "@/data/territorio";
-import { formatearFechaHora } from "@/lib/formato";
+import { etiqueta, formatearFechaHora } from "@/lib/formato";
 import { FORMATO_DIA, cantidad, fechaCorta, n } from "./formatos";
 import { posicionDato } from "./proyeccion";
 import type { Consulta, Lecturas, ResultadoCapa } from "./use-situacion";
@@ -80,9 +81,10 @@ function Filas({ d, mostrar, dia, cambiarDia }: {
   const [soloAvisos, filtrar] = useState(false);
   const texto = normalizar(buscar).replaceAll(" ", "");
   const smn = d.capa === "smn";
+  const elegido = diaDe(d.corte, dia);
   const todas = d.datos.filter((m) =>
     (!texto || normalizar([m.nombre, m.fuente, m.estado, m.detalle["Zona"]].join("")).replaceAll(" ", "").includes(texto))
-    && (!smn || !soloAvisos || !!m.avisos?.length),
+    && (!smn || !soloAvisos || nivelDia(m.avisos ?? [], elegido) >= 0),
   );
   return (
     <>
@@ -97,8 +99,10 @@ function Filas({ d, mostrar, dia, cambiarDia }: {
             ))}
           </div>
           <label className="vt-check"><input type="checkbox" checked={soloAvisos}
-            onChange={(e) => filtrar(e.target.checked)} />Sólo zonas con avisos en los cuatro días</label>
-          <p className="vt-aclaracion">Las columnas siguen las fechas de arriba. B indica nivel bajo, M medio, A alto y C crítico. Un guion significa que no hay aviso registrado.</p>
+            onChange={(e) => filtrar(e.target.checked)} />Solo zonas con avisos para el día elegido</label>
+          <p className="vt-aclaracion">B indica nivel bajo, M medio, A alto y C crítico. Un guion indica que no se registró un aviso para la zona. Los avisos CAP sin zona equivalente siguen en Partes.</p>
+          {d.datos.some((m) => m.avisos?.some((a) => a.parciales)) &&
+            <p className="vt-aviso">Entrega parcial del SMN. Pueden faltar avisos.</p>}
         </>
       )}
       {d.datos.length > 4 && <input className="vt-campo" type="search" aria-label="Buscar en la capa"
@@ -136,6 +140,7 @@ function Filas({ d, mostrar, dia, cambiarDia }: {
 
 function DetalleLectura({ m, capa, mostrar, consulta }: ManejoCapas & { m: DatoDeCapa; capa: Capa }) {
   const punto = posicionDato(m);
+  const origen = useSearchParams().toString();
   return (
     <div className="vt-dato">
       <h3>{m.nombre}</h3>
@@ -143,9 +148,10 @@ function DetalleLectura({ m, capa, mostrar, consulta }: ManejoCapas & { m: DatoD
       {m.valor != null && <strong className="vt-medida">{valor(m)}</strong>}
       {m.estado && capa !== "smn" && <p className="vt-estado-dato">{m.estado}</p>}
       <dl className="vt-valores">
-        {m.fecha && <><dt>{m.tipo === "pronostico" ? (capa === "fwi" ? "Válido para" : capa === "smn" ? "Recibido" : "Emisión") : "Fecha"}</dt>
+        {m.fecha && <><dt>{capa === "smn" ? "Última recepción" :
+          m.tipo === "pronostico" ? (capa === "fwi" ? "Válido para" : "Emisión") : "Fecha"}</dt>
           <dd>{formatearFechaHora(m.fecha)}</dd></>}
-        <dt>Incorporación</dt><dd>{m.captura ? formatearFechaHora(m.captura) : "Sin fecha"}</dd>
+        {capa !== "smn" && <><dt>Incorporación</dt><dd>{m.captura ? formatearFechaHora(m.captura) : "Sin fecha"}</dd></>}
         {Object.entries(m.detalle).map(([k, v]) => (
           <div key={k}>
             <dt>{k}</dt>
@@ -163,9 +169,14 @@ function DetalleLectura({ m, capa, mostrar, consulta }: ManejoCapas & { m: DatoD
           <button className="vt-boton vt-primario" onClick={() => {
             consulta.filtrar({ zona: Number(m.id), provincia: undefined, area: undefined }); mostrar(null);
           }}>Ver los casos de la zona</button>
+          {m.avisos?.some((a) => a.parciales) && <p className="vt-aviso">
+            El SMN entregó un lote parcial. Pueden faltar avisos.
+          </p>}
           {m.avisos?.length ? m.avisos.map((a) => (
-            <Link prefetch={false} key={`${a.evento}-${a.desde}-${a.titulo}`} className="vt-linea-dato" href={`/eventos/${a.evento}`}>
-              <span><strong>{a.titulo}</strong><small>{formatearFechaHora(a.desde)} – {formatearFechaHora(a.hasta)}</small></span>
+            <Link prefetch={false} key={`${a.evento}-${a.desde}-${a.titulo}`} className="vt-linea-dato" href={`/eventos/${a.evento}?volver=${encodeURIComponent(origen)}`}>
+              <span><strong>{a.titulo} · {etiqueta(a.nivel)}</strong>
+                <small>{formatearFechaHora(a.desde)} – {formatearFechaHora(a.hasta)}</small>
+                <small>{a.canal} · {etiqueta(a.naturaleza)}{a.partes > 1 && ` · ${a.partes} partes coincidentes`}</small></span>
               <ChevronRight size={16} aria-hidden />
             </Link>
           )) : <p className="vt-aclaracion">Sin avisos registrados en esta zona.</p>}

@@ -73,13 +73,23 @@ def poblar():
                    'Testigo de la migración',substr(e.clave_estable,length(s.clave)+2),
                    'regla',e.naturaleza_ventana,'2026-07-01 11:00Z',e.publicado_en,e.primera_vez_visto
               FROM events e JOIN sources s ON starts_with(e.clave_estable,s.clave||':');
+            -- El tramo está en el hueco, lejos del borde del área externa.
+            -- El CAP de prueba repite el primer punto de ambos anillos y
+            -- dibuja por error un segmento entre los dos.
+            INSERT INTO zonas_smn(id_smn,nombre,geom) VALUES
+              (80101,'Área de ensayo',ST_Multi(ST_GeomFromText(
+               'POLYGON((-62 -34,-59 -34,-59 -32,-62 -32,-62 -34),(-61 -33.2,-61 -32.5,-60.4 -32.5,-60.4 -33.2,-61 -33.2))',4326)));
+            UPDATE events SET geom='SRID=4326;POLYGON((-62 -34,-59 -34,-59 -32,-62 -32,-62 -34,
+                -61 -33.2,-61 -32.5,-60.4 -32.5,-60.4 -33.2,-61 -33.2,-62 -34))'
+             WHERE clave_estable IN ('smn_cap:tormenta','smn_cap:humano');
+            UPDATE observations o SET geom=e.geom FROM events e WHERE e.id=o.event_id AND e.geom IS NOT NULL;
         """)
         return c.execute("SELECT id,alerta_id,impacto_id FROM alerta_respuestas").fetchone()
 
 
 def verificar(previa):
     aplicadas = db.aplicar_migraciones()
-    assert [nombre[:3] for nombre in aplicadas[:10]] == [str(i) for i in range(146,156)]
+    assert [nombre[:3] for nombre in aplicadas[:11]] == [str(i) for i in range(146,157)]
     assert not db.aplicar_migraciones() and not db.revisar_migraciones()
     with db.obtener_conexion() as c:
         assert c.execute("SELECT id,alerta_id,impacto_id FROM alerta_respuestas").fetchone() == previa
@@ -92,6 +102,19 @@ def verificar(previa):
             "shn:crecida": "crecida", "smn_cap:humano": "agua_sobre_calzada",
             "smn_cap:ambiguo": "agua_sobre_calzada", "vialidad_nacional:vial": "agua_sobre_calzada",
         }
+        areas = c.execute("""
+            SELECT e.clave_estable, o.zona_recuperada_smn, ST_IsValid(e.geom::geometry,0) AS valida,
+                   ST_IsValid(o.contorno_cap_original::geometry,0) AS original,
+                   ST_AsBinary(e.geom)=ST_AsBinary(o.geom) AS iguales
+            FROM events e JOIN observations o ON o.event_id=e.id
+            WHERE e.clave_estable IN ('smn_cap:tormenta','smn_cap:humano') ORDER BY 1
+        """).fetchall()
+        humano, automatico = areas
+        assert humano["iguales"] and humano["original"] is None and not humano["valida"]
+        assert automatico["valida"] and automatico["iguales"] and automatico["original"] is False
+        assert automatico["zona_recuperada_smn"] == 80101
+        assert not c.execute("""SELECT 1 FROM evento_tramo m JOIN events e ON e.id=m.event_id
+                                 WHERE e.clave_estable='smn_cap:tormenta'""").fetchone()
         assert all(r["observacion"] == r["tipo"] and r["igual"] for r in informes)
         assert c.execute("SELECT count(*) AS n FROM event_revisiones WHERE motivo='reproceso'").fetchone()["n"] == 3
         assert c.execute("SELECT clave_estable FROM hechos_viales_evaluables").fetchall() == [

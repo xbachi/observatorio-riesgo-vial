@@ -44,6 +44,7 @@ export type FiltrosFeed = {
 };
 
 export type FilaEvento = {
+  zona_smn?: { id: number; nombre: string } | null;
   id: number;
   tipo: string;
   ruta: string | null;
@@ -87,6 +88,8 @@ const CAMPOS_EVENTO = sql`
   e.km_hasta::float8          AS km_hasta,
   e.provincia,
   e.localidad,
+  CASE WHEN e.ruta IS NULL AND ST_Dimension(e.geom::geometry)=2
+       THEN rotulo_zona_smn(e.geom::geometry) END AS zona_smn,
   e.resumen,
   e.severidad::text           AS severidad,
   e.estado::text              AS estado,

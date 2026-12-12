@@ -39,6 +39,15 @@ export interface PuntoCaso {
   clase: ClaseCaso;
   nivel: NivelCaso;
   pendiente: boolean;
+  fuente_cap?: number | null;
+  motivo_pendiente?: string | null;
+  naturaleza?: string | null;
+  conflicto?: boolean;
+  tipo?: string;
+  zona_nombre?: string | null;
+  provincia?: string | null;
+  ruta?: string | null;
+  localidad?: string | null;
 }
 
 export interface Caso extends Omit<PuntoCaso, "lat" | "lon"> {
@@ -66,6 +75,14 @@ export interface Caso extends Omit<PuntoCaso, "lat" | "lon"> {
   actualizado: string;
   publicado_en: string | null;
   recibido_en: string | null;
+  area_aviso: Geometry | null;
+  rutas_zona: string[] | null;
+  zona_id: number | null;
+  fuente_cap: number | null;
+  entrega_parcial: boolean | null;
+  control_area: string | null;
+  motivo_pendiente: string | null;
+  coincidentes: { evento: number; documento: number | null; publicado: string | null; recibido: string }[] | null;
   desde: string | null;
   hasta: string | null;
   naturaleza: string | null;
@@ -90,8 +107,11 @@ export interface Situacion {
   ventana: Horizonte;
   pagina: number;
   paginas: number;
+  antes_de_pagina: string | null;
+  despues_de_pagina: string | null;
   tamano: number;
   total: number;
+  coincidencias: number;
   sin_ubicacion: number;
   oficiales: number;
   estimaciones: number;
@@ -103,6 +123,7 @@ export interface Situacion {
     tramos: number;
     evaluados: number;
     con_senal: number;
+    informativos: number;
     degradados: number;
     sin_geometria: number;
     clima_completo: number;
@@ -124,6 +145,10 @@ export const CAPAS = [
 export type Capa = (typeof CAPAS)[number];
 
 export interface AlertaDeZona {
+  canal: string;
+  parciales: boolean;
+  partes: number;
+  naturaleza: string;
   dia: string;
   titulo: string;
   nivel: string;

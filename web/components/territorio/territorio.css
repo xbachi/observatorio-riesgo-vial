@@ -308,6 +308,13 @@ body:has([data-nucleo]) {
 .vt-rutas, .vt-secundarias { stroke: var(--vt-ruta); stroke-width: .95; opacity: .85; }
 .vt-secundarias { stroke-width: .65; opacity: .72; }
 .vt-recuadro { stroke: var(--vt-azul); stroke-width: 1.4; stroke-dasharray: 6 3; fill: transparent; }
+.vt-area-aviso {
+  fill: var(--tinta);
+  fill-opacity: .18;
+  stroke: var(--tinta);
+  stroke-width: 2.4px;
+  pointer-events: none;
+}
 .vt-red { stroke: var(--vt-lectura); stroke-width: 1.6; fill: none; }
 .vt-red.vt-tramo { stroke: var(--vt-azul); stroke-width: 4.5; }
 .vt-poligono { fill: transparent; stroke: var(--vt-lectura); stroke-opacity: .42; stroke-width: .85; }
@@ -536,6 +543,21 @@ body:has([data-nucleo]) {
   font-weight: 660;
 }
 .vt-total { margin-left: 4px; color: var(--vt-sub); font-weight: 520; }
+.vt-cuenta-coincidentes { display: block; color: var(--vt-sub); font-size: .75rem; font-weight: 480; }
+.vt-varios { font-size: .75rem; color: var(--vt-sub); }
+.vt-alcance {
+  display: grid;
+  gap: 10px;
+  font-size: .8125rem;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+.vt-alcance > *, .vt-alcance :is(select,label) { min-width: 0; max-width: 100%; }
+.vt-alcance select { text-overflow: ellipsis; }
+.vt-alcance :is(details,ul) { display: grid; gap: 8px; }
+.vt-alcance li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.vt-alcance summary { color: var(--vt-azul); font-weight: 600; cursor: pointer; padding-block: 6px; }
+.vt-alcance .op-link { display: inline-flex; align-items: center; gap: 5px; padding-block: 6px; }
 .vt-orden { color: var(--vt-sub); gap: 5px; font-size: .8125rem; }
 .vt-orden select { font-weight: 520; min-height: 30px; background: var(--card); field-sizing: content; }
 .vt-anterior { margin-left: auto; font-size: .8125rem; color: var(--vt-sub); gap: 3px; }

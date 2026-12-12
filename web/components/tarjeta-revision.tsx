@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Dictamen } from '@/components/seguimiento/dictamen';
 import { InsigniaSeveridad, MarcaTiempo } from '@/components/nucleo/comunes';
 import type { ParteARevisar, ObservacionConEvento } from '@/lib/consultas';
-import { etiqueta, formatearKm } from '@/lib/formato';
+import { etiqueta, ubicacionEvento } from '@/lib/formato';
 
 export function TarjetaRevision({
   evento,
@@ -13,6 +13,7 @@ export function TarjetaRevision({
   evento: ParteARevisar;
   observaciones: ObservacionConEvento[];
 }) {
+  const { principal, secundario } = ubicacionEvento(evento);
   const severidadDelEvento = (['baja', 'media', 'alta', 'critica'] as const).find(
     (s) => s === evento.severidad,
   ) ?? null;
@@ -28,7 +29,7 @@ export function TarjetaRevision({
         <InsigniaSeveridad severidad={severidadDelEvento} />
         <div className="flex-1 text-sm">
           <p className="font-medium text-foreground">
-            {etiqueta(evento.tipo)} · <span className="text-muted-foreground">{evento.ruta ?? 'sin ruta'}</span> {formatearKm(evento.km_desde, evento.km_hasta)}
+            {etiqueta(evento.tipo)} · <span className="text-muted-foreground">{principal}</span> {secundario}
           </p>
           <Link prefetch={false} href={`/eventos/${evento.id}`} className="op-link">Parte #{evento.id} y fuentes</Link>
         </div>

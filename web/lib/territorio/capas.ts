@@ -176,13 +176,36 @@ const lecturas = {
       SELECT DISTINCT ON (o.id_externo)
              split_part(o.id_externo,':',1) AS zona,o.event_id,o.ocurrido_desde AS inicio,
              o.ocurrido_hasta AS fin,o.creado_en,o.severidad,
-             left(split_part(o.descripcion_original,': ',1),200) AS titulo
+             left(split_part(o.descripcion_original,': ',1),200) AS titulo,
+             'SMN' AS canal, false AS parciales, 1::bigint AS cantidad,o.naturaleza_ventana AS naturaleza
         FROM observations o JOIN sources s ON s.id=o.source_id AND s.clave='smn_alertas'
         CROSS JOIN reloj t
        WHERE o.id_externo IS NOT NULL AND o.creado_en<=t.corte
        ORDER BY o.id_externo,o.creado_en DESC,o.id DESC
+    ), cap AS (
+      -- Los canales CAP no traen id_smn. Solo se colorea una zona cuando
+      -- su geometría corresponde de forma inequívoca al área del aviso.
+      SELECT a.zona_id::text AS zona,o.event_id,o.ocurrido_desde AS inicio,
+             o.ocurrido_hasta AS fin,max(o.creado_en) OVER w AS creado_en,o.severidad,
+             coalesce(nullif(o.causa,''),'Aviso del SMN') AS titulo,'CAP' AS canal,
+             bool_or(a.entrega_parcial IS TRUE) OVER w AS parciales,
+             count(*) OVER w AS cantidad,o.naturaleza_ventana AS naturaleza,
+             row_number() OVER w AS fila
+        FROM avisos_cap_territorio a JOIN observations o ON o.id=a.observacion_id
+        CROSS JOIN reloj t
+       WHERE a.zona_id IS NOT NULL AND o.creado_en<=t.corte
+      WINDOW w AS (
+        PARTITION BY coalesce(a.coincidencia,to_jsonb(a.evento_id))
+        ORDER BY a.evento_id
+        ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+      )
+    ), avisos AS (
+      SELECT * FROM ultimos
+      UNION ALL
+      SELECT zona,event_id,inicio,fin,creado_en,severidad,titulo,canal,parciales,cantidad,naturaleza
+        FROM cap WHERE fila=1
     ), partes AS (
-      SELECT u.* FROM ultimos u JOIN partes_en_seguimiento e ON e.id=u.event_id AND e.vigente
+      SELECT u.* FROM avisos u JOIN partes_en_seguimiento e ON e.id=u.event_id AND e.vigente
         CROSS JOIN reloj t
        WHERE u.fin>t.corte AND u.inicio<
              (date_trunc('day',t.corte AT TIME ZONE 'America/Argentina/Buenos_Aires') + interval '4 days')
@@ -191,12 +214,13 @@ const lecturas = {
       SELECT zona,max(creado_en) AS ultima, max(severidad)::text AS nivel,
              jsonb_agg(jsonb_build_object(
                'dia',(inicio AT TIME ZONE 'America/Argentina/Buenos_Aires')::date,
-               'titulo',titulo,'nivel',severidad,'evento',event_id,'desde',inicio,'hasta',fin
+               'titulo',titulo,'nivel',severidad,'evento',event_id,'desde',inicio,'hasta',fin,
+               'canal',canal,'parciales',parciales,'partes',cantidad,'naturaleza',naturaleza
              ) ORDER BY inicio,severidad DESC,event_id) AS avisos
         FROM partes GROUP BY zona
     )
     SELECT z.id_smn::text AS id, z.nombre,z.geom,'SMN' AS fuente,n.ultima AS fecha,
-           n.ultima AS captura,NULL::float8 AS valor,NULL::text AS unidad,n.nivel AS estado,'pronostico' AS tipo,
+           n.ultima AS captura,NULL::float8 AS valor,NULL::text AS unidad,n.nivel AS estado,'parte' AS tipo,
            jsonb_build_object('Región',z.region,'Altitud',z.altitud,'Zona',z.id_smn) AS detalle,
            coalesce(n.avisos,'[]'::jsonb) AS avisos
       FROM zonas_smn z LEFT JOIN niveles n ON n.zona=z.id_smn::text

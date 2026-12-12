@@ -32,11 +32,15 @@ function Cobertura({ datos }: Consulta) {
           <dt>Evaluados</dt><dd>{n(c.evaluados)} de {n(c.tramos)}</dd>
           <dt>Clima completo</dt><dd>{n(c.clima_completo)} de {n(c.evaluados)}</dd>
           <dt>Con señal vigente</dt><dd>{n(c.con_senal)}</dd>
+          <dt>De ellas, informativas</dt><dd>{n(c.informativos)}</dd>
           <dt>Con datos parciales</dt><dd>{n(c.degradados)}</dd>
           <dt>Sin geometría</dt><dd>{n(c.sin_geometria)}</dd>
           <dt>Última evaluación</dt><dd>{c.evaluado_en ? formatearFechaHora(c.evaluado_en) : "Sin registro"}</dd>
           <dt>Válida hasta</dt><dd>{c.vigente_hasta ? formatearFechaHora(c.vigente_hasta) : "Sin registro"}</dd>
         </dl>
+        {c.informativos > 0 && <p>La bandeja muestra estimaciones desde Atención.
+          {" "}<Link prefetch={false} href={`/amenazas?ventana=${c.horas}&informativas=1#informativas`}
+            className="vt-enlace">Ver informativas por ruta en todo el país</Link></p>}
         {datos.ventana === 0 && <p>Ahora muestra partes iniciados y revisiones. El cálculo de 6 h permite comprobar el respaldo de cierres.</p>}
         {alerta && <p className="vt-aviso">Verificá las fuentes antes de interpretar una ausencia de señales.</p>}
         <Link prefetch={false} href="/fuentes" className="vt-enlace">Estado de las fuentes</Link>

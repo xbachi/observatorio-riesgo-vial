@@ -427,6 +427,9 @@ def test_bandeja_paginada_y_mapa_comparten_el_mismo_conjunto(cur):
     cur.execute("SELECT situacion_territorial(24,'Córdoba',p_seleccion=>%s) AS d", (ultimo["id"],))
     siguiente = cur.fetchone()["d"]
     assert siguiente["pagina"] == 2 and siguiente["encontrado"]
+    assert vista["antes_de_pagina"] is siguiente["despues_de_pagina"] is None
+    assert vista["despues_de_pagina"] == siguiente["casos"][0]["id"]
+    assert siguiente["antes_de_pagina"] == vista["casos"][-1]["id"]
     assert siguiente["puntos"] == vista["puntos"]
     assert ultimo["id"] in [c["id"] for c in siguiente["casos"]]
     cur.execute("SELECT situacion_territorial(p_area=>ST_MakeEnvelope(-65,-32,-64,-31,4326)) AS d")
@@ -434,6 +437,14 @@ def test_bandeja_paginada_y_mapa_comparten_el_mismo_conjunto(cur):
     assert recortado["sin_ubicacion"] == 0 and recortado["total"] == 44
     cur.execute("SELECT situacion_territorial(24,'Santa Fe') AS d")
     assert cur.fetchone()["d"]["total"] == 0
+    # Ambas caras de un salto de página pueden carecer de coordenadas.
+    cur.execute("UPDATE events SET geom=NULL WHERE provincia='Córdoba'")
+    cur.execute("SELECT situacion_territorial(24,'Córdoba') AS d")
+    sin = cur.fetchone()["d"]
+    assert sin["puntos"] == [] and sin["despues_de_pagina"]
+    cur.execute("SELECT situacion_territorial(24,'Córdoba',p_seleccion=>%s) AS d", (sin["despues_de_pagina"],))
+    pagina = cur.fetchone()["d"]
+    assert pagina["pagina"] == 2 and pagina["antes_de_pagina"] == sin["casos"][-1]["id"]
 
 
 def test_ahora_no_adelanta_cierres_y_un_parte_no_se_duplica_por_tramo(cur):
@@ -619,3 +630,163 @@ def test_techo_lee_evidencia_info_compactada_y_excluye_verdes_y_futuro(cur):
     aviso(cur, t, ahora-48*HORA, evidencias=[("clima_nieve", "nieve", "pronostico", .76)])
     fila, = motor.techo_por_senal(cur, dias=1)
     assert (fila["senal"], fila["veces"], fila["en_aviso"], float(fila["techo"])) == ("clima_nieve", 2, 1, .54)
+
+
+def _aviso_regional(cur, segundo, texto="acumulados previstos", nivel="alta", revision=False):
+    """La emisión cambia algunos segundos entre índices regionales del SMN."""
+    cur.execute("""
+        INSERT INTO raw_documents(source_id,url,contenido_hash,contenido_texto)
+        SELECT id,'https://prueba.invalid/'||%s::int,md5(%s::text),'Aviso de prueba'
+        FROM sources WHERE clave='smn_cap' RETURNING id,source_id
+    """, (segundo, segundo))
+    doc = cur.fetchone()
+    cur.execute("""
+        INSERT INTO events(clave_estable,tipo,estado,naturaleza_ventana,publicado_en,
+                           ocurrido_desde,ocurrido_hasta,geom,resumen,severidad,confianza,revisado_por_humano)
+        VALUES ('smn_cap:prueba-'||%s::int,'tormenta','activo','pronosticada',
+                date_trunc('minute',now())-interval '2 hours'+make_interval(secs=>%s),
+                now()+interval '1 h',now()+interval '4 h',ST_MakeEnvelope(-66,-37,-64,-36,4326),
+                'Tormentas (emitido 2026-07-01T10:00:'||lpad(%s::text,2,'0')||'+00:00): '||%s,
+                %s,0.70,%s) RETURNING id
+    """, (segundo, segundo, segundo, texto, nivel, revision))
+    evento = cur.fetchone()["id"]
+    cur.execute("""
+        INSERT INTO observations(raw_document_id,source_id,event_id,descripcion_original,tipo,
+                                 causa,extraido_por,naturaleza_ventana,publicado_en,ocurrido_desde,
+                                 ocurrido_hasta,severidad,geom)
+        SELECT %s,%s,id,resumen,tipo,'Tormentas','regla',naturaleza_ventana,publicado_en,
+               ocurrido_desde,ocurrido_hasta,severidad,geom FROM events WHERE id=%s
+    """, (doc["id"], doc["source_id"], evento))
+    return evento
+
+
+def test_cap_en_dos_provincias_muestra_solo_las_rutas_que_cruzan_el_area(cur):
+    cur.execute("""
+        INSERT INTO provincias(in1,nombre,geom) VALUES
+          ('01','Oeste',ST_Multi(ST_MakeEnvelope(-67,-38,-65,-35,4326))),
+          ('02','Este',ST_Multi(ST_MakeEnvelope(-65,-38,-63,-35,4326)));
+        INSERT INTO provincias_partes(in1,geom) SELECT in1,ST_GeometryN(geom::geometry,1) FROM provincias;
+        INSERT INTO zonas_smn(id_smn,nombre,geom) VALUES
+          (51,'ZONA CENTRAL',ST_Multi(ST_MakeEnvelope(-66.0000001,-37,-64,-36,4326))),
+          (52,'VECINA',ST_Multi(ST_MakeEnvelope(-64,-37,-63,-36,4326)))
+    """)
+    tramo(cur, 10, "RN3", "Oeste", "LINESTRING(-65.5 -36.3,-65.4 -36.3)")
+    tramo(cur, 20, "RN33", "Este", "LINESTRING(-64.8 -36.8,-64.7 -36.8)")
+    # El radio de proximidad del motor sí alcanza esta tercera ruta.
+    fuera = tramo(cur, 30, "RP2", "Este", "LINESTRING(-64.8 -35.999,-64.7 -35.999)")
+    evento = _aviso_regional(cur, 1)
+    cur.execute("SELECT FROM evento_tramo WHERE event_id=%s AND tramo_id=%s", (evento, fuera))
+    assert cur.fetchone() is not None
+
+    def situacion(provincia=None, zona=None, ruta=None, caja=None):
+        cur.execute("""SELECT situacion_territorial(p_provincia=>%s,p_zona=>%s,p_buscar=>%s,
+                           p_area=>ST_GeomFromText(%s,4326)) AS d""", (provincia, zona, ruta, caja))
+        return cur.fetchone()["d"]
+
+    caso, = situacion()["casos"]
+    assert caso["rutas_zona"] == ["RN3", "RN33"]
+    assert caso["area_aviso"]["type"] == "Polygon"
+    assert (caso["zona_id"], caso["zona_nombre"]) == (51, "ZONA CENTRAL")
+    oeste, = situacion("Oeste", 51, "RN 3")["casos"]
+    este, = situacion("Este", 51, "rn33")["casos"]
+    assert oeste["lon"] < -65 < este["lon"]
+    assert oeste["rutas_zona"] == ["RN3"] and este["rutas_zona"] == ["RN33"]
+    assert not situacion("Oeste", ruta="RN33")["casos"]
+    assert not situacion(zona=52)["casos"]
+    assert not situacion(ruta="RP2")["casos"]
+    assert not situacion("Este", caja="POLYGON((-66 -37,-66 -36,-65.5 -36,-65.5 -37,-66 -37))")["casos"]
+    cur.execute("INSERT INTO zonas_smn(id_smn,nombre,geom) SELECT 53,'Copia',geom FROM zonas_smn WHERE id_smn=51")
+    assert situacion()["casos"][0]["zona_id"] is None
+
+
+def test_coincidencias_cap_conservan_identidad_firmas_y_orden(cur):
+    primero = _aviso_regional(cur, 2)
+    copia = _aviso_regional(cur, 9)
+    _aviso_regional(cur, 12, texto="otra instrucción")
+    _aviso_regional(cur, 13, nivel="media")
+    _aviso_regional(cur, 14, revision=True)
+    _aviso_regional(cur, 70)  # emisión de otro minuto
+    for evento in [primero, copia]:
+        cur.execute("""SELECT accesos_territoriales(situacion_territorial(
+                         p_seleccion=>%s,p_tamano=>1)) AS d""", (f"e-{evento}",))
+        d = cur.fetchone()["d"]
+        assert (d["total"], len(d["puntos"]), d["coincidencias"], d["pendientes"]) == (5, 5, 1, 4)
+        elegido, = d["casos"]
+        assert elegido["evento_id"] == evento and d["encontrado"]
+        assert {a["evento"] for a in elegido["coincidentes"]} == {primero, copia}
+        assert len({a["documento"] for a in elegido["coincidentes"]}) == 2
+        if evento == primero:
+            orden = elegido["posicion"]
+        else:
+            assert elegido["posicion"] == orden
+    cur.execute("""
+        INSERT INTO seguimiento_cambios(clave,evento_id,responsable,nota,abierto,referencia)
+        VALUES (%s,%s,'prueba','revisar',true,'{}')
+    """, (f"e-{copia}", copia))
+    cur.execute("SELECT accesos_territoriales(situacion_territorial()) AS d")
+    d = cur.fetchone()["d"]
+    assert d["total"] == 6 and d["coincidencias"] == 0
+    assert d["seguimiento"]["visibles"] == [f"e-{copia}"]
+
+
+def test_cap_con_hueco_conserva_el_original_y_excluye_las_rutas_interiores(cur):
+    fuera = tramo(cur, 20, "RP60")
+    dentro = tramo(cur, 30, "RP61", "Santa Fe", "LINESTRING(-61.7 -33,-61.8 -33)")
+    cur.execute("""
+        INSERT INTO zonas_smn(id_smn,nombre,geom) VALUES
+          (90,'Con hueco',ST_Multi(ST_GeomFromText('POLYGON((-62 -34,-59 -34,-59 -32,-62 -32,-62 -34),
+                   (-61 -33.2,-61 -32.5,-60.4 -32.5,-60.4 -33.2,-61 -33.2))',4326)))
+    """)
+    anillos = ("POLYGON((-62 -34,-59 -34,-59 -32,-62 -32,-62 -34,"
+               "-61 -33.2,-61 -32.5,-60.4 -32.5,-60.4 -33.2,-61 -33.2,-62 -34))")
+    evento = _aviso_regional(cur, 1)
+    cur.execute("""UPDATE observations SET geom=ST_GeogFromText(%s) WHERE event_id=%s
+                     RETURNING zona_recuperada_smn, ST_IsValid(geom::geometry,0) AS valida,
+                      ST_AsBinary(contorno_cap_original)=ST_AsBinary(ST_GeogFromText(%s)) AS intacta""",
+                (anillos, evento, anillos))
+    assert cur.fetchone() == {"zona_recuperada_smn": 90, "valida": True, "intacta": True}
+    cur.execute("UPDATE observations SET geom=geom WHERE event_id=%s", (evento,))
+    cur.execute("UPDATE events SET geom=(SELECT geom FROM observations WHERE event_id=%s) WHERE id=%s", (evento, evento))
+    cur.execute("SELECT tramo_id FROM evento_tramo WHERE event_id=%s", (evento,))
+    enlaces = [r["tramo_id"] for r in cur.fetchall()]
+    assert enlaces == [dentro] and fuera not in enlaces
+    cur.execute("SELECT situacion_territorial(p_zona=>90) AS d")
+    caso, = cur.fetchone()["d"]["casos"]
+    assert caso["control_area"] == "catalogo" and caso["rutas_zona"] == ["RP61"]
+    poligono = caso["area_aviso"]["coordinates"]
+    if caso["area_aviso"]["type"] == "MultiPolygon":
+        poligono, = poligono
+    assert len(poligono) == 2
+
+    cur.execute("INSERT INTO zonas_smn(id_smn,nombre,geom) SELECT 91,'Ambigua',geom FROM zonas_smn WHERE id_smn=90")
+    cur.execute("SELECT zona_con_hueco_cap(ST_GeomFromText(%s,4326)) AS zona", (anillos,))
+    assert cur.fetchone()["zona"] is None
+    cur.execute("DELETE FROM zonas_smn WHERE id_smn=91")
+    cur.execute("SELECT zona_con_hueco_cap(ST_GeomFromText(%s,4326)) AS zona", (anillos.replace("-60.4", "-60.3"),))
+    assert cur.fetchone()["zona"] is None
+
+
+def test_cap_invalido_se_ve_sin_punto_y_no_produce_enlaces(cur):
+    tramo(cur)
+    cur.execute("""
+        INSERT INTO observations(source_id, descripcion_original, tipo, causa, extraido_por, geom)
+        SELECT id,'Ensayo','tormenta','Tormentas','regla',
+               'SRID=4326;POLYGON((-62 -34,-59 -32,-59 -34,-62 -32,-62 -34))'::geography
+          FROM sources WHERE clave='smn_cap'
+        RETURNING id, geom IS NULL AS sin_punto, contorno_cap_original IS NOT NULL AS guardada
+    """)
+    o = cur.fetchone()
+    assert o["sin_punto"] and o["guardada"]
+    cur.execute("SELECT count(*) AS n FROM observacion_match WHERE observation_id=%s", (o["id"],))
+    assert cur.fetchone()["n"] == 0
+    cur.execute("""INSERT INTO events(clave_estable,tipo,estado,naturaleza_ventana,ocurrido_hasta)
+                     VALUES ('smn_cap:ensayo','tormenta','activo','pronosticada',now()+interval '1 h')
+                   RETURNING id""")
+    evento = cur.fetchone()["id"]
+    cur.execute("UPDATE observations SET event_id=%s WHERE id=%s", (evento, o["id"]))
+    cur.execute("SELECT situacion_territorial() AS d")
+    d = cur.fetchone()["d"]
+    assert d["total"] == d["sin_ubicacion"] == 1 and not d["puntos"]
+    caso, = d["casos"]
+    assert caso["control_area"] == "sin_area" and caso["area_aviso"] is None
+    assert caso["rutas_zona"] is None and caso["coincidentes"][0]["evento"] == evento
