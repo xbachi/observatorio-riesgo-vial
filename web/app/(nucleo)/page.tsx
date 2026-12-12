@@ -3,7 +3,6 @@ import { PortadaTerritorial } from "@/components/territorio/portada";
 import { catalogoTerritorial, situacionTerritorial } from "@/lib/territorio/consulta";
 import { FiltroInvalido, leerFiltros } from "@/lib/territorio/filtros";
 import { FILTROS_INICIALES } from "@/data/territorio";
-import "@/components/territorio/territorio.css";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Situación vial · Observatorio de Riesgo Vial" };

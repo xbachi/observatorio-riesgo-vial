@@ -1,6 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import { Bitacora } from '@/components/seguimiento/bitacora';
+import { USA_MOCK } from '@/data';
+import { Dictamen } from '@/components/seguimiento/dictamen';
+import { formatearFechaHora } from '@/lib/formato';
 import Link from 'next/link';
 
 import { anunciar } from '@/components/nucleo/cascara/anunciador';
@@ -22,6 +26,7 @@ import { VigenciaEvento } from './vigencia-evento';
 
 interface PantallaFichaProps {
   id: number;
+  volver?: string;
 }
 
 function EsqueletoFicha() {
@@ -42,7 +47,7 @@ function EsqueletoFicha() {
 }
 
 /** Pantalla B: ficha de evento — resumen, mapa, evidencia agrupada por linaje y, a la derecha, vigencia/timeline/amenazas/revisiones. */
-export function PantallaFicha({ id }: PantallaFichaProps) {
+export function PantallaFicha({ id, volver }: PantallaFichaProps) {
   const detalle = useEvento(id);
   const instantanea = useInstantanea();
   const [dialogoEditarAbierto, setDialogoEditarAbierto] = useState(false);
@@ -55,8 +60,8 @@ export function PantallaFicha({ id }: PantallaFichaProps) {
   if (detalle === null) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <p className="text-sm font-medium text-foreground">Evento #{id} no existe en el escenario actual</p>
-        <Link href="/mapa" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+        <p className="text-sm font-medium text-foreground">No se encontró el parte #{id}</p>
+        <Link href={volver || "/"} className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
           ← Volver al mapa
         </Link>
       </div>
@@ -89,13 +94,26 @@ export function PantallaFicha({ id }: PantallaFichaProps) {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto grid max-w-[1600px] grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_420px]">
+      <div className="op-evento mx-auto grid max-w-[1600px] grid-cols-1 gap-5 p-5 xl:grid-cols-[minmax(0,1fr)_420px]">
         <div className="animar-escalonado flex flex-col gap-5">
-          <EncabezadoFicha evento={evento} />
-          <MapaFicha evento={evento} observaciones={observaciones} documentos={documentos} amenazas={amenazas} />
+          <EncabezadoFicha evento={evento} volver={volver} />
+          <MapaFicha evento={evento} observaciones={observaciones} documentos={documentos} amenazas={amenazas.filter((a) => !a.vigencia || a.vigencia === "vigente")} />
           <EvidenciaObservaciones observaciones={observaciones} documentos={documentos} fuentes={fuentes} cantidadFuentes={evento.cantidad_fuentes} />
           {evento.contradicciones.length > 0 && <PanelConflicto evento={evento} observaciones={observaciones} fuentes={fuentes} />}
-          {evento.pendiente_validacion && (
+          {!USA_MOCK && evento.version_revision && evento.motivo_revision ? (
+            <section className="card-app op-ficha" id="revision-parte">
+              <h2>Revisión del parte</h2>
+              <Dictamen key={evento.version_revision} clase="parte" id={evento.id}
+                motivo={evento.motivo_revision} version={evento.version_revision}
+                documento={evento.documento_revision} guardarEnFicha={async () => {
+                  await repositorio.obtenerEvento(evento.id);
+                }}/>
+              {evento.estado !== "desmentido" && <div className="op-linea mt-3">
+                <button className="vt-boton" onClick={() => setDialogoEditarAbierto(true)}>Editar parte</button>
+                <button className="vt-boton" onClick={() => setDialogoCombinarAbierto(true)}>Combinar partes</button>
+              </div>}
+            </section>
+          ) : USA_MOCK && evento.pendiente_validacion && (
             <PanelValidacion
               evento={evento}
               onConfirmar={manejarConfirmar}
@@ -108,6 +126,20 @@ export function PantallaFicha({ id }: PantallaFichaProps) {
 
         <div className="animar-escalonado flex flex-col gap-5">
           <VigenciaEvento evento={evento} ahora={instantanea.ahora} />
+          {!USA_MOCK && <div className="card-app op-ficha">
+            <Bitacora clave={`e-${id}`} />
+          </div>}
+          {!!evento.intervenciones?.length && <section className="card-app op-ficha">
+            <h2>Revisiones del equipo</h2>
+            <ol className="op-historial">
+              {evento.intervenciones.map((i) => <li key={i.id}>
+                <span>{i.actor} · {formatearFechaHora(i.registrada_en)} ART</span>
+                <p>{({ editar: "Edición", confirmar: "Confirmación", descartar: "Descarte",
+                    reabrir: "Reapertura", combinar: "Unificación" } as Record<string,string>)[i.accion] ?? i.accion}
+                  {i.nota && ` · ${i.nota}`}</p>
+              </li>)}
+            </ol>
+          </section>}
           <LineaDeTiempo hitos={hitos} fuentes={fuentes} />
           <AmenazasRelacionadas amenazas={amenazas} />
           <VerificacionAnalista verificaciones={verificaciones} />

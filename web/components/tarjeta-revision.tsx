@@ -1,68 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { GrupoRespuesta } from '@/components/nucleo/grupo-respuesta';
-import { useRespuestaHumana } from '@/components/nucleo/usar-respuesta-humana';
-import { Textarea } from '@/components/ui/textarea';
+import { Dictamen } from '@/components/seguimiento/dictamen';
 import { InsigniaSeveridad, MarcaTiempo } from '@/components/nucleo/comunes';
-import { guardarVeredicto, type Veredicto } from '@/app/(nucleo)/revision/acciones';
-import type { FilaEvento, ObservacionConEvento } from '@/lib/consultas';
+import type { ParteARevisar, ObservacionConEvento } from '@/lib/consultas';
 import { etiqueta, formatearKm } from '@/lib/formato';
-
-/**
- * Las tres respuestas posibles del revisor, con su color y su ayuda.
- *
- * Antes vivían desparramadas en tres `BotonMultiEstado` escritos a mano, sin
- * `title`: el revisor tenía que adivinar la diferencia entre "incorrecto" y
- * "no es vial". Son cosas distintas y la distinción importa para la
- * calibración: un evento incorrecto es un error NUESTRO de lectura; uno que no
- * es vial está bien leído y no pertenece a este dominio. Contarlos juntos
- * inflaría nuestra tasa de error con hechos que nunca fueron nuestros.
- *
- * No van a un módulo aparte —como `alertas-decisiones.ts`— porque este es su
- * único consumidor: `revision/acciones.ts` es "use server" y sólo exporta el
- * tipo.
- */
-const VEREDICTOS = ['correcto', 'incorrecto', 'no_es_vial'] as const;
-
-const ETIQUETA_VEREDICTO: Record<Veredicto, string> = {
-  correcto: 'Correcto',
-  incorrecto: 'Incorrecto',
-  no_es_vial: 'No es vial',
-};
-
-const AYUDA_VEREDICTO: Record<Veredicto, string> = {
-  correcto: 'El hecho es real y está bien leído: ruta, tramo, tipo y momento.',
-  incorrecto: 'El hecho no es como lo leímos (error NUESTRO de extracción o de ubicación).',
-  no_es_vial: 'Está bien leído pero no es un hecho de ruta: no pertenece a este dominio.',
-};
-
-const CLASES_VEREDICTO: Record<Veredicto, string> = {
-  correcto: 'bg-(--sev-baja) text-(--sev-baja-texto) hover:bg-(--sev-baja) hover:opacity-90',
-  incorrecto: 'bg-(--sev-alta) text-(--sev-alta-texto) hover:bg-(--sev-alta) hover:opacity-90',
-  no_es_vial: 'bg-(--sev-critica) text-(--sev-critica-texto) hover:bg-(--sev-critica) hover:opacity-90',
-};
 
 export function TarjetaRevision({
   evento,
   observaciones,
 }: {
-  evento: FilaEvento;
+  evento: ParteARevisar;
   observaciones: ObservacionConEvento[];
 }) {
-  // Notas, error, avisos y el relanzado viven en el hook: es lo mismo que hace
-  // `/amenazas`. Ver `components/nucleo/usar-respuesta-humana`.
-  const { notas, setNotas, error, registrar } = useRespuestaHumana();
-
-  async function decidir(veredicto: Veredicto) {
-    await registrar(() => guardarVeredicto(evento.id, veredicto, notas), {
-      exito: `Evento #${evento.id} marcado ${etiqueta(veredicto)}`,
-      detalle: 'Queda como verdad de campo para la calibración.',
-      fallo: `No se guardó el veredicto de #${evento.id}`,
-      clave: `veredicto-${evento.id}`,
-    });
-  }
-
   const severidadDelEvento = (['baja', 'media', 'alta', 'critica'] as const).find(
     (s) => s === evento.severidad,
   ) ?? null;
@@ -80,7 +30,7 @@ export function TarjetaRevision({
           <p className="font-medium text-foreground">
             {etiqueta(evento.tipo)} · <span className="text-muted-foreground">{evento.ruta ?? 'sin ruta'}</span> {formatearKm(evento.km_desde, evento.km_hasta)}
           </p>
-          <p className="text-[11px] text-muted-foreground">#{evento.id}</p>
+          <Link prefetch={false} href={`/eventos/${evento.id}`} className="op-link">Parte #{evento.id} y fuentes</Link>
         </div>
       </div>
 
@@ -126,28 +76,7 @@ export function TarjetaRevision({
         </div>
       )}
 
-      {/* Notas */}
-      <Textarea
-        value={notas}
-        onChange={(e) => setNotas(e.target.value)}
-        placeholder="Notas de revisión (opcional)"
-        rows={2}
-        className="text-xs"
-      />
-
-      {/* Error */}
-      {error && <p className="text-xs text-(--sev-critica)">{error}</p>}
-
-      {/* Botonera: confirmar vs descartar */}
-      <GrupoRespuesta
-        opciones={VEREDICTOS}
-        etiquetas={ETIQUETA_VEREDICTO}
-        ayudas={AYUDA_VEREDICTO}
-        clases={CLASES_VEREDICTO}
-        clasesBase=""
-        elegida={null}
-        onElegir={decidir}
-      />
+      <Dictamen id={evento.id} clase="parte" motivo={evento.motivo} version={evento.version} documento={evento.documento}/>
     </div>
   );
 }

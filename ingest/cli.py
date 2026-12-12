@@ -325,60 +325,19 @@ def cmd_stats(args) -> int:
             _tabla("eventos por corredor", cur.fetchall())
 
             # -----------------------------------------------------------------
-            # METRICA DE ANTICIPACION — la metrica del proyecto.
-            #
-            # Que mide: cuantas horas ANTES de que empiece el fenomeno nos
-            # enteramos. Formula: `ocurrido_desde - primera_vez_visto`.
-            #
-            # Universo: SOLO observaciones cuya `naturaleza_ventana` es
-            # `anunciada` o `pronosticada`, es decir las unicas donde la fuente
-            # dice cuando VA A pasar algo que todavia no paso. Se excluye a
-            # proposito:
-            #   - `observada` (TomTom): el fenomeno ya esta pasando cuando lo
-            #     vemos; medir "anticipacion" ahi da negativo por definicion.
-            #   - `desconocida` (Vialidad Nacional, Cordoba, rutas.ar, GNA): esas
-            #     fuentes solo publican la fecha del parte, que va a
-            #     `publicado_en`. Restar eso a `primera_vez_visto` mide el LAG DE
-            #     PUBLICACION, no anticipacion. Mezclarlo con lo anterior era lo
-            #     que hacia esta metrica antes de la migracion 022 y por eso
-            #     daba numeros sin sentido.
-            #
-            # El filtro va a nivel OBSERVACION (no `events.naturaleza_ventana`)
-            # porque un evento sostenido por varias fuentes consolida la
-            # naturaleza mas fuerte: si TomTom (`observada`) se suma a una
-            # alerta del SMN (`pronosticada`), el evento queda `observada` y se
-            # perderia la anticipacion que si aporto el SMN.
-            #
-            # `anticipados` cuenta los que efectivamente ganamos tiempo
-            # (`ocurrido_desde > primera_vez_visto`); `con_ventana_futura`
-            # es el universo evaluado, para poder leer el porcentaje.
+            # La recepción del primer anuncio solo mide la ventaja documental.
+            # El backtest calcula aparte qué anticipó el modelo.
             cur.execute(
-                f"""
-                WITH eventos AS ({EVENTOS_REALES}),
-                candidatos AS (
-                    SELECT e.id,
-                           e.primera_vez_visto,
-                           min(o.ocurrido_desde) AS ocurrido_desde
-                      FROM eventos e
-                      JOIN observations o ON o.event_id = e.id
-                     WHERE o.ocurrido_desde IS NOT NULL
-                       AND o.naturaleza_ventana IN ('anunciada', 'pronosticada')
-                     GROUP BY e.id, e.primera_vez_visto
-                )
-                SELECT count(*) FILTER (
-                           WHERE ocurrido_desde > primera_vez_visto
-                       ) AS anticipados,
+                """
+                SELECT count(*) FILTER (WHERE horas > 0) AS anticipados,
                        count(*) AS evaluados,
-                       round(avg(
-                           EXTRACT(EPOCH FROM (ocurrido_desde - primera_vez_visto)) / 3600
-                       ) FILTER (
-                           WHERE ocurrido_desde > primera_vez_visto
-                       )::numeric, 2) AS horas_ventaja_prom
-                  FROM candidatos
+                       round(avg(horas) FILTER (WHERE horas > 0), 2) AS horas_ventaja_prom
+                  FROM primera_ventana_informada
+                 WHERE recibida_en >= %(desde)s
                 """,
                 {"desde": desde},
             )
-            _tabla("eventos anticipados (ocurrido_desde − primera_vez_visto)", cur.fetchall())
+            _tabla("ventaja del primer anuncio recibido", cur.fetchall())
 
             # Las corridas en seco NO cuentan como corridas de la fuente: son
             # pruebas, no ingesta, y sumarlas al conteo infla la salud aparente

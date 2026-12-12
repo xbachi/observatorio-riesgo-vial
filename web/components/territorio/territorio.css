@@ -25,8 +25,8 @@ body:has([data-nucleo]) {
   --vt-luz: #fff;
   --vt-alerta: #7040c4;
   --vt-critico: #c82b39;
-  --vt-alto: #c54b11;
-  --vt-atencion: #ad7200;
+  --vt-alto: #b5400b;
+  --vt-atencion: #936000;
   --vt-info: #5a7684;
 }
 .dark body:has([data-nucleo]) {
@@ -359,11 +359,17 @@ body:has([data-nucleo]) {
   filter: drop-shadow(0 1.5px 1.2px rgb(26 49 62 / .29));
 }
 .vt-marca b {
+  position: absolute;
   display: grid;
   place-items: center;
-  min-width: 30px;
-  height: 30px;
-  padding-inline: 5px;
+  inset-block-start: -4px;
+  inset-inline-start: 60%;
+  min-width: 19px;
+  height: 19px;
+  padding-inline: 3px;
+  font-size: .6875rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   border: 2px solid var(--vt-luz);
   border-radius: 18px;
   background: var(--tinta);
@@ -571,7 +577,7 @@ body:has([data-nucleo]) {
   border-bottom: 1px solid var(--border);
   background: var(--card);
 }
-.vt-fila > svg:last-child { align-self: center; color: var(--vt-sub); }
+.vt-fila > svg:last-child { align-self: center; margin-inline-start: auto; flex: none; color: var(--vt-sub); }
 .vt-fila:is(:hover, [data-enfasis="true"]) { background: var(--vt-tenue); }
 [data-nucleo] .vt-fila:focus-visible { outline-offset: -2px; }
 .vt-resumen-caso {
@@ -731,7 +737,7 @@ body:has([data-nucleo]) {
   .vt-control-tiempo time span { display: none; }
   .vt > .vt-aviso { font-size: .75rem; padding: 6px 12px; }
   .vt-marca .vt-simbolo { width: 21px; height: 21px; }
-  .vt-marca b { height: 26px; min-width: 26px; font-size: .75rem; }
+  .vt-marca b { inset-block-start: -6px; }
   .vt-marca { min-width: 28px; height: 28px; }
   .vt-rotulo { font-size: .625rem; }
   .vt-callout { max-width: 110px; font-size: .6875rem; }

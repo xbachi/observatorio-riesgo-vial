@@ -10,11 +10,11 @@ export function recuadro(area?: Area) {
 
 export async function situacionTerritorial(f: FiltrosTerritoriales) {
   const [fila] = await sql<{ datos: Situacion }[]>`
-    SELECT situacion_territorial(
+    SELECT accesos_territoriales(situacion_territorial(
         ${f.ventana}, ${f.provincia ?? null}, ${f.zona ?? null}, ${recuadro(f.area)},
         ${f.buscar ?? null}, ${f.clase ?? null}, ${f.nivel ?? null}, ${f.fenomeno ?? null},
         ${f.orden}, ${f.pagina}, ${f.caso ?? null}
-    ) AS datos
+    )) AS datos
   `;
   return fila.datos;
 }

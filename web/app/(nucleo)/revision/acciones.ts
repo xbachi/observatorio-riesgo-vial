@@ -1,62 +1,58 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { firmarConsecuenciaEnDb, guardarVeredictoEnDb } from "@/lib/consultas";
-// La escala de consecuencias vive en `consecuencias.ts` y no acá: un archivo
-// "use server" sólo puede exportar funciones async, así que ni el tipo ni la
-// lista pueden salir de este módulo aunque sea donde se validan.
+import { errorDeRegistro } from "@/data/seguimiento";
+import { firmarConsecuenciaEnDb } from "@/lib/consultas";
+import { confirmarEvento, descartarEvento } from "@/lib/nucleo/consultas-nucleo";
 import { CONSECUENCIAS, type Consecuencia } from "./consecuencias";
 
-export type Veredicto = "correcto" | "incorrecto" | "no_es_vial";
+export type Veredicto = "correcto" | "incorrecto" | "no_es_vial" | "reabrir";
+const VEREDICTOS: Veredicto[] = ["correcto", "incorrecto", "no_es_vial", "reabrir"];
 
-const VEREDICTOS: Veredicto[] = ["correcto", "incorrecto", "no_es_vial"];
-
-/**
- * Guarda el veredicto humano de un evento. Si es `incorrecto` o `no_es_vial`
- * el evento además pasa a estado `desmentido`.
- */
-export async function guardarVeredicto(
-  eventoId: number,
-  veredicto: Veredicto,
-  notas: string,
-) {
-  if (!Number.isInteger(eventoId) || eventoId <= 0) {
-    throw new Error("Id de evento inválido");
-  }
-  if (!VEREDICTOS.includes(veredicto)) {
-    throw new Error("Veredicto inválido");
-  }
-
-  const limpias = notas.trim();
-  await guardarVeredictoEnDb(eventoId, veredicto, limpias === "" ? null : limpias);
-  revalidatePath("/revision");
+function valido(id: number, version: string, actor: string, nota: string) {
+  return Number.isSafeInteger(id) && id > 0 && typeof version === "string" && /^[a-f0-9]{32}$/.test(version) &&
+    typeof actor === "string" && !!actor.trim() && actor.length <= 160 &&
+    typeof nota === "string" && !!nota.trim() && nota.length <= 4000;
 }
 
-/**
- * "¿Qué pasó en la ruta?" — la firma humana sobre un hecho ya catalogado.
- *
- * Escribe en `impactos`, NO en `events`: son cosas distintas y mezclarlas
- * rompería la métrica de anticipación (ver la migración 043). El veredicto
- * `correcto/incorrecto/no_es_vial` de arriba dice si la FUENTE acertó; éste
- * dice qué pasó en la CALZADA, que es lo único contra lo cual se pueden
- * calibrar umbrales algún día.
- *
- * Toca todas las filas del hecho (una por fenómeno y tramo) de una sola vez:
- * el humano opina sobre el hecho, no sobre cada fenómeno.
- */
-export async function guardarConsecuencia(
-  hechoId: number,
-  consecuencia: Consecuencia,
-  notas: string,
-) {
-  if (!Number.isInteger(hechoId) || hechoId <= 0) {
-    throw new Error("Id de hecho inválido");
+function refrescar(id: number) {
+  for (const ruta of ["/", "/revision", "/metricas", "/amenazas", "/seguimiento", `/eventos/${id}`]) {
+    revalidatePath(ruta);
   }
-  if (!CONSECUENCIAS.includes(consecuencia)) {
-    throw new Error("Consecuencia inválida");
-  }
+}
 
-  const limpias = notas.trim();
-  await firmarConsecuenciaEnDb(hechoId, consecuencia, limpias === "" ? null : limpias);
-  revalidatePath("/revision");
+export async function guardarVeredicto(
+  eventoId: number, version: string, veredicto: Veredicto, actor: string, nota: string,
+) {
+  if (!valido(eventoId,version,actor,nota) || !VEREDICTOS.includes(veredicto)) {
+    return { error: "Completá la revisión con tu nombre o turno y el motivo." };
+  }
+  const turno = { actor: actor.trim(), version };
+  try {
+    if (veredicto === "correcto" || veredicto === "reabrir") {
+      await confirmarEvento(eventoId,nota.trim(),veredicto === "reabrir",turno);
+    } else {
+      await descartarEvento(eventoId,veredicto,nota.trim(),turno);
+    }
+  } catch (error) {
+    return { error: errorDeRegistro(error) };
+  }
+  refrescar(eventoId);
+  return { error: null };
+}
+
+export async function guardarConsecuencia(
+  hechoId: number, tramoId: number, version: string, consecuencia: Consecuencia, actor: string, nota: string,
+) {
+  if (!valido(hechoId,version,actor,nota) || !Number.isSafeInteger(tramoId) || tramoId<=0 ||
+      !CONSECUENCIAS.includes(consecuencia)) {
+    return { error: "Verificá el tramo, la consecuencia y la fuente de la observación." };
+  }
+  try {
+    await firmarConsecuenciaEnDb(hechoId,tramoId,version,consecuencia,actor.trim(),nota.trim());
+  } catch (error) {
+    return { error: errorDeRegistro(error) };
+  }
+  refrescar(hechoId);
+  return { error: null };
 }

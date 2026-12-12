@@ -4,22 +4,23 @@ import { ArrowLeft } from 'lucide-react';
 import { IconoFenomeno, InsigniaSeveridad, InsigniaSituacion, MarcaTiempo, SimboloSituacion } from '@/components/nucleo/comunes';
 import type { EventoNucleo } from '@/data';
 import { ETIQUETA_CATEGORIA, ETIQUETA_SUBCATEGORIA } from '@/data';
-import { etiqueta, formatearConfianza, formatearEn, formatearKm } from '@/lib/formato';
+import { etiqueta, formatearConfianza, formatearFechaHora, formatearKm } from '@/lib/formato';
 
 interface EncabezadoFichaProps {
   evento: EventoNucleo;
+  volver?: string;
 }
 
 /** Barra superior de la ficha: identidad del evento + resumen de confianza/fuentes/tiempos. */
-export function EncabezadoFicha({ evento }: EncabezadoFichaProps) {
+export function EncabezadoFicha({ evento, volver }: EncabezadoFichaProps) {
   const ubicacion = evento.ruta ? `${evento.ruta} · ${formatearKm(evento.km_desde, evento.km_hasta)}` : (evento.localidad ?? '—');
-  const motivoCorto = evento.notas_revision ?? evento.resumen;
+  const futuro = evento.ocurrido_desde && Date.parse(evento.ocurrido_desde) > Date.now();
 
   return (
     <div className="card-app animar-aparecer flex flex-col gap-4 p-5">
-      <Link href={`/mapa?seleccionado=${evento.id}`} className="inline-flex w-fit items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
+      <Link href={volver || `/?caso=e-${evento.id}`} className="inline-flex w-fit items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground hover:underline">
         <ArrowLeft className="size-3.5" aria-hidden="true" />
-        Mapa
+        Volver al mapa
       </Link>
 
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -27,9 +28,9 @@ export function EncabezadoFicha({ evento }: EncabezadoFichaProps) {
           <SimboloSituacion situacion={evento.situacion} severidad={evento.severidad} tamano={32} />
           <div className="flex flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[20px] font-semibold text-foreground">
+              <h1 className="text-[20px] font-semibold text-foreground">
                 {etiqueta(evento.tipo)} · {ubicacion}
-              </span>
+              </h1>
               <span className="dato-mono text-[11px] text-muted-foreground">#{evento.id}</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -46,7 +47,7 @@ export function EncabezadoFicha({ evento }: EncabezadoFichaProps) {
         <dl className="dato-mono grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-right text-[11px]">
           <dt className="text-muted-foreground">Confianza</dt>
           <dd>{formatearConfianza(evento.confianza)}</dd>
-          <dt className="text-muted-foreground">Linajes indep.</dt>
+          <dt className="text-muted-foreground">Fuentes independientes</dt>
           <dd title={evento.cantidad_fuentes === 1 ? 'una sola fuente independiente; las repeticiones no suman' : undefined}>{evento.cantidad_fuentes}</dd>
           <dt className="text-muted-foreground">Naturaleza</dt>
           <dd>{etiqueta(evento.naturaleza_ventana)}</dd>
@@ -61,8 +62,14 @@ export function EncabezadoFicha({ evento }: EncabezadoFichaProps) {
         </dl>
       </div>
 
-      {evento.situacion === 'PRONOSTICADO' && <p className="text-[12px] text-muted-foreground">Empieza {formatearEn(evento.ocurrido_desde)}.</p>}
-      {(evento.situacion === 'VENCIDO' || evento.situacion === 'REVOCADO') && motivoCorto && <p className="text-[12px] text-muted-foreground">{motivoCorto}</p>}
+      {evento.resumen && <p className="text-sm text-foreground">{evento.resumen}</p>}
+      <p className="op-referencia">
+        {futuro ? "Inicio previsto" : "Inicio informado"} · {evento.ocurrido_desde ?
+          formatearFechaHora(evento.ocurrido_desde) : "Sin precisar"} · Fin informado · {evento.ocurrido_hasta ?
+          formatearFechaHora(evento.ocurrido_hasta) : "Sin precisar"} ART
+      </p>
+      {evento.motivo_revision && <a className="op-link" href="#revision-parte">Ir a la revisión pendiente</a>}
+      {evento.notas_revision && <p className="op-referencia">Nota de revisión · {evento.notas_revision}</p>}
     </div>
   );
 }

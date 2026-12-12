@@ -6,6 +6,8 @@ import { useAvisos } from "@/components/ui/avisos";
 
 type AlertaPendiente = {
   id: number;
+  ventana_horas: number;
+  vigencia: string;
   estado: string;
   ruta: string | null;
   km_desde: number | null;
@@ -83,7 +85,8 @@ function ubicacion(a: AlertaPendiente) {
 }
 
 function detalle(a: AlertaPendiente) {
-  const partes: string[] = [];
+  const partes = [`${a.ventana_horas} h`];
+  if (a.vigencia === "parcial") partes.push("vigencia parcial");
   if (a.fenomenos?.length) partes.push(a.fenomenos.join(", "));
   if (a.forzada_por_cierre) partes.push("cierre confirmado");
   else if (a.corroborada) partes.push("corroborada");
@@ -149,7 +152,7 @@ export function VigilanteAlertas() {
           clave: "lote-alertas",
           titulo: `${nuevas.length} alertas nuevas`,
           detalle: "Llegaron juntas; se listan en la pantalla de alertas.",
-          href: "/amenazas",
+          href: "/amenazas?alertas=pendientes",
           etiquetaEnlace: "Ver las alertas",
           duracion: null,
         });
@@ -162,7 +165,7 @@ export function VigilanteAlertas() {
           clave: `alerta-${a.id}`,
           titulo: `${ubicacion(a)} · necesita respuesta`,
           detalle: detalle(a),
-          href: "/amenazas",
+          href: `/amenazas?ventana=${a.ventana_horas}&aviso=${a.id}`,
           etiquetaEnlace: "Responder",
           duracion: a.estado === "CRITICAL" ? null : 12_000,
         });
@@ -171,9 +174,11 @@ export function VigilanteAlertas() {
 
     mirar();
     const t = setInterval(mirar, CADENCIA_MS);
+    window.addEventListener("respuesta-alerta", mirar);
     return () => {
       vivo = false;
       clearInterval(t);
+      window.removeEventListener("respuesta-alerta", mirar);
     };
   }, [avisar]);
 

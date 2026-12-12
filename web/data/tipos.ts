@@ -170,6 +170,7 @@ export interface Observacion {
 }
 
 export interface Contradiccion {
+  motivo?: string;
   fuente: string;
   tipo: TipoEvento;
   categoria: CategoriaConfianza;

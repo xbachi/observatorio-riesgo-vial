@@ -16,7 +16,9 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
   if (evento.contradicciones.length === 0) return null;
 
   const fuentePorClave = new Map(fuentes.map((f) => [f.clave, f]));
-  const observacionDe = (clave: string) => observaciones.find((o) => o.fuente_clave === clave) ?? null;
+  const observacionDe = (clave: string, tipo: string) => observaciones
+    .filter((o) => o.fuente_clave === clave && o.tipo === tipo)
+    .sort((a,b) => b.creado_en.localeCompare(a.creado_en) || b.id-a.id)[0];
 
   return (
     <div className="animar-aparecer flex flex-col overflow-hidden rounded-[var(--radio-card)] border-2 border-(--conflicto) bg-card shadow-[var(--sombra-card)]">
@@ -30,13 +32,17 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
 
       <div className="flex flex-col gap-3 p-4">
         {evento.contradicciones.map((c, i) => {
-          const obsPropia = observacionDe(c.fuente);
-          const obsContraria = observacionDe(c.fuente_contraria);
+          if (!c.fuente || !c.fuente_contraria || !c.evento_contrario) {
+            return <p key={i} className="text-sm">{c.motivo || "Revisá los documentos. La discrepancia no incluye las dos versiones."}</p>;
+          }
+          const obsPropia = observacionDe(c.fuente,c.tipo);
+          const obsContraria = c.evento_contrario === evento.id ?
+            observacionDe(c.fuente_contraria,c.tipo_contrario) : null;
           const fuentePropia = fuentePorClave.get(c.fuente);
           const fuenteContraria = fuentePorClave.get(c.fuente_contraria);
 
           return (
-            <div key={i} className="grid grid-cols-2 gap-3">
+            <div key={i} className="grid gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1 rounded-[var(--radio-control)] bg-muted/50 p-3 text-[12px]">
                 <span className="text-[11px] text-muted-foreground">
                   {fuentePropia?.nombre ?? c.fuente} · {etiqueta(c.categoria)}
@@ -72,7 +78,7 @@ export function PanelConflicto({ evento, observaciones, fuentes }: PanelConflict
       </div>
 
       <p className="px-4 pb-3 text-[11px] text-muted-foreground">
-        No se promedia ni se elige un lado: las dos afirmaciones siguen vigentes hasta que una fuente actualice.
+        Contrastá la hora, el tramo y la fuente de cada versión. Una revisión humana conserva la discrepancia.
       </p>
     </div>
   );

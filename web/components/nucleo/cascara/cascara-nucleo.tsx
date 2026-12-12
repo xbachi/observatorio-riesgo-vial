@@ -44,7 +44,9 @@ export function CascaraNucleo({ children, demo }: { children: React.ReactNode; d
             `h-full`) no generan overflow, así que no les aparece barra: el
             `auto` sólo se nota cuando hay algo que scrollear.
           */}
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</div>
+          {/* Contener también los rótulos absolutos para lector de pantalla.
+              Si toman el body como referencia, generan otra página en blanco. */}
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</div>
         </div>
         <Anunciador />
       </TooltipProvider>

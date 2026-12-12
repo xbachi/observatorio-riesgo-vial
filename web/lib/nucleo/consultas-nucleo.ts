@@ -146,7 +146,15 @@ export async function listarEventosNucleo(
 export async function obtenerDetalleEvento(
   id: number,
 ): Promise<DetalleEvento | null> {
-  const [evento] = await sql`SELECT * FROM eventos_nucleo WHERE id = ${id}`;
+  const [evento] = await sql`
+    SELECT e.*, c.motivo AS motivo_revision, c.version AS version_revision,
+           c.raw_document_id AS documento_revision, c.motivo IS NOT NULL AS pendiente_validacion,
+           coalesce((SELECT jsonb_agg(x ORDER BY x.id DESC) FROM (
+             SELECT id,actor,accion,nota,creada_en AS registrada_en FROM intervenciones_evento
+             WHERE event_id=e.id ORDER BY id DESC LIMIT 20
+           ) x),'[]') AS intervenciones
+      FROM eventos_nucleo e JOIN control_partes c ON c.id=e.id WHERE e.id=${id}
+  `;
   if (!evento) return null;
 
   // Tres viajes en paralelo: el detalle es un round-trip para el front
@@ -459,6 +467,7 @@ async function eventoNucleo(id: number): Promise<EventoNucleo> {
   return fila<EventoNucleo>(e);
 }
 
+type RevisionDeTurno = { actor: string; version: string };
 type AccionEvento = "editar" | "confirmar" | "descartar" | "reabrir" | "combinar";
 
 // La revisión de events ya registra el cambio. Este rastro adicional conserva
@@ -467,6 +476,7 @@ async function intervenir(
   id: number, accion: AccionEvento, nota: string | null,
   cambiar: (tx: postgres.TransactionSql) => Promise<void>,
   destino?: number,
+  turno?: RevisionDeTurno,
 ) {
   await sql.begin(async (tx) => {
     const ids = destino === undefined ? [id] : [id, destino];
@@ -476,6 +486,12 @@ async function intervenir(
     `;
     if (originales.length !== ids.length) throw new Error("No se encontró el evento");
     const original = originales.find((e) => e.id === id)!;
+    if (turno) {
+      const [vigente] = await tx`SELECT version FROM control_partes WHERE id=${id} AND motivo IS NOT NULL`;
+      if (!vigente || vigente.version !== turno.version) {
+        throw Object.assign(new Error("La versión cambió"), { code: "P0152" });
+      }
+    }
     if (original.estado === "desmentido" && !["descartar", "reabrir"].includes(accion)) {
       throw new Error("El caso fue descartado. Revisá el nuevo parte antes de reabrirlo.");
     }
@@ -489,7 +505,7 @@ async function intervenir(
     await cambiar(tx);
     await tx`
       INSERT INTO intervenciones_evento(event_id,actor,accion,anterior,posterior,nota)
-      SELECT id,'dashboard',${accion},${original.anterior}::text::jsonb,to_jsonb(e)-'geom',${nota}
+      SELECT id,${turno?.actor ?? "dashboard"},${accion},${original.anterior}::text::jsonb,to_jsonb(e)-'geom',${nota}
         FROM events e WHERE id=${id}
     `;
     if (accion === "editar") {
@@ -503,7 +519,7 @@ async function intervenir(
   return eventoNucleo(destino ?? id);
 }
 
-export async function confirmarEvento(id: number, nota: string | null = null, reabrir = false) {
+export async function confirmarEvento(id: number, nota: string | null = null, reabrir = false, turno?: RevisionDeTurno) {
   return intervenir(id, reabrir ? "reabrir" : "confirmar", nota, async (tx) => {
     await tx`
       UPDATE events
@@ -512,13 +528,14 @@ export async function confirmarEvento(id: number, nota: string | null = null, re
              revisado_en = now(), notas_revision = COALESCE(${nota}::text, notas_revision)
        WHERE id = ${id}
     `;
-  });
+  }, undefined, turno);
 }
 
 export async function descartarEvento(
   id: number,
   veredicto: "incorrecto" | "no_es_vial",
   nota: string | null = null,
+  turno?: RevisionDeTurno,
 ) {
   return intervenir(id, "descartar", nota, async (tx) => {
     await tx`
@@ -528,7 +545,7 @@ export async function descartarEvento(
              notas_revision = COALESCE(${nota}::text, notas_revision)
        WHERE id = ${id}
     `;
-  });
+  }, undefined, turno);
 }
 
 /** Los únicos campos editables a mano (`CambiosEdicion`). */

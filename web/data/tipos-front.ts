@@ -80,6 +80,10 @@ export const SUBCATEGORIAS_POR_CATEGORIA: Record<CategoriaAmenaza, readonly Subc
 // ---------------------------------------------------------------------------
 
 export interface EventoNucleo extends Evento {
+  motivo_revision?: string | null;
+  version_revision?: string;
+  documento_revision?: number | null;
+  intervenciones?: { id: number; actor: string; accion: string; nota: string | null; registrada_en: string }[];
   /** @requerimiento-backend */
   situacion: Situacion;
   /** @requerimiento-backend */
@@ -137,6 +141,19 @@ export interface FuenteNucleo extends Fuente, Omit<SaludFuente, 'source_id'> {
   cuota: CuotaApi | null;
   /** @requerimiento-backend */
   estado_salud: EstadoSalud;
+  estado_datos?: 'sin_corridas' | 'sin_finalizar' | 'error' | 'incompleta' | 'sin_detalle' |
+    'atrasada' | 'sin_novedades' | 'al_dia';
+  documentos_recibidos?: number | null;
+  lotes_esperados?: number | null;
+  registros_utiles?: number | null;
+  detalle_cobertura?: {
+    serie: boolean;
+    lotes_recibidos: number | null;
+    documentos_incompletos: number;
+    mediciones_repetidas: number;
+    horas_celda_incompletas: number;
+    fallos_pendientes: number;
+  } | null;
   /** @requerimiento-backend */
   metodo_ingesta: MetodoIngesta;
   /** @requerimiento-backend */
@@ -236,6 +253,7 @@ export const NOMBRES_ESCENARIO = ['base', 'quinientos', 'vacio', 'apagon', 'sano
 export type NombreEscenario = (typeof NOMBRES_ESCENARIO)[number];
 
 export interface Instantanea {
+  errorCarga?: string;
   escenario: NombreEscenario;
   cargando: boolean;
   version: number;

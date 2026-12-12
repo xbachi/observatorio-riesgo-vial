@@ -337,7 +337,7 @@ export function fichaComposicion(c: Composicion) {
  * leerse justo donde importa.
  */
 export function notaPeso() {
-  return "Ninguna señal está calibrada de punta a punta: el umbral decide el nivel, pero la traducción de ese nivel a «probabilidad de que el tramo no sea transitable» la elegimos nosotros y no está ajustada contra verdad de campo.";
+  return "Los porcentajes se basan en pesos del modelo. Falta calibrarlos con observaciones de campo.";
 }
 
 // ---------------------------------------------------------------------------

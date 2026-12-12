@@ -417,14 +417,21 @@ function nombreSpriteCategoria(categoria: CategoriaAmenaza): string {
 // D) Registro en MapLibre — única parte que toca el DOM/el mapa
 // ---------------------------------------------------------------------------
 
-function agregarImagen(mapa: MapaLibre, nombre: string, svg: string): Promise<void> {
+function agregarImagen(mapa: MapaLibre, nombre: string, svg: string, activo: () => boolean): Promise<void> {
   return new Promise((resolve, reject) => {
     const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     const imagen = new Image();
     imagen.onload = () => {
-      if (mapa.hasImage(nombre)) mapa.removeImage(nombre);
-      mapa.addImage(nombre, imagen, { pixelRatio: 2 });
-      resolve();
+      // La descarga del SVG puede terminar al volver de una ficha al visor.
+      // MapLibre ya descartó su estilo en remove(), incluso para hasImage().
+      if (!activo()) return resolve();
+      try {
+        if (mapa.hasImage(nombre)) mapa.removeImage(nombre);
+        mapa.addImage(nombre, imagen, { pixelRatio: 2 });
+        resolve();
+      } catch (error) {
+        reject(error);
+      }
     };
     imagen.onerror = () => reject(new Error(`No se pudo generar el sprite "${nombre}"`));
     imagen.src = url;
@@ -441,6 +448,7 @@ export async function registrarSimbolos(
   mapa: MapaLibre,
   tokens: TokensSimbolo,
   colorGlifo: string,
+  activo: () => boolean,
 ): Promise<void> {
   const tareas: Promise<void>[] = [];
 
@@ -449,29 +457,29 @@ export async function registrarSimbolos(
       const sevKey = claveSeveridad(severidad);
       const nombre = nombreSprite(situacion, severidad);
       const svg = svgSimboloSituacion(situacion, severidad, tokens, TAMANO_POR_SEVERIDAD[sevKey] * 2);
-      tareas.push(agregarImagen(mapa, nombre, svg));
+      tareas.push(agregarImagen(mapa, nombre, svg, activo));
     }
   }
 
   for (const fenomeno of FENOMENOS) {
     const nombre = nombreSpriteGlifo(fenomeno);
     const svg = svgGlifoFenomeno(fenomeno, colorGlifo, 64);
-    tareas.push(agregarImagen(mapa, nombre, svg));
+    tareas.push(agregarImagen(mapa, nombre, svg, activo));
   }
 
   for (const categoria of CATEGORIAS_AMENAZA) {
     const nombre = nombreSpriteCategoria(categoria);
     const svg = svgGlifoCategoria(categoria, colorGlifo, 64);
-    tareas.push(agregarImagen(mapa, nombre, svg));
+    tareas.push(agregarImagen(mapa, nombre, svg, activo));
   }
 
   for (const clave of CLAVES_GLIFO) {
     const nombre = nombreSpriteClaveGlifo(clave);
     const svg = svgGlifo(clave, colorGlifo, 64);
-    tareas.push(agregarImagen(mapa, nombre, svg));
+    tareas.push(agregarImagen(mapa, nombre, svg, activo));
   }
 
-  tareas.push(agregarImagen(mapa, NOMBRE_PATRON_BLOQUEO_LINEA, svgPatronBloqueoLinea(colorGlifo, 48)));
+  tareas.push(agregarImagen(mapa, NOMBRE_PATRON_BLOQUEO_LINEA, svgPatronBloqueoLinea(colorGlifo, 48), activo));
 
   await Promise.all(tareas);
 }

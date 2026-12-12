@@ -1035,43 +1035,19 @@ export async function listarFallosParseo(): Promise<FalloParseo[]> {
  */
 export const TOPE_PENDIENTES_REVISION = 100;
 
-/**
- * La cola de revisión humana, con lo ABIERTO primero.
- *
- * El criterio de entrada (confianza entre 0,30 y 0,70 o estado dudoso, sin
- * revisar) no mira el estado, así que la cola se llena de `vencido`: el
- * 2026-08-19 eran 680 de 978. Un veredicto sobre un hecho ya cerrado sigue
- * sirviendo —mide si la fuente acertó, que es de lo que se trata— pero no es
- * lo que hay que mirar primero, y ordenados por `ultima_actualizacion` los
- * cerrados recientes empujaban a los activos fuera de las 100 filas.
- */
-export async function listarPendientesRevision(): Promise<FilaEvento[]> {
-  return sql<FilaEvento[]>`
-    SELECT ${CAMPOS_EVENTO}
-    FROM events e
-    WHERE ((e.confianza BETWEEN 0.3 AND 0.7) OR e.estado = 'dudoso')
-      AND e.revisado_por_humano = false
-    ORDER BY (e.estado IN ('activo', 'dudoso')) DESC,
-             e.ultima_actualizacion DESC
-    LIMIT ${TOPE_PENDIENTES_REVISION}
-  `;
-}
+export type ParteARevisar = FilaEvento & {
+  motivo: string;
+  version: string;
+  documento: number | null;
+};
 
-export async function guardarVeredictoEnDb(
-  eventoId: number,
-  veredicto: "correcto" | "incorrecto" | "no_es_vial",
-  notas: string | null,
-) {
-  await sql`
-    UPDATE events
-    SET veredicto_humano    = ${veredicto}::veredicto_humano,
-        notas_revision      = ${notas},
-        revisado_por_humano = true,
-        revisado_en         = now(),
-        estado = CASE WHEN ${veredicto}::text IN ('incorrecto', 'no_es_vial')
-                      THEN 'desmentido'::estado_evento
-                      ELSE estado END
-    WHERE id = ${eventoId}
+export async function listarPendientesRevision(desde = 0): Promise<ParteARevisar[]> {
+  return sql<ParteARevisar[]>`
+    SELECT ${CAMPOS_EVENTO}, q.motivo, q.version, q.raw_document_id::int AS documento
+    FROM events e JOIN control_partes q ON q.id=e.id WHERE q.motivo IS NOT NULL
+    ORDER BY (q.motivo IN ('nuevo_tras_desmentido','reaparicion','edicion')) DESC,
+             q.activo DESC, (q.motivo='conflicto') DESC, e.ultima_actualizacion DESC, e.id DESC
+    LIMIT ${TOPE_PENDIENTES_REVISION} OFFSET ${desde}
   `;
 }
 
@@ -1249,44 +1225,14 @@ export type MetricaAnticipacion = {
   horas_max: number | null;
 };
 
-/**
- * Anticipación: cuántas horas ANTES de que empiece el fenómeno nos enteramos.
- * Fórmula: `ocurrido_desde − primera_vez_visto`.
- *
- * Universo: solo observaciones con `naturaleza_ventana` `anunciada` o
- * `pronosticada`, las únicas donde la fuente dice cuándo VA A pasar algo que
- * todavía no pasó. Se excluyen a propósito:
- *   - `observada`: el fenómeno ya está pasando cuando lo vemos.
- *   - `desconocida`: solo hay fecha del parte (`publicado_en`); restarla mide
- *     el lag de publicación, no anticipación. Mezclar ambas cosas era lo que
- *     hacía la versión vieja de esta métrica (con `vigencia_desde`) y por eso
- *     daba 0,4 %.
- *
- * El filtro va a nivel OBSERVACIÓN, no `events.naturaleza_ventana`: un evento
- * sostenido por varias fuentes consolida la naturaleza más fuerte, y si una
- * fuente en tiempo real se suma a una alerta pronosticada, el evento queda
- * `observada` y se perdería la anticipación que sí aportó el pronóstico.
- * Es el mismo cálculo que `cli.py stats`.
- */
+/** Ventaja del primer aviso de la fuente sobre su propio horario declarado. */
 export async function metricaAnticipacion(
   dias: number,
 ): Promise<MetricaAnticipacion> {
   const rows = await sql<MetricaAnticipacion[]>`
-    WITH candidatos AS (
-      SELECT e.id,
-             e.primera_vez_visto,
-             MIN(o.ocurrido_desde) AS ocurrido_desde
-      FROM events e
-      JOIN observations o ON o.event_id = e.id
-      WHERE e.primera_vez_visto >= now() - (${dias}::int * interval '1 day')
-        AND o.ocurrido_desde IS NOT NULL
-        AND o.naturaleza_ventana IN ('anunciada', 'pronosticada')
-      GROUP BY e.id, e.primera_vez_visto
-    ),
-    horas AS (
-      SELECT *,
-             EXTRACT(epoch FROM ocurrido_desde - primera_vez_visto) / 3600.0 AS h
-      FROM candidatos
+    WITH horas AS (
+      SELECT horas AS h FROM primera_ventana_informada
+       WHERE recibida_en>=statement_timestamp()-(${dias}::int * interval '1 day')
     )
     SELECT
       COUNT(*)::int                                  AS evaluados,
@@ -1423,10 +1369,8 @@ export async function contarPendientesRevision(): Promise<PendientesRevision> {
   const [fila] = await sql<PendientesRevision[]>`
     SELECT
       COUNT(*)::int AS total,
-      COUNT(*) FILTER (WHERE e.estado IN ('activo', 'dudoso'))::int AS abiertos
-    FROM events e
-    WHERE ((e.confianza BETWEEN 0.3 AND 0.7) OR e.estado = 'dudoso')
-      AND e.revisado_por_humano = false
+      COUNT(*) FILTER (WHERE activo)::int AS abiertos
+    FROM control_partes WHERE motivo IS NOT NULL
   `;
   return fila ?? { total: 0, abiertos: 0 };
 }
@@ -1755,6 +1699,9 @@ export async function metaAmenazas(ventana: number): Promise<MetaAmenazas> {
 }
 
 export type AmenazaDetalle = FilaAmenaza & {
+  km_oficial: boolean;
+  alerta: { id: number; vigencia: string; respondida: boolean } | null;
+  omision: string | null;
   /** El jsonb completo: `{senal: {aporte, veces, detalles: [...]}}`. */
   senales_detalle: Record<string, unknown>;
   /** `{base, factor, tope, motivos: [...], exposicion, exposicion_desconocida}`. */
@@ -1792,6 +1739,13 @@ export async function obtenerAmenaza(
       v.cobertura_degradada,
       ${NOMBRES_SENALES}     AS senales,
       v.senales              AS senales_detalle,
+      r.km_oficial,
+      (SELECT jsonb_build_object('id',a.id,'vigencia',a.vigencia,'respondida',a.respondida)
+         FROM alertas_con_respuesta a
+        WHERE a.id IN (SELECT m.alerta_id FROM alerta_amenaza m WHERE m.amenaza_id=v.id)
+           OR a.amenaza_id=v.id
+        ORDER BY a.emitida_en DESC,a.id DESC LIMIT 1) AS alerta,
+      (SELECT o.motivo FROM alertas_omisiones o WHERE o.amenaza_id=v.id) AS omision,
       v.riesgo_detalle,
       v.procedencia,
       coalesce(actual.evaluado_en, v.desde) AS desde,
@@ -1864,6 +1818,11 @@ export type FilaEvidencia = {
   evento_resumen: string | null;
   evento_confianza: number | null;
   evento_visto: Date | null;
+  parte_desde: Date | null;
+  parte_hasta: Date | null;
+  parte_naturaleza: string | null;
+  parte_publicado: Date | null;
+  en_sombra: boolean;
   /**
    * La VERSIÓN del evento que el motor usó (`amenaza_evidencia.event_revision_id`,
    * migración 054). `null` = la fila es anterior a la 054, o la señal no nace
@@ -1940,6 +1899,13 @@ export async function listarEvidenciaDeAmenaza(
       e.resumen                     AS evento_resumen,
       e.confianza::float8           AS evento_confianza,
       e.primera_vez_visto           AS evento_visto,
+      CASE WHEN r.id IS NULL THEN coalesce(e.ocurrido_desde,e.vigencia_desde)
+           ELSE coalesce(r.ocurrido_desde,r.vigencia_desde) END AS parte_desde,
+      CASE WHEN r.id IS NULL THEN coalesce(e.ocurrido_hasta,e.vigencia_hasta)
+           ELSE coalesce(r.ocurrido_hasta,r.vigencia_hasta) END AS parte_hasta,
+      CASE WHEN r.id IS NULL THEN e.naturaleza_ventana ELSE r.naturaleza_ventana END AS parte_naturaleza,
+      CASE WHEN r.id IS NULL THEN e.publicado_en ELSE r.publicado_en END AS parte_publicado,
+      coalesce(ev.detalle->>'en_sombra','false')='true' AS en_sombra,
       r.id::int                     AS revision_id,
       r.motivo::text                AS revision_motivo,
       r.conocido_desde              AS revision_desde,
@@ -2867,37 +2833,14 @@ export async function coberturaFenomenoRol(
 
 // ------------------------------------------- Catálogo de impactos (verdad de campo)
 
-/**
- * La cola de "¿qué pasó en la ruta?".
- *
- * QUÉ ES
- * ------
- * Un impacto (tabla `impactos`, migración 043) es el registro de qué
- * consecuencia tuvo una magnitud sobre un tramo. El job lo DERIVA del tipo del
- * evento, así que nace con `origen = 'automatico'`: hereda todos los errores de
- * la fuente y no es verdad de campo. Sólo lo es cuando un humano lo firma.
- *
- * POR QUÉ LA COLA ES CORTA Y POR QUÉ TIENE UNA MUESTRA
- * ----------------------------------------------------
- * El presupuesto real de verificación es media hora por día. Una pantalla que
- * pide 200 veredictos no consigue ninguno, así que la cola se topea y se ordena
- * por valor. El orden tiene dos mitades y las dos son obligatorias:
- *
- *   1. TODO lo que llegó a alerta (una amenaza WARNING o CRITICAL sobre alguno
- *      de los tramos del hecho, con ventana solapada). Mide falsos positivos:
- *      cuántas veces avisamos y no pasó nada.
- *   2. Una MUESTRA ALEATORIA del resto. **No es opcional.** Sin ella sólo se
- *      miden los falsos positivos y nunca los falsos negativos, y el catálogo
- *      queda sesgado exactamente en la dirección que lo vuelve inútil para
- *      calibrar: todo parecería cortar, porque sólo se miran los casos que ya
- *      habíamos marcado. Por eso la muestra tiene un CUPO RESERVADO que los
- *      alertados no pueden invadir aunque sobren.
- *
- * La muestra es determinística por día (`md5(hecho || fecha)`): si se
- * reordenara en cada render, el que está verificando perdería el hilo y la
- * media hora se iría en volver a leer lo mismo.
- */
+/** Una unidad por hecho y tramo. La reserva diaria incluye casos sin alerta
+ * dentro del catálogo. La ausencia completa de partes requiere muestreo externo. */
 export type CasoImpacto = {
+  tramo_id: number;
+  km_desde: number;
+  km_hasta: number;
+  km_oficial: boolean;
+  version: string;
   hecho_id: number;
   tipo: string;
   ruta: string | null;
@@ -2920,27 +2863,16 @@ export async function listarColaImpactos(
   reservaMuestra = 4,
 ): Promise<CasoImpacto[]> {
   return sql<CasoImpacto[]>`
-    WITH hechos AS (
-      SELECT i.hecho_id,
-             MIN(i.desde)                    AS desde,
-             MAX(i.hasta)                    AS hasta,
-             MAX(i.consecuencia)             AS consecuencia,
-             COUNT(*)::int                   AS filas,
-             ARRAY_AGG(DISTINCT i.tramo_id)  AS tramos
-      FROM impactos i
-      WHERE i.hecho_id IS NOT NULL
-        AND i.verificado_en IS NULL
-        AND i.origen = 'automatico'
-      GROUP BY i.hecho_id
-    ),
+    WITH hechos AS MATERIALIZED (SELECT * FROM tramos_a_verificar),
     alerta AS (
-      SELECT h.hecho_id, MAX(a.probabilidad)::float8 AS prob_alerta
-      FROM hechos h
-      JOIN alerta_amenaza m ON m.tramo_id = ANY(h.tramos)
-      JOIN alertas emitida ON emitida.id = m.alerta_id
-      JOIN amenazas a ON a.id = m.amenaza_id
-       AND a.desde <= h.hasta AND a.hasta > h.desde
-      GROUP BY h.hecho_id
+      SELECT h.hecho_id, h.tramo_id, MAX(a.probabilidad)::float8 AS prob_alerta
+        FROM hechos h
+        JOIN alerta_amenaza m ON m.tramo_id=h.tramo_id
+        JOIN alertas emitida ON emitida.id=m.alerta_id
+         AND emitida.desde <= h.hasta AND emitida.hasta > h.desde
+         AND emitida.emitida_en <= least(h.hasta,statement_timestamp())
+        JOIN amenazas a ON a.id=m.amenaza_id
+       GROUP BY h.hecho_id, h.tramo_id
     ),
     ordenados AS (
       SELECT h.*,
@@ -2949,21 +2881,22 @@ export async function listarColaImpactos(
              ROW_NUMBER() OVER (
                PARTITION BY (al.prob_alerta IS NOT NULL)
                ORDER BY al.prob_alerta DESC NULLS LAST,
-                        md5(h.hecho_id::text || to_char(
+                        md5(h.hecho_id::text || '-' || h.tramo_id || to_char(
                           now() AT TIME ZONE 'America/Argentina/Buenos_Aires',
                           'YYYY-MM-DD'))
              )::int AS rango
       FROM hechos h
-      LEFT JOIN alerta al ON al.hecho_id = h.hecho_id
+      LEFT JOIN alerta al ON al.hecho_id=h.hecho_id AND al.tramo_id=h.tramo_id
     ),
     cupos AS (
       SELECT LEAST(
                COUNT(*) FILTER (WHERE alertado),
-               GREATEST(${limite}::int - ${reservaMuestra}::int, 0)
+               GREATEST(${limite}::int - least(${reservaMuestra}::int,count(*) FILTER (WHERE NOT alertado)), 0)
              )::int AS cupo_alerta
       FROM ordenados
     )
-    SELECT o.hecho_id::int            AS hecho_id,
+    SELECT o.hecho_id::int AS hecho_id,o.tramo_id::int AS tramo_id,o.version,
+           red.km_desde::float8 AS km_desde,red.km_hasta::float8 AS km_hasta,red.km_oficial,
            e.tipo::text               AS tipo,
            e.ruta,
            e.resumen,
@@ -2973,18 +2906,15 @@ export async function listarColaImpactos(
            o.hasta,
            o.consecuencia::text       AS consecuencia,
            o.filas,
-           COALESCE(ARRAY_LENGTH(o.tramos, 1), 0)::int AS tramos,
-           COALESCE(rt.rutas, '{}')   AS rutas_tramo,
+           1 AS tramos,
+           ARRAY[red.ruta] AS rutas_tramo,
            o.alertado,
            o.prob_alerta,
            COALESCE(mg.magnitudes, '[]'::jsonb) AS magnitudes
     FROM ordenados o
     CROSS JOIN cupos c
     JOIN events e ON e.id = o.hecho_id
-    LEFT JOIN LATERAL (
-      SELECT ARRAY_AGG(DISTINCT r.ruta) AS rutas
-      FROM red_vial r WHERE r.id = ANY(o.tramos)
-    ) rt ON true
+    JOIN red_vial red ON red.id=o.tramo_id
     LEFT JOIN LATERAL (
       -- Una magnitud por fenómeno, quedándose con la PEOR del hecho: máxima
       -- para lluvia/ráfaga/nieve, mínima para visibilidad y temperatura. Tomar
@@ -3002,7 +2932,8 @@ export async function listarColaImpactos(
                      THEN MIN(i2.magnitud) ELSE MAX(i2.magnitud) END)::float8 AS magnitud,
                MIN(i2.magnitud_unidad) AS unidad
         FROM impactos i2
-        WHERE i2.hecho_id = o.hecho_id
+        WHERE i2.hecho_id=o.hecho_id AND i2.tramo_id=o.tramo_id
+          AND i2.verificado_en IS NULL AND i2.origen='automatico' AND i2.desde<=statement_timestamp()
         GROUP BY i2.fenomeno
       ) f
     ) mg ON true
@@ -3085,6 +3016,7 @@ export async function verificacionesDeEvento(
 export async function verificacionesDeTramo(
   tramoId: number,
   desde: Date,
+  hasta: Date,
 ): Promise<VerificacionHumana[]> {
   return sql<VerificacionHumana[]>`
     SELECT i.id, i.tramo_id, r.ruta, r.km_desde::float8 AS km_desde,
@@ -3095,7 +3027,9 @@ export async function verificacionesDeTramo(
     LEFT JOIN red_vial r ON r.id = i.tramo_id
     WHERE i.tramo_id = ${tramoId}
       AND i.verificado_en IS NOT NULL
-      AND i.hasta >= ${desde}
+      AND CASE WHEN i.alerta_id IS NOT NULL OR (i.origen='manual' AND i.hecho_id IS NULL)
+        THEN i.tramo_confirmado AND i.observado_hasta>=${desde} AND i.observado_desde<${hasta}
+        ELSE i.hasta>=${desde} AND i.desde<${hasta} END
     ORDER BY i.verificado_en DESC, i.fenomeno
   `;
 }
@@ -3103,51 +3037,19 @@ export async function verificacionesDeTramo(
 /** Cuántos hechos catalogados esperan la firma de un humano (sin tope). */
 export async function contarColaImpactos(): Promise<number> {
   const filas = await sql<{ n: number }[]>`
-    SELECT COUNT(DISTINCT hecho_id)::int AS n
-    FROM impactos
-    WHERE hecho_id IS NOT NULL AND verificado_en IS NULL AND origen = 'automatico'
+    SELECT COUNT(*)::int AS n FROM tramos_a_verificar
   `;
   return filas[0]?.n ?? 0;
 }
 
-/**
- * Un humano firma qué pasó en la ruta. Toca TODAS las filas del hecho (una por
- * fenómeno y tramo) porque el veredicto es sobre el hecho, no sobre cada
- * fenómeno: pedir una respuesta por fila convertiría media hora en cinco.
- *
- * `origen` pasa a `corroborado` aunque la consecuencia no haya cambiado: lo que
- * hace valiosa a la fila no es que se haya corregido algo, sino que alguien la
- * MIRÓ. Una confirmada vale igual que una corregida para calibrar.
- *
- * `verificado_por` es constante ('dashboard') porque el observatorio es interno
- * y de un solo usuario: la protección es una contraseña compartida, no
- * identidad. El día que haya usuarios, acá va el suyo.
- */
 export async function firmarConsecuenciaEnDb(
-  hechoId: number,
-  consecuencia: string,
-  nota: string | null,
+  hechoId: number, tramoId: number, version: string, consecuencia: string,
+  responsable: string, nota: string,
 ) {
-  await sql`
-    UPDATE impactos
-    SET consecuencia   = ${consecuencia}::consecuencia_impacto,
-        origen         = 'corroborado'::origen_impacto,
-        verificado_por = 'dashboard',
-        verificado_en  = now(),
-        nota           = COALESCE(${nota}, nota)
-    WHERE hecho_id = ${hechoId}
-  `;
+  await sql`SELECT verificar_tramo(${hechoId},${tramoId},${version},${consecuencia},${responsable},${nota})`;
 }
 
 // ---------------------------------------------------------------- Alertas
-//
-// La pieza que cierra el círculo: el aviso se responde ACÁ MISMO, y esa
-// respuesta escribe la fila de `impactos` con `origen = 'manual'` que hoy es el
-// único número del sistema que está en cero. Ver `db/migrations/060_alertas.sql`
-// e `ingest/core/alertas.py`.
-//
-// Si esto fuera una cola de revisión aparte no la llenaría nadie; que sea la
-// respuesta a un aviso que llegó es toda la apuesta.
 
 export type SenalDeAlerta = {
   senal: string | null;
@@ -3159,7 +3061,26 @@ export type SenalDeAlerta = {
   event_id: number | null;
 };
 
+export interface EvidenciaRespuesta {
+  partes: { evento_id: number; desde: string | null; hasta: string | null; naturaleza: string | null }[];
+  tramos: {
+    tramo_id: number; amenaza_id: number; actual_id: number | null;
+    km_desde: number; km_hasta: number; km_oficial: boolean; situacion: string;
+  }[];
+  dato: {
+    tramo_id: number; tramo_confirmado: boolean; fenomeno: string;
+    observado_desde: string | null; observado_hasta: string | null;
+    inicio_confirmado: boolean; evidencia: string | null;
+  } | null;
+  historial: {
+    id: number; registrada_en: string; responsable: string; decision: string;
+    que_paso: string | null; nota: string | null; tramo: number | null; desde: string | null;
+    evidencia: string | null;
+  }[];
+}
+
 export type FilaAlerta = {
+  detalle: EvidenciaRespuesta | null;
   id: number;
   emitida_en: Date;
   calculado_en: Date;
@@ -3225,6 +3146,8 @@ export async function listarAlertas(
   incluirExpiradas = false,
   ventana: number | null = null,
   desde = 0,
+  aviso: number | null = null,
+  conDetalle = false,
 ): Promise<FilaAlerta[]> {
   return sql<FilaAlerta[]>`
     SELECT
@@ -3252,7 +3175,7 @@ export async function listarAlertas(
       a.expira_en,
       a.vigencia, a.tramos_vigentes, a.tramo_ids_vigentes::int[] AS tramo_ids_vigentes,
       a.entrega::text             AS entrega,
-      COALESCE(a.cuerpo -> 'senales', '[]'::jsonb) AS senales,
+      COALESCE(a.cuerpo -> 'senales', a.cuerpo -> 'evidencia', '[]'::jsonb) AS senales,
       a.respondida,
       a.con_verdad_de_campo,
       a.decision::text            AS decision,
@@ -3260,9 +3183,42 @@ export async function listarAlertas(
       a.impacto_id::int           AS impacto_id,
       a.respondido_por,
       a.respondida_en,
-      a.respuesta_nota
+      a.respuesta_nota,
+      ${conDetalle ? sql`jsonb_build_object(
+        'partes',coalesce((SELECT jsonb_agg(DISTINCT jsonb_build_object(
+                    'evento_id',e.id,
+                    'desde',CASE WHEN rev.id IS NULL THEN coalesce(e.ocurrido_desde,e.vigencia_desde)
+                                 ELSE coalesce(rev.ocurrido_desde,rev.vigencia_desde) END,
+                    'hasta',CASE WHEN rev.id IS NULL THEN coalesce(e.ocurrido_hasta,e.vigencia_hasta)
+                                 ELSE coalesce(rev.ocurrido_hasta,rev.vigencia_hasta) END,
+                    'naturaleza',CASE WHEN rev.id IS NULL THEN e.naturaleza_ventana ELSE rev.naturaleza_ventana END))
+            FROM amenaza_evidencia ev JOIN events e ON e.id=ev.event_id
+            LEFT JOIN event_revisiones rev ON rev.id=ev.event_revision_id
+           WHERE ev.amenaza_id IN (SELECT a.amenaza_id UNION ALL
+                        SELECT m.amenaza_id FROM alerta_amenaza m WHERE m.alerta_id=a.id)
+             AND ev.senal='cierre_confirmado' AND ev.aporte>0
+             AND coalesce(ev.detalle->>'en_sombra','false') <> 'true'),'[]'),
+        'tramos', coalesce((
+           SELECT jsonb_agg(jsonb_build_object('tramo_id',e.tramo_id,'amenaza_id',e.amenaza_id,
+                   'actual_id',e.actual_id,'situacion',e.situacion,'km_desde',r.km_desde,
+                   'km_hasta',r.km_hasta,'km_oficial',r.km_oficial) ORDER BY r.km_desde,e.tramo_id)
+             FROM estado_tramos_alerta e LEFT JOIN red_vial r ON r.id=e.tramo_id
+            WHERE e.alerta_id=a.id),'[]'),
+        'dato',(SELECT jsonb_build_object('tramo_id',i.tramo_id,'tramo_confirmado',i.tramo_confirmado,
+                  'fenomeno',i.fenomeno,'observado_desde',i.observado_desde,'observado_hasta',i.observado_hasta,
+                  'inicio_confirmado',i.inicio_confirmado,'evidencia',i.detalle->>'evidencia')
+                  FROM impactos i WHERE i.id=a.impacto_id AND i.alerta_id=a.id),
+        'historial', coalesce((SELECT jsonb_agg(h ORDER BY h.id DESC) FROM (
+           SELECT id,registrada_en,responsable,respuesta->>'decision' AS decision,
+                  respuesta->>'que_paso' AS que_paso,respuesta->>'nota' AS nota,
+                  CASE WHEN testimonio->>'tramo_confirmado'='true' THEN testimonio->'tramo_id' END AS tramo,
+                  testimonio->>'observado_desde' AS desde,testimonio#>>'{detalle,evidencia}' AS evidencia
+             FROM historial_respuesta_alerta WHERE alerta_id=a.id ORDER BY id DESC LIMIT 20
+        ) h),'[]')
+      )` : sql`NULL::jsonb`} AS detalle
     FROM alertas_con_respuesta a
-    WHERE ${soloPendientes ? sql`NOT a.respondida` : sql`true`}
+    WHERE (${aviso}::bigint IS NULL OR a.id=${aviso})
+      AND ${soloPendientes ? sql`NOT a.respondida` : sql`true`}
       AND ${incluirExpiradas ? sql`true` : sql`a.vigencia IN ('vigente','parcial','sin_vencimiento')`}
       AND (${ventana}::int IS NULL OR a.ventana_horas = ${ventana})
     ORDER BY a.emitida_en DESC, a.id DESC
@@ -3296,18 +3252,12 @@ export async function contarAlertas(
   return fila ?? { total: 0, sin_responder: 0 };
 }
 
-/**
- * El costo de filtrar por vigencia, contado y no escondido.
- *
- * Una alerta que venció sin que nadie la contestara es verdad de campo que se
- * perdió: exactamente lo que la migración 060 existe para capturar. Si este
- * número crece, el problema no es el vencimiento —es que la cola no se
- * contesta— y el tablero tiene que decirlo en vez de que se descubra dentro de
- * seis meses. Siguen siendo respondibles desde el histórico.
- */
-export async function alertasExpiradasSinResponder(): Promise<number> {
+/** Las retiradas, vencidas o reemplazadas se pueden responder desde el historial. */
+export async function alertasExpiradasSinResponder(ventana: number): Promise<number> {
   const [fila] = await sql<{ alertas: number }[]>`
-    SELECT alertas::int FROM alertas_expiradas_sin_responder
+    SELECT count(*)::int AS alertas FROM alertas_con_respuesta
+     WHERE ventana_horas=${ventana} AND NOT respondida
+       AND vigencia NOT IN ('vigente','parcial','sin_vencimiento')
   `;
   return fila?.alertas ?? 0;
 }
@@ -3367,14 +3317,15 @@ export async function responderAlertaEnDb(
   decision: string,
   quePaso: string | null,
   nota: string | null,
-  respondidoPor = "dashboard",
-  observacion: ObservacionDeAlerta = {},
+  respondidoPor: string,
+  observacion: ObservacionDeAlerta,
+  version: number | null,
 ) {
   // La consola y el panel bloquean la misma fila y comparten la escritura
   // atómica de la migración 150. Se envía un objeto JSON una sola vez.
   const [fila] = await sql<{ respuesta_id: number; impacto_id: number | null }[]>`
     SELECT respuesta_id::int, impacto_id::int
-      FROM registrar_respuesta_alerta(${alertaId}, ${decision}, ${respondidoPor},
+      FROM responder_alerta_revisada(${alertaId}, ${version}, ${decision}, ${respondidoPor},
              ${quePaso}, ${nota}, ${sql.json(observacion)})
   `;
   return fila;

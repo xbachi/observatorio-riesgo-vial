@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 
-import { NOMBRES_ESCENARIO, USA_MOCK, repositorio, type NombreEscenario } from "@/data";
+import { NOMBRES_ESCENARIO, USA_MOCK, repositorio, useInstantanea, type NombreEscenario } from "@/data";
 import { useParametroUrl } from "@/lib/nucleo/url";
 
 const CLAVE_ESCENARIO = "nucleo:escenario";
@@ -36,7 +36,9 @@ function escenarioRecordado(): NombreEscenario | null {
  * 1000, que sólo existe en `quinientos`, aparecía como inexistente.
  */
 export function ProveedorNucleo() {
-  const portada = usePathname() === "/";
+  const ruta = usePathname();
+  const independiente = ruta === "/" || /^\/(amenazas|metricas|revision|seguimiento|cobertura)(\/|$)/.test(ruta);
+  const { errorCarga } = useInstantanea();
   const desdePortada = useRef(false);
   const [escenarioUrl] = useParametroUrl("escenario", null);
 
@@ -44,7 +46,7 @@ export function ProveedorNucleo() {
     if (!USA_MOCK) {
       // La portada ya tiene su propia instantánea. Evita otra descarga nacional
       // de eventos, amenazas y documentos hasta abrir la primera ficha.
-      if (portada) {
+      if (independiente) {
         desdePortada.current = true;
         return;
       }
@@ -61,7 +63,10 @@ export function ProveedorNucleo() {
     }
     if (repositorio.instantanea().escenario === nombre && !repositorio.instantanea().cargando) return;
     repositorio.cargarEscenario(nombre);
-  }, [escenarioUrl, portada]);
+  }, [escenarioUrl, independiente]);
 
-  return null;
+  if (independiente || !errorCarga || USA_MOCK) return null;
+  return <div role="alert" className="vt-aviso">
+    {errorCarga} <button type="button" className="op-link" onClick={() => void repositorio.cargarEscenario("base")}>Reintentar</button>
+  </div>;
 }

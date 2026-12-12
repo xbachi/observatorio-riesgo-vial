@@ -41,6 +41,9 @@ export function PantallaFuentes() {
   const fuentes = useFuentes();
   const { cargando, ahora } = useInstantanea();
   const [texto, setTexto] = useState('');
+  const [problemas, limitar] = useState(false);
+  const conFaltantes = fuentes.filter((f) => f.activa && f.estado_datos &&
+    ['sin_corridas','sin_finalizar','error','incompleta','atrasada'].includes(f.estado_datos));
   // `?estado=problema` es el destino de la tarjeta-métrica "fuentes con
   // problemas" de la pantalla A; sirve como estado inicial, después el usuario
   // manda con los toggles.
@@ -66,10 +69,12 @@ export function PantallaFuentes() {
       <div className="animar-escalonado mx-auto flex max-w-[1600px] flex-col gap-4 p-5">
         <div className="flex flex-col gap-1">
           <h1 className="text-[22px] font-semibold text-foreground">Fuentes</h1>
-          <p className="text-[12px] text-muted-foreground">{fuentes.length} fuentes · el proceso corrió ≠ entró un dato nuevo</p>
+          <p className="text-[12px] text-muted-foreground">{fuentes.length} fuentes · {conFaltantes.length} {conFaltantes.length === 1 ? "activa" : "activas"} con fallos, atraso o entregas incompletas</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={problemas ? "vt-boton vt-primario" : "vt-boton"}
+            aria-pressed={problemas} onClick={() => limitar(!problemas)}>Revisar entregas ({conFaltantes.length})</button>
           {estadosPresentes.length > 0 && (
             <ToggleGroup
               multiple
@@ -118,11 +123,11 @@ export function PantallaFuentes() {
           </Select>
         </div>
 
-        <TablaFuentes fuentes={fuentes} ahora={ahora} orden={orden} filtro={{ texto, estados: estadosFiltrados }} />
+        <TablaFuentes fuentes={problemas ? conFaltantes : fuentes} ahora={ahora} orden={orden} filtro={{ texto, estados: estadosFiltrados }} />
 
         <p className="text-[11px] text-muted-foreground">
-          «Última ingesta» = última corrida que terminó OK; «último dato nuevo» = última vez que la fuente aportó algo que no teníamos. Que la primera esté al
-          día y la segunda no, es exactamente el caso <span className="font-medium text-foreground">OK · sin dato nuevo</span>.
+          Una corrida exitosa puede repetir los datos anteriores. El último dato nuevo indica cuándo se incorporó
+          una novedad. Abrí una fuente para consultar sus entregas y registros útiles.
         </p>
       </div>
     </div>
