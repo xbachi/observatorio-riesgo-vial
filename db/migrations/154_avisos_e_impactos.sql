@@ -77,13 +77,17 @@ SELECT i.hecho_id,i.tramo_id,min(i.desde) AS desde,max(i.hasta) AS hasta,
 
 -- Una emisión que el propio archivo fecha después de su captura no sirve
 -- para medir ventaja. Mantener el valor publicado para poder auditarlo.
-CREATE OR REPLACE VIEW primera_ventana_informada AS
-SELECT DISTINCT ON (o.event_id) o.event_id AS id,o.id AS observacion_id,
+CREATE OR REPLACE VIEW ventanas_documentales AS
+SELECT o.event_id AS id,o.id AS observacion_id,
        o.creado_en AS recibida_en,o.ocurrido_desde,o.naturaleza_ventana,
-       EXTRACT(epoch FROM o.ocurrido_desde-o.creado_en)/3600.0 AS horas
+       EXTRACT(epoch FROM o.ocurrido_desde-o.creado_en)/3600.0 AS horas,
+       o.publicado_en IS NOT NULL AND o.publicado_en>o.creado_en AS emision_posterior
   FROM observations o JOIN events e ON e.id=o.event_id
  WHERE o.ocurrido_desde IS NOT NULL AND o.creado_en<=statement_timestamp()
-   AND (o.publicado_en IS NULL OR o.publicado_en<=o.creado_en)
    AND o.naturaleza_ventana IN ('anunciada','pronosticada')
-   AND e.estado<>'desmentido' AND NOT EXISTS (SELECT FROM eventos_unificados u WHERE u.origen_id=e.id)
- ORDER BY o.event_id,o.creado_en,o.id;
+   AND e.estado<>'desmentido' AND NOT EXISTS (SELECT FROM eventos_unificados u WHERE u.origen_id=e.id);
+
+CREATE OR REPLACE VIEW primera_ventana_informada AS
+SELECT DISTINCT ON (id) id,observacion_id,recibida_en,ocurrido_desde,naturaleza_ventana,horas
+  FROM ventanas_documentales WHERE NOT emision_posterior
+ ORDER BY id,recibida_en,observacion_id;

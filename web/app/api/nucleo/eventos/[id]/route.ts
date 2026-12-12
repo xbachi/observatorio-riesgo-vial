@@ -22,8 +22,7 @@ export async function GET(
     }
 
     return NextResponse.json(resultado);
-  } catch (error) {
-    const mensaje = error instanceof Error ? error.message : "error desconocido";
-    return NextResponse.json({ error: mensaje }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "No se pudo consultar la ficha del parte." }, { status: 503 });
   }
 }

@@ -172,33 +172,40 @@ export function FiltrosFeed({
         />
       </label>
 
-      <div className="col-span-2 flex flex-wrap items-end justify-between gap-2">
-        <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-muted-foreground">
-          Inicio
-          <select name="futuros" defaultValue={valores.futuros} className={CLASES_SELECT}>
-            <option value="">Cualquier inicio</option>
-            <option value="1">Sólo futuros</option>
-            <option value="0">En curso o sin inicio declarado</option>
-          </select>
-        </label>
-        <div className="flex gap-1.5">
-          <button
-            type="submit"
-            className={buttonVariants({ size: "sm", className: "h-8" })}
-          >
-            Filtrar
-          </button>
-          <Link
-            href="/feed#partes"
-            className={buttonVariants({
-              variant: "outline",
-              size: "sm",
-              className: "h-8",
-            })}
-          >
-            Limpiar
-          </Link>
-        </div>
+      <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+        Emisión posterior a la recepción
+        <select name="revisarEmision" defaultValue={valores.revisarEmision} className={CLASES_SELECT}>
+          <option value="">Sin filtrar</option>
+          {[...new Set([7, 30, 90, Number(valores.revisarEmision)])].filter(Boolean).map((dias) => (
+            <option value={dias} key={dias}>Recibidos en {dias} {dias === 1 ? "día" : "días"}</option>
+          ))}
+        </select>
+      </label>
+      <label className="flex flex-col justify-between gap-1 text-xs text-muted-foreground">
+        Inicio
+        <select name="futuros" defaultValue={valores.futuros} className={CLASES_SELECT}>
+          <option value="">Cualquier inicio</option>
+          <option value="1">Sólo futuros</option>
+          <option value="0">En curso o sin inicio declarado</option>
+        </select>
+      </label>
+      <div className="col-span-full flex justify-end gap-1.5">
+        <button
+          type="submit"
+          className={buttonVariants({ size: "sm", className: "h-8" })}
+        >
+          Filtrar
+        </button>
+        <Link
+          href="/feed#partes"
+          className={buttonVariants({
+            variant: "outline",
+            size: "sm",
+            className: "h-8",
+          })}
+        >
+          Limpiar
+        </Link>
       </div>
     </form>
   );

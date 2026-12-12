@@ -134,15 +134,24 @@ export default async function PaginaMetricas({
             Ventaja del primer anuncio de cada parte · últimos {dias} días
           </CardTitle>
           <p className="op-referencia">
-            Tiempo entre la recepción de la primera observación con horario anunciado o pronosticado y el inicio que esa
+            Tiempo entre la recepción de la primera observación válida con horario anunciado o pronosticado y el inicio que esa
             misma fuente declaró. Esta métrica describe la información que llegó al observatorio.
           </p>
         </CardHeader>
         <CardContent className="px-4">
+          {anticipacion.emisiones_posteriores > 0 && (
+            <p className="vt-aviso vt-revisar mb-3">
+              {anticipacion.emisiones_posteriores === 1 ? "Se excluyó 1 observación" :
+                `Se excluyeron ${formatearNumero(anticipacion.emisiones_posteriores)} observaciones`} con
+              emisión posterior a la recepción.{" "}
+              <Link prefetch={false} href={`/feed?estado=todos&revisarEmision=${dias}#partes`}
+                className="underline underline-offset-2">Revisar los partes</Link>
+            </p>
+          )}
           {anticipacion.evaluados === 0 ? (
             <EstadoVacio
               titulo="Sin datos suficientes todavía"
-              detalle="Sin partes con inicio anunciado o pronosticado recibidos en este período."
+              detalle="No hay un primer anuncio o pronóstico con horario válido en este período."
             />
           ) : (
             <div className="grid gap-4 sm:grid-cols-5">

@@ -74,10 +74,15 @@ export default async function PaginaAmenaza({
   params, searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ volver?: string }>;
+  searchParams: Promise<{ volver?: string; parte?: string; ficha?: string }>;
 }) {
   const { id } = await params;
-  const { volver } = await searchParams;
+  const { volver, parte, ficha } = await searchParams;
+  const origen = typeof parte === "string" && idPositivo(parte);
+  const filtros = new URLSearchParams(typeof ficha === "string" && ficha.length <= 4000 ? ficha : "");
+  const vueltaFicha = origen ? `/eventos/${origen}${filtros.size ? `?${filtros}` : ""}#calculos` : undefined;
+  const retorno = origen ? `?${new URLSearchParams({ parte: String(origen), ficha: filtros.toString() })}` :
+    volver ? `?volver=${encodeURIComponent(volver)}` : "";
   const amenazaId = idPositivo(id);
   if (amenazaId === null) notFound();
 
@@ -125,7 +130,7 @@ export default async function PaginaAmenaza({
 
   return (
     <div className="op-pagina op-calculo">
-      <ContextoCalculo a={amenaza} evidencia={evidencia} volver={volver}/>
+      <ContextoCalculo a={amenaza} evidencia={evidencia} volver={volver} vueltaFicha={vueltaFicha}/>
       {hayHidrologia ? <AvisoHidrico /> : null}
 
       {/* ------------------------------------------------------------ Riesgo */}
@@ -236,7 +241,7 @@ export default async function PaginaAmenaza({
             {hermanas.map((h) => (
               <Link
                 key={h.id}
-                href={`/amenazas/${h.id}${volver ? `?volver=${encodeURIComponent(volver)}` : ""}`}
+                href={`/amenazas/${h.id}${retorno}`}
                 className={cn(
                   "rounded-md border px-2.5 py-1.5",
                   h.id === amenaza.id

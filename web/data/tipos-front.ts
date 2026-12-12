@@ -191,6 +191,7 @@ export interface AmenazaNucleo extends Amenaza {
   evaluado_en?: string | null;
   vigente_hasta?: string | null;
   horizonte_hasta?: string;
+  km_oficial?: boolean | null;
   vigencia?: string;
   origen?: "parte_oficial" | "estimacion";
   /** @requerimiento-backend LineString del tramo (JOIN red_vial) */
@@ -225,7 +226,17 @@ export interface HitoEvento {
   despues: string | null;
 }
 
+export interface PaginaDeCalculos {
+  pagina: number;
+  tamano: number;
+  total: number;
+  vigentes: number;
+  version: string;
+  rutas: string[];
+}
+
 export interface DetalleEvento {
+  calculos?: PaginaDeCalculos;
   evento: EventoNucleo;
   observaciones: ObservacionNucleo[];
   documentos: DocumentoCrudo[];

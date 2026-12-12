@@ -120,6 +120,7 @@ if [[ "$modo" == --verificar ]]; then
   psql -Xq -d observatorio_e2e -v ON_ERROR_STOP=1 -f docs/auditoria-logica/medir.sql >/dev/null
   (cd ingest; PYTHONPATH=. "$python" ../docs/auditoria-logica/proveedor.py)
   python3 docs/auditoria-logica/turno.py entrega --puerto "$puerto"
+  python3 docs/auditoria-logica/avisos.py --puerto "$puerto"
   detener_web
   export DATABASE_URL="$raiz_pg/$PGDATABASE"
 fi
