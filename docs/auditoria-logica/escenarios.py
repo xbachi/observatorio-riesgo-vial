@@ -465,3 +465,17 @@ def test_no_agrupa_huecos_geograficos_ni_dos_provincias(cur):
     assert vista["total"] == vista["estimaciones"] == 3
     assert sorted(len(c["tramos"]) for c in vista["casos"]) == [1, 1, 2]
     assert vista["cobertura"]["tramos"] == vista["cobertura"]["con_senal"] == 4
+
+
+@pytest.mark.parametrize("oeste,este", [(-90, -36), (-64.39, -64.36), (-64.3, -64)])
+def test_marca_del_tramo_dentro_del_rectangulo_incluso_en_el_borde(cur, oeste, este):
+    ahora = datetime.now(timezone.utc)
+    aviso(cur, tramo(cur, 10, "RP2", "Córdoba", "LINESTRING(-64.4 -31.4,-64.3 -31.4)"),
+          ahora, evidencias=[PRONOSTICO])
+    cur.execute("SELECT situacion_territorial(p_area=>ST_MakeEnvelope(%s,-57,%s,-19,4326)) AS d",
+                (oeste, este))
+    vista = cur.fetchone()["d"]
+    assert vista["total"] == 1 and vista["sin_ubicacion"] == 0
+    assert [p["id"] for p in vista["puntos"]] == [c["id"] for c in vista["casos"]]
+    assert oeste <= vista["puntos"][0]["lon"] <= este
+    assert vista["puntos"][0]["lat"] == -31.4

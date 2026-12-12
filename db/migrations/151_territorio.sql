@@ -4,6 +4,41 @@ ALTER TABLE mojones_km ADD COLUMN IF NOT EXISTS fuente text NOT NULL DEFAULT 'si
 ALTER TABLE anclas_km ADD COLUMN IF NOT EXISTS edicion text;
 -- Una sola instantánea para la página de casos, los puntos del mapa y sus totales.
 -- Ningún filtro espacial implícito. Un caso sin coordenadas sigue en la bandeja.
+-- Se recorta una sola vez en la proyección del visor. Incluso la intersección
+-- de una línea horizontal totalmente contenida puede quedar vacía en GEOS
+-- 3.9. Al tocar justo el borde hay intersección aunque el recorte sea vacío.
+CREATE OR REPLACE FUNCTION recorte_territorial(forma geometry, area geometry)
+RETURNS geometry LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE
+    recorte geometry;
+BEGIN
+    IF forma IS NULL OR ST_IsEmpty(forma) THEN RETURN NULL; END IF;
+    IF area IS NULL OR ST_Covers(area,forma) THEN RETURN forma; END IF;
+    IF NOT ST_Intersects(area,forma) THEN RETURN NULL; END IF;
+    recorte := ST_ClipByBox2D(forma,area::box2d);
+    IF recorte IS NULL OR ST_IsEmpty(recorte) THEN RETURN ST_ClosestPoint(forma,area); END IF;
+    RETURN recorte;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION punto_territorial(forma geometry, area geometry, zona geometry)
+RETURNS geometry LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE
+    g geometry := recorte_territorial(forma,area);
+    inter geometry;
+BEGIN
+    IF g IS NULL THEN RETURN NULL; END IF;
+    IF zona IS NOT NULL AND NOT ST_Covers(zona,g) THEN
+        IF NOT ST_Intersects(g,zona) THEN RETURN NULL; END IF;
+        inter := ST_Intersection(g,zona);
+        IF inter IS NULL OR ST_IsEmpty(inter) THEN RETURN ST_ClosestPoint(g,zona); END IF;
+        g := inter;
+    END IF;
+    IF ST_GeometryType(g)='ST_LineString' THEN RETURN ST_LineInterpolatePoint(g,0.5); END IF;
+    RETURN ST_PointOnSurface(g);
+END
+$$;
+
 CREATE OR REPLACE FUNCTION pertenece_territorio(
     forma geography, provincia_fila text, p_provincia text, p_zona integer, p_area geometry
 ) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
@@ -16,7 +51,8 @@ CREATE OR REPLACE FUNCTION pertenece_territorio(
                        AND ST_Intersects(pp.geom, forma::geometry)
                 ) END)
        AND (p_zona IS NULL OR EXISTS (SELECT FROM zonas_smn z
-                 WHERE z.id_smn=p_zona AND ST_Intersects(z.geom, forma)))
+                 WHERE z.id_smn=p_zona AND ST_Intersects(z.geom::geometry,
+                       recorte_territorial(forma::geometry,p_area))))
        AND (p_area IS NULL OR (forma IS NOT NULL AND ST_Intersects(p_area, forma::geometry)))
 $$;
 
@@ -57,6 +93,7 @@ CREATE OR REPLACE FUNCTION situacion_territorial(
 ) RETURNS jsonb LANGUAGE sql STABLE AS $$
 WITH parametros AS (
     SELECT statement_timestamp() AS corte, coalesce(nullif(p_ventana, 0), 6) AS horas,
+           (SELECT z.geom::geometry FROM zonas_smn z WHERE z.id_smn=p_zona) AS zona,
            least(100,greatest(1,p_tamano)) AS tamano,
            regexp_replace(sin_acentos(p_buscar),'[^a-z0-9]', '', 'g') AS busqueda
 ), red AS MATERIALIZED (
@@ -172,10 +209,7 @@ WITH parametros AS (
            evaluado_en,hasta,'estimacion',geom,true
       FROM segmentos s
 ), filtrados AS MATERIALIZED (
-    SELECT c.*,CASE WHEN p_area IS NOT NULL THEN ST_PointOnSurface(ST_Intersection(c.geom::geometry,p_area))
-                    WHEN ST_GeometryType(c.geom::geometry)='ST_LineString'
-                      THEN ST_LineInterpolatePoint(c.geom::geometry,0.5)
-                    ELSE ST_PointOnSurface(c.geom::geometry) END AS punto,
+    SELECT c.*,punto_territorial(c.geom::geometry,p_area,p.zona) AS punto,
            row_number() OVER (ORDER BY
               CASE WHEN p_orden='reciente' THEN actualizado END DESC NULLS LAST,
               CASE WHEN clase='oficial' THEN 0 WHEN nivel='revisar' THEN 1
@@ -198,7 +232,7 @@ WITH parametros AS (
                                                   c.fenomeno,c.id,c.km_desde,c.km_hasta)), '[^a-z0-9]', '', 'g'),
              p.busqueda)>0 END)
 ), cuenta AS (
-    SELECT count(*) AS total, count(*) FILTER (WHERE geom IS NULL) AS sin_ubicacion,
+    SELECT count(*) AS total, count(*) FILTER (WHERE punto IS NULL OR ST_IsEmpty(punto)) AS sin_ubicacion,
            count(*) FILTER (WHERE clase='oficial') AS oficiales,
            count(*) FILTER (WHERE clase='estimacion') AS estimaciones,
            count(*) FILTER (WHERE pendiente) AS pendientes,

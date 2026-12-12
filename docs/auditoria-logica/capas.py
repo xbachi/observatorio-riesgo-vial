@@ -35,6 +35,9 @@ def probar(c):
     assert not get(ventana=0, buscar="Comodoro")["casos"]
     assert get(buscar="Pergamino")["sin_ubicacion"] == 1
     assert get(area="-76,-56,-51,-20", buscar="Pergamino")["total"] == 0
+    recorte = get(area="-90,-57,-36,-19")
+    assert len(recorte["puntos"]) == recorte["total"] == 20
+    assert {q["id"] for q in recorte["puntos"]} == {q["id"] for q in recorte["casos"]}
     assert not get(buscar="Jáchal")["casos"]
     cerca = get(provincia="Santa Fe")
     assert [q["id"] for q in cerca["casos"]] == [q["id"] for q in get(area="-62,-34,-60,-32")["casos"]]
