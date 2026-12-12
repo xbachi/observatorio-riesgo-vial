@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from core.runner import DocumentoCrudo
+import pytest
+
+from core.calidad import CoberturaCorrida
+from core.runner import DocumentoCrudo, FuenteBase
 from sources.clima.fuente import (
     FRECUENCIA_MIN,
     HORAS_FUTURAS,
     HORAS_PASADAS,
     SQL_UPSERT,
+    ErrorClima,
     FuenteClima,
     emision_del_documento,
     hora_de_emision,
@@ -227,3 +231,42 @@ def test_los_placeholders_del_upsert_son_los_de_la_tupla_que_se_arma():
     # Y que la columna de la 138 siga estando: si alguien la saca, el crosswind
     # se apaga en silencio (sin dirección no se calcula, por diseño).
     assert "direccion_viento_grados" in columnas
+
+def test_parte_sin_novedad_y_descarga_sin_datos_son_distintos():
+    control = CoberturaCorrida(datetime.now(UTC))
+    assert control.defecto(FuenteBase()) is None
+    assert control.defecto(FuenteClima()) == "La fuente no entregó documentos"
+
+
+def test_repetir_el_lote_no_completa_otro_ni_extiende_el_horizonte():
+    fuente = FuenteClima()
+    doc = _documento("2026-08-15T18:00")
+    doc.metadatos.update(celdas=[123], lotes=2, lote=1)
+    inicio = datetime.fromisoformat(doc.metadatos["emitido_en"])
+    control = CoberturaCorrida(inicio)
+    for _ in range(2):
+        control.recibir(fuente, doc)
+        control.medir(fuente, doc, {"resultado": "repetido"})
+    assert control.defecto(fuente) == "Se recibieron 1 de 2 lotes"
+    assert control.horas_faltantes == 0
+    assert fuente.cobertura_serie(doc, None, inicio + timedelta(hours=8))[1] == 8
+
+
+@pytest.mark.parametrize("valor", [None, -1, "NaN", False])
+def test_valor_invalido_no_pasa_por_cero_ni_se_descarta_la_temperatura(valor):
+    fuente = FuenteClima()
+    doc = _documento("2026-08-15T18:00")
+    doc.metadatos.update(celdas=[123])
+    inicio = datetime.fromisoformat(doc.metadatos["emitido_en"])
+    datos = json.loads(doc.contenido_texto)
+    datos[0]["hourly"]["precipitation"][-1] = valor
+    doc.contenido_texto = json.dumps(datos)
+    assert fuente.filas(doc)[-1][7] is None
+    assert fuente.cobertura_serie(doc, None, inicio) == (HORAS_FUTURAS + HORAS_PASADAS, 1)
+
+
+def test_lote_truncado_no_desplaza_mediciones_de_una_celda_a_otra():
+    doc = _documento("2026-08-15T18:00")
+    doc.metadatos.update(celdas=[123, 124])
+    with pytest.raises(ErrorClima, match="2 celdas"):
+        FuenteClima().filas(doc)

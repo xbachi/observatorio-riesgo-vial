@@ -129,11 +129,19 @@ def main(con, web):
         with con.cursor() as cur:
             meteo = motor._leer_clima_por_tramo(cur, motor.reglas_por_defecto(), ahora,
                                                 ahora + timedelta(hours=h))[tramos["RN33"]]
-            print(h, "h, muestras", meteo["muestras"], con.execute(
+            alcance = meteo["cobertura_clima"]
+            assert alcance["horas_solicitadas"] == h
+            assert alcance["incompleta"] == (h > HORAS_FUTURAS)
+            evaluacion = con.execute(
                 """SELECT estado,probabilidad,cobertura_degradada FROM amenaza_vigente
-                   WHERE tramo_id=%s AND ventana_horas=%s""", (tramos["RN33"], h)).fetchone())
-    print("Salud tras 57 muestras", con.execute("""SELECT estado_salud,ultimo_dato_nuevo_en
-               FROM fuentes_nucleo WHERE clave='clima'""").fetchone())
+                   WHERE tramo_id=%s AND ventana_horas=%s""", (tramos["RN33"], h)).fetchone()
+            print(h, "h, cobertura", alcance, evaluacion)
+            assert evaluacion["cobertura_degradada"] == alcance["incompleta"]
+    salud = con.execute("""SELECT estado_salud,estado_datos,ultimo_dato_nuevo_en,registros_utiles
+               FROM fuentes_nucleo WHERE clave='clima'""").fetchone()
+    print("Salud tras la descarga", salud)
+    assert salud["ultimo_dato_nuevo_en"] and salud["estado_datos"] == "al_dia"
+    assert salud["registros_utiles"] == HORAS_PASADAS + HORAS_FUTURAS
     web.post(url + "/editar", json={"cambios": {"tipo": "corte_total"}}).raise_for_status()
     filas = consultar(con, web, "El experto edita parcial a total")
     assert not any(f["forzada_por_cierre"] for f in filas)
@@ -167,11 +175,14 @@ def main(con, web):
     malformado = DocumentoCrudo(url="https://prueba.invalid/mal", contenido_texto="{")
     with patch.object(offline, "descargar", return_value=[malformado]):
         print("JSON inválido", ejecutar_fuente(offline)["estado"])
-    ingresar(FuenteClima())
-    print("Clima sin documentos", con.execute("""SELECT c.ultima_corrida_ok=r.iniciada_en AS ok_iniciado,
-              c.ultima_corrida_ok=r.terminada_en AS ok_terminado,r.items_encontrados
-              FROM cobertura_fuentes c JOIN ingestion_runs r USING(source_id)
-              WHERE clave='clima' ORDER BY r.id DESC LIMIT 1""").fetchone())
+    ingresar(FuenteClima(), esperado="parcial")
+    estado = con.execute("""SELECT ultima_corrida_ok,ultima_corrida,estado_datos,
+              ultimo_dato_nuevo_en,registros_utiles
+              FROM fuentes_nucleo WHERE clave='clima'""").fetchone()
+    print("Clima sin documentos", estado)
+    assert estado["ultima_corrida_ok"] < estado["ultima_corrida"]
+    assert estado["estado_datos"] == "incompleta" and estado["registros_utiles"] == 0
+    assert estado["ultimo_dato_nuevo_en"] == salud["ultimo_dato_nuevo_en"]
     print("Tablero", texto(web, "/amenazas?ventana=24")[:1400])
 
 

@@ -309,6 +309,7 @@ RETURNING (xmax = 0) AS insertada
 class FuenteFwi(FuenteBase):
     """Un `DocumentoCrudo` por corrida; sin observaciones, solo la tabla propia."""
 
+    requiere_mediciones = True
     clave = "fwi"
     # La capa es nacional y devuelve las 90 estaciones de una: iterar corredores
     # solo repetiria la misma descarga.

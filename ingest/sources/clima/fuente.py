@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
@@ -270,6 +271,7 @@ def emision_del_documento(metadatos: dict | None, tiempos: list, offset_s: int) 
 class FuenteClima(FuenteBase):
     """Un `DocumentoCrudo` por LOTE de celdas; sin observaciones, solo `weather_samples`."""
 
+    requiere_mediciones = True
     clave = "clima"
     # La grilla es nacional y no depende del corredor: iterar corredores
     # repetiria la misma descarga una vez por corredor.
@@ -382,6 +384,10 @@ class FuenteClima(FuenteBase):
         puntos = meta.get("puntos") or []
         celdas = meta.get("celdas") or []
 
+        if celdas and len(datos) != len(celdas):
+            # Las celdas se asignan por posición. Si falta un bloque sería
+            # imposible saber si los siguientes pertenecen al lugar correcto.
+            raise ErrorClima(f"Se esperaban {len(celdas)} celdas y llegaron {len(datos)}")
         filas: list[tuple] = []
         for idx, bloque in enumerate(datos):
             horario = bloque.get("hourly") or {}
@@ -407,6 +413,15 @@ class FuenteClima(FuenteBase):
                 valores = [
                     (series[v][i] if i < len(series[v]) else None) for v in VARIABLES
                 ]
+                for j, valor in enumerate(valores):
+                    if valor is None:
+                        continue
+                    if (type(valor) not in (int, float) or not math.isfinite(valor)
+                            or (VARIABLES[j] != "temperature_2m" and valor < 0)
+                            or (VARIABLES[j] == "wind_direction_10m" and valor > 360)):
+                        valores[j] = None
+                if all(v is None for v in valores):
+                    continue
                 filas.append(
                     (
                         corredor, punto_idx, celda_id, lat, lon,
@@ -414,6 +429,25 @@ class FuenteClima(FuenteBase):
                     )
                 )
         return filas
+
+    def cobertura_serie(
+        self, doc: DocumentoCrudo, extra: dict | None, inicio: datetime
+    ) -> tuple[int, int]:
+        """El mismo bloque horario repetido no prolonga su horizonte."""
+        filas = self.filas(doc)
+        celdas = (doc.metadatos or {}).get("celdas") or []
+        if not celdas:  # crudo histórico por corredor
+            return len(filas), 0
+        inicio = hora_de_emision(inicio)
+        fin = inicio + timedelta(hours=HORAS_FUTURAS)
+        indices = [I_EMITIDO + 1 + VARIABLES.index(v) for v in
+                   ("precipitation", "wind_gusts_10m", "snowfall", "temperature_2m")]
+        completas = {
+            (f[I_CELDA], f[I_MEDIDO]) for f in filas
+            if inicio <= f[I_MEDIDO] < fin and f[I_MEDIDO].minute == f[I_MEDIDO].second == 0
+            and all(f[i] is not None for i in indices)
+        }
+        return len(filas), max(0, len(celdas) * HORAS_FUTURAS - len(completas))
 
     def persistir_extra(self, cur, doc: DocumentoCrudo) -> dict | None:
         filas = self.filas(doc)

@@ -154,6 +154,7 @@ RETURNING (xmax = 0) AS insertada
 class FuentePna(FuenteBase):
     """Un `DocumentoCrudo` por corrida; sin observaciones, sólo `alturas_pna`."""
 
+    requiere_mediciones = True
     clave = "pna"
     itera_corredores = False  # capa nacional, no depende de corredor
 

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+from core.calidad import CoberturaCorrida
 from core.db import DIR_INGEST, obtener_conexion
 from core.dedup import (
     cerrar_ausentes_del_snapshot,
@@ -104,6 +105,18 @@ class FuenteBase:
 
     clave: str = ""
     itera_corredores: bool = False
+    # Una fuente de partes puede responder sin novedades. En una serie que
+    # promete mediciones en cada entrega, cero filas es una anomalía.
+    requiere_mediciones: bool = False
+
+    def cobertura_serie(
+        self, doc: DocumentoCrudo, extra: dict | None, inicio: datetime
+    ) -> tuple[int, int]:
+        """Registros útiles y horas-celda incompletas, también en repetidos."""
+        if extra is not None:
+            return int(extra["encontrados"]), 0
+        return len(self.filas(doc)), 0
+
     # Si `persistir_extra` escribe SERIES (mediciones, geografia: filas con
     # clave propia y upsert idempotente), `reprocess` lo vuelve a llamar sobre
     # el crudo, porque releer un documento tiene que reescribir tambien lo que
@@ -642,7 +655,7 @@ def _procesar_documento(
                 "reintenta solo (sigue disponible `cli.py reprocess --raw-document %d`)",
                 fuente.clave, raw_id, fuente.version_parser, raw_id,
             )
-            return {"resultado": "repetido", "raw_document_id": raw_id, "observaciones": [], "extra": None}
+            return {"resultado": "repetido", "raw_document_id": raw_id, "observaciones": [], "extra": None, "pendiente": True}
         return _extraer_y_persistir(
             cur, fuente, source, run_id, doc, raw_id, dry_run,
             capturado_en=existente["capturado_en"],
@@ -710,6 +723,7 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
     # puede afirmar que algo desapareció de él.
     raws_procesados: set[int] = set()
     inicio_utc = datetime.now(timezone.utc)
+    cobertura = CoberturaCorrida(inicio_utc)
     cerrados_por_ausencia: list[int] = []
 
     # Las fuentes con LLM se construyen antes de saber el flag real de la
@@ -736,7 +750,10 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
             contadores["encontrados"] += 1
             try:
                 with con.cursor() as cur:
+                    cobertura.recibir(fuente, doc)
                     resultado = _procesar_documento(cur, fuente, source, run_id, doc, dry_run)
+                    if resultado["resultado"] != "fallo_parseo":
+                        cobertura.medir(fuente, doc, resultado)
 
                     if resultado["resultado"] == "repetido":
                         contadores["repetidos"] += 1
@@ -825,6 +842,11 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
         # `estado == "ok"` es la guarda 1 de `cerrar_ausentes_del_snapshot`: un
         # `parcial` o un `error` no prueban que un hecho terminó, prueban que no
         # pudimos mirar. Y no se ejecuta en `--dry-run`, que no escribe hechos.
+        defecto = cobertura.defecto(fuente)
+        if estado == "ok" and defecto:
+            estado = "parcial"
+            error_mensaje = defecto
+
         if (
             fuente.es_snapshot
             and not dry_run
@@ -868,6 +890,8 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                 con.commit()
             except _SnapshotIncompleto:
                 con.rollback()
+                estado = "parcial"
+                error_mensaje = "Extracción incompleta. Se conservan los eventos anteriores."
             except Exception:
                 con.rollback()
                 # No degrada la corrida a `parcial`: la ingesta salió bien y los
@@ -912,13 +936,16 @@ def ejecutar_fuente(fuente: FuenteBase, corredor: str | None = None, dry_run: bo
                             terminada_en = now(), estado = %s,
                             items_encontrados = %s, items_nuevos = %s, items_repetidos = %s,
                             error_mensaje = %s, duracion_ms = %s, costo_llm_usd = %s,
-                            nota = %s, clase_fallo = %s
+                            nota = %s, clase_fallo = %s,
+                            documentos_recibidos = %s, lotes_esperados = %s,
+                            registros_utiles = %s, detalle_cobertura = %s::jsonb
                         WHERE id = %s
                         """,
                         (
                             estado, contadores["encontrados"], contadores["nuevos"],
                             contadores["repetidos"], error_mensaje, duracion_ms, costo,
-                            nota, clase_fallo, run_id,
+                            nota, clase_fallo, cobertura.documentos, cobertura.esperados,
+                            cobertura.registros, json.dumps(cobertura.detalle(fuente)), run_id,
                         ),
                     )
                 con.commit()

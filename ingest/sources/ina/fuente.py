@@ -248,6 +248,7 @@ def parsear_csv(crudo: str) -> list[dict]:
 class FuenteIna(FuenteBase):
     """Un `DocumentoCrudo` por corrida; sin observaciones, sólo `niveles_rio`."""
 
+    requiere_mediciones = True
     clave = "ina"
     itera_corredores = False  # las rutas que cubre no son c1/c2/c3
 
