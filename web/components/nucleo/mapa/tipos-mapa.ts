@@ -66,6 +66,7 @@ export interface PropsMapaNucleo {
   interactivo?: boolean;
   className?: string;
   ariaLabel: string;
+  alternativa?: string;
 }
 
 export interface RefMapaNucleo {

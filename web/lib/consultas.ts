@@ -438,7 +438,7 @@ export type FilaAparcadero = {
  *
  * La tabla guarda una fila por (capa, id_externo, actualizado): se toma la más
  * reciente de cada playa con `DISTINCT ON`. La ocupación se muestra SIEMPRE
- * junto a `actualizado`, porque los datos más nuevos tienen más de un año.
+ * junto a `actualizado`. La captura puede ser reciente y el dato ser de otro año.
  */
 export async function listarAparcaderos(): Promise<FilaAparcadero[]> {
   return sql<FilaAparcadero[]>`

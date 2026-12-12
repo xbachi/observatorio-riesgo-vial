@@ -34,3 +34,14 @@ Desde la raíz, `bash ops/piloto-local.sh --verificar` prepara bases locales des
 Para la revisión de sólo lectura, iniciar otro piloto con `bash ops/piloto-local.sh`. Con las dependencias de `web` instaladas mediante pnpm, ejecutar `python3 docs/auditoria-logica/pantallas.py` en otra terminal. Para las 21 visitas restantes usar `python3 docs/auditoria-logica/pantallas.py --vacia --puerto 36219` contra un segundo servidor de prueba con sólo las migraciones. El script admite `--axe` para indicar la ruta local a `axe.min.js`.
 
 Se bloquearon las descargas HTTPS del navegador de prueba. Esto deja fuera la disponibilidad de los mapas remotos y de las fuentes activas. La simulación comprueba el recorrido, las versiones y la coherencia de lo mostrado. La precisión de los pronósticos requiere observaciones independientes fechadas y suficiente cobertura para cada fenómeno, región y ventana.
+
+## Visores y playas
+
+[uso_capas.py](uso_capas.py) amplía la verificación sobre la misma base de piloto. Se trabaja con archivos generados en memoria, seis lecturas ficticias y un segundo Chromium con WebGL deshabilitado.
+
+- **Capa guardada.** La primera pulsación a veces enviaba el valor anterior. Se comprueba el valor persistido y el que se lee al volver. Una capa oculta no descarga sus geometrías. Si falla el dibujo, se puede reintentar sin volver a importar.
+- **Archivo.** Una subida repetida se identifica por contenido. Los puntos incompletos y las líneas sin longitud quedan fuera del dibujo. El panel exige confirmar antes de borrar una capa compartida.
+- **Sin WebGL.** El error de inicialización hacía caer toda la pantalla y el aviso general culpaba a la base. El fallo queda en el mapa y se indican las alternativas disponibles.
+- **Playas.** La antigüedad procede de `actualizado`, nunca de la última descarga. El umbral existente es de siete días. Las cifras de origen se conservan incluso si la cantidad de plazas libres no coincide con la diferencia entre capacidad y ocupación. Una fecha futura o ausente no demuestra disponibilidad. Se ensayan los filtros en una lista móvil y la tabla en escritorio.
+
+El archivo de prueba que se elimina es exclusivamente el generado por el ensayo. La capa opcional de servicios no se necesita para ejecutar el piloto.

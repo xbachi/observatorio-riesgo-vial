@@ -107,6 +107,7 @@ export function MapaCarga({ ubicacion, modo, verticesDibujo, onCambioDibujo, ref
           modoDibujo={modoDibujo}
           tema={tema}
           ariaLabel="Mapa para ubicar la carga"
+          alternativa="Elegí Coordenadas, Ruta + km o Localidad para indicar la ubicación sin dibujar."
           className="absolute inset-0"
         />
         <Button type="button" variant="outline" size="sm" onClick={() => refMapa.current?.encuadrar(CAJA_ARGENTINA)} className="absolute top-2 left-2 z-10 rounded-full bg-card/95">

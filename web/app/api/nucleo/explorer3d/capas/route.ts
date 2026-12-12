@@ -81,7 +81,11 @@ export async function POST(peticion: NextRequest) {
     }
 
     const bytes = Buffer.from(await archivo.arrayBuffer());
-    const resultado = await procesarBytesKML(bytes);
+    const resultado = await procesarBytesKML(bytes).catch(() => null);
+    if (!resultado) {
+      return NextResponse.json({ error: "No se pudo leer el archivo. Revisá el formato KML o KMZ." },
+        { status: 422 });
+    }
 
     if (resultado.cantidad === 0) {
       // Lo mismo que decidía el importador del navegador: una capa sin ningún

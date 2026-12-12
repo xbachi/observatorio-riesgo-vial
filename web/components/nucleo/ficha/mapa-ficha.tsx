@@ -51,6 +51,7 @@ export function MapaFicha({ evento, observaciones, documentos, amenazas }: MapaF
           encuadreInicial={evento.caja}
           tema={tema}
           interactivo
+          alternativa="La ubicación informada y los documentos siguen disponibles en esta ficha."
           ariaLabel={`Mapa del evento #${evento.id}`}
           className="absolute inset-0"
         />

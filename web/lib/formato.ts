@@ -412,8 +412,9 @@ export const DIAS_DATO_VIEJO = 7;
 export function formatearAntiguedad(valor: string | Date | null | undefined) {
   const dias = diasDesde(valor);
   if (dias === null) return "sin fecha de actualización";
-  if (dias <= 0) {
-    const minutos = Math.round((Date.now() - aFecha(valor)!.getTime()) / 60000);
+  if (dias < 0) return "fecha futura sin verificar";
+  if (dias === 0) {
+    const minutos = Math.floor((Date.now() - aFecha(valor)!.getTime()) / 60000);
     if (minutos < 60) return `actualizado hace ${Math.max(minutos, 0)} min`;
     return `actualizado hace ${Math.round(minutos / 60)} h`;
   }
@@ -427,10 +428,10 @@ export function clasesDatoViejo(
   umbralDias = DIAS_DATO_VIEJO,
 ) {
   const dias = diasDesde(valor);
-  if (dias === null || dias >= umbralDias) {
-    return "text-neutral-400 line-through decoration-neutral-300 decoration-1";
+  if (dias === null || dias < 0 || dias >= umbralDias) {
+    return "text-muted-foreground line-through";
   }
-  return "text-neutral-900";
+  return "text-foreground";
 }
 
 /**

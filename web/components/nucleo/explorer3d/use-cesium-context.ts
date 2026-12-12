@@ -83,6 +83,7 @@ export type Seleccion = {
 
 /** API imperativa que el mapa expone y el panel invoca. */
 export type ApiMapa3D = {
+  reintentarCapas: () => void;
   volarACapa: (capaId: string) => void;
   volarAArchivo: (archivoId: number) => void;
   /** `factor > 1` acerca, `< 1` aleja. */
@@ -109,7 +110,7 @@ export type EstadoCesium = {
   recargarArchivos: () => Promise<void>;
   /** Suma al estado una capa recién subida (la API ya la persistió). */
   agregarArchivo: (capa: unknown) => ArchivoCargado | null;
-  alternarArchivo: (id: number) => Promise<void>;
+  guardarVisibilidad: (id: number, visible: boolean) => Promise<void>;
   /** Borra la capa de la base. No hay deshacer. */
   removerArchivo: (id: number) => Promise<void>;
 
@@ -135,6 +136,7 @@ export function useEstadoCesium(): EstadoCesium {
   const mapa = useRef<ApiMapa3D | null>(null);
 
   const alternarCapa = useCallback((id: string) => {
+    setSeleccion((actual) => actual?.capaId === id ? null : actual);
     setCapasVisibles((previo) => ({ ...previo, [id]: !previo[id] }));
   }, []);
 
@@ -162,18 +164,21 @@ export function useEstadoCesium(): EstadoCesium {
     setCargando((previo) => ({ ...previo, [id]: valor }));
   }, []);
 
+  const peticion = useRef(0);
   const recargarArchivos = useCallback(async () => {
+    const numero = ++peticion.current;
     setCargandoArchivos(true);
     try {
       const respuesta = await consultarTablero(RUTA_CAPAS);
       const cuerpo = await respuesta.json();
+      if (numero !== peticion.current) return;
       if (!respuesta.ok) throw new Error(cuerpo?.error ?? `HTTP ${respuesta.status}`);
       setArchivos((cuerpo.capas as CapaApi[]).map(deApi));
       setErrorArchivos(null);
-    } catch (error) {
-      setErrorArchivos(error instanceof Error ? error.message : 'error desconocido');
+    } catch {
+      if (numero === peticion.current) setErrorArchivos('No se pudieron leer las capas guardadas.');
     } finally {
-      setCargandoArchivos(false);
+      if (numero === peticion.current) setCargandoArchivos(false);
     }
   }, []);
 
@@ -188,35 +193,29 @@ export function useEstadoCesium(): EstadoCesium {
     return archivo;
   }, []);
 
-  const alternarArchivo = useCallback(async (id: number) => {
-    // Optimista: el toggle tiene que sentirse inmediato. Si el PATCH falla se
-    // vuelve atrás, porque dejar el panel diciendo lo contrario de lo que hay
-    // guardado es peor que no haber cambiado nada.
-    let previoVisible: boolean | undefined;
-    setArchivos((previo) =>
-      previo.map((archivo) => {
-        if (archivo.id !== id) return archivo;
-        previoVisible = archivo.visible;
-        return { ...archivo, visible: !archivo.visible };
-      }),
-    );
+  // La casilla envía el valor que pidió el usuario. Leer el valor anterior
+  // desde un actualizador de React daba resultados distintos según el render.
+  const guardarVisibilidad = useCallback(async (id: number, visible: boolean) => {
+    const clave = `guardar-${id}`;
+    fijarCargando(clave, true);
+    fijarError(clave, null);
     try {
       const respuesta = await consultarTablero(`${RUTA_CAPAS}/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visible: !previoVisible }),
+        body: JSON.stringify({ visible }),
       });
-      if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+      if (!respuesta.ok) throw Error();
+      const cambio = await respuesta.json();
+      if (cambio.id !== id || cambio.visible !== visible) throw Error();
+      setArchivos((previo) => previo.map((a) => a.id === id ? { ...a, visible } : a));
+      if (!visible) setSeleccion((previo) => previo?.capaId === id ? null : previo);
     } catch {
-      setArchivos((previo) =>
-        previo.map((archivo) =>
-          archivo.id === id && previoVisible !== undefined
-            ? { ...archivo, visible: previoVisible }
-            : archivo,
-        ),
-      );
+      fijarError(clave, 'No se pudo confirmar la visibilidad. Actualizá la lista o reintentá.');
+    } finally {
+      fijarCargando(clave, false);
     }
-  }, []);
+  }, [fijarCargando, fijarError]);
 
   const removerArchivo = useCallback(async (id: number) => {
     // Acá NO se es optimista: borrar no tiene deshacer. Primero se confirma que
@@ -253,7 +252,7 @@ export function useEstadoCesium(): EstadoCesium {
       errorArchivos,
       recargarArchivos,
       agregarArchivo,
-      alternarArchivo,
+      guardarVisibilidad,
       removerArchivo,
       seleccion,
       fijarSeleccion: setSeleccion,
@@ -275,7 +274,7 @@ export function useEstadoCesium(): EstadoCesium {
       errorArchivos,
       recargarArchivos,
       agregarArchivo,
-      alternarArchivo,
+      guardarVisibilidad,
       removerArchivo,
       seleccion,
     ],

@@ -20,3 +20,11 @@ export function idPositivo(valor: string): number | null {
   const n = Number(valor);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
+
+export function normalizarTexto(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .trim();
+}
