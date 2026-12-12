@@ -82,7 +82,7 @@ if [[ $RAPIDO -eq 1 ]]; then
   saltear "pytest (suite completa)"
 else
   paso "pytest: suite completa" \
-    bash -c "cd '$RAIZ/ingest' && uv run pytest -q"
+    bash -c "cd '$RAIZ/ingest' && uv run pytest -q -rs"
 fi
 
 # ---------------------------------------------------------------------------
@@ -93,7 +93,7 @@ fi
 # las dos respuestas, pero siguen siendo pasos distintos: si falla la auditoría
 # y no la suite, lo que hay que revisar son los datos, no el diff.
 paso "pytest -m auditoria: los datos cargados" \
-  bash -c "cd '$RAIZ/ingest' && uv run pytest -q -m auditoria"
+  bash -c "cd '$RAIZ/ingest' && uv run pytest -q -rs -m auditoria"
 
 # ---------------------------------------------------------------------------
 # 5. Web: lint y conservación de puntos al agrupar
@@ -157,27 +157,39 @@ fi
 # los seis pasos morían con "smoke_ruta: No such file or directory" y el gate
 # los reportaba en rojo. Lo agarró la primera corrida del arreglo.
 smoke_ruta() {
-  local ruta="$1" codigo tiempo salida
+  local ruta="$1" codigo tiempo salida tipo
   salida="$(curl -sS -o /dev/null --max-time 60 \
     ${COOKIE_WEB:+--cookie "$COOKIE_WEB"} \
-    -w '%{http_code} %{time_total}' "$URL_WEB$ruta" 2>/dev/null)" || return 1
-  codigo="${salida%% *}"; tiempo="${salida##* }"
+    -w '%{http_code} %{time_total} %{content_type}' "$URL_WEB$ruta" 2>/dev/null)" || {
+      rojo "    No se completó la solicitud a $ruta"
+      return 1
+    }
+  read -r codigo tiempo tipo <<< "$salida"
+  tipo="${tipo%%;*}"
   printf '    (%ss)\n' "$tiempo"
   if [[ "$codigo" != "200" ]]; then
     if [[ "$codigo" == "307" || "$codigo" == "302" ]]; then
-      rojo "    HTTP $codigo: redirige (¿login?). Falta DASHBOARD_PASSWORD en $RAIZ/.env"
+      rojo "    HTTP $codigo. Revisá la sesión y DASHBOARD_PASSWORD del servidor de prueba."
     else
       rojo "    HTTP $codigo (se esperaba 200)"
     fi
     return 1
   fi
+  case "$ruta:$tipo" in
+    /api/*:application/json) return 0 ;;
+    /api/*) rojo "    Se esperaba JSON y llegó $tipo" ;;
+    *:text/html) return 0 ;;
+    *) rojo "    Se esperaba HTML y llegó $tipo" ;;
+  esac
+  return 1
 }
 
 export -f smoke_ruta rojo
 export COOKIE_WEB URL_WEB
 
-if [[ "$(curl -sS -o /dev/null --max-time 45 ${COOKIE_WEB:+--cookie "$COOKIE_WEB"} \
-        -w '%{http_code}' "$URL_WEB/fuentes" 2>/dev/null)" == "200" ]]; then
+codigo_web="$(curl -sS -o /dev/null --max-time 45 ${COOKIE_WEB:+--cookie "$COOKIE_WEB"} \
+            -w '%{http_code}' "$URL_WEB/fuentes" 2>/dev/null || true)"
+if [[ "$codigo_web" == "200" ]]; then
   # El tope es 60 s y no 20 porque el smoke pregunta "¿responde?", no "¿es
   # rápida?". Con 20 s, `/cobertura` daba FALLA en rojo estando en 200: medido
   # el 2026-08-17, tarda 21-23 s por `coberturaFenomenoRol`, que expande
@@ -187,13 +199,18 @@ if [[ "$(curl -sS -o /dev/null --max-time 45 ${COOKIE_WEB:+--cookie "$COOKIE_WEB
   # Pero la lentitud no se esconde: se imprime el tiempo de cada página, así que
   # una que se degrada se ve aunque siga dando 200.
   for ruta in / /amenazas /seguimiento /revision /fuentes /cobertura /metricas /mapa \
+              /carga /feed /resumen /aparcaderos /explorador-3d /laboratorio \
+              /api/nucleo/instantanea /api/nucleo/salud \
               '/api/nucleo/situacion?ventana=24' /api/nucleo/situacion/catalogo \
               '/api/alertas/pendientes?ventana=24'; do
     paso "web: GET $ruta == 200" bash -c "smoke_ruta '$ruta'"
   done
+elif [[ -z "$codigo_web" || "$codigo_web" == "000" ]]; then
+  SALTEADOS+=("smoke de pantallas (sin conexión al tablero)")
+  gris "No hubo conexión. Revisá URL_WEB o iniciá la web de prueba."
 else
-  SALTEADOS+=("smoke de pantallas (no responde 200 en $URL_WEB)")
-  gris "(salteado: $URL_WEB/fuentes no dio 200; \`cd web && pnpm dev\`)"
+  FALLIDOS+=("web: GET /fuentes (HTTP $codigo_web)")
+  rojo "FALLA: el tablero respondió HTTP $codigo_web en /fuentes. Revisá el servidor y la autenticación."
 fi
 
 # ---------------------------------------------------------------------------
@@ -207,10 +224,10 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 8. El último backup se puede restaurar
+# 8. El último backup se puede leer completo
 # ---------------------------------------------------------------------------
 # Un backup que nadie verificó no es un backup. `verify-backup.sh` no necesita
-# servidor: `pg_restore --list` lee el archivo.
+# servidor. El ensayo de restauración en una base nueva se hace aparte.
 RAIZ_BACKUP="${BACKUP_ROOT:-$HOME/backups/observatorio}"
 ULTIMO_BACKUP="$(ls -1d "$RAIZ_BACKUP"/*/ 2>/dev/null | sort | tail -1 || true)"
 if [[ -n "$ULTIMO_BACKUP" ]]; then
@@ -228,11 +245,11 @@ printf '\n\033[1m== resumen ==\033[0m\n'
 for s in "${SALTEADOS[@]:-}"; do [[ -n "$s" ]] && gris "salteado: $s"; done
 
 if [[ ${#FALLIDOS[@]} -eq 0 ]]; then
-  verde "todo en verde"
   if [[ $RAPIDO -eq 1 || ${#SALTEADOS[@]} -gt 0 ]]; then
-    gris "…pero hubo pasos salteados: esto NO alcanza para pushear."
+    gris "Control incompleto. Quedaron pasos sin ejecutar."
     exit 3
   fi
+  verde "todo en verde"
   exit 0
 fi
 

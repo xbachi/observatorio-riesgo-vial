@@ -26,6 +26,7 @@ RAIZ_REPO = Path(__file__).resolve().parents[2]
 SCRIPT_BACKUP = RAIZ_REPO / "ops" / "backup-observatorio.sh"
 SCRIPT_VERIFY = RAIZ_REPO / "ops" / "verify-backup.sh"
 SCRIPT_RESTORE = RAIZ_REPO / "ops" / "restore-backup.sh"
+SCRIPT_DUMP = RAIZ_REPO / "ops" / "validar-dump.sh"
 
 _DUMP_GOLDEN_B64 = (
     "UEdETVABEAAECAEBADkAAAAABQAAAAANAAAAABAAAAAABwAAAAB+AAAAAAAAAAAAEwAAAHJl"
@@ -208,6 +209,46 @@ def test_verify_rechaza_dump_ilegible_con_hash_coherente(tmp_path):
     assert "no es un archivo de pg_dump legible" in resultado.stderr
 
 
+def test_un_indice_valido_no_oculta_datos_truncados(tmp_path):
+    carpeta = armar_backup(tmp_path)
+    dump = carpeta / "observatorio.dump"
+    dump.write_bytes(dump.read_bytes()[:-14])
+    _escribir_manifiesto(carpeta)
+    resultado = correr_verify(carpeta)
+    assert resultado.returncode != 0
+    assert "extraer todos los datos" in resultado.stderr
+    assert "backup integro" not in resultado.stdout
+    assert correr_restore(carpeta).returncode != 0
+
+
+@pytest.mark.parametrize("salida,estado,motivo", [
+    ("1; lista incompleta", 1, "PG_BIN"),
+    ("; sin entradas", 0, "no tiene entradas"),
+    ("", 1, "PG_BIN"),
+])
+def test_un_fallo_al_leer_el_indice_se_propaga(tmp_path, monkeypatch, salida, estado, motivo):
+    restaurador = tmp_path / "pg_restore"
+    restaurador.write_text(
+        f"#!/bin/sh\necho '{salida}'\necho 'dato privado del archivo' >&2\nexit {estado}\n"
+    )
+    restaurador.chmod(0o700)
+    monkeypatch.setenv("PG_BIN", str(tmp_path))
+    resultado = correr_verify(armar_backup(tmp_path))
+    assert resultado.returncode != 0
+    assert motivo in resultado.stderr
+    assert "dato privado" not in resultado.stdout + resultado.stderr
+
+
+def test_rechaza_manifiesto_enlazado(tmp_path):
+    carpeta = armar_backup(tmp_path)
+    original = carpeta / "SHA256SUMS"
+    externo = original.rename(tmp_path / "suma")
+    original.symlink_to(externo)
+    resultado = correr_verify(carpeta)
+    assert resultado.returncode != 0
+    assert "symlink" in resultado.stderr
+
+
 # --- restore ----------------------------------------------------------------
 
 
@@ -264,7 +305,7 @@ def test_restore_no_contiene_operaciones_destructivas():
 
 
 @pytest.mark.parametrize(
-    "script", [SCRIPT_BACKUP, SCRIPT_VERIFY, SCRIPT_RESTORE], ids=lambda p: p.name
+    "script", [SCRIPT_BACKUP, SCRIPT_VERIFY, SCRIPT_RESTORE, SCRIPT_DUMP], ids=lambda p: p.name
 )
 def test_los_scripts_no_ecoan_credenciales(script):
     """La cadena de conexion y la password nunca van al log."""

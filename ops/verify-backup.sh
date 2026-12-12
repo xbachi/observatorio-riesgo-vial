@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 
 # Verifica un backup producido por ops/backup-observatorio.sh.
-# No necesita servidor: `pg_restore --list` lee el archivo, no la base.
+# No necesita servidor. pg_restore lee el archivo y descarta el SQL generado.
 #
 # SHA256SUMS es un manifiesto de restore: nunca debe poder hacer que el
 # verificador lea (ni que un restore posterior toque) un archivo fuera del
@@ -33,6 +33,7 @@ else
 fi
 
 [[ ! -L "$DIR_BACKUP" ]] || { echo "error: el directorio de backup no puede ser un symlink" >&2; exit 1; }
+[[ ! -L "$DIR_BACKUP/SHA256SUMS" ]] || { echo "error: SHA256SUMS no puede ser un symlink" >&2; exit 1; }
 [[ -f "$DIR_BACKUP/SHA256SUMS" ]] || { echo "error: falta SHA256SUMS" >&2; exit 1; }
 [[ -f "$DIR_BACKUP/observatorio.dump" ]] || { echo "error: falta observatorio.dump" >&2; exit 1; }
 [[ -f "$DIR_BACKUP/README.txt" ]] || { echo "error: falta README.txt" >&2; exit 1; }
@@ -95,12 +96,8 @@ else
   exit 1
 fi
 
-# El archivo tiene que ser un archivo de pg_dump legible, no solo bytes con el
-# hash correcto: un dump corrupto con manifiesto coherente sigue siendo inutil.
-ENTRADAS_TOC="$("$PG_RESTORE" --list "$DIR_BACKUP/observatorio.dump" 2>/dev/null | grep -c '^[0-9]' || true)"
-if [[ "${ENTRADAS_TOC:-0}" -le 0 ]]; then
-  echo "error: observatorio.dump no es un archivo de pg_dump legible o esta vacio" >&2
-  exit 1
-fi
+DIR_SCRIPT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+source "$DIR_SCRIPT/validar-dump.sh"
+ENTRADAS_TOC="$(entradas_dump_verificado "$PG_RESTORE" "$DIR_BACKUP/observatorio.dump")"
 
 echo "backup integro y legible: $DIR_BACKUP ($ENTRADAS_TOC entradas en el TOC)"

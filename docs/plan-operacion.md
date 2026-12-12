@@ -24,6 +24,7 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 | 16 | Partes de autoridad y puentes | [Verificar el respaldo](auditoria-logica/puentes.md) por ruta, kilómetro y ventana, con y sin coordenadas |
 | 17 | Frecuencia, verificación y evaluación histórica | [Revisar el tramo correcto](auditoria-logica/antecedentes.md), conservar firmas y descartar antecedentes espurios |
 | 18 | Referencias en el mapa y navegación a la evidencia | [Abrir la observación](auditoria-logica/uso.md#comprobación-adicional-de-las-fichas) y consultar un tramo oficial aun sin coordenadas |
+| 19 | Control previo y restauración | Comprobar el tipo de cada respuesta, leer todos los datos del respaldo y comparar la restauración aislada |
 
 ## Condiciones de operación
 
@@ -146,7 +147,7 @@ El piloto de un comando reconstruye los límites provinciales desde el mapa esqu
 3. **Comprobar la geografía.** En una base existente conservar origen, claves, edición y longitud de los tramos. Cambiar una red exige evaluar por separado los enlaces con eventos, exposición, celdas, zonas y amenazas. La comparación de la red IGN con su propia capa permite detectar huecos de procesamiento. Para validar la posición hace falta una referencia independiente.
 4. **Comprobar recepción.** Verificar permisos de uso, credenciales, documento más reciente y respuesta útil de cada conector requerido. Inspeccionar **Fuentes** y **Cobertura**. Revisar la extensión temporal de la lluvia y los faltantes, la hora y unidad de mediciones y los casos sin ubicación. Un proveedor con errores o una región sin datos exigen anotarlo al pasar la guardia.
 5. **Habilitar la revisión humana.** Con datos del entorno de prueba, ejecutar `uv run cli.py amenazas calcular` y `uv run cli.py alertas evaluar --sin-webhook`. La primera evaluación completa actualiza la vigencia. El segundo comando registra avisos locales. Verificar las consultas de [medir.sql](auditoria-logica/medir.sql), el contraste entre **Ahora** y **24 h**, una corrección, una abstención por cobertura y la apertura y el cierre de un seguimiento. Revisar los distintos tramos de los avisos parciales. Mantener los envíos externos deshabilitados.
-6. **Control previo.** Con la aplicación autenticada y la copia de referencia, ejecutar `bash ops/release-check.sh`. Verificar el código de salida, los pasos omitidos de pytest y los once HTTP 200. El proceso de compilación vuelve a escribir `web/.next`. Usar una copia separada para el servidor de pruebas. Si los recuentos, la vigencia o el historial discrepan, conservar los datos de diagnóstico y corregir antes de cambiar el tráfico.
+6. **Control previo.** Con la aplicación autenticada y la copia de referencia, ejecutar `bash ops/release-check.sh`. Verificar el código de salida, los pasos omitidos de pytest y los 19 HTTP 200 y sus tipos de contenido. El proceso de compilación vuelve a escribir `web/.next`. Usar una copia separada para el servidor de pruebas. Si los recuentos, la vigencia o el historial discrepan, conservar los datos de diagnóstico y corregir antes de cambiar el tráfico.
 
 **Vuelta atrás.** Si falla el cambio, detener los escritores nuevos, conservar el estado fallido para conciliar decisiones y volver a la revisión anterior apuntando a una restauración verificada del respaldo previo. Reconciliar las revisiones registradas desde la copia antes de reabrir la guardia. Evitar deshacer la migración de testimonios a mano. El ensayo local recuperó tanto una base actualizada como la base cartográfica de referencia.
 
@@ -211,3 +212,21 @@ La migración 158 y las reglas 13 aplican la ubicación del hecho al historial. 
 ### PR 18 · Ubicación y procedencia en la ficha
 
 La migración 159 agrega una referencia derivada de la red al mapa y a la ficha sin alterar el documento. El recorrido de pantallas se adapta a los identificadores de la base de ensayo.
+
+### PR 19 · Control de la entrega
+
+Una redirección al inicio de sesión, una respuesta HTML en una API o un servidor con error dejan el control en rojo. Sin servidor o en modo rápido, el control queda incompleto. La [verificación de copias](BACKUP.md#verificar) detecta datos truncados aunque el índice se lea correctamente.
+
+## Comprobación integrada del 12 de diciembre de 2026
+
+| Prueba | Resultado local |
+|---|---|
+| `bash ops/release-check.sh` con PostgreSQL 17 y servidor autenticado | 2.733 pruebas de aplicación y 39 de auditoría de datos, sin omisiones. Migraciones, compilación, lint y conservación de 25.000 puntos en cinco tamaños. 14 páginas HTML y 5 consultas JSON respondieron HTTP 200 |
+| `bash ops/piloto-local.sh --verificar` | Actualización desde 145 y base nueva hasta 159, 59 escenarios de aceptación, pruebas de entrega y recorridos de operación con datos simulados |
+| [Recorrido en Chromium](auditoria-logica/uso.md) | 168 visitas al piloto y 21 sin datos. Cero fallos inesperados. 84 controles de axe sobre el piloto y 30 adicionales sobre zonas, informativos y la ficha de puente sin infracciones detectadas |
+| [Restauración aislada](BACKUP.md) | 1.315 entradas en el índice. Coincidieron los recuentos y las huellas de comparación de 20.576 tramos, 123 puentes, 230 crudos, 230 observaciones, 230 eventos, 183.278 cálculos históricos y 546.138 vínculos de evidencia. La consulta de 24 h devolvió los mismos 150 casos y 55 coincidencias en las dos bases |
+| `python3 docs/auditoria-logica/control_previo.py` | Seis escenarios con procesos simulados. Aprobación completa, falta de conexión, redirección al login, error del servidor, HTML en una API y modo rápido |
+
+Las pruebas del respaldo requieren un cliente que lea el formato de PostgreSQL 17. En el entorno de ensayo se indicó la herramienta 17 de forma temporal porque el cliente 16 del sistema rechazaba la cabecera. La copia y la restauración se hicieron en bases desechables. Para probar el tablero con ejemplos, usar [el piloto local](../README.md#probar-la-guardia-en-local).
+
+La serie está preparada para revisión en orden. La prueba de una fuente parcial, las simulaciones y la restauración no certifican la precisión predictiva. Siguen pendientes la validación con datos de campo independientes y la prueba de las fuentes autenticadas en el entorno de destino. Las decisiones siguen a cargo del especialista.
