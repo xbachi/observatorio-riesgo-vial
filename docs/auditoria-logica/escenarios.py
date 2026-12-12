@@ -566,6 +566,9 @@ def test_una_pestana_vieja_no_pisa_la_decision_de_otro_operador(cur):
 def test_verificar_un_tramo_no_firma_el_resto_ni_los_futuros(cur):
     _, _, e = viaje(cur, -.5)
     otro = tramo(cur, 340)
+    # Extender el parte para que corresponda de verdad a los dos tramos.
+    cur.execute("UPDATE red_vial SET km_oficial=true")
+    cur.execute("UPDATE events SET km_hasta=342 WHERE id=%s", (e,))
     cur.execute("SELECT id FROM red_vial WHERE id<>%s", (otro,))
     t = cur.fetchone()["id"]
     for tramo_id, tiempo, fenomeno in [(t, -1, "nieve"), (t, -1, "lluvia"),
@@ -582,6 +585,8 @@ def test_verificar_un_tramo_no_firma_el_resto_ni_los_futuros(cur):
     version = cur.fetchone()["version"]
     cur.execute("SELECT verificar_tramo(%s,%s,%s,'corte_parcial','turno A','informe') AS n", (e, t, version))
     assert cur.fetchone()["n"] == 2
+    cur.execute("SELECT count(DISTINCT verificado_en) AS n FROM impactos WHERE hecho_id=%s", (e,))
+    assert cur.fetchone()["n"] == 1
     cur.execute("SELECT tramo_id,filas FROM tramos_a_verificar")
     assert cur.fetchall() == [{"tramo_id": otro, "filas": 1}]
     cur.execute("SELECT verificado_por,consecuencia FROM impactos WHERE fenomeno='rafaga'")

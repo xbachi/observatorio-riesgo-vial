@@ -83,7 +83,7 @@ export default async function PaginaRevision({ searchParams }: { searchParams: P
         ) : (
           <div className="grid gap-3 xl:grid-cols-2">
             {casos.map((c) => (
-              <TarjetaImpacto key={`${c.hecho_id}-${c.tramo_id}-${c.version}`} caso={c} />
+              <TarjetaImpacto key={`${c.hecho_id}-${c.tramo_id}`} caso={c} />
             ))}
           </div>
         )}
@@ -114,7 +114,7 @@ export default async function PaginaRevision({ searchParams }: { searchParams: P
           <div className="grid gap-3 xl:grid-cols-2">
             {pendientes.map((e) => (
               <TarjetaRevision
-                key={e.version}
+                key={e.id}
                 evento={e}
                 observaciones={porEvento.get(e.id) ?? []}
               />

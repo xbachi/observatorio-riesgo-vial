@@ -388,7 +388,14 @@ def _leer_hechos_cerrados(
         condiciones.append("coalesce(e.ocurrido_hasta, e.ultima_actualizacion) >= %(desde)s")
         parametros["desde"] = desde
     if solo_nuevos:
-        condiciones.append("NOT EXISTS (SELECT 1 FROM impactos i WHERE i.hecho_id = e.id)")
+        # Una fila en la ruta equivocada no acredita cobertura de la ruta
+        # correcta. Reanudar también cuando se agregó un tramo al hecho.
+        condiciones.append("""(
+            NOT EXISTS (SELECT FROM impactos i WHERE i.hecho_id=e.id)
+            OR EXISTS (SELECT FROM tramos_del_hecho t WHERE t.event_id=e.id
+                         AND NOT EXISTS (SELECT FROM impactos i
+                                          WHERE i.hecho_id=e.id AND i.tramo_id=t.tramo_id))
+        )""")
 
     cur.execute(
         f"""
@@ -406,61 +413,18 @@ def _leer_hechos_cerrados(
 
 
 def _tramos_de_hechos(cur, ids: list[int], cfg: dict | None = None) -> dict[int, list[int]]:
-    """`{event_id -> [tramo_id]}` con el MISMO criterio que el motor.
+    """Tramos atribuibles al hecho, sin las señales débiles de vías cercanas.
 
-    Geometria como camino principal (radio `matching.radio_geom_m`) y km como
-    refuerzo solo sobre tramos con `km_oficial`. Se copia el criterio de
-    `probabilidad.matchear_eventos_tramos` en vez de reusarlo porque aquella
-    consulta filtra `estado = 'activo'` por diseño y aca hacen falta justo los
-    cerrados. Lo que NO puede pasar es que el catalogo use un criterio de
-    localizacion distinto del que usa el motor al que despues va a calibrar.
+    Comparte con la confirmación de cierres la progresiva oficial y el
+    emparejamiento persistido de las geometrías, incluido el radio de frontera.
+    Admite los hechos ya vencidos. No recalcula distancias contra toda la red.
     """
     if not ids:
         return {}
-
     cur.execute(
-        """
-        -- La rama geometrica sale de `evento_tramo` (migracion 074) y NO se
-        -- recalcula con `ST_DWithin`.
-        --
-        -- POR QUE ES MAS BARATO: recalcularla cruzaba `events` contra los 20.345
-        -- tramos de `red_vial` en CADA llamada, y con la base creciendo cruzo el
-        -- `statement_timeout` de 30 s. Medido el 2026-08-21: volteaba 3 tests de
-        -- `test_impactos.py` con `QueryCanceled`, y en produccion se lleva puesto
-        -- el catalogo de impactos — que es lo unico del sistema que NO se puede
-        -- reconstruir despues.
-        --
-        -- POR QUE ES MAS CORRECTO, que es la razon de fondo: el docstring de esta
-        -- funcion exige que el catalogo use el MISMO criterio de localizacion que
-        -- el motor al que va a calibrar, y el motor lee `evento_tramo`.
-        -- Recalcular a `radio_geom_m` pelado se perdia el recupero de frontera
-        -- (`radio_frontera_m`, migracion 077). Verificado sobre TODOS los eventos
-        -- con geometria el 2026-08-22: las dos formas dan los mismos pares
-        -- (61.636 calculados, 0 que la tabla no tenga) y `evento_tramo` agrega
-        -- exactamente 2 —los pasos recuperados a 5.000 m— que el motor SI ve y
-        -- este catalogo no veia. Es un superconjunto estricto, no un atajo.
-        --
-        -- La tabla la mantienen triggers en la misma transaccion que cambia la
-        -- geometria, y cubre los eventos CERRADOS igual que los activos, que es
-        -- lo que aca hace falta (por eso esta funcion no reusa
-        -- `probabilidad.matchear_eventos_tramos`, que filtra `estado = activo`).
-        SELECT et.event_id, et.tramo_id
-          FROM evento_tramo et
-         WHERE et.event_id = ANY(%(ids)s)
-        UNION
-        SELECT e.id AS event_id, r.id AS tramo_id
-          FROM events e
-          JOIN red_vial r
-            ON r.km_oficial
-           AND r.ruta = e.ruta
-           AND coalesce(e.km_hasta, e.km_desde) >= r.km_desde
-           AND e.km_desde < r.km_hasta
-         WHERE e.id = ANY(%(ids)s) AND e.ruta IS NOT NULL AND e.km_desde IS NOT NULL
-        """,
-        # Ya no viaja `radio`: el radio lo aplico el trigger al construir
-        # `evento_tramo`, y `match_geo_meta` guarda con cual. Dejarlo aca era
-        # tener el numero declarado en dos lugares que pueden divergir.
-        {"ids": ids},
+        """SELECT event_id,tramo_id FROM tramos_del_hecho
+             WHERE event_id=ANY(%s) ORDER BY event_id,tramo_id""",
+        (ids,),
     )
     indice: dict[int, list[int]] = {}
     for fila in cur.fetchall():
@@ -567,7 +531,7 @@ def registrar_impactos_de_hechos_cerrados(
     (hecho, tramo, fenomeno).
 
     `solo_nuevos=True` (el modo de `impactos registrar`) saltea los hechos que
-    ya tienen filas: es el modo incremental barato para correr detras de la
+    ya tienen filas para todos sus tramos actuales: es el modo incremental barato para correr detras de la
     ingesta. `solo_nuevos=False` (el modo `backfill`) los vuelve a derivar, que
     es lo que hay que hacer cuando llegan mediciones tarde o cambia el mapeo de
     consecuencias.
@@ -1825,23 +1789,28 @@ def firmar_impactos_de_hecho(
     consecuencia: str,
     verificado_por: str,
     nota: str | None = None,
+    *,
+    tramo_id: int | None = None,
 ) -> int:
-    """Un humano firma que consecuencia tuvo un hecho. Devuelve filas tocadas.
+    """Firma los fenómenos pendientes de un tramo compatible y ya iniciado.
 
-    Toca TODAS las filas del hecho (una por fenomeno y tramo): el humano opina
-    sobre el hecho, no sobre cada fenomeno por separado, y pedirle una respuesta
-    por fila convertiria media hora de trabajo en cinco.
-
-    `origen` pasa a `corroborado` aunque no haya cambiado la consecuencia: lo
-    que distingue a una fila valiosa no es que el humano haya corregido algo,
-    sino que la haya MIRADO. Una automatica confirmada vale exactamente igual
-    que una corregida para calibrar.
-
-    La escritura equivalente desde el dashboard vive en `web/lib/consultas.ts`
-    (`firmarConsecuenciaDeHecho`); esta version es para el CLI y los tests.
+    Si el hecho tiene varios tramos pendientes se debe indicar cuál se revisó.
+    La web usa verificar_tramo con la versión que vio el operador al abrirlo.
     """
     if consecuencia not in CONSECUENCIAS:
         raise ValueError(f"consecuencia invalida: {consecuencia}")
+    cur.execute("SELECT id FROM events WHERE id=%s FOR UPDATE", (hecho_id,))
+    cur.execute(
+        """SELECT tramo_id FROM tramos_a_verificar WHERE hecho_id=%s ORDER BY tramo_id""",
+        (hecho_id,),
+    )
+    pendientes = [r["tramo_id"] for r in cur.fetchall()]
+    if tramo_id is None:
+        if len(pendientes) > 1:
+            raise ValueError("Indicá el tramo verificado")
+        tramo_id = pendientes[0] if pendientes else None
+    if tramo_id not in pendientes:
+        return 0
     cur.execute(
         """
         UPDATE impactos
@@ -1850,14 +1819,17 @@ def firmar_impactos_de_hecho(
                verificado_por = %(por)s,
                verificado_en  = now(),
                nota           = coalesce(%(nota)s, nota)
-         WHERE hecho_id = %(hecho)s
-           AND EXISTS (SELECT FROM hechos_viales_evaluables e WHERE e.id = impactos.hecho_id)
+         WHERE hecho_id = %(hecho)s AND tramo_id = %(tramo)s
+           AND verificado_en IS NULL AND origen='automatico' AND desde<=statement_timestamp()
+           AND EXISTS (SELECT FROM tramos_a_verificar t
+                        WHERE t.hecho_id=impactos.hecho_id AND t.tramo_id=impactos.tramo_id)
         """,
         {
             "consecuencia": consecuencia,
             "por": verificado_por,
             "nota": nota,
             "hecho": hecho_id,
+            "tramo": tramo_id,
         },
     )
     return cur.rowcount or 0

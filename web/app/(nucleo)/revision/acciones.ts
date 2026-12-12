@@ -35,7 +35,7 @@ export async function guardarVeredicto(
       await descartarEvento(eventoId,veredicto,nota.trim(),turno);
     }
   } catch (error) {
-    return { error: errorDeRegistro(error) };
+    return { error: errorDeRegistro(error), obsoleto: (error as {code?: string})?.code === "P0152" };
   }
   refrescar(eventoId);
   return { error: null };
@@ -51,7 +51,7 @@ export async function guardarConsecuencia(
   try {
     await firmarConsecuenciaEnDb(hechoId,tramoId,version,consecuencia,actor.trim(),nota.trim());
   } catch (error) {
-    return { error: errorDeRegistro(error) };
+    return { error: errorDeRegistro(error), obsoleto: (error as {code?: string})?.code === "P0152" };
   }
   refrescar(hechoId);
   return { error: null };

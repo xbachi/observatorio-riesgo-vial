@@ -22,6 +22,7 @@ El [Instituto Geográfico Nacional](https://www.ign.gob.ar/odc-14-Portillo) desc
 | 14 | Zonas del SMN y partes coincidentes | [Alcance de un aviso](auditoria-logica/zonas.md), rutas dentro del área y regreso desde el cálculo a la selección original |
 | 15 | Informativos por ruta | [Consultar tramos](auditoria-logica/informativos.md) por provincia y kilómetro, diferenciar huecos y rastrear los dos máximos |
 | 16 | Partes de autoridad y puentes | [Verificar el respaldo](auditoria-logica/puentes.md) por ruta, kilómetro y ventana, con y sin coordenadas |
+| 17 | Frecuencia, verificación y evaluación histórica | [Revisar el tramo correcto](auditoria-logica/antecedentes.md), conservar firmas y descartar antecedentes espurios |
 
 ## Condiciones de operación
 
@@ -201,3 +202,7 @@ El [listado de cálculos](auditoria-logica/informativos.md) separa los sectores 
 ### PR 16 · Evidencia localizada
 
 La migración 157 permite distinguir una señal de la ruta vecina de un hecho en el tramo. En el cálculo hídrico, revisar la fuente y el número de la observación que justifica mantener o levantar la atenuación por puente.
+
+### PR 17 · Revisión de consecuencias
+
+La migración 158 y las reglas 13 aplican la ubicación del hecho al historial. Un parte corregido invalida la versión que se iba a firmar. La ficha distingue los kilómetros cubiertos por cada verificación.

@@ -3,6 +3,7 @@
 import { mensajeFalloAccion, sesionConfirmada } from "@/lib/nucleo/consulta-tablero";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { guardarConsecuencia, guardarVeredicto, type Veredicto } from "@/app/(nucleo)/revision/acciones";
 import { CONSECUENCIAS, ETIQUETA_CONSECUENCIA, type Consecuencia } from "@/app/(nucleo)/revision/consecuencias";
 import { useAvisos } from "@/components/ui/avisos";
@@ -32,6 +33,8 @@ type Props = {
 export function Dictamen(props: Props) {
   const { id, version, clase } = props;
   const { avisar } = useAvisos();
+  const router = useRouter();
+  const [obsoleto, actualizar] = useState(false);
   const [ocupado, ocupar] = useState(false);
   const [error, indicar] = useState("");
   const [versionInicial, recordar] = useState<string | null>(null);
@@ -41,7 +44,7 @@ export function Dictamen(props: Props) {
 
   async function guardar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (ocupado || cambio) return;
+    if (ocupado || cambio || obsoleto) return;
     indicar("");
     ocupar(true);
     const datos = new FormData(e.currentTarget);
@@ -52,7 +55,10 @@ export function Dictamen(props: Props) {
         await guardarVeredicto(id,version,resultado as Veredicto,actor,nota) :
         await guardarConsecuencia(id,props.tramo,version,resultado as Consecuencia,actor,nota);
       sesionConfirmada();
-      if (r.error) return indicar(r.error);
+      if (r.error) {
+        actualizar("obsoleto" in r && r.obsoleto === true);
+        return indicar(r.error);
+      }
       avisar({
         estado: "INFO", clave: `dictamen-${id}-${version}`,
         titulo: props.clase === "parte" ? `Revisión del parte #${id} guardada` :
@@ -94,13 +100,21 @@ export function Dictamen(props: Props) {
     </label>
     {cambio && <div role="alert" className="op-alerta">
       El parte cambió mientras escribías. Revisá la evidencia actual antes de aplicar tu nota.
-      <button type="button" className="op-link" onClick={() => { recordar(version); indicar(""); }}>
+      <button type="button" className="op-link" onClick={() => { recordar(version); actualizar(false); indicar(""); }}>
         Revisé los cambios, conservar borrador
       </button>
     </div>}
-    {error && <p role="alert" className="op-alerta">{error} {error.startsWith("La sesión") && <a href="/login" target="_blank" rel="noopener" className="op-link">Ingresar en otra pestaña</a>}</p>}
+    {error && !cambio && <p role="alert" className="op-alerta">{error}{" "}
+      {obsoleto && <button className="op-link" type="button" onClick={() => {
+        if (props.guardarEnFicha) {
+          props.guardarEnFicha().catch(() => indicar("No se pudo actualizar la ficha. Reintentá."));
+        } else {
+          router.refresh();
+        }
+      }}>Actualizar versión</button>}
+      {error.startsWith("La sesión") && <a href="/login" target="_blank" rel="noopener" className="op-link">Ingresar en otra pestaña</a>}</p>}
     <div className="op-linea">
-      <button className="vt-boton vt-primario" type="submit" disabled={ocupado || cambio}>
+      <button className="vt-boton vt-primario" type="submit" disabled={ocupado || cambio || obsoleto}>
         {ocupado ? "Guardando…" : clase === "parte" ? "Guardar veredicto" : "Verificar este tramo"}
       </button>
     </div>
