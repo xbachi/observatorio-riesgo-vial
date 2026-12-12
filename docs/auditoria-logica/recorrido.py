@@ -204,12 +204,14 @@ def control_respuesta(con):
     """Después de contestar en la web, repetir en Python y revertir la segunda escritura."""
     ahora = datetime.now(timezone.utc)
     with con.cursor() as cur:
-        cur.execute("""SELECT a.id, a.desde-i.desde AS diferencia, jsonb_typeof(i.detalle) AS tipo_json
+        cur.execute("""SELECT a.id, i.observado_desde, i.inicio_confirmado, jsonb_typeof(i.detalle) AS tipo_json
                        FROM alertas_con_respuesta a JOIN impactos i ON i.id=a.impacto_id
                        WHERE a.decision='demora' AND a.que_paso='corte_total' AND a.ruta='RN9'""")
         respuestas = cur.fetchall()
         if len(respuestas) != 1:
             raise RuntimeError("Hace falta la respuesta del recorrido en la web. Ver README.md")
+        assert respuestas[0]["tipo_json"] == "object"
+        assert respuestas[0]["observado_desde"] is None and not respuestas[0]["inicio_confirmado"]
         print("Respuesta web", respuestas[0])
         try:
             for canal in ("web", "web y Python"):
@@ -218,8 +220,13 @@ def control_respuesta(con):
                 resultado = backtest.correr(cur, desde=ahora-timedelta(hours=1),
                                             hasta=ahora+timedelta(days=2))["prediccion"]
                 print(canal, {k: resultado[k] for k in ("anticipados", "total", "recall")})
-                cur.execute("SELECT id, desde, jsonb_typeof(detalle) AS tipo FROM impactos ORDER BY id")
-                print(cur.fetchall())
+                assert resultado["anticipados"] == 0
+                cur.execute("SELECT id, observado_desde, jsonb_typeof(detalle) AS tipo FROM impactos "
+                            "WHERE origen='manual' AND hecho_id IS NULL ORDER BY id")
+                testimonios = cur.fetchall()
+                assert len(testimonios) == 1 and testimonios[0]["tipo"] == "object"
+                assert testimonios[0]["observado_desde"] is None
+                print(testimonios)
         finally:
             con.rollback()
 

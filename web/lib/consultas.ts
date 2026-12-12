@@ -2936,11 +2936,10 @@ export async function listarColaImpactos(
     alerta AS (
       SELECT h.hecho_id, MAX(a.probabilidad)::float8 AS prob_alerta
       FROM hechos h
-      JOIN amenazas a
-        ON a.tramo_id = ANY(h.tramos)
-       AND a.estado IN ('WARNING', 'CRITICAL')
-       AND a.desde <= h.hasta
-       AND a.hasta >= h.desde
+      JOIN alerta_amenaza m ON m.tramo_id = ANY(h.tramos)
+      JOIN alertas emitida ON emitida.id = m.alerta_id
+      JOIN amenazas a ON a.id = m.amenaza_id
+       AND a.desde <= h.hasta AND a.hasta > h.desde
       GROUP BY h.hecho_id
     ),
     ordenados AS (
@@ -3352,123 +3351,31 @@ export async function rendimientoAlertas(): Promise<RendimientoAlertas> {
   );
 }
 
-/**
- * Guarda la respuesta del operador y, si dice QUÉ PASÓ, escribe la verdad de
- * campo en `impactos` con `origen = 'manual'`.
- *
- * Réplica exacta de `ingest/core/alertas.responder` (misma escritura, mismo
- * `detalle`), igual que `firmarConsecuenciaEnDb` replica `firmar_impactos_de_hecho`:
- * el dashboard no puede llamar a Python y no hay API intermedia (CLAUDE.md).
- * Si una de las dos cambia, la otra tiene que cambiar con ella.
- *
- * Dos cosas que NO se pueden tocar sin romper la calibración:
- *   * `hecho_id` queda en NULL: la verdad de campo NO se materializa como
- *     efecto colateral de la consolidación de eventos. Es un dato independiente
- *     y tiene que quedar distinguible de nuestra derivación automática.
- *   * se escribe UNA fila, sobre el tramo líder, aunque la alerta agrupe 20
- *     tramos: una persona que contesta hizo UNA observación, no veinte.
- */
+/** Datos declarados por quien observó el hecho. Las fechas incluyen zona horaria. */
+export type ObservacionDeAlerta = {
+  tramo_id?: number;
+  desde?: string;
+  hasta?: string;
+  inicio_confirmado?: boolean;
+  hora_desconocida?: boolean;
+  fenomeno?: string;
+  evidencia?: string;
+};
+
 export async function responderAlertaEnDb(
   alertaId: number,
   decision: string,
   quePaso: string | null,
   nota: string | null,
   respondidoPor = "dashboard",
+  observacion: ObservacionDeAlerta = {},
 ) {
-  const [alerta] = await sql<
-    {
-      id: number;
-      tramo_id: number;
-      ruta: string;
-      km_desde: number;
-      km_hasta: number;
-      fenomenos: string[];
-      desde: Date;
-      hasta: Date;
-      estado: string;
-      ventana_horas: number;
-      tramos: number;
-    }[]
-  >`
-    SELECT id::int, tramo_id::int, ruta, km_desde::float8 AS km_desde,
-           km_hasta::float8 AS km_hasta, fenomenos, desde, hasta,
-           estado::text AS estado, ventana_horas, tramos
-      FROM alertas WHERE id = ${alertaId}
+  // La consola y el panel bloquean la misma fila y comparten la escritura
+  // atómica de la migración 150. Se envía un objeto JSON una sola vez.
+  const [fila] = await sql<{ respuesta_id: number; impacto_id: number | null }[]>`
+    SELECT respuesta_id::int, impacto_id::int
+      FROM registrar_respuesta_alerta(${alertaId}, ${decision}, ${respondidoPor},
+             ${quePaso}, ${nota}, ${sql.json(observacion)})
   `;
-  if (!alerta) throw new Error(`No existe la alerta ${alertaId}`);
-
-  let impactoId: number | null = null;
-  if (quePaso) {
-    // `alertas.fenomenos` MEZCLA fenómenos con nombres de señal: las señales
-    // que no describen ningún fenómeno (`cierre_confirmado`, `tasa_base`) entran
-    // ahí para poder etiquetar el aviso. Eso está bien para el mensaje y mal
-    // para `impactos.fenomeno`, que es una dimensión del catálogo de
-    // calibración. Se filtra contra los fenómenos reales del motor y lo que no
-    // lo sea entra como `reporte_vial`, que es lo que es.
-    // Espejo de FENOMENOS_DEL_MOTOR / FENOMENO_A_IMPACTO en ingest/core/alertas.py.
-    const DEL_MOTOR = [
-      "lluvia",
-      "viento",
-      "nieve",
-      "visibilidad",
-      "crecida",
-      "fuego",
-      "bloqueo",
-      "conflicto",
-    ];
-    const reales = [...(alerta.fenomenos ?? [])]
-      .filter((f) => DEL_MOTOR.includes(f))
-      .sort();
-    const crudo = reales[0] ?? null;
-    // El motor llama `viento` a lo que en el catálogo se mide como `rafaga`.
-    const fenomeno =
-      crudo === null ? "reporte_vial" : crudo === "viento" ? "rafaga" : crudo;
-    const detalle = {
-      origen_dato: "respuesta_a_alerta",
-      alerta_id: alerta.id,
-      estado_alertado: alerta.estado,
-      ventana_horas: alerta.ventana_horas,
-      ruta: alerta.ruta,
-      km_desde: alerta.km_desde,
-      km_hasta: alerta.km_hasta,
-      tramos_del_grupo: alerta.tramos,
-      fenomenos: alerta.fenomenos ?? [],
-      testimonios: 1,
-    };
-    // La ventana es [desde, min(now, hasta)]: el operador sólo puede atestiguar
-    // sobre lo que YA pasó. Afirmar sobre el resto sería inventar.
-    const [impacto] = await sql<{ id: number }[]>`
-      INSERT INTO impactos (tramo_id, hecho_id, fenomeno, desde, hasta,
-                            consecuencia, origen, verificado_por, verificado_en,
-                            nota, detalle)
-      VALUES (${alerta.tramo_id}, NULL, ${fenomeno}, ${alerta.desde},
-              GREATEST(${alerta.desde}, LEAST(${alerta.hasta}, now())),
-              ${quePaso}::consecuencia_impacto, 'manual', ${respondidoPor}, now(),
-              ${nota}, ${JSON.stringify(detalle)}::jsonb)
-      ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL
-      DO UPDATE SET consecuencia   = excluded.consecuencia,
-                    origen         = 'manual',
-                    verificado_por = excluded.verificado_por,
-                    verificado_en  = excluded.verificado_en,
-                    hasta          = excluded.hasta,
-                    nota           = COALESCE(excluded.nota, impactos.nota),
-                    detalle        = impactos.detalle || excluded.detalle
-      RETURNING id::int
-    `;
-    impactoId = impacto?.id ?? null;
-  }
-
-  await sql`
-    INSERT INTO alerta_respuestas (alerta_id, respondida_en, respondido_por,
-                                   decision, que_paso, impacto_id, nota)
-    VALUES (${alertaId}, now(), ${respondidoPor}, ${decision}::decision_operador,
-            ${quePaso}::consecuencia_impacto, ${impactoId}, ${nota})
-    ON CONFLICT (alerta_id) DO UPDATE SET
-      respondida_en  = excluded.respondida_en,
-      respondido_por = excluded.respondido_por,
-      decision       = excluded.decision,
-      que_paso       = COALESCE(excluded.que_paso, alerta_respuestas.que_paso),
-      impacto_id     = COALESCE(excluded.impacto_id, alerta_respuestas.impacto_id),
-      nota           = COALESCE(excluded.nota, alerta_respuestas.nota)
-  `;
+  return fila;
 }

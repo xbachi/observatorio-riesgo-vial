@@ -58,15 +58,11 @@ MACHINE-READABLE (`motivos`, vocabulario cerrado en `MOTIVOS`). La diferencia no
 es de estilo: es la diferencia entre "el sistema dice que no sabe" y "el sistema
 no puede mentir".
 
-Cuando la metrica esta bloqueada se publica igual la cuenta cruda, pero con el
-nombre de lo que realmente es —una COTA— y en el sentido correcto, que no es el
-mismo para las dos:
-
-  * `precision_cota_inferior`  — con el corpus incompleto, una amenaza contada
-    como fallada puede haber pegado en un impacto que nadie registro. La
-    precision real solo puede ser MAYOR.
-  * `recall_cota_superior`     — los impactos que no registramos son
-    justamente los que no anticipamos. El recall real solo puede ser MENOR.
+Las métricas v2 conservan los conteos de la muestra incluso cuando la tasa
+está bloqueada. Los campos históricos de cota superior se dejan en null si
+no se conoce la completitud. No hay manera de saber cuántos de los incidentes
+ausentes habrían tenido una predicción. El diagnóstico de emisión y respuesta
+de alertas se calcula por separado del desempeño del motor.
 
 LA COMPLETITUD DEL CORPUS ES UNA AFIRMACION, NO UNA INFERENCIA
 ==============================================================
@@ -145,13 +141,10 @@ donde es facil publicar un numero que no significa lo que parece:
 3. BRIER (`brier`) — calibracion de `amenazas.probabilidad`.
    `mean((p − y)^2)` sobre pares (probabilidad predicha, resultado 0/1). De
    donde sale el resultado, que es toda la discusion:
-     * `y = 1` — hay un episodio admitido (restriccion o peor) en el mismo tramo
-       solapando la ventana de la amenaza. Misma regla que `acierto`.
-     * `y = 0` — hay un episodio `consecuencia = 'sin_impacto'` en el mismo
-       tramo solapando la ventana. Esas filas son la mitad negativa del catalogo
-       y solo se escriben donde una fuente VIAL estaba mirando de verdad
-       (`tramo_vigilancia` + `ingestion_runs`, migracion 057): un 0 significa
-       "alguien miraba y no paso nada".
+     * `y = 1` exige un corte total con inicio confirmado, posterior al
+       cálculo y dentro del horizonte en el mismo tramo.
+     * `y = 0` exige intervalos verificados sin impacto que cubran toda
+       la ventana. Los huecos en la vigilancia se conservan.
      * `None` — todo lo demas, y es la mayoria. **La AUSENCIA de una fila de
        impacto NO es un 0.** Tratar "no sabemos" como negativo es el error
        clasico que infla la calibracion: un negativo no observado no es un
@@ -227,8 +220,7 @@ ORDEN_CONSECUENCIA = {
     "corte_total": 4,
 }
 
-# Estados de amenaza que cuentan como "el sistema aviso". INFO no avisa: es la
-# tasa base que el motor le pone a cualquier tramo.
+# Estados candidatos del modelo. La emisión y la entrega se cuentan por separado.
 ESTADOS_AVISO = ("WATCH", "WARNING", "CRITICAL")
 
 # Minimos por debajo de los cuales los numeros son ruido. No son de gusto:
@@ -239,10 +231,10 @@ ESTADOS_AVISO = ("WATCH", "WARNING", "CRITICAL")
 DIAS_MINIMOS = 42
 IMPACTOS_MINIMOS = 30
 
-# Tolerancia al comparar la ventana de la amenaza con la del impacto. Misma
-# gracia que usa la mitad negativa del catalogo, por el mismo motivo: el hecho
-# se reporta despues de ocurrir.
+# Se admite el parámetro histórico para leer corridas anteriores y usarlo
+# como diagnóstico de proximidad. Nunca amplía una ventana puntuable.
 GRACIA_HORAS = 6
+VERSION_METRICAS = 2
 
 # Minimo de observaciones para publicar percentiles. No es el mismo piso que
 # `IMPACTOS_MINIMOS`: una proporcion necesita 30 para tener un intervalo mas
@@ -275,6 +267,7 @@ BINS_PROBABILIDAD = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
 # parsear castellano. La frase para humanos se arma con `GLOSA_MOTIVO` y va
 # aparte; si algun dia se reescribe la frase, el codigo que decide no se entera.
 MOTIVOS = (
+    "contraprueba_backfill",
     "historia_insuficiente",
     "verdad_de_campo_insuficiente",
     "sin_verdad_firmada_por_humano",
@@ -309,6 +302,7 @@ GLOSA_MOTIVO = {
     "completitud_del_corpus_negada":
         "hay una afirmacion humana que dice que el catalogo NO esta completo "
         "para este periodo",
+    "contraprueba_backfill": "corrida de contraste con conocimiento proyectado hacia atrás",
     "sin_denominador":
         "no hay denominador: la proporcion no existe",
     "muestra_insuficiente":
@@ -342,6 +336,9 @@ MOTIVOS_EXCLUSION = (
     "negativo_declarado",
     "sin_ventana_temporal",
     "sin_tramo",
+    "sin_firma",
+    "sin_inicio_confirmado",
+    "inicio_fuera_del_periodo",
 )
 
 
@@ -427,10 +424,11 @@ def _leer_amenazas(cur, desde: datetime, hasta: datetime) -> list[dict]:
     cur.execute(
         """
         SELECT a.id, a.tramo_id, a.ventana_horas, a.calculado_en, a.desde, a.hasta,
-               a.estado::text AS estado, a.probabilidad, a.forzada_por_cierre
+               a.estado::text AS estado, a.probabilidad, a.forzada_por_cierre,
+               a.cobertura_degradada
           FROM amenazas a
          WHERE a.estado = ANY(%(estados)s::estado_amenaza[])
-           AND a.calculado_en >= %(desde)s AND a.calculado_en < %(hasta)s
+           AND a.hasta > %(desde)s AND a.calculado_en < %(hasta)s
          ORDER BY a.calculado_en
         """,
         {"estados": list(ESTADOS_AVISO), "desde": desde, "hasta": hasta},
@@ -477,7 +475,7 @@ def _auditar_evidencia(cur, desde: datetime, hasta: datetime) -> dict[int, dict]
           JOIN amenazas a ON a.id = ae.amenaza_id
           LEFT JOIN event_revisiones r ON r.id = ae.event_revision_id
          WHERE a.estado = ANY(%(estados)s::estado_amenaza[])
-           AND a.calculado_en >= %(desde)s AND a.calculado_en < %(hasta)s
+           AND a.hasta > %(desde)s AND a.calculado_en < %(hasta)s
          GROUP BY ae.amenaza_id
         """,
         {"estados": list(ESTADOS_AVISO), "desde": desde, "hasta": hasta},
@@ -497,7 +495,10 @@ def _leer_impactos(cur, desde: datetime, hasta: datetime) -> list[dict]:
         """
         SELECT i.id, i.tramo_id, i.hecho_id, i.fenomeno, i.desde, i.hasta,
                i.consecuencia::text AS consecuencia, i.origen::text AS origen,
-               i.verificado_en IS NOT NULL AS verificado,
+               i.verificado_en IS NOT NULL AND nullif(btrim(i.verificado_por),'') IS NOT NULL AS verificado,
+               i.alerta_id, i.observado_desde, i.observado_hasta,
+               i.inicio_confirmado, i.tramo_confirmado,
+               i.origen = 'manual' AND i.hecho_id IS NULL AS testimonio,
                -- La NATURALEZA del hecho, que es el eje causal. `fenomeno` no
                -- lo es: la mitad positiva escribe una fila por cada fenomeno
                -- MEDIDO en la ventana (lluvia, rafaga, nieve, visibilidad,
@@ -530,8 +531,9 @@ def agrupar_en_episodios(filas: list[dict]) -> list[dict]:
     avisar. Se queda con la consecuencia mas grave, la ventana mas amplia y el
     conjunto de fenomenos medidos, que es lo que despues abre el desglose.
 
-    Las filas negativas (`hecho_id IS NULL`) no se agrupan: cada una es su
-    propio episodio, con clave (tramo, fenomeno, desde).
+    Los testimonios se identifican por alerta. Las series externas sin
+    hecho usan (tramo, fenómeno, desde). El instante técnico de registro
+    de un testimonio nunca se interpreta como hora del incidente.
     """
     grupos: dict[tuple, dict] = {}
     for f in filas:
@@ -540,13 +542,19 @@ def agrupar_en_episodios(filas: list[dict]) -> list[dict]:
             if f["hecho_id"] is not None
             else ("sin_hecho", f["tramo_id"], f["fenomeno"], f["desde"])
         )
+        testimonio = f.get("testimonio", False)
+        if testimonio:
+            clave = ("alerta", f["alerta_id"]) if f.get("alerta_id") else ("legado", f["id"])
         ep = grupos.get(clave)
         if ep is None:
             grupos[clave] = {
                 "tramo_id": f["tramo_id"],
                 "hecho_id": f["hecho_id"],
-                "desde": f["desde"],
-                "hasta": f["hasta"],
+                "alerta_id": f.get("alerta_id"),
+                "desde": f.get("observado_desde") if testimonio else f["desde"],
+                "hasta": f.get("observado_hasta") if testimonio else f["hasta"],
+                "ubicado": not testimonio or bool(f.get("alerta_id") and f.get("tramo_confirmado")),
+                "inicio_confirmado": bool(testimonio and f.get("inicio_confirmado")),
                 "consecuencia": f["consecuencia"],
                 "region": f["region"],
                 "tipo_hecho": f["tipo_hecho"],
@@ -630,7 +638,9 @@ def completitud_afirmada(
     }
 
 
-def clasificar_verdad(episodios: list[dict]) -> tuple[list[dict], list[dict]]:
+def clasificar_verdad(
+    episodios: list[dict], desde: datetime | None = None,
+) -> tuple[list[dict], list[dict]]:
     """(admitidos, excluidos) — funcion pura. Cada exclusion sale CON su motivo.
 
     Hasta ahora los episodios que no llegaban a `restriccion` se filtraban con
@@ -639,14 +649,9 @@ def clasificar_verdad(episodios: list[dict]) -> tuple[list[dict], list[dict]]:
     backtest —y una discutible: `precaucion` no corta el paso hoy, pero manana
     el corte podria bajarse— asi que tiene que quedar registrada con su causa.
 
-    Los cuatro motivos son distintos entre si y ninguno es un error:
-      * `negativo_declarado`      — la mitad negativa del catalogo. Es verdad de
-        campo valiosa (dice que NO paso nada), pero no es algo que hubiera que
-        anticipar: no va al denominador del recall.
-      * `consecuencia_bajo_umbral`— `precaucion`: el camion pasa igual.
-      * `sin_ventana_temporal`    — sin `desde`/`hasta` no hay con que comparar
-        la ventana de la amenaza.
-      * `sin_tramo`               — sin tramo no hay sobre que haber avisado.
+    Para medir el anticipo hacen falta ubicación, firma, inicio efectivo
+    en el período y una consecuencia que supere el umbral. El negativo
+    firmado puede servir para calibrar sin entrar en el denominador.
     """
     admitidos: list[dict] = []
     excluidos: list[dict] = []
@@ -657,6 +662,7 @@ def clasificar_verdad(episodios: list[dict]) -> tuple[list[dict], list[dict]]:
                 "motivo": motivo,
                 "tramo_id": ep.get("tramo_id"),
                 "hecho_id": ep.get("hecho_id"),
+                "alerta_id": ep.get("alerta_id"),
                 "consecuencia": ep.get("consecuencia"),
                 "desde": ep.get("desde"),
                 "hasta": ep.get("hasta"),
@@ -664,16 +670,22 @@ def clasificar_verdad(episodios: list[dict]) -> tuple[list[dict], list[dict]]:
         )
 
     for ep in episodios:
-        if ep.get("tramo_id") is None:
+        if ep.get("tramo_id") is None or not ep.get("ubicado", True):
             excluir(ep, "sin_tramo")
         elif ep.get("desde") is None or ep.get("hasta") is None:
             excluir(ep, "sin_ventana_temporal")
+        elif not ep.get("verificado", True):
+            excluir(ep, "sin_firma")
         elif ep.get("consecuencia") == "sin_impacto":
             excluir(ep, "negativo_declarado")
         elif ORDEN_CONSECUENCIA.get(ep.get("consecuencia"), 0) < ORDEN_CONSECUENCIA[
             CONSECUENCIA_MINIMA
         ]:
             excluir(ep, "consecuencia_bajo_umbral")
+        elif not ep.get("inicio_confirmado", True):
+            excluir(ep, "sin_inicio_confirmado")
+        elif desde is not None and ep["desde"] < desde:
+            excluir(ep, "inicio_fuera_del_periodo")
         else:
             admitidos.append(ep)
     return admitidos, excluidos
@@ -708,7 +720,7 @@ def _regiones_de_tramos(cur, tramos: list[int]) -> dict[int, str | None]:
 
 
 def episodios_con_inicio_declarado(
-    cur, episodios: list[dict]
+    cur, episodios: list[dict], hasta: datetime | None = None
 ) -> set[tuple[int, datetime]]:
     """Que episodios tienen su `desde` DECLARADO POR LA FUENTE.
 
@@ -746,8 +758,9 @@ def episodios_con_inicio_declarado(
             ON r.event_id = p.hecho_id
            AND r.motivo <> 'backfill'
            AND r.ocurrido_desde = p.desde
+           AND (%(hasta)s::timestamptz IS NULL OR r.conocido_desde < %(hasta)s)
         """,
-        {"ids": [p[0] for p in pares], "desdes": [p[1] for p in pares]},
+        {"ids": [p[0] for p in pares], "desdes": [p[1] for p in pares], "hasta": hasta},
     )
     return {(f["hecho_id"], f["desde"]) for f in cur.fetchall()}
 
@@ -959,8 +972,10 @@ def bin_de_probabilidad(p: float) -> str:
 
 
 def _solapa(episodio: dict, ini: datetime, fin: datetime) -> bool:
-    """¿El episodio toca `[ini, fin]`? Misma regla que usa `acierto`."""
-    return episodio["desde"] < fin and episodio["hasta"] >= ini
+    """Ventanas [inicio, fin). Una observación puntual sí puede estar al inicio."""
+    desde, hasta = episodio.get("desde"), episodio.get("hasta")
+    return (desde is not None and hasta is not None and desde < fin
+            and (hasta > ini or hasta == desde == ini))
 
 
 def desenlace_de_amenaza(
@@ -979,11 +994,26 @@ def desenlace_de_amenaza(
 
     Si solapan las dos cosas gana el positivo: algo paso.
     """
-    ini, fin = amenaza["desde"] - gracia, amenaza["hasta"] + gracia
+    ini, fin = amenaza["desde"], amenaza["hasta"]
+    if fin <= ini:
+        return None
     if any(_solapa(e, ini, fin) for e in positivos):
-        return 1
-    if any(_solapa(e, ini, fin) for e in negativos):
-        return 0
+        # Un incidente que ya había comenzado no prueba capacidad predictiva.
+        return 1 if any(ini <= e["desde"] < fin and
+                        ("calculado_en" not in amenaza or amenaza["calculado_en"] < e["desde"])
+                        for e in positivos if e.get("desde") is not None) else None
+    # Sólo una unión continua de intervalos verificados puede certificar
+    # toda la ventana. La demora de carga no ensancha el período observado.
+    cubierto = ini
+    for a, b in sorted(
+        (e["desde"], e["hasta"]) for e in negativos
+        if e.get("verificado", True) and e.get("ubicado", True) and _solapa(e, ini, fin)
+    ):
+        if a > cubierto:
+            break
+        cubierto = max(cubierto, b)
+        if cubierto >= fin:
+            return 0
     return None
 
 
@@ -1038,8 +1068,10 @@ def _avisos_que_habrian_anticipado(
     return [
         a
         for a in avisos
-        if a["calculado_en"] <= episodio["desde"]
-        and a["hasta"] + gracia >= episodio["desde"]
+        if not a.get("forzada_por_cierre")
+        and a["calculado_en"] < episodio["desde"]
+        and a["desde"] <= episodio["desde"] < a["hasta"]
+        and episodio.get("hecho_id") not in a.get("eventos_de_origen", ())
     ]
 
 
@@ -1085,7 +1117,7 @@ def calcular_lead_time(
     episodios_declarados = 0
 
     for ep in reales:
-        declarada = (ep.get("hecho_id"), ep.get("desde")) in declarados
+        declarada = ep.get("inicio_confirmado") or (ep.get("hecho_id"), ep.get("desde")) in declarados
         episodios_declarados += bool(declarada)
         avisos = _avisos_que_habrian_anticipado(
             ep, avisos_por_tramo.get(ep["tramo_id"], []), gracia
@@ -1269,11 +1301,8 @@ def calcular_brier(
 ) -> dict:
     """Calibracion de `amenazas.probabilidad`. Funcion pura.
 
-    De donde sale el 0/1 y que se hace con los "no sabemos": ver el docstring
-    del modulo. En una linea: 1 = impacto admitido solapando; 0 = negativo
-    OBSERVADO (`sin_impacto`, que la migracion 057 solo escribe donde una fuente
-    vial estaba mirando) solapando; y la ausencia de fila **no es un 0**, es un
-    `None` que queda afuera del puntaje y se cuenta.
+    La probabilidad se contrasta con un corte total o una ventana completa
+    sin impacto. Las observaciones parciales quedan sin resolver.
 
     Se cuenta aparte cuantos pares son CIRCULARES, que es la otra mitad de "de
     donde sale el resultado". Un par es circular cuando:
@@ -1301,7 +1330,8 @@ def calcular_brier(
     eventos_por_amenaza = eventos_por_amenaza or {}
 
     for a in amenazas:
-        positivos = positivos_por_tramo.get(a["tramo_id"], [])
+        positivos = [i for i in positivos_por_tramo.get(a["tramo_id"], [])
+                     if i.get("consecuencia", "corte_total") in CONSECUENCIA_NO_TRANSITABLE]
         y = desenlace_de_amenaza(
             a, positivos, negativos_por_tramo.get(a["tramo_id"], []), gracia
         )
@@ -1312,7 +1342,7 @@ def calcular_brier(
         pares.append((p, y))
         es_circular = False
         if y == 1:
-            ini, fin = a["desde"] - gracia, a["hasta"] + gracia
+            ini, fin = a["desde"], a["hasta"]
             propios = eventos_por_amenaza.get(a["id"]) or set()
             del_mismo_hecho = any(
                 _solapa(e, ini, fin) and e.get("hecho_id") in propios
@@ -1367,9 +1397,9 @@ def calcular_brier(
 
     return {
         "definicion": "mean((probabilidad − resultado)^2) sobre pares resueltos. "
-                      "resultado 1 = impacto de restriccion o peor solapando la "
-                      "ventana en el mismo tramo; 0 = negativo OBSERVADO "
-                      "(`sin_impacto`) solapando; la ausencia de fila no es un 0",
+                      "resultado 1 = corte total observado en la "
+                      "ventana en el mismo tramo. El cero exige cobertura verificada "
+                      "de toda la ventana sin impacto.",
         "pares_resueltos": len(pares),
         "positivos": len(pares) - negativos,
         "negativos_observados": negativos,
@@ -1408,7 +1438,7 @@ def calcular_brier(
             "ceros": sum(1 for _, y in pares_no_circulares if y == 0),
             "brier": (
                 None
-                if len(pares_no_circulares) < pares_minimos
+                if bloqueado or len(pares_no_circulares) < pares_minimos
                 or sum(1 for _, y in pares_no_circulares if y == 0) < negativos_minimos
                 else puntaje_brier(pares_no_circulares)
             ),
@@ -1424,6 +1454,27 @@ def calcular_brier(
         "por_bin": cerrar(bins),
         "por_estado": cerrar(por_estado),
     }
+
+
+def _actividad_de_avisos(cur, desde, hasta, tramos: list[int] | None) -> dict:
+    """Avisos únicos del período, incluso si abarcan más de un tramo del alcance."""
+    cur.execute(
+        """
+        SELECT count(*) AS emitidos,
+               count(*) FILTER (WHERE a.entrega='entregada' AND a.entregada_en < %(hasta)s) AS entregados,
+               count(*) FILTER (WHERE r.respondida_en < %(hasta)s) AS con_decision,
+               count(*) FILTER (WHERE i.verificado_en < %(hasta)s AND i.tramo_confirmado
+                                  AND i.observado_desde IS NOT NULL) AS con_observacion_situada
+          FROM alertas a
+          LEFT JOIN alerta_respuestas r ON r.alerta_id=a.id
+          LEFT JOIN impactos i ON i.id=r.impacto_id AND i.alerta_id=a.id
+         WHERE a.emitida_en >= %(desde)s AND a.emitida_en < %(hasta)s
+           AND (%(tramos)s::bigint[] IS NULL OR a.tramo_id=ANY(%(tramos)s)
+                OR EXISTS (SELECT FROM alerta_amenaza m WHERE m.alerta_id=a.id
+                           AND m.tramo_id=ANY(%(tramos)s)))
+        """, {"desde": desde, "hasta": hasta, "tramos": tramos},
+    )
+    return dict(cur.fetchone())
 
 
 def correr(
@@ -1445,6 +1496,8 @@ def correr(
     resultado.
     """
     hasta = hasta or datetime.now(timezone.utc)
+    if desde.utcoffset() is None or hasta.utcoffset() is None or hasta <= desde or gracia_horas < 0:
+        raise ValueError("Se necesita un período ordenado con zona horaria y tolerancia no negativa")
     gracia = timedelta(hours=gracia_horas)
 
     amenazas = _leer_amenazas(cur, desde, hasta)
@@ -1472,8 +1525,18 @@ def correr(
 
     # Las filas de verdad que NO entran al denominador salen con su motivo. Un
     # episodio descartado es una decision del backtest, no un dato ausente.
-    reales, excluidos = clasificar_verdad(impactos)
-    negativos = [i for i in impactos if i["consecuencia"] == "sin_impacto"]
+    declarados = episodios_con_inicio_declarado(cur, impactos, hasta)
+    for i in impactos:
+        if i["hecho_id"] is not None:
+            i["inicio_confirmado"] = (i["hecho_id"], i["desde"]) in declarados
+    reales, excluidos = clasificar_verdad(impactos, desde)
+    # Una firma sobre la consecuencia de un hecho no certifica que un
+    # tramo estuvo vigilado sin interrupciones en la ventana inferida.
+    negativos = [
+        i for i in impactos if i["consecuencia"] == "sin_impacto"
+        and i["verificado"] and i["ubicado"] and i["alerta_id"] is not None
+        and i["desde"] is not None and i["hasta"] is not None and i["hasta"] <= hasta
+    ]
 
     # ¿Firmo alguien que el corpus esta completo? No se infiere de nada.
     completitud = completitud_afirmada(cur, desde, hasta, alcance)
@@ -1483,28 +1546,55 @@ def correr(
     # ------------------------------------------------------------------
     # Honestidad: que amenazas se apoyan en conocimiento que no existia
     # ------------------------------------------------------------------
-    con_backfill = 0
-    del_futuro = 0
+    con_backfill = del_futuro = forzadas = circulares = abiertas = 0
+    con_backfill_mixto = 0
     admisibles: list[dict] = []
+    para_anticipo: list[dict] = []
+    # Vincular una fila de resultado al mismo evento que originó la
+    # estimación mide detección. Eliminarla de todas las medidas predictivas.
+    por_hecho: dict[tuple[int, int], dict] = {
+        (i["tramo_id"], i["hecho_id"]): i for i in reales if i["hecho_id"] is not None
+    }
     for a in amenazas:
-        ev = evidencia.get(a["id"])
-        if ev and ev["del_futuro"]:
-            del_futuro += 1
-        if ev and ev["backfill"] and not ev["reales"]:
-            # Toda su evidencia de evento es proyeccion de hoy. Sin backfill,
-            # esta amenaza no se habria emitido tal cual: no entra.
-            con_backfill += 1
-            if not incluir_backfill:
-                continue
+        ev = evidencia.get(a["id"]) or {}
+        proyectada = bool(ev.get("backfill") and not ev.get("reales"))
+        con_backfill += proyectada
+        con_backfill_mixto += bool(ev.get("backfill") and ev.get("reales"))
+        del_futuro += bool(ev.get("del_futuro"))
+        forzadas += bool(a["forzada_por_cierre"])
+        if (ev.get("del_futuro") or a["forzada_por_cierre"]
+                or (ev.get("backfill") and not incluir_backfill)):
+            continue
+        a["eventos_de_origen"] = set(ev.get("eventos") or ())
+        if any((ep := por_hecho.get((a["tramo_id"], hecho))) and _solapa(ep, a["desde"], a["hasta"])
+               for hecho in a["eventos_de_origen"]):
+            circulares += 1
+            continue
+        # Cohorte por inicio del incidente. Una estimación independiente
+        # anterior al período o todavía abierta sí pudo anticiparlo.
+        para_anticipo.append(a)
+        # Cohorte por emisión. Sólo las ventanas cerradas y enteras
+        # pueden calificarse como acierto o falso positivo.
+        if a["calculado_en"] < desde or a["desde"] < desde:
+            continue
+        if a["hasta"] > hasta:
+            abiertas += 1
+            continue
         admisibles.append(a)
 
     honestidad = {
         "amenazas_aviso": len(amenazas),
         "amenazas_solo_con_backfill": con_backfill,
+        "amenazas_con_backfill_mixto": con_backfill_mixto,
+        "admisibles_para_anticipo": len(para_anticipo),
+        "admisibles_con_cobertura_degradada": sum(bool(a["cobertura_degradada"]) for a in admisibles),
         "amenazas_con_revision_del_futuro": del_futuro,
+        "forzadas_por_cierre": forzadas,
+        "resultado_del_mismo_hecho": circulares,
+        "ventanas_aun_abiertas": abiertas,
         "amenazas_admisibles": len(admisibles),
         "backfill_incluido": incluir_backfill,
-        "revisiones_backfill_en_base": _contar_backfill(cur),
+        "revisiones_backfill_en_base": _contar_backfill(cur, hasta),
     }
 
     # ------------------------------------------------------------------
@@ -1518,9 +1608,8 @@ def correr(
     acierto_fenomeno = _Contador()
     aciertos = 0
     for a in admisibles:
-        ini, fin = a["desde"] - gracia, a["hasta"] + gracia
         pego = any(
-            i["desde"] < fin and i["hasta"] >= ini
+            _avisos_que_habrian_anticipado(i, [a], gracia)
             for i in por_tramo.get(a["tramo_id"], [])
         )
         aciertos += bool(pego)
@@ -1539,7 +1628,7 @@ def correr(
     # PREDICCION (recall): de lo que paso, cuanto habiamos avisado ANTES
     # ------------------------------------------------------------------
     avisos_por_tramo: dict[int, list[dict]] = {}
-    for a in admisibles:
+    for a in para_anticipo:
         avisos_por_tramo.setdefault(a["tramo_id"], []).append(a)
 
     pred_ventana, pred_region, pred_tipo = _Contador(), _Contador(), _Contador()
@@ -1550,17 +1639,15 @@ def correr(
     no_transitables_anticipados = 0
     anticipados = 0
     cubiertos_sin_anticipar = 0
+    cerca_fuera_de_ventana = 0
+    horizontes = sorted({a["ventana_horas"] for a in amenazas})
     for i in reales:
         avisos = avisos_por_tramo.get(i["tramo_id"], [])
-        # Anticipado = emitido ANTES de que empiece el impacto y con la ventana
-        # cubriendolo. Sin la primera condicion esto mide "nos enteramos", que
-        # es otra cosa (y la que infla todos los backtests).
-        anticipo = any(
-            a["calculado_en"] <= i["desde"] and a["hasta"] + gracia >= i["desde"]
-            for a in avisos
-        )
-        cubierto = any(a["desde"] - gracia < i["hasta"] and a["hasta"] + gracia >= i["desde"]
-                       for a in avisos)
+        previos = _avisos_que_habrian_anticipado(i, avisos, gracia)
+        anticipo = bool(previos)
+        cubierto = any(_solapa(i, a["desde"], a["hasta"]) for a in avisos)
+        if not cubierto and any(_solapa(i, a["desde"] - gracia, a["hasta"] + gracia) for a in avisos):
+            cerca_fuera_de_ventana += 1
         anticipados += bool(anticipo)
         cubiertos_sin_anticipar += bool(cubierto and not anticipo)
         pred_region.sumar(i["region"], anticipo)
@@ -1581,20 +1668,11 @@ def correr(
         if i["consecuencia"] in CONSECUENCIA_NO_TRANSITABLE:
             no_transitables += 1
             no_transitables_anticipados += bool(anticipo)
-        # Por ventana: para CADA horizonte que emitio algo sobre este tramo, si
-        # alguna de sus amenazas lo anticipo. Sumar una vez por amenaza (como
-        # hacia la primera version) daba el mismo numero en todos los
-        # horizontes y no medía nada.
-        for horas in sorted({a["ventana_horas"] for a in avisos}):
-            pred_ventana.sumar(
-                f"{horas}h",
-                any(
-                    a["ventana_horas"] == horas
-                    and a["calculado_en"] <= i["desde"]
-                    and a["hasta"] + gracia >= i["desde"]
-                    for a in avisos
-                ),
-            )
+        # El denominador de cada horizonte también incluye los episodios
+        # sin alerta. Comparar únicamente los tramos marcados ocultaba omisiones.
+        horas_con_anticipo = {a["ventana_horas"] for a in previos}
+        for horas in horizontes:
+            pred_ventana.sumar(f"{horas}h", horas in horas_con_anticipo)
 
     # ------------------------------------------------------------------
     # DETECCION: en el instante en que arranco el impacto, ¿sabiamos que el
@@ -1619,11 +1697,11 @@ def correr(
     # ¿Se puede concluir algo?
     # ------------------------------------------------------------------
     dias = (hasta - desde).total_seconds() / 86400.0
-    dias_reales = _dias_de_historia(cur)
+    dias_reales = _dias_de_historia(cur, hasta, tramos)
     verificados = sum(1 for i in reales if i["verificado"])
 
     def motivos_de(total: int) -> list[str]:
-        return _motivos_de_bloqueo(
+        return (["contraprueba_backfill"] if incluir_backfill else []) + _motivos_de_bloqueo(
             total, dias_reales, dias_minimos, len(reales), impactos_minimos,
             verificados, completitud,
         )
@@ -1635,30 +1713,19 @@ def correr(
     # ------------------------------------------------------------------
     # LEAD TIME / ERROR ESPACIAL / BRIER
     # ------------------------------------------------------------------
-    # Estas tres usan un subconjunto MAS ESTRICTO: fuera tambien las amenazas
-    # que se apoyan en una revision posterior a su propio `calculado_en`. Hoy
-    # son 0; si aparecen, fabrican anticipacion de la nada, que es exactamente
-    # lo que estas tres miden. Las tres originales quedan como estaban para que
-    # su serie siga siendo comparable entre corridas.
-    estrictas = [
-        a for a in admisibles if not (evidencia.get(a["id"]) or {}).get("del_futuro")
-    ]
-    avisos_estrictos: dict[int, list[dict]] = {}
-    for a in estrictas:
-        avisos_estrictos.setdefault(a["tramo_id"], []).append(a)
-
+    # Se aplica el mismo filtro de evidencia a las dos cohortes.
     negativos_por_tramo: dict[int, list[dict]] = {}
     for i in negativos:
         negativos_por_tramo.setdefault(i["tramo_id"], []).append(i)
 
     horas_historia = dias_reales * 24.0
-    ventana_maxima = max((a["ventana_horas"] for a in estrictas), default=None)
+    ventana_maxima = max((a["ventana_horas"] for a in para_anticipo), default=None)
 
     lead = calcular_lead_time(
         reales,
-        avisos_estrictos,
+        avisos_por_tramo,
         evidencia,
-        episodios_con_inicio_declarado(cur, reales),
+        declarados,
         gracia=gracia,
         horas_de_historia=horas_historia,
         ventana_maxima_horas=ventana_maxima,
@@ -1668,12 +1735,12 @@ def correr(
     vecinos, sin_geometria = distancias_entre_tramos(
         cur,
         sorted({i["tramo_id"] for i in reales}),
-        sorted(avisos_estrictos),
+        sorted(avisos_por_tramo),
         radio_km=RADIO_ERROR_ESPACIAL_KM,
     )
     espacial = calcular_error_espacial(
         reales,
-        avisos_estrictos,
+        avisos_por_tramo,
         evidencia,
         vecinos,
         sin_geometria,
@@ -1681,29 +1748,33 @@ def correr(
         motivos_base=motivos_de(len(reales)),
     )
 
+    # La probabilidad estima intransitabilidad. Una restricción de peso
+    # puede importar al operador, pero no es un corte total.
+    cortes_por_tramo = {
+        t: [i for i in filas if i["consecuencia"] in CONSECUENCIA_NO_TRANSITABLE]
+        for t, filas in por_tramo.items()
+    }
     calibracion = calcular_brier(
-        estrictas,
-        por_tramo,
+        admisibles,
+        cortes_por_tramo,
         negativos_por_tramo,
         gracia=gracia,
         eventos_por_amenaza={
             k: set(v["eventos"] or ()) for k, v in evidencia.items()
         },
-        motivos_base=motivos_de(len(estrictas)),
+        motivos_base=motivos_de(len(admisibles)),
     )
     for bloque in (lead, espacial, calibracion):
-        bloque["amenazas_usadas"] = len(estrictas)
-        bloque["amenazas_descartadas_por_evidencia_del_futuro"] = (
-            len(admisibles) - len(estrictas)
-        )
+        bloque["amenazas_usadas"] = len(admisibles if bloque is calibracion else para_anticipo)
+        bloque["amenazas_descartadas_por_evidencia_del_futuro"] = del_futuro
 
-    # `motivos` (enums) es lo que hay que consumir; `motivo_no_calculable` es la
-    # frase para humanos y se conserva porque `cli.py backtest` la imprime.
     motivos = sorted(set(m_acierto) | set(m_prediccion) | set(m_deteccion),
                      key=MOTIVOS.index)
     motivo = "; ".join(GLOSA_MOTIVO[m] for m in motivos) or None
 
     return {
+        "version_metricas": VERSION_METRICAS,
+        "avisos_y_decisiones": _actividad_de_avisos(cur, desde, hasta, tramos),
         "ventana": [desde.isoformat(), hasta.isoformat()],
         "dias_ventana": round(dias, 2),
         "dias_historia_amenazas": round(dias_reales, 2),
@@ -1762,8 +1833,8 @@ def correr(
             "excluidas_total": len(excluidos),
         },
         "acierto": {
-            "definicion": "de las amenazas WATCH+ emitidas, cuantas terminaron en "
-                          "un impacto de restriccion o peor sobre el mismo tramo",
+            "definicion": "estimaciones WATCH+ independientes y vencidas que anticiparon "
+                          "una restricción verificada o peor sobre el mismo tramo",
             "aciertos": aciertos,
             "total": len(admisibles),
             # `None` cuando falta cualquiera de las condiciones que la hacen
@@ -1781,8 +1852,8 @@ def correr(
             "por_estado": acierto_estado.resultado(bool(m_acierto)),
         },
         "prediccion": {
-            "definicion": "de los impactos reales, cuantos tenian una amenaza WATCH+ "
-                          "sobre el tramo EMITIDA ANTES de que el impacto empezara",
+            "definicion": "episodios verificados con inicio conocido que tenían una "
+                          "estimación WATCH+ anterior, en el tramo y dentro del horizonte",
             "anticipados": anticipados,
             "total": len(reales),
             "recall": None if m_prediccion else _tasa(anticipados, len(reales)),
@@ -1791,8 +1862,9 @@ def correr(
             # impactos que no registramos son justamente los que no anticipamos,
             # asi que entran al denominador sin entrar al numerador. El recall
             # real solo puede ser MENOR que esto.
-            "recall_cota_superior": _tasa(anticipados, len(reales)),
+            "recall_cota_superior": None if m_prediccion else _tasa(anticipados, len(reales)),
             "cubiertos_sin_anticipar": cubiertos_sin_anticipar,
+            "cercanos_fuera_de_ventana": cerca_fuera_de_ventana,
             "por_ventana": pred_ventana.resultado(bool(m_prediccion)),
             "por_tipo_de_hecho": pred_tipo.resultado(bool(m_prediccion)),
             "por_consecuencia": pred_consecuencia.resultado(bool(m_prediccion)),
@@ -1808,9 +1880,10 @@ def correr(
                               "`restriccion` NO entran: la ruta seguia transitable",
                 "anticipados": no_transitables_anticipados,
                 "total": no_transitables,
-                "recall": (None if m_prediccion or not no_transitables
+                "recall": (None if m_prediccion or no_transitables < max(1, impactos_minimos)
                            else _tasa(no_transitables_anticipados, no_transitables)),
-                "recall_cota_superior": _tasa(no_transitables_anticipados, no_transitables),
+                "recall_cota_superior": (None if m_prediccion or no_transitables < impactos_minimos
+                                         else _tasa(no_transitables_anticipados, no_transitables)),
             },
         },
         "deteccion": {
@@ -1820,7 +1893,7 @@ def correr(
             "total": detectables,
             "tasa": None if m_deteccion else _tasa(detectados, detectables),
             "motivos": m_deteccion,
-            "tasa_cota_superior": _tasa(detectados, detectables),
+            "tasa_cota_superior": None if m_deteccion else _tasa(detectados, detectables),
             "por_region": det_region.resultado(bool(m_deteccion)),
         },
         # Las tres metricas de calidad: cuando aviso, donde aviso y con que
@@ -1831,20 +1904,25 @@ def correr(
     }
 
 
-def _contar_backfill(cur) -> dict:
+def _contar_backfill(cur, hasta: datetime) -> dict:
     cur.execute(
-        "SELECT motivo::text AS motivo, count(*) AS n FROM event_revisiones GROUP BY 1"
+        "SELECT motivo::text AS motivo, count(*) AS n FROM event_revisiones "
+        "WHERE conocido_desde < %s GROUP BY 1", (hasta,)
     )
     return {f["motivo"]: f["n"] for f in cur.fetchall()}
 
 
-def _dias_de_historia(cur) -> float:
+def _dias_de_historia(cur, hasta: datetime, tramos: list[int] | None) -> float:
     """Dias de historia REAL de amenazas: desde la primera emision hasta ahora.
 
     Es el numero que decide `calculable`, y se mide sobre `amenazas` y no sobre
     la ventana pedida: pedir `--desde 2020-01-01` no crea historia.
     """
-    cur.execute("SELECT min(calculado_en) AS primera, max(calculado_en) AS ultima FROM amenazas")
+    cur.execute(
+        "SELECT min(calculado_en) AS primera, max(calculado_en) AS ultima FROM amenazas "
+        "WHERE calculado_en < %s AND (%s::bigint[] IS NULL OR tramo_id=ANY(%s))",
+        (hasta, tramos, tramos),
+    )
     fila = cur.fetchone()
     if not fila or fila["primera"] is None:
         return 0.0

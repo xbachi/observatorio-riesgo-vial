@@ -232,7 +232,7 @@ def test_una_amenaza_sin_fenomeno_no_se_reparte_entre_los_fenomenos():
     seria inventar la causa."""
     inicio = AHORA
     ep = _episodio(1, inicio)
-    aviso = _amenaza(1, 1, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio)
+    aviso = _amenaza(1, 1, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio + timedelta(hours=1))
     r = _lead([ep], [aviso], {(7, inicio)}, evidencia={1: {"fenomenos": None, "roles": None}})
     assert list(r["por_fenomeno"]) == ["sin_fenomeno"]
     assert list(r["por_rol"]) == ["sin_rol"]
@@ -243,7 +243,7 @@ def test_con_poca_historia_el_horizonte_esta_censurado_y_se_dice():
     el motor lo haya dado: el p90 seria un artefacto de cuando arranco todo."""
     inicio = AHORA
     ep = _episodio(1, inicio)
-    aviso = _amenaza(1, 1, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio)
+    aviso = _amenaza(1, 1, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio + timedelta(hours=1))
     r = _lead([ep], [aviso], {(7, inicio)}, horas_de_historia=38.0, ventana_maxima_horas=168)
     assert r["horizonte"]["censurado"] is True
     assert "horizonte_censurado_por_historia" in r["motivos"]
@@ -284,7 +284,7 @@ def _espacial(reales, amenazas, vecinos, **kw):
 def test_el_error_espacial_es_cero_cuando_el_tramo_marcado_es_el_del_impacto():
     inicio = AHORA
     ep = _episodio(1, inicio)
-    aviso = _amenaza(1, 1, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio)
+    aviso = _amenaza(1, 1, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio + timedelta(hours=1))
     r = _espacial([ep], [aviso], {1: [(1, 0.0)]})
     assert r["n"] == 1 and r["exactos"] == 1
     assert r["observado"]["mediana"] == 0.0
@@ -297,7 +297,7 @@ def test_con_varios_tramos_marcados_gana_el_mas_cercano_pero_la_amplitud_se_publ
     inicio = AHORA
     ep = _episodio(1, inicio)
     avisos = [
-        _amenaza(i, tramo, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio)
+        _amenaza(i, tramo, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio + timedelta(hours=1))
         for i, tramo in enumerate((2, 3, 4), start=1)
     ]
     r = _espacial([ep], avisos, {1: [(2, 10.0), (3, 25.0), (4, 60.0)]})
@@ -311,7 +311,7 @@ def test_un_aviso_fuera_del_radio_no_es_error_de_lugar_sino_ausencia_de_aviso():
     inventar una distancia: no fue un intento de avisar de esto."""
     inicio = AHORA
     ep = _episodio(1, inicio)
-    aviso = _amenaza(1, 9, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio)
+    aviso = _amenaza(1, 9, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio + timedelta(hours=1))
     r = _espacial([ep], [aviso], {1: []})  # el vecino quedo fuera del radio
     assert r["n"] == 0
     assert r["sin_aviso_en_el_radio"] == 1
@@ -331,7 +331,7 @@ def test_un_aviso_posterior_al_impacto_no_cuenta_como_punteria():
 def test_un_tramo_sin_geometria_es_un_hueco_contable_y_no_un_error_de_cero():
     inicio = AHORA
     ep = _episodio(1, inicio)
-    aviso = _amenaza(1, 1, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio)
+    aviso = _amenaza(1, 1, inicio - timedelta(hours=2), inicio - timedelta(hours=2), inicio + timedelta(hours=1))
     r = _espacial([ep], [aviso], {1: [(1, 0.0)]}, sin_geometria={1})
     assert r["n"] == 0
     assert r["episodios_sin_geometria_de_tramo"] == 1
@@ -370,8 +370,8 @@ def test_la_ausencia_de_un_impacto_no_es_un_cero():
 def test_el_cero_sale_de_un_negativo_observado_y_el_uno_de_un_impacto():
     a = _amenaza(1, 1, AHORA, AHORA, AHORA + timedelta(hours=6))
     positivo = _episodio(1, AHORA + timedelta(hours=1))
-    negativo = _episodio(1, AHORA + timedelta(hours=1), hecho=None,
-                         consecuencia="sin_impacto")
+    negativo = _episodio(1, AHORA, a["hasta"], hecho=None,
+                         consecuencia="sin_impacto", verificado=True)
     assert desenlace_de_amenaza(a, [positivo], [], GRACIA) == 1
     assert desenlace_de_amenaza(a, [], [negativo], GRACIA) == 0
     # Si solapan los dos, gana el positivo: algo paso.
@@ -617,3 +617,33 @@ def test_las_tres_metricas_se_persisten_en_la_corrida(cursor):
     for clave in ("lead_time", "error_espacial", "brier"):
         assert clave in guardado
     assert guardado["brier"]["definicion"]
+
+
+def test_gracia_no_ensancha_el_pronostico_y_el_fin_es_excluyente():
+    h = timedelta(hours=1)
+    a = _amenaza(1, 1, AHORA, AHORA, AHORA + 6*h)
+    for t in (AHORA - h, AHORA, a["hasta"], a["hasta"] + h):
+        ep = _episodio(1, t)
+        assert _lead([ep], [a], {(7, t)})["n"] == 0
+        assert desenlace_de_amenaza(a, [ep], [], GRACIA) is None
+    dentro = AHORA + h
+    assert _lead([_episodio(1, dentro)], [a], {(7, dentro)})["n"] == 1
+    assert _lead([_episodio(1, dentro)], [dict(a, eventos_de_origen={7})], {(7, dentro)})["n"] == 0
+
+
+def test_negativos_consecutivos_sin_hueco_deben_cubrir_toda_la_ventana():
+    h = timedelta(hours=1)
+    a = _amenaza(1, 1, AHORA, AHORA, AHORA + 6*h)
+    x = _episodio(1, AHORA - h, AHORA + h, consecuencia="sin_impacto", verificado=True)
+    y = _episodio(1, AHORA + h, AHORA + 7*h, consecuencia="sin_impacto", verificado=True)
+    assert desenlace_de_amenaza(a, [], [x], GRACIA) is None
+    assert desenlace_de_amenaza(a, [], [y, x], GRACIA) == 0
+    assert desenlace_de_amenaza(a, [], [x, dict(y, verificado=False)], GRACIA) is None
+    assert desenlace_de_amenaza(a, [], [x, dict(y, desde=y["desde"] + timedelta(seconds=1))], GRACIA) is None
+
+
+def test_corte_parcial_no_valida_una_probabilidad_de_intransitabilidad():
+    a = _amenaza(1, 1, AHORA, AHORA, AHORA + timedelta(hours=6))
+    ep = _episodio(1, AHORA + timedelta(hours=1), consecuencia="corte_parcial")
+    brier = calcular_brier([a], {1: [ep]}, {}, gracia=GRACIA)
+    assert brier["sin_resolver"] == 1 and not brier["positivos"]

@@ -276,6 +276,7 @@ TIPOS_ABSTENCION = (
     "riesgo_no_calculable",
     "evidencia_no_sabible_en_instante",
     "evidencia_sin_revision",
+    "resolucion_temporal",
 )
 
 #: Tipo de escape para una abstención que este módulo no conoce. Existe porque el
@@ -418,6 +419,8 @@ GLOSA_ABSTENCION: dict[str, str] = {
     "evidencia_no_sabible_en_instante":
         "parte de la evidencia de esta amenaza no era sabible en el instante "
         "consultado: se excluyó para no juzgarla con información del futuro",
+    "resolucion_temporal":
+        "la ventana incluye señales fuera del horario de viaje. Revisá la hora del parte o del pico",
     "evidencia_sin_revision":
         "la evidencia no tiene la revisión del evento con la que se calculó, así "
         "que no se puede reconstruir qué decía el hecho en ese momento",
@@ -742,6 +745,35 @@ def _limitaciones_de_razones(razones: list[Razon], procedencia: dict) -> list[Li
     return salida
 
 
+def _razones_del_viaje(amenazas: list[dict]) -> list[Razon]:
+    """Mostrar un cierre una sola vez, aun si figura en varias ventanas."""
+    razones = []
+    vistos = set()
+    for a in amenazas:
+        alcance = a.get("alcance_viaje", "aplicable")
+        if alcance not in {"aplicable", "horario_incierto"}:
+            continue
+        if a.get("forzada_por_cierre") and "alcance_viaje" in a:
+            for ev in a.get("evidencia") or []:
+                hecho = ev.get("event_id")
+                if (ev.get("senal") != _SENAL_CIERRE_CONFIRMADO or not hecho or hecho in vistos
+                        or not ev.get("aplica_al_viaje") or (ev.get("aporte") or 0) <= 0):
+                    continue
+                vistos.add(hecho)
+                razon = razon_de_amenaza({**a, "evidencia": [ev], "desde": ev.get("desde"),
+                                           "hasta": ev.get("hasta")})
+                if razon:
+                    razones.append(razon)
+            continue
+        # Un cálculo que mezcla señales de dentro y fuera del horario
+        # requiere revisión. El nivel original permanece en la consulta.
+        if alcance == "horario_incierto" and a.get("estado") == "CRITICAL":
+            a = {**a, "estado": "WARNING"}
+        if razon := razon_de_amenaza(a):
+            razones.append(razon)
+    return razones
+
+
 def _vigencia(razones: list[Razon], consulta: dict, ahora: datetime) -> datetime:
     """Hasta cuándo vale esta decisión. Mismo criterio que `alertas.calcular_expiracion`.
 
@@ -759,9 +791,14 @@ def _vigencia(razones: list[Razon], consulta: dict, ahora: datetime) -> datetime
     else:
         limite = ahora + timedelta(hours=GRACIA_SIN_EVIDENCIA_HORAS)
 
-    ventana_hasta = consulta.get("ventana_hasta")
-    if isinstance(ventana_hasta, datetime):
-        limite = min(limite, max(_tz_aware(ventana_hasta), ahora))
+    limites = [consulta.get("hasta"), consulta.get("ventana_hasta")]
+    limites.extend(a.get("vigente_hasta") for a in consulta.get("amenazas") or []
+                   if a.get("alcance_viaje") in (None, "aplicable", "horario_incierto"))
+    if consulta.get("hasta") is not None:
+        limites.extend(candidatos)
+    for vencimiento in limites:
+        if isinstance(vencimiento, datetime):
+            limite = min(limite, max(_tz_aware(vencimiento), ahora))
     return limite
 
 
@@ -807,7 +844,7 @@ def decidir(consulta: dict, *, ahora: datetime | None = None) -> Decision:
     abstenciones = consulta.get("abstenciones") or []
     procedencia = consulta.get("procedencia") or {}
 
-    razones = [r for r in (razon_de_amenaza(a) for a in amenazas) if r is not None]
+    razones = _razones_del_viaje(amenazas)
     razones.sort(
         key=lambda r: (
             -_ORDEN_RECOMENDACION.get(r.tipo, -1),

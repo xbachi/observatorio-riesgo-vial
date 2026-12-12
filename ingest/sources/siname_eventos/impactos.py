@@ -68,7 +68,7 @@ RESUELTO — `fenomeno` SE DERIVA DE LA CAUSA (2026-08-22). Ver `fenomeno_de`.
 ---------------------------------------------------------------------------
 Deduplicación: NO hay un índice único hecho a medida para este caso
 ---------------------------------------------------------------------------
-`impactos_unico_sin_hecho` (migración 043) ya es `UNIQUE (tramo_id, fenomeno,
+`impactos_unico_externo` (migración 043) ya es `UNIQUE (tramo_id, fenomeno,
 desde) WHERE hecho_id IS NULL`, y nuestras filas caen exactamente ahí
 (`hecho_id` va siempre en NULL: no hay un `events.id` propio al que
 enlazarlas). Agregar un índice a medida de `(tramo_id, desde, magnitud_fuente,
@@ -81,9 +81,9 @@ de la fuente). Se resuelve en dos capas, sin tocar el esquema:
    que dos corridas del backfill sobre la MISMA ventana no dupliquen el MISMO
    evento SINAME.
 2. **Red de seguridad contra el índice que YA existe**
-   (`impactos_unico_sin_hecho`, más angosto: `(tramo_id, fenomeno, desde)` sin
+   (`impactos_unico_externo`, más angosto: `(tramo_id, fenomeno, desde)` sin
    `magnitud_fuente` ni `id_evento`): el `INSERT` lleva
-   `ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL DO
+   `ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL AND alerta_id IS NULL DO
    NOTHING` para que una colisión con esa clave más angosta (dos eventos
    SINAME distintos que matchean el mismo tramo al mismo `fhinicio` exacto, o
    cualquier otra fila `fenomeno='vial'` que ya exista ahí) no reviente la
@@ -437,7 +437,7 @@ def importar_impactos_siname(
                      %(consecuencia)s::consecuencia_impacto, 'parte_oficial',
                      'siname_formulario', %(verificado_en)s,
                      %(nota)s, %(detalle)s::jsonb)
-                ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL
+                ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL AND alerta_id IS NULL
                     DO NOTHING
                 """,
                 {

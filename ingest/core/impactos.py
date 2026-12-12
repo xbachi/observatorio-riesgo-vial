@@ -1518,7 +1518,7 @@ def _hechos_viales_por_tramo(
 
 def _upsert_no_impacto(cur, fila: dict) -> str:
     """Inserta o actualiza una fila negativa. IDEMPOTENTE por
-    `impactos_unico_sin_hecho (tramo_id, fenomeno, desde)`.
+    `impactos_unico_externo (tramo_id, fenomeno, desde)`.
 
     Mismo `WHERE` protector que la mitad positiva: nunca pisa lo que firmo un
     humano. Y `hecho_id` es NULL por construccion — no es "no se sabe", es "no
@@ -1533,7 +1533,7 @@ def _upsert_no_impacto(cur, fila: dict) -> str:
                 %(magnitud)s, %(unidad)s, %(fuente)s,
                 'sin_impacto'::consecuencia_impacto, 'automatico',
                 %(detalle)s::jsonb)
-        ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL
+        ON CONFLICT (tramo_id, fenomeno, desde) WHERE hecho_id IS NULL AND alerta_id IS NULL
         DO UPDATE SET hasta           = EXCLUDED.hasta,
                       magnitud        = EXCLUDED.magnitud,
                       magnitud_unidad = EXCLUDED.magnitud_unidad,
