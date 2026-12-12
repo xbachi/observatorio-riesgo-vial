@@ -1875,6 +1875,7 @@ export type FilaEvidencia = {
   revision_km_hasta: number | null;
   revision_confianza: number | null;
   obs_id: number | null;
+  obs_evento_id: number | null;
   raw_document_id: number | null;
   descripcion_original: string | null;
   fuente_nombre: string | null;
@@ -1952,6 +1953,7 @@ export async function listarEvidenciaDeAmenaza(
       r.km_hasta::float8            AS revision_km_hasta,
       r.confianza::float8           AS revision_confianza,
       o.id::int                     AS obs_id,
+      o.event_id::int               AS obs_evento_id,
       o.raw_document_id::int        AS raw_document_id,
       o.descripcion_original,
       s.nombre                      AS fuente_nombre,

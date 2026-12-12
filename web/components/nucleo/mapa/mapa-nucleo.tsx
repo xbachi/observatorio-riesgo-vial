@@ -11,7 +11,8 @@ import type { AllLayoutProperties, AllPaintProperties, FilterSpecification, GeoJ
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 import { cn } from '@/lib/utils';
-import type { Caja, CapaConceptual, CapasVisibles, Coleccion, GeometriaGeoJSON } from '@/data';
+import { cajaDeGeometrias } from './encuadre';
+import type { Caja, CapaConceptual, CapasVisibles, Coleccion } from '@/data';
 import { CAPAS_CONCEPTUALES } from '@/data';
 
 import {
@@ -89,27 +90,6 @@ function textoTooltip(capa: CapaSeleccion, props: Record<string, unknown>): stri
       return _exhaustivo;
     }
   }
-}
-
-/** Recorre coordenadas anidadas de cualquier geometría y extiende la caja `[oeste, sur, este, norte]`. */
-function extenderCaja(caja: [number, number, number, number], coordenadas: unknown): void {
-  if (!Array.isArray(coordenadas)) return;
-  if (typeof coordenadas[0] === 'number' && typeof coordenadas[1] === 'number') {
-    const [lng, lat] = coordenadas as [number, number];
-    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return;
-    caja[0] = Math.min(caja[0], lng);
-    caja[1] = Math.min(caja[1], lat);
-    caja[2] = Math.max(caja[2], lng);
-    caja[3] = Math.max(caja[3], lat);
-    return;
-  }
-  for (const parte of coordenadas) extenderCaja(caja, parte);
-}
-
-function bboxDeGeometria(geom: GeometriaGeoJSON): Caja {
-  const caja: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
-  extenderCaja(caja, geom.coordinates);
-  return caja;
 }
 
 function buscarRasgo(colecciones: ColeccionesMapa, seleccion: IdSeleccion) {
@@ -515,7 +495,8 @@ export const MapaNucleo = forwardRef<RefMapaNucleo, PropsMapaNucleo>(function Ma
         if (!mapa) return;
         const rasgo = buscarRasgo(estadoRef.current.colecciones, seleccion);
         if (!rasgo?.geometry) return;
-        const caja = bboxDeGeometria(rasgo.geometry);
+        const caja = cajaDeGeometrias([rasgo.geometry]);
+        if (!caja) return;
         const animar = !prefersReducedMotionRef.current;
         // Un `Point` da una caja degenerada (oeste===este): `fitBounds` la
         // centra al `maxZoom` pedido, que es exactamente el comportamiento

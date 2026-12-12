@@ -819,3 +819,26 @@ def test_parte_en_km_limite_sin_coordenadas_llega_al_tablero(cur):
     assert datos["total"] == datos["oficiales"] == 1, datos
     assert datos["casos"][0]["evento_id"] == eid and datos["casos"][0]["tramos"] == [siguiente]
     assert datos["puntos"][0]["id"] == datos["casos"][0]["id"]
+
+
+def test_parte_sin_punto_admite_referencia_de_red_antes_del_calculo(cur):
+    t = tramo(cur, 340)
+    cur.execute("UPDATE red_vial SET km_oficial=true")
+    cur.execute("""INSERT INTO events(tipo,ruta,km_desde,estado,naturaleza_ventana,resumen)
+                   VALUES ('corte_parcial','RN9',341,'activo','observada','Obras en el acceso') RETURNING id""")
+    e = cur.fetchone()["id"]
+    cur.execute("SELECT situacion_territorial(24) AS datos,referencia_en_red(%s) AS ref", (e,))
+    d = cur.fetchone()
+    caso, = d["datos"]["casos"]
+    assert caso["por_tramo"] and caso["evento_id"] == e and not caso["amenaza_id"]
+    assert caso["provincia"] == "Santa Fe" and d["datos"]["sin_ubicacion"] == 0
+    assert d["ref"]["tramos"] == 1 and d["ref"]["geom"]["type"] == "MultiLineString"
+    cur.execute("SELECT geom FROM events WHERE id=%s", (e,))
+    assert cur.fetchone()["geom"] is None
+    cur.execute("""SELECT situacion_territorial(24,p_area=>ST_MakeEnvelope(-65,-32,-64,-31,4326))
+                    AS datos""")
+    assert cur.fetchone()["datos"]["total"] == 0
+    cur.execute("UPDATE red_vial SET km_oficial=false WHERE id=%s", (t,))
+    cur.execute("SELECT situacion_territorial(24) AS datos,referencia_en_red(%s) AS ref", (e,))
+    d = cur.fetchone()
+    assert d["ref"] is None and d["datos"]["sin_ubicacion"] == 1

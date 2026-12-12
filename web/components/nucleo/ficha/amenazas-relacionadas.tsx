@@ -88,7 +88,7 @@ export function AmenazasRelacionadas({ consulta: q }: { consulta: Consulta }) {
           {amenazas.map((a) => {
             const Icono = ICONO_POR_ESTADO[a.estado];
             return (
-              <li key={a.id} className="flex flex-wrap items-center gap-1.5 rounded-[var(--radio-control)] bg-muted/40 p-2.5 text-[12px] transition-colors hover:bg-muted">
+              <li key={a.id} id={`calculo-${a.id}`} tabIndex={-1} className="flex flex-wrap items-center gap-1.5 rounded-[var(--radio-control)] bg-muted/40 p-2.5 text-[12px] transition-colors hover:bg-muted">
                 <Badge variant="outline" className={cn('gap-1 border-transparent', CLASES_POR_ESTADO[a.estado])}>
                   <Icono className="size-3" aria-hidden="true" />
                   {a.forzada_por_cierre ? "Parte oficial" : etiquetaEstadoAmenaza(a.estado)}
