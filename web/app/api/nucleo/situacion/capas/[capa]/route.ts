@@ -3,6 +3,8 @@ import { CAPAS, type Capa } from "@/data/territorio";
 import { leerCapa } from "@/lib/territorio/capas";
 import { leerFiltros, FiltroInvalido } from "@/lib/territorio/filtros";
 
+import { respuestaTerritorial } from "@/lib/territorio/respuesta";
+
 export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest, { params }: { params: Promise<{ capa: string }> }) {
   const { capa } = await params;
@@ -15,7 +17,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ capa
       throw new FiltroInvalido("Actualizá el mapa antes de consultar la capa.");
     }
     const datos = await leerCapa(capa as Capa, leerFiltros(p), corte);
-    return NextResponse.json(datos, { headers: { "Cache-Control": "private, no-store" } });
+    return await respuestaTerritorial(req, datos);
   } catch (error) {
     if (error instanceof FiltroInvalido) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json({ error: "No se pudo consultar la capa." }, { status: 503 });

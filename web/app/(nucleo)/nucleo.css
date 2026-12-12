@@ -258,12 +258,12 @@ body:has([data-nucleo]) {
   color: var(--foreground);
   font-family: var(--fuente-ui);
 
-  /* El ancho del rail se declara TAMBIÉN acá, además de en `[data-nucleo]`,
+  /* El ancho del rail se declara en el body
      porque hay cosas que se posicionan respecto del rail sin estar adentro:
      el stack de avisos lo renderiza `ProveedorAvisos` desde el root layout,
      o sea como hermano de `<main>`, y ahí `var(--carril-ancho)` no heredaba
      nada y los toasts caían encima del rail. */
-  --carril-ancho: 68px;
+  --carril-ancho: 80px;
 }
 
 [data-nucleo] {
@@ -291,7 +291,6 @@ body:has([data-nucleo]) {
   --tiempo: 200ms;
   --tiempo-lento: 320ms;
 
-  --carril-ancho: 68px;
 }
 
 /* -------------------------------------------------------------------- */
@@ -464,3 +463,130 @@ body:has([data-nucleo]) {
 
 /* MapLibre importa su propio CSS (maplibre-gl/dist/maplibre-gl.css) desde
    el componente de mapa, no desde acá. */
+
+/* El carril se convierte en navegación inferior en pantallas estrechas.
+   Los destinos de consulta y las atribuciones siguen disponibles en Más. */
+body:has([data-nucleo]) {
+  --nav-fondo: #112941;
+  --nav-tinta: #c9d7e6;
+  --nav-elegido: #2256b7;
+}
+.nav-nucleo {
+  flex: none;
+  width: var(--carril-ancho);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 14px 5px;
+  background: var(--nav-fondo);
+  color: var(--nav-tinta);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.nav-marca {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  margin-bottom: 12px;
+  color: #f3f8ff;
+}
+.nav-nucleo .nav-destino, .nav-ajustes, .nav-secundaria {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+}
+.nav-destino {
+  border-radius: var(--radio-control, 10px);
+  transition: background-color 160ms ease, color 160ms ease;
+  cursor: pointer;
+}
+.nav-nucleo .nav-destino {
+  padding: 9px 0;
+  line-height: 1.15;
+  font-size: .6875rem;
+  font-weight: 550;
+}
+.nav-destino > span { position: relative; }
+.nav-pendientes {
+  position: absolute;
+  top: -6px;
+  left: 15px;
+  min-width: 17px;
+  padding: 1px 4px;
+  border-radius: 12px;
+  background: #b51d32;
+  color: white;
+  font-size: .625rem;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.5;
+}
+.nav-mas .nav-pendientes { position: static; }
+.nav-licencias, .nav-ajustes button, .nav-mas-ajustes button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  color: inherit;
+  cursor: pointer;
+}
+.nav-nucleo :is(.nav-destino, button, .nav-marca):is(:hover, [data-popup-open]) {
+  background: #213e59;
+  color: white;
+}
+.nav-nucleo .nav-destino:is([aria-current], [data-activo]) {
+  background: var(--nav-elegido);
+  color: white;
+}
+[data-nucleo] .nav-nucleo :focus-visible { outline-color: #b5dfff; outline-offset: -2px; }
+.nav-secundaria {
+  border-top: 1px solid #304a63;
+  padding-top: 9px;
+  margin-top: 4px;
+}
+.nav-ajustes { margin-top: auto; padding-top: 4px; }
+.nav-mas[data-slot] {
+  width: min(250px, 94vw);
+  gap: 1px;
+  color: var(--foreground);
+  max-height: min(78dvh, var(--available-height));
+  overflow-y: auto;
+}
+.nav-mas .nav-destino {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  font-size: .875rem;
+  font-weight: 500;
+}
+.nav-mas :is(.nav-destino,button):is(:hover,[aria-current]) { background: var(--accent); }
+.nav-mas-consulta, .nav-mas-ajustes { display: none; }
+@media (max-height: 750px), (max-width: 760px) {
+  .nav-nucleo .nav-secundaria { display: none; }
+  .nav-mas-consulta { display: contents; }
+  .nav-nucleo [data-secundario="si"] { background: var(--nav-elegido); color: white; }
+}
+@media (max-width: 760px) {
+  body:has([data-nucleo]) { --carril-ancho: 0px; }
+  .area-nucleo { flex-direction: column-reverse; }
+  .nav-nucleo {
+    width: 100%;
+    flex-direction: row;
+    padding: 4px 5px calc(4px + env(safe-area-inset-bottom));
+    gap: 2px;
+    overflow: visible;
+  }
+  .nav-nucleo :is(.nav-ajustes, .nav-marca) { display: none; }
+  .nav-nucleo .nav-destino { padding: 7px 0; gap: 4px; font-size: .65625rem; }
+  .nav-mas-ajustes { display: flex; padding-top: 5px; border-top: 1px solid var(--border); }
+}
+@media (max-height: 500px) and (min-width: 761px) {
+  .nav-nucleo .nav-ajustes { display: none; }
+  .nav-mas-ajustes { display: flex; }
+}

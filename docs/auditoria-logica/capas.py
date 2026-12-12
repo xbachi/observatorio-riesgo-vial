@@ -3,6 +3,8 @@
 Desde ingest con la web local en 36219 apuntando a observatorio_piloto,
 ejecutar .venv/bin/python ../docs/auditoria-logica/capas.py.
 """
+import gzip
+import json
 from datetime import datetime
 
 import httpx
@@ -71,6 +73,18 @@ def probar(c):
                 assert capas[nombre], nombre
             elif nombre == "pna":
                 assert [q["valor"] for q in resultado["datos"]] == [5.15]
+    respuesta = c.get("capas/rutas", params={"corte": corte})
+    token = respuesta.headers["x-version-capa"]
+    mismos = c.get("capas/rutas", headers={"X-Version-Capa": token}).json()
+    assert mismos["sin_cambios"] and mismos["corte"] >= corte and "datos" not in mismos
+    otros = c.get("capas/rutas", params={"provincia": "Mendoza"}, headers={"X-Version-Capa": token}).json()
+    assert 0 < len(otros["datos"]) < len(capas["rutas"])
+    comprimida = c.get("capas/smn", headers={"Accept": "application/gzip, application/json"})
+    assert comprimida.headers["content-type"] == "application/gzip"
+    contenido = json.loads(gzip.decompress(comprimida.content))
+    assert contenido["total"] >= 100
+    normal = c.get("capas/smn", headers={"Accept-Encoding": "gzip"})
+    assert normal.json()["datos"] == contenido["datos"]
     rosario, posadas = capas["pna"]
     assert rosario["valor"] == 5.15 and rosario["estado"] == "Umbral de alerta"
     assert posadas["estado"] == "Umbrales en conflicto"

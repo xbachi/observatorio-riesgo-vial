@@ -25,7 +25,8 @@ export async function middleware(peticion: NextRequest) {
 
   // Next puede usar el puerto interno de escucha en peticion.url detrás de un proxy.
   const destino = new URL("/login", ORIGEN_PUBLICO ?? peticion.url);
-  destino.searchParams.set("volver", peticion.nextUrl.pathname);
+  // Los filtros y el caso seleccionado forman parte del enlace compartido.
+  destino.searchParams.set("volver", peticion.nextUrl.pathname + peticion.nextUrl.search);
   return NextResponse.redirect(destino);
 }
 

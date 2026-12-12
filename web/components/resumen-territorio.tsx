@@ -107,7 +107,7 @@ function Tabla({
                   <td className="py-1 text-foreground">
                     {clave ? (
                       <Link
-                        href={`/?${parametro}=${encodeURIComponent(clave)}&estado=${ESTADO_VIGENTE}`}
+                        href={`/feed?${parametro}=${encodeURIComponent(clave)}&estado=${ESTADO_VIGENTE}`}
                         className="hover:underline"
                       >
                         {clave}

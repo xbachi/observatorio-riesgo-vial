@@ -9,7 +9,10 @@
  * ninguna pantalla bajo ese prefijo, y este arreglo es el único lugar donde se
  * declara cuáles son las rutas del núcleo.
  */
-export const PREFIJOS_NUCLEO = ["/mapa", "/eventos", "/documentos", "/fuentes", "/carga"] as const;
+export const PREFIJOS_NUCLEO = [
+  "/", "/feed", "/resumen", "/mapa", "/eventos", "/documentos", "/fuentes", "/carga",
+  "/amenazas", "/revision", "/cobertura", "/metricas", "/aparcaderos", "/laboratorio", "/raw", "/explorador-3d",
+] as const;
 
 /** ¿`pathname` cae bajo el núcleo? */
 export function esRutaNucleo(pathname: string): boolean {

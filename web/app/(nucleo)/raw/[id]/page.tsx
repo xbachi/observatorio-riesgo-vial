@@ -40,7 +40,7 @@ export default async function PaginaRaw({
         <h1 className="text-lg font-semibold tracking-tight">
           Documento crudo #{doc.id}
         </h1>
-        <Link href="/" className="text-xs text-blue-700 underline">
+        <Link href="/feed" className="text-xs text-blue-700 underline">
           ← Volver al feed
         </Link>
       </div>

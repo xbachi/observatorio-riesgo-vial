@@ -26,7 +26,7 @@ export function FiltrosFeed({
   return (
     <form
       method="get"
-      action="/"
+      action="/feed"
       className="card-app grid grid-cols-2 gap-2 p-3 md:grid-cols-4 lg:grid-cols-8"
     >
       <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
@@ -191,7 +191,7 @@ export function FiltrosFeed({
             Filtrar
           </button>
           <Link
-            href="/"
+            href="/feed"
             className={buttonVariants({
               variant: "outline",
               size: "sm",
